@@ -82,14 +82,14 @@ class RateCatalogResponsiveLayoutTest {
                 val expectedChip = if (teaBps == null) "Sin TEA personal" else "-25% del máximo"
 
                 val list = compose.onNodeWithTag("rate_catalog_list")
-                list.performScrollToNode(hasText("Comparativa vs. Tarifario Oficial"))
-                compose.onNodeWithText("Comparativa vs. Tarifario Oficial").assertIsDisplayed()
+                list.performScrollToNode(hasText("Tu TEA frente al banco"))
+                compose.onNodeWithText("Tu TEA frente al banco").assertIsDisplayed()
                 list.performScrollToNode(hasText(expectedChip))
                 compose.onNodeWithText(expectedChip).assertIsDisplayed()
                 captureFixture("catalog-header-$scale-${teaBps ?: 0}")
                 if (teaBps != null) {
-                    list.performScrollToNode(hasText("Tasa máxima SBS"))
-                    val maximumLabel = compose.onNodeWithText("Tasa máxima SBS").getUnclippedBoundsInRoot()
+                    list.performScrollToNode(hasText("Máxima"))
+                    val maximumLabel = compose.onNodeWithText("Máxima").getUnclippedBoundsInRoot()
                     org.junit.Assert.assertTrue(maximumLabel.right - maximumLabel.left > maximumLabel.bottom - maximumLabel.top)
                     captureFixture("catalog-track-$scale-${teaBps ?: 0}")
                 }

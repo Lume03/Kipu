@@ -14,6 +14,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.layout.layout
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -61,6 +65,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -82,6 +87,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -210,15 +216,10 @@ fun RateCatalogScreen(
                                 is RateCatalogContext.MissingProductIdentity -> resolved.card
                             }
                             val resolvedProduct = (resolved as? RateCatalogContext.Resolved)?.product
-                            val resolvedProductName = resolvedProduct?.productName ?: (resolved as? RateCatalogContext.NoApplicableReference)?.productName
 
+                            // The card is already named in the previous screen, so the simulator leads.
                             item {
                                 Spacer(modifier = Modifier.height(2.dp))
-                                CardContextHeader(card, resolvedProductName)
-                            }
-
-                            // Card 3: Personal TEA Stepper Simulator
-                            item {
                                 PersonalTeaSimulatorCard(
                                     card = card,
                                     personalTeaInput = personalTeaInput,
@@ -262,29 +263,23 @@ fun RateCatalogScreen(
 
                     // Section 5: Official SBS Reference Section
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "Ficha técnica del tarifario",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = themeColors.inkPrimary,
-                                )
-                                Text(
-                                    text = "Términos legales",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = themeColors.inkSecondary,
-                                )
-                            }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "Referencia aplicable a esta tarjeta",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = emeraldColors.secondaryMuted,
+                                text = "Tarifario oficial",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = themeColors.inkPrimary,
                             )
+                            (context as? RateCatalogContext.Resolved)?.product?.catalogAsOf?.let { asOf ->
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(Icons.Rounded.Verified, contentDescription = null, tint = themeColors.primary, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = "Datos SBS al $asOf",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = emeraldColors.secondaryMuted,
+                                    )
+                                }
+                            }
                         }
 
                         catalogError?.let {
@@ -362,7 +357,7 @@ fun RateCatalogScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
-                                    text = RateReference.DISCLAIMER,
+                                    text = "Tasas referenciales. Tu tasa real depende de tu contrato con el banco.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = emeraldColors.secondaryMuted,
                                 )
@@ -392,7 +387,6 @@ private fun PersonalTeaSimulatorCard(
     val themeColors = rememberKipuColors()
     val semanticColors = rememberCalmEmeraldColors()
     val emeraldColors = rememberCalmEmeraldColors()
-    var applyToNextSimulations by remember { mutableStateOf(true) }
 
     val teaDouble = personalTeaInput.trim().replace(",", ".").toDoubleOrNull()
         ?: (card.personalTeaBps?.let { it / 100.0 } ?: 0.0)
@@ -414,69 +408,37 @@ private fun PersonalTeaSimulatorCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Header with Tune icon and Kipu Calc badge
-            FlowRow(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                maxItemsInEachRow = if (isCompactAccountsLayout()) 1 else 2,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(themeColors.selectedSurface),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(themeColors.selectedSurface),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = null,
-                            tint = themeColors.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            text = "Simulador de TEA acordada",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = themeColors.inkPrimary,
-                        )
-                        Text(
-                            text = "Tasa Efectiva Anual pactada con el banco",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = themeColors.inkSecondary,
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = themeColors.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
-
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = themeColors.selectedSurface,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Calculate,
-                            contentDescription = null,
-                            tint = themeColors.primary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = "Kipu Calc",
-                            color = themeColors.primary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "Tu TEA",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = themeColors.inkPrimary,
+                    )
+                    Text(
+                        text = "La tasa anual que pactaste con el banco",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = themeColors.inkSecondary,
+                    )
                 }
             }
 
@@ -547,7 +509,7 @@ private fun PersonalTeaSimulatorCard(
                             )
                         }
                         Text(
-                            text = "TEA PARA COMPRAS EN CUOTAS",
+                            text = "COMPRAS EN CUOTAS",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = themeColors.inkSecondary,
@@ -582,75 +544,17 @@ private fun PersonalTeaSimulatorCard(
             // TEM conversion footnote
             Text(
                 text = buildAnnotatedString {
-                    append("Equivalente a una TEM aproximada de ")
+                    append("≈ ")
                     withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = themeColors.inkPrimary)) {
                         append("%.2f%% mensual".format(Locale.US, temDouble))
                     }
+                    append(" (TEM) · solo para compras nuevas")
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = themeColors.inkSecondary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
-
-            // Switch container: Aplicar en próximas simulaciones
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = themeColors.surfaceSubtle,
-                border = BorderStroke(1.dp, themeColors.border),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Aplicar en próximas simulaciones",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = themeColors.inkPrimary,
-                            )
-                            Text(
-                                text = "Calcula tus futuras cuotas con esta tasa fija",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = themeColors.inkSecondary,
-                            )
-                        }
-                        Switch(
-                            checked = applyToNextSimulations,
-                            onCheckedChange = { applyToNextSimulations = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = themeColors.onPrimary,
-                                checkedTrackColor = themeColors.primary,
-                            ),
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Info,
-                            contentDescription = null,
-                            tint = semanticColors.transferBlue,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = "Las compras pasadas mantienen su tasa de origen pactada en el comprobante.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = semanticColors.transferBlue,
-                            fontSize = 11.sp,
-                        )
-                    }
-                }
-            }
 
             // Exceeds SBS Critical Warning banner
             if (isExceedingSbs && maxBps != null) {
@@ -673,13 +577,13 @@ private fun PersonalTeaSimulatorCard(
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "Alerta: Tasa excede el tope referencial SBS",
+                                text = "Supera el tope SBS",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = emeraldColors.expenseText,
                             )
                             Text(
-                                text = "La tasa ingresada (${"%.2f".format(Locale.US, teaDouble)}%) supera la tasa máxima registrada ante la SBS para este producto (${"%.2f".format(Locale.US, maxBps / 100.0)}%). Verifica que no incluya comisiones, seguros o mora.",
+                                text = "Máximo registrado: ${"%.2f".format(Locale.US, maxBps / 100.0)}%. Revisa que no incluya seguros ni comisiones.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = emeraldColors.expenseText,
                             )
@@ -746,7 +650,7 @@ private fun PersonalTeaSimulatorCard(
                             modifier = Modifier.size(20.dp),
                         )
                         Text(
-                            text = "TEA contractual guardada con éxito para futuras simulaciones de cuotas.",
+                            text = "TEA guardada para tus próximas compras.",
                             color = emeraldColors.incomeText,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
@@ -756,160 +660,6 @@ private fun PersonalTeaSimulatorCard(
             }
         }
     }
-}
-
-@Composable
-private fun CardContextHeader(card: CreditCard, productName: String?) {
-    val emeraldColors = rememberCalmEmeraldColors()
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = emeraldColors.surfaceCard),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            // Top row: Issuer badge (BCP yellow) + "Crédito" + Currency pill + chip graphic
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = emeraldColors.warningBg,
-                    ) {
-                        Text(
-                            text = card.issuer.uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = emeraldColors.warningText,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                    Text(
-                        text = "Crédito",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = emeraldColors.secondaryMuted,
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = emeraldColors.pillTrack,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(emeraldColors.incomeText)
-                            )
-                            Text(
-                                text = if (card.currency == Currency.PEN) "Soles (S/)" else "Dólares ($)",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = emeraldColors.secondaryMuted,
-                            )
-                        }
-                    }
-
-                    // Card chip outline graphic
-                    Box(
-                        modifier = Modifier
-                            .size(width = 28.dp, height = 18.dp)
-                            .border(1.dp, emeraldColors.borderSubtle, RoundedCornerShape(4.dp)),
-                    )
-                }
-            }
-
-            // Card Product title & digits
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "TARJETA TITULAR",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = emeraldColors.secondaryMuted,
-                    letterSpacing = 1.sp,
-                    fontSize = 10.sp,
-                )
-                Text(
-                    text = card.alias ?: productName ?: "${card.issuer} ${card.network.name}",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = emeraldColors.primaryText,
-                )
-                Text(
-                    text = "${card.network.name} •••• ${card.lastFourDigits}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = emeraldColors.secondaryMuted,
-                )
-            }
-
-            // Keep the rate status from collapsing beside a long credit line at large font scales.
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                maxItemsInEachRow = if (isCompactAccountsLayout()) 1 else 2,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                CreditCardLimitLabel(card)
-                PersonalTeaStatusLabel(card)
-            }
-        }
-    }
-}
-
-@Composable
-private fun CreditCardLimitLabel(card: CreditCard) {
-    val emeraldColors = rememberCalmEmeraldColors()
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        maxItemsInEachRow = if (isCompactAccountsLayout()) 1 else 2,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(Icons.Rounded.Shield, contentDescription = null,
-                tint = emeraldColors.primaryDeep, modifier = Modifier.size(14.dp))
-            Text(
-                text = "${FinancialTerminology.TOTAL_CREDIT_LINE}:",
-                style = MaterialTheme.typography.labelSmall,
-                color = emeraldColors.primaryText,
-            )
-        }
-        MoneyText(
-            minorUnits = card.creditLimitMinorUnits,
-            currency = card.currency,
-            isMasked = LocalBalanceMasked.current,
-            style = MaterialTheme.typography.labelSmall,
-            color = emeraldColors.primaryText,
-        )
-    }
-}
-
-@Composable
-private fun PersonalTeaStatusLabel(card: CreditCard) {
-    val emeraldColors = rememberCalmEmeraldColors()
-    Text(
-        text = if (card.personalTeaBps != null) "Tasa personalizada" else "Sin tasa personalizada",
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.SemiBold,
-        color = if (card.personalTeaBps != null) emeraldColors.incomeText else emeraldColors.warningText,
-    )
 }
 
 @Composable
@@ -941,9 +691,9 @@ private fun PersonalTeaComparisonCard(
         !hasSbsRange -> "Sin dato SBS"
         outsideRange && maxBps != null && teaBps > maxBps -> "Excede tope SBS (+${"%.2f".format(Locale.US, (teaBps - maxBps) / 100.0)}%)"
         outsideRange -> "Fuera de rango SBS"
-        positionFraction <= 0.33f -> "Favorable (Tercio Inferior)"
+        positionFraction <= 0.33f -> "Favorable"
         positionFraction <= 0.66f -> "Media"
-        else -> "Alta (Tercio Superior)"
+        else -> "Alta"
     }
 
     val deltaMaxPercent = if (maxFloat > 0f) (((teaFloat - maxFloat) / maxFloat) * 100.0).roundToInt() else 0
@@ -973,7 +723,7 @@ private fun PersonalTeaComparisonCard(
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Comparativa vs. Tarifario Oficial",
+                        text = "Tu TEA frente al banco",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = themeColors.inkPrimary,
@@ -993,125 +743,88 @@ private fun PersonalTeaComparisonCard(
                     }
                 }
 
-                Text(
-                    text = if (teaBps == null) {
-                        "Agrega una TEA personal para compararla con el rango tarifario publicado por ${card.issuer} y registrado ante la SBS."
-                    } else {
-                        "Visualiza dónde se ubica tu tasa acordada frente al rango tarifario publicado por ${card.issuer} y registrado ante la SBS."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = themeColors.inkSecondary,
-                )
+                if (teaBps == null) {
+                    Text(
+                        text = "Ingresa tu TEA para compararla.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = themeColors.inkSecondary,
+                    )
+                }
 
                 if (teaBps != null) {
                     if (hasSbsRange) {
-                        // Multi-color SBS Thermometer Bar with Speech Bubble & Thumb
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            // Indicator tag above track
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterStart)
-                                        .padding(start = (positionFraction * 200).dp.coerceIn(0.dp, 180.dp)),
+                        // Track, thumb and bubble share the measured width so they line up on any screen.
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val thumbSize = 18.dp
+                            val thumbOffset = (maxWidth - thumbSize) * positionFraction
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = themeColors.primary,
+                                    modifier = Modifier.layout { measurable, constraints ->
+                                        val bubble = measurable.measure(constraints.copy(minWidth = 0))
+                                        val center = (thumbOffset + thumbSize / 2).roundToPx()
+                                        val x = (center - bubble.width / 2).coerceIn(0, (constraints.maxWidth - bubble.width).coerceAtLeast(0))
+                                        layout(constraints.maxWidth, bubble.height) { bubble.place(x, 0) }
+                                    },
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = themeColors.primary,
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(5.dp)
-                                                    .clip(CircleShape)
-                                                    .background(semanticColors.incomeText)
-                                            )
-                                            Text(
-                                                text = "Tu tasa: ${"%.2f".format(Locale.US, teaFloat)}%",
-                                                color = themeColors.onPrimary,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        text = "Tu tasa: ${"%.2f".format(Locale.US, teaFloat)}%",
+                                        color = themeColors.onPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
                                 }
-                            }
 
-                            // Bar with thumb circle
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(18.dp),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(8.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                listOf(
-                                                    semanticColors.incomeText,
-                                                    semanticColors.warningText,
-                                                    semanticColors.expenseText,
+                                        .height(thumbSize),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(8.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(
+                                                Brush.horizontalGradient(
+                                                    listOf(
+                                                        semanticColors.incomeText,
+                                                        semanticColors.warningText,
+                                                        semanticColors.expenseText,
+                                                    )
                                                 )
                                             )
-                                        )
-                                )
-
-                                Box(
-                                    modifier = Modifier
-                                        .padding(start = (positionFraction * 260).dp.coerceIn(0.dp, 250.dp))
-                                        .size(16.dp)
-                                        .clip(CircleShape)
-                                        .background(themeColors.surface)
-                                        .border(3.dp, themeColors.primary, CircleShape)
-                                )
-                            }
-
-                            // Labels below track
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                maxItemsInEachRow = if (isCompactAccountsLayout()) 1 else 3,
-                            ) {
-                                Column {
-                                    Text("${"%.2f".format(Locale.US, minFloat)}%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = themeColors.inkPrimary)
-                                    Text("Tasa mínima ${card.issuer}", fontSize = 10.sp, color = themeColors.inkSecondary)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(x = thumbOffset)
+                                            .size(thumbSize)
+                                            .clip(CircleShape)
+                                            .background(themeColors.surface)
+                                            .border(3.dp, themeColors.primary, CircleShape)
+                                    )
                                 }
-                                Text(
-                                    "Media: ${"%.2f".format(Locale.US, (minFloat + maxFloat) / 2f)}%",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = themeColors.inkSecondary,
-                                    modifier = Modifier.padding(top = 2.dp),
-                                )
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text("${"%.2f".format(Locale.US, maxFloat)}%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = themeColors.inkPrimary)
-                                    Text("Tasa máxima SBS", fontSize = 10.sp, color = themeColors.inkSecondary)
+
+                                // Min, mid and max pinned to the start, centre and end of the track.
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    TrackLabel("%.2f%%".format(Locale.US, minFloat), "Mínima", Alignment.Start, Modifier.weight(1f))
+                                    TrackLabel("%.2f%%".format(Locale.US, (minFloat + maxFloat) / 2f), "Media", Alignment.CenterHorizontally, Modifier.weight(1f))
+                                    TrackLabel("%.2f%%".format(Locale.US, maxFloat), "Máxima", Alignment.End, Modifier.weight(1f))
                                 }
                             }
                         }
 
-                        // Position in market card
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = themeColors.surfaceSubtle,
+                        HorizontalDivider(color = themeColors.border)
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("Posición en el mercado:", fontSize = 12.sp, color = themeColors.inkSecondary)
-                                Text(positionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = themeColors.inkPrimary)
-                            }
+                            Text("Posición", style = MaterialTheme.typography.bodySmall, color = themeColors.inkSecondary)
+                            Text(positionLabel, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = themeColors.inkPrimary)
                         }
                     } else {
                         Surface(
@@ -1151,13 +864,22 @@ private fun PersonalTeaComparisonCard(
                 ) {
                     Icon(Icons.Rounded.Warning, contentDescription = null, tint = emeraldColors.expenseText, modifier = Modifier.size(24.dp))
                     Text(
-                        text = "TEA fuera del rango de referencia. Kipu conserva el valor que ingresaste para simulaciones futuras; no lo sustituye automáticamente.",
+                        text = "Fuera del rango publicado. Kipu usará tu valor tal cual.",
                         color = emeraldColors.expenseText,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TrackLabel(value: String, label: String, alignment: Alignment.Horizontal, modifier: Modifier) {
+    val themeColors = rememberKipuColors()
+    Column(modifier = modifier, horizontalAlignment = alignment) {
+        Text(value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = themeColors.inkPrimary)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = themeColors.inkSecondary)
     }
 }
 
@@ -1222,7 +944,7 @@ private fun ReferentialRateCard(rate: CreditProductReference, currency: Currency
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = "TCEA Referencial",
+                            text = "TCEA referencial",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold,
                             color = themeColors.inkPrimary,
@@ -1241,7 +963,7 @@ private fun ReferentialRateCard(rate: CreditProductReference, currency: Currency
                         }
                     }
                     Text(
-                        text = "Cálculo a 12 cuotas de S/ 1,000",
+                        text = "12 cuotas de S/ 1,000 · con seguros",
                         style = MaterialTheme.typography.bodySmall,
                         color = themeColors.inkSecondary,
                     )
@@ -1268,72 +990,6 @@ private fun ReferentialRateCard(rate: CreditProductReference, currency: Currency
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = semanticColors.expenseText,
-                    )
-                    Text(
-                        text = "Incluye seguros",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = themeColors.inkSecondary,
-                        fontSize = 10.sp,
-                    )
-                }
-            }
-        }
-
-        // Card 2: Disposición de efectivo
-        Card(
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = themeColors.surface),
-            border = BorderStroke(1.dp, themeColors.border),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(semanticColors.warningBg),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "ATM",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = semanticColors.warningText,
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Disposición de efectivo",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = themeColors.inkPrimary,
-                    )
-                    Text(
-                        text = "Retiro de fondos por ventanilla/ATM",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = themeColors.inkSecondary,
-                    )
-                }
-
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Sin dato SBS",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = themeColors.inkPrimary,
-                    )
-                    Text(
-                        text = "TEA de retiro",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = themeColors.inkSecondary,
-                        fontSize = 10.sp,
                     )
                 }
             }
@@ -1370,19 +1026,13 @@ private fun ReferentialRateCard(rate: CreditProductReference, currency: Currency
                         )
                     }
 
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Membresía anual",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = themeColors.inkPrimary,
-                        )
-                        Text(
-                            text = "${rate.institutionName} ${rate.productName}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = themeColors.inkSecondary,
-                        )
-                    }
+                    Text(
+                        text = "Membresía anual",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = themeColors.inkPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
 
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         val feeMinor = if (currency == Currency.PEN) rate.membershipFeePenMinor else rate.membershipFeeUsdMinor
@@ -1412,105 +1062,47 @@ private fun ReferentialRateCard(rate: CreditProductReference, currency: Currency
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = semanticColors.incomeBg,
-                    border = BorderStroke(1.dp, semanticColors.incomeBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                rate.membershipCondition?.let { condition ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = semanticColors.incomeBg,
+                        border = BorderStroke(1.dp, semanticColors.incomeBorder),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = semanticColors.incomeText,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = if (rate.membershipCondition != null) {
-                                "100% Exonerable: " + formatMoneyTextDisplay(rate.membershipCondition, null, LocalBalanceMasked.current)
-                            } else {
-                                "Sin dato SBS"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = semanticColors.incomeText,
-                            fontSize = 11.sp,
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = semanticColors.incomeText,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = formatMoneyTextDisplay(condition, null, LocalBalanceMasked.current),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = semanticColors.incomeText,
+                                fontSize = 11.sp,
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Card 4: Transparencia SBS Regulada
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = themeColors.surfaceVariant,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        rate.sourceUrl?.let { url ->
+            val uriHandler = LocalUriHandler.current
+            OutlinedButton(
+                onClick = { runCatching { uriHandler.openUri(url) } },
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, themeColors.border),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Verified,
-                    contentDescription = null,
-                    tint = themeColors.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Transparencia SBS Regulada",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = themeColors.inkPrimary,
-                    )
-                    Text(
-                        text = rate.catalogAsOf?.let { "Datos oficiales verificados al $it" } ?: "Sin dato SBS",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = themeColors.inkSecondary,
-                        fontSize = 11.sp,
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.Lock,
-                    contentDescription = null,
-                    tint = themeColors.inkSecondary,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
-
-        // Card 5: External Button
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = themeColors.surface,
-            border = BorderStroke(1.dp, themeColors.border),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.OpenInNew,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = themeColors.inkPrimary,
-                )
+                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp), tint = themeColors.inkPrimary)
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Ver tarifario oficial publicado (${rate.institutionName})",
-                    fontWeight = FontWeight.SemiBold,
-                    color = themeColors.inkPrimary,
-                    fontSize = 13.sp,
-                )
+                Text("Ver tarifario oficial", fontWeight = FontWeight.SemiBold, color = themeColors.inkPrimary)
             }
         }
     }

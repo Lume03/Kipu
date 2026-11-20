@@ -1759,49 +1759,6 @@ private fun CreditCardPeriodPanel(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Header: ESTADO DEL PERIODO ACTUAL + Badge Cierre en X días
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                maxItemsInEachRow = if (compactLayout) 1 else 2,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(emeraldColors.incomeText),
-                    )
-                    Text(
-                        text = "ESTADO DEL PERIODO ACTUAL",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Box(Modifier.weight(0.55f), contentAlignment = Alignment.CenterEnd) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = emeraldColors.incomeBg,
-                        border = BorderStroke(1.dp, emeraldColors.incomeBorder),
-                    ) {
-                        Text(
-                            text = "Cierre en $daysUntilBilling días",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = emeraldColors.incomeText,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-            }
-
             // Dual Column Metrics: Deuda actual vs Disponible de crédito
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -1885,7 +1842,7 @@ private fun CreditCardPeriodPanel(
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "Fecha de pago configurada",
+                                text = "Próximo pago",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1894,6 +1851,11 @@ private fun CreditCardPeriodPanel(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Cierre en $daysUntilBilling días",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = emeraldColors.incomeText,
                             )
                         }
                     }
@@ -2039,7 +2001,7 @@ private fun CreditCardActionsSection(
                     ) {
                         Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Pagar tarjeta", modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                        Text("Pagar tarjeta", fontWeight = FontWeight.Bold)
                     }
 
                     OutlinedButton(
@@ -2056,7 +2018,7 @@ private fun CreditCardActionsSection(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Registrar consumo", modifier = Modifier.weight(1f), color = emeraldColors.primaryDeep, fontWeight = FontWeight.SemiBold)
+                        Text("Registrar consumo", color = emeraldColors.primaryDeep, fontWeight = FontWeight.SemiBold)
                     }
                 }
             } else {
@@ -2075,7 +2037,7 @@ private fun CreditCardActionsSection(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("Registrar consumo", modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                    Text("Registrar consumo", fontWeight = FontWeight.Bold)
                 }
             }
 

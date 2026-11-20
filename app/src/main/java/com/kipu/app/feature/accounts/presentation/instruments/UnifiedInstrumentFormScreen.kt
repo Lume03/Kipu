@@ -1198,7 +1198,7 @@ fun UnifiedInstrumentFormScreen(
 
     // Modal Sheet 2: Success Bottom Sheet
     if (showSuccessSheet && registeredCreditCard != null) {
-        CalmEmeraldSuccessBottomSheet(
+        CardCreatedSuccessScreen(
             card = registeredCreditCard!!,
             bankChoice = bank,
             onDismiss = {
