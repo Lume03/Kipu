@@ -15,6 +15,11 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 abstract class MovementsBindingModule {
     @Binds
+    abstract fun bindSpeechToText(
+        implementation: com.kipu.app.feature.movements.data.AndroidSpeechToText,
+    ): com.kipu.app.feature.movements.domain.SpeechToText
+
+    @Binds
     @Singleton
     abstract fun bindMovementRepository(
         impl: OfflineFirstMovementRepository
