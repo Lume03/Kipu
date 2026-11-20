@@ -18,7 +18,12 @@ fun AccountDeletionSection(viewModel: AccountDeletionViewModel, onCompleted: () 
     LaunchedEffect(state.request?.local, state.busy) {
         if (state.request?.local == DeletionLocal.CLEARED && !state.busy) onCompleted()
     }
-    OutlinedButton(onClick = viewModel::open, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+    OutlinedButton(
+        onClick = viewModel::open,
+        enabled = !state.busy,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) {
         Text("Eliminar cuenta", color = MaterialTheme.colorScheme.error)
     }
     state.request?.takeUnless { it.local == DeletionLocal.CLEARED }?.let { request ->
