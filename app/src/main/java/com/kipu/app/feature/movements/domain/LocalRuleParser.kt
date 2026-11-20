@@ -1,0 +1,197 @@
+package com.kipu.app.feature.movements.domain
+
+import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.feature.categories.domain.MerchantAliasRules
+import com.kipu.app.feature.movements.domain.model.MovementType
+import com.kipu.app.core.finance.domain.MoneyInputParser
+import java.time.LocalDate
+import javax.inject.Inject
+
+class LocalRuleParser @Inject constructor() : MovementDraftParser {
+
+    override fun parse(text: String, context: MovementDraftContext): List<MovementDraft> {
+        val parts = text.trim().split(separator)
+        if (nonStandardOperation.containsMatchIn(normalize(text))) return emptyList()
+        val pieces = parts.map { extract(it, context) }
+        val fields = if (pieces.size > 1 && pieces.all {
+            it.amount != null || it.categoryId != null || it.alternatives.isNotEmpty()
+        }) pieces else listOf(extract(text, context))
+        return fields.map { it.toDraft(context.today) }
+            .filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() }
+    }
+
+    override fun correct(text: String, draft: MovementDraft, context: MovementDraftContext): MovementDraft {
+        explicitNote.find(text.trim())?.let { return draft.copy(note = it.groupValues[1].trim()) }
+        if (nonStandardOperation.containsMatchIn(normalize(text))) return draft
+        val value = extract(text, context, draft.type)
+        val type = value.type ?: draft.type
+        val categoryCompatible = context.categories.any {
+            it.id == draft.categoryId && (it.type == null || it.type == type)
+        }
+        val compatibleAccount = context.accounts.any {
+            it.id == draft.accountId && (!it.isCredit || type == MovementType.EXPENSE) &&
+                (value.currency == null || value.currency == it.currency)
+        }
+        val replacingCategory = value.categoryId != null || value.alternatives.isNotEmpty()
+        return draft.copy(
+            type = type,
+            amountMinor = value.amount ?: draft.amountMinor,
+            categoryId = if (replacingCategory) value.categoryId else draft.categoryId.takeIf { categoryCompatible },
+            categoryAlternatives = if (replacingCategory || type != draft.type) value.alternatives else draft.categoryAlternatives,
+            accountId = value.account?.id ?: draft.accountId.takeIf { compatibleAccount && !value.accountNeedsReview },
+            currency = value.account?.currency ?: value.currency ?: draft.currency,
+            accountNeedsReview = value.account == null && (value.accountNeedsReview || draft.accountNeedsReview),
+            date = value.date ?: draft.date,
+            merchantId = value.merchantId ?: draft.merchantId,
+        )
+    }
+
+    private fun extract(raw: String, context: MovementDraftContext, defaultType: MovementType? = null): Fields {
+        val text = normalize(raw)
+        val type = when {
+            income.containsMatchIn(text) -> MovementType.INCOME
+            expense.containsMatchIn(text) -> MovementType.EXPENSE
+            incomeCategory.containsMatchIn(text) -> MovementType.INCOME
+            else -> null
+        }
+        val effectiveType = type ?: defaultType ?: MovementType.EXPENSE
+        val currency = when {
+            dollars.containsMatchIn(text) -> Currency.USD
+            soles.containsMatchIn(text) -> Currency.PEN
+            else -> null
+        }
+        val accountText = accountMarker.find(text)?.groupValues?.get(1) ?: text
+        val accountMatches = context.accounts.asSequence()
+            .filter { !it.isCredit || effectiveType == MovementType.EXPENSE }
+            .filter { currency == null || currency == it.currency }
+            .mapNotNull { account ->
+                (listOf(account.name) + account.aliases).map(::normalize)
+                    .filter { it.isNotBlank() && accountText.has(it) }
+                    .maxOfOrNull(String::length)?.let { account to it }
+            }.toList()
+        val bestScore = accountMatches.maxOfOrNull { it.second }
+        val account = accountMatches.filter { it.second == bestScore }.singleOrNull()?.first
+        val categories = context.categories.filter { it.type == null || it.type == effectiveType }
+        val merchant = context.resolveMerchant(raw, effectiveType)
+        val exact = categories.filter { text.has(normalize(it.name)) }
+            .sortedByDescending { it.name.length }
+        val category = exact.firstOrNull()?.id ?: merchant?.categoryId?.takeIf { id -> categories.any { it.id == id } }
+        val ambiguousShop = shopWords.firstOrNull { text.has(it) }
+        val rule = dictionary.firstNotNullOfOrNull { (names, keywords) ->
+            keywords.find(text)?.value?.let { names to it }
+        }
+        val alternatives = when {
+            category != null -> emptyList()
+            ambiguousShop != null && effectiveType == MovementType.EXPENSE ->
+                listOfNotNull(findCategory(categories, food), findCategory(categories, home)).distinct()
+            rule != null -> listOfNotNull(findCategory(categories, rule.first))
+            else -> emptyList()
+        }
+        return Fields(
+            type = type,
+            amount = amount(accountMatches.fold(text) { rest, (matched, _) ->
+                (listOf(matched.name) + matched.aliases).fold(rest) { remaining, alias ->
+                    val name = normalize(alias)
+                    if (name.any(Char::isDigit)) remaining.replace(word(name), " ") else remaining
+                }
+            }),
+            categoryId = category ?: alternatives.singleOrNull(),
+            alternatives = alternatives.takeIf { it.size > 1 }.orEmpty(),
+            account = account,
+            currency = currency,
+            accountNeedsReview = account == null && accountMatches.isNotEmpty(),
+            date = when {
+                text.has("anteayer") || text.has("antes de ayer") -> context.today.minusDays(2)
+                text.has("ayer") || text.has("anoche") -> context.today.minusDays(1)
+                text.has("hoy") || text.has("esta manana") || text.has("esta noche") -> context.today
+                else -> null
+            },
+            note = merchant?.name ?: ambiguousShop?.replaceFirstChar(Char::uppercaseChar)
+                ?: exact.firstOrNull()?.name ?: rule?.second?.replaceFirstChar(Char::uppercaseChar).orEmpty(),
+            merchantId = merchant?.id,
+        )
+    }
+
+    private fun findCategory(options: List<DraftCategory>, names: List<String>): String? =
+        names.firstNotNullOfOrNull { name -> options.firstOrNull { normalize(it.name) == name }?.id }
+
+    private data class Fields(
+        val type: MovementType?,
+        val amount: Long?,
+        val categoryId: String?,
+        val alternatives: List<String>,
+        val account: DraftAccount?,
+        val currency: Currency?,
+        val accountNeedsReview: Boolean,
+        val date: LocalDate?,
+        val note: String,
+        val merchantId: String?,
+    ) {
+        fun toDraft(today: LocalDate) = MovementDraft(
+            type = type ?: MovementType.EXPENSE,
+            amountMinor = amount,
+            categoryId = categoryId,
+            accountId = account?.id,
+            currency = account?.currency ?: currency,
+            date = date ?: today,
+            note = note,
+            merchantId = merchantId,
+            categoryAlternatives = alternatives,
+            accountNeedsReview = accountNeedsReview,
+        )
+    }
+
+    companion object {
+        private val separator = Regex("\\s+y\\s+|;\\s*|,(?=\\s)|\\n+", RegexOption.IGNORE_CASE)
+        private val number = Regex("(?<![\\p{L}\\d.,+-])-?\\d+(?:[.,]\\d+)*(?![\\p{L}\\d])")
+        private val explicitNote = Regex("^nota\\s*:?\\s+(.+)$", RegexOption.IGNORE_CASE)
+        private val accountMarker = Regex("\\b(?:con|desde) (.+)")
+        private val income = Regex("\\b(?:me (?:pagaron|depositaron|abonaron)|cobre|recibi|ingreso)\\b")
+        private val incomeCategory = word("sueldo|salario|quincena|freelance|honorarios", false)
+        private val nonStandardOperation = word("transferi|traspase|pago de tarjeta|pague mi tarjeta|abono a mi tarjeta", false)
+        private val expense = Regex("\\b(?:gaste|gasto|pague|compre|compreme|consumi)\\b")
+        private val dollars = Regex("us\\$|\\$|\\b(?:usd|dolares|dolar)\\b")
+        private val soles = Regex("s/|\\b(?:pen|soles|sol|lucas|luca)\\b")
+        private val shopWords = listOf("tambo", "wong")
+        private val food = listOf("comida", "alimentacion", "restaurantes")
+        private val home = listOf("hogar", "vivienda", "supermercado", "supermercados", "servicios del hogar")
+        private val dictionary = listOf(
+            food to word("almuerzo|comida|cena|desayuno|menu|restaurante|cafe|pollo", literal = false),
+            listOf("transporte", "movilidad") to word("taxi|bus|uber|pasaje|gasolina|combi|corredor|metropolitano|mototaxi", false),
+            home to word("luz|agua|alquiler|renta|internet|supermercado|mercado", false),
+            listOf("salud") to word("farmacia|doctor|medicina|consulta", false),
+            listOf("ocio", "ocio y entretenimiento", "entretenimiento") to word("cine|netflix|spotify|concierto", false),
+            listOf("sueldo", "salario", "ingresos") to word("sueldo|salario|quincena", false),
+            listOf("freelance", "honorarios", "ingresos") to word("freelance|proyecto|honorarios", false),
+        )
+        private val amountPrefix = Regex("(?:s/|(?:us)?\\$|\\bpor)$")
+        private val amountSuffix = Regex("^(?:sol(?:es)?|lucas?|dolar(?:es)?|pen|usd)\\b")
+        private val spoken = mapOf(
+            "un" to 1L, "una" to 1L, "dos" to 2L, "tres" to 3L, "cuatro" to 4L,
+            "cinco" to 5L, "diez" to 10L, "quince" to 15L, "veinte" to 20L,
+            "treinta" to 30L, "cuarenta" to 40L, "cincuenta" to 50L, "cien" to 100L,
+        )
+
+        private fun normalize(text: String) = MerchantAliasRules.normalize(text)
+        private fun word(text: String, literal: Boolean = true): Regex =
+            Regex("(?<![a-z0-9])(?:${if (literal) Regex.escape(text) else text})(?![a-z0-9])")
+
+        private fun String.has(text: String): Boolean = text.isNotBlank() && word(text).containsMatchIn(this)
+
+        private fun amount(text: String): Long? {
+            val values = number.findAll(text).toList()
+            val marked = values.filter { match ->
+                val before = text.substring(0, match.range.first).trimEnd()
+                val after = text.substring(match.range.last + 1).trimStart()
+                amountPrefix.containsMatchIn(before) || amountSuffix.containsMatchIn(after)
+            }
+            val raw = (marked.singleOrNull() ?: values.singleOrNull())?.value
+            if (raw == null) {
+                return spoken.entries.firstOrNull { (word, _) ->
+                    text.has("$word soles") || text.has("$word lucas") || text.has("$word luca")
+                }?.value?.times(100)
+            }
+            return MoneyInputParser.parseMinorUnits(raw)?.takeIf { it > 0 }
+        }
+    }
+}

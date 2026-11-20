@@ -1,0 +1,63 @@
+package com.kipu.app.feature.movements.domain
+
+import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.feature.movements.domain.model.MovementType
+import java.time.LocalDate
+
+enum class DraftField { TYPE, AMOUNT, CATEGORY, ACCOUNT, DATE, NOTE }
+enum class DraftStatus { OK, REVIEW, MISSING }
+
+data class DraftCategory(val id: String, val name: String, val type: MovementType? = null)
+data class DraftAccount(
+    val id: String,
+    val name: String,
+    val currency: Currency,
+    val aliases: List<String> = emptyList(),
+    val isCredit: Boolean = false,
+)
+
+data class DraftMerchant(val id: String?, val name: String, val categoryId: String?)
+
+data class MovementDraft(
+    val type: MovementType = MovementType.EXPENSE,
+    val amountMinor: Long? = null,
+    val categoryId: String? = null,
+    val accountId: String? = null,
+    val currency: Currency? = null,
+    val date: LocalDate,
+    val note: String = "",
+    val merchantId: String? = null,
+    val categoryAlternatives: List<String> = emptyList(),
+    val accountNeedsReview: Boolean = false,
+) {
+    fun status(field: DraftField): DraftStatus = when (field) {
+        DraftField.AMOUNT -> if (amountMinor == null) DraftStatus.MISSING else DraftStatus.OK
+        DraftField.CATEGORY -> when {
+            categoryAlternatives.size > 1 -> DraftStatus.REVIEW
+            categoryId == null -> DraftStatus.MISSING
+            else -> DraftStatus.OK
+        }
+        DraftField.ACCOUNT -> when {
+            accountNeedsReview -> DraftStatus.REVIEW
+            accountId == null -> DraftStatus.MISSING
+            else -> DraftStatus.OK
+        }
+        else -> DraftStatus.OK
+    }
+
+    val blockingField: DraftField?
+        get() = listOf(DraftField.AMOUNT, DraftField.CATEGORY, DraftField.ACCOUNT)
+            .firstOrNull { status(it) != DraftStatus.OK }
+}
+
+data class MovementDraftContext(
+    val today: LocalDate,
+    val categories: List<DraftCategory>,
+    val accounts: List<DraftAccount>,
+    val resolveMerchant: (String, MovementType) -> DraftMerchant? = { _, _ -> null },
+)
+
+interface MovementDraftParser {
+    fun parse(text: String, context: MovementDraftContext): List<MovementDraft>
+    fun correct(text: String, draft: MovementDraft, context: MovementDraftContext): MovementDraft
+}
