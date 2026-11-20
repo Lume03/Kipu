@@ -45,6 +45,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.ui.res.stringResource
+import com.kipu.app.feature.movements.presentation.MovementEntrySheet
+import com.kipu.app.feature.movements.presentation.QuickMovementTextScreen
+import com.kipu.app.feature.movements.presentation.TextMovementViewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.NavBackStackEntry
@@ -121,6 +131,9 @@ import kotlinx.coroutines.currentCoroutineContext
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
+    private companion object {
+        const val TEXT_MOVEMENT_ROUTE = "movements/write"
+    }
     @Inject lateinit var foregroundSync: com.kipu.app.core.sync.ForegroundSyncCoordinator
 
     override fun onStart() {
@@ -181,6 +194,7 @@ class MainActivity : FragmentActivity() {
     private var pendingReceiptUri by mutableStateOf<String?>(null)
     private var restorationJob: Job? = null
     private val authCallbackViewModel: AuthCallbackViewModel by viewModels()
+    private val textMovementViewModel: TextMovementViewModel by viewModels()
 
     override fun onResume() {
         super.onResume()
@@ -403,7 +417,43 @@ class MainActivity : FragmentActivity() {
                             val isUserAuthenticated = accessState is LocalAccess.Available || accessState is LocalAccess.Protected
                             val shouldShowBottomBar = isRootDestination && isUserAuthenticated
 
+                            var showMovementEntry by rememberSaveable { mutableStateOf(false) }
+                            val movementSnackbar = remember { SnackbarHostState() }
+                            val undoTextMovement by textMovementViewModel.undo.collectAsStateWithLifecycle()
+                            val undoTextMovementFailed by textMovementViewModel.undoFailed.collectAsStateWithLifecycle()
+                            val savedOne = stringResource(R.string.text_movement_saved)
+                            val savedSeveral = stringResource(R.string.text_movement_saved_multiple)
+                            val undoLabel = stringResource(R.string.text_movement_undo)
+                            val undoReason = stringResource(R.string.text_movement_undo_reason)
+                            val undoError = stringResource(R.string.text_movement_undo_error)
+                            val openMovementForm = {
+                                if (rootTabRoute == ANALYSIS_ROUTE) navController.selectRootTab(RootTab.MONEY)
+                                navController.currentBackStackEntry?.savedStateHandle?.set("open_register_movement", true)
+                            }
+                            LaunchedEffect(undoTextMovement, accessState) {
+                                val notice = undoTextMovement ?: return@LaunchedEffect
+                                if ((accessState as? LocalAccess.Available)?.userId != notice.owner) return@LaunchedEffect
+                                if (navController.currentDestination?.route == TEXT_MOVEMENT_ROUTE) {
+                                    navController.popBackStack()
+                                    navController.selectRootTab(RootTab.MOVEMENTS)
+                                }
+                                val message = if (notice.ids.size == 1) savedOne else savedSeveral
+                                if (movementSnackbar.showSnackbar(message, undoLabel, duration = SnackbarDuration.Indefinite) == SnackbarResult.ActionPerformed) {
+                                    textMovementViewModel.undoSave(notice, undoReason)
+                                }
+                            }
+                            LaunchedEffect(undoTextMovementFailed) {
+                                if (undoTextMovementFailed) {
+                                    movementSnackbar.showSnackbar(undoError)
+                                    textMovementViewModel.clearUndoError()
+                                }
+                            }
+                            LaunchedEffect(shouldShowBottomBar, accessState) {
+                                if (!shouldShowBottomBar || accessState !is LocalAccess.Available) showMovementEntry = false
+                            }
+
                             Scaffold(
+                                snackbarHost = { SnackbarHost(movementSnackbar) },
                                 modifier = Modifier.fillMaxSize(),
                                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                                 bottomBar = {
@@ -425,14 +475,8 @@ class MainActivity : FragmentActivity() {
                                                     if (rootTabRoute == PLANNING_ROUTE) {
                                                         navController.currentBackStackEntry?.savedStateHandle
                                                             ?.set(PLANNING_CREATE_REQUEST_KEY, true)
-                                                    } else if (rootTabRoute == ANALYSIS_ROUTE) {
-                                                        // Análisis has no create flow yet: register a movement from Dinero.
-                                                        navController.selectRootTab(RootTab.MONEY)
-                                                        navController.currentBackStackEntry?.savedStateHandle
-                                                            ?.set("open_register_movement", true)
                                                     } else {
-                                                        navController.currentBackStackEntry?.savedStateHandle
-                                                            ?.set("open_register_movement", true)
+                                                        showMovementEntry = true
                                                     }
                                                 }
                                             },
@@ -524,6 +568,19 @@ class MainActivity : FragmentActivity() {
                                     predictivePopEnterTransition = { popEnter() },
                                     predictivePopExitTransition = { popExit() },
                                 ) {
+                                    composable(TEXT_MOVEMENT_ROUTE) {
+                                        QuickMovementTextScreen(
+                                            viewModel = textMovementViewModel,
+                                            onClose = { navController.popBackStack() },
+                                            onForm = {
+                                                navController.popBackStack()
+                                                val tab = navController.dashboardEntryOrNull()
+                                                    ?.savedStateHandle?.get<Int>(ROOT_TAB_KEY)
+                                                if (tab == RootTab.ANALYSIS) navController.selectRootTab(RootTab.MONEY)
+                                                navController.currentBackStackEntry?.savedStateHandle?.set("open_register_movement", true)
+                                            },
+                                        )
+                                    }
                                     appDestinations(
                                         navController = navController,
                                         onAuthenticated = { event ->
@@ -548,6 +605,21 @@ class MainActivity : FragmentActivity() {
                                         },
                                     )
                                 }
+                            }
+
+                            if (showMovementEntry && shouldShowBottomBar && accessState is LocalAccess.Available && lockState != LocalLockState.LOCKED) {
+                                MovementEntrySheet(
+                                    onDismiss = { showMovementEntry = false },
+                                    onWrite = {
+                                        showMovementEntry = false
+                                        textMovementViewModel.discard()
+                                        navController.navigate(TEXT_MOVEMENT_ROUTE) { launchSingleTop = true }
+                                    },
+                                    onForm = {
+                                        showMovementEntry = false
+                                        openMovementForm()
+                                    },
+                                )
                             }
 
                             // Covers the first load after a sign-in; the lock screen still goes above it.

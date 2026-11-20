@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="text_movement_entry_title">¿Cómo quieres registrar?</string>
+    <string name="text_movement_voice">Hablar</string>
+    <string name="text_movement_voice_later">Próximamente</string>
+    <string name="text_movement_write">Escribir una frase</string>
+    <string name="text_movement_write_description">Por ejemplo “taxi 12 ayer con efectivo”.</string>
+    <string name="text_movement_form">Llenar el formulario</string>
+    <string name="text_movement_form_description">Los campos de siempre, uno por uno.</string>
+    <string name="text_movement_title">Escribe tu movimiento</string>
+    <string name="text_movement_phrase">Frase del movimiento</string>
+    <string name="text_movement_placeholder">Ej. pagué 28 de almuerzo con Visa ayer</string>
+    <string name="text_movement_help">Toca un ejemplo o escribe el tuyo. Si falta algo, te lo pido en la revisión.</string>
+    <string name="text_movement_interpret">Interpretar</string>
+    <string name="text_movement_review">Revisa antes de guardar</string>
+    <string name="text_movement_review_multiple">Revisa los %1$d movimientos</string>
+    <string name="text_movement_source">Texto</string>
+    <string name="text_movement_understood">Entendí</string>
+    <string name="text_movement_edit_phrase">Editar la frase</string>
+    <string name="text_movement_local">Interpretado en tu teléfono.</string>
+    <string name="text_movement_discard">Descartar</string>
+    <string name="text_movement_save">Guardar</string>
+    <string name="text_movement_save_multiple">Guardar %1$d</string>
+    <string name="text_movement_expense">Gasto</string>
+    <string name="text_movement_income">Ingreso</string>
+    <string name="text_movement_amount">Monto</string>
+    <string name="text_movement_category">Categoría</string>
+    <string name="text_movement_account">Cuenta</string>
+    <string name="text_movement_date">Fecha</string>
+    <string name="text_movement_note">Nota</string>
+    <string name="text_movement_missing_amount">No encontré un monto. Toca para escribirlo.</string>
+    <string name="text_movement_block_amount">Falta el monto</string>
+    <string name="text_movement_block_category">Elige la categoría</string>
+    <string name="text_movement_block_account">Elige la cuenta</string>
+    <string name="text_movement_choose_category">¿Cuál es?</string>
+    <string name="text_movement_pick">Elegir</string>
+    <string name="text_movement_add_note">Agregar</string>
+    <string name="text_movement_check">Revisa</string>
+    <string name="text_movement_missing">Falta</string>
+    <string name="text_movement_empty_accounts">No hay cuentas disponibles para este movimiento.</string>
+    <string name="text_movement_empty_categories">No hay categorías disponibles para este tipo de movimiento.</string>
+    <string name="text_movement_remove">Quitar este movimiento</string>
+    <string name="text_movement_correction">Corregir con una frase</string>
+    <string name="text_movement_correction_placeholder">Corrige: “fueron 45”, “con Visa”, “ayer”</string>
+    <string name="text_movement_apply">Aplicar corrección</string>
+    <string name="text_movement_no_correction">Prueba indicando el campo y su valor, por ejemplo “fueron 45”.</string>
+    <string name="text_movement_duplicate_title">¿Ya lo registraste?</string>
+    <string name="text_movement_duplicate">Encontré un movimiento parecido. Revisa antes de guardarlo otra vez.</string>
+    <string name="text_movement_duplicate_confirm">Es otro, continuar</string>
+    <string name="text_movement_unknown">No pude entender eso</string>
+    <string name="text_movement_unknown_help">Incluye al menos el monto y una palabra como “taxi” o “almuerzo”.</string>
+    <string name="text_movement_load_error">No se pudieron cargar tus cuentas y categorías. Intenta de nuevo.</string>
+    <string name="text_movement_save_error">No se pudieron guardar los movimientos. Revisa los datos e intenta de nuevo.</string>
+    <string name="text_movement_undo_error">No se pudieron anular los movimientos. Puedes revisarlos en Movimientos.</string>
+    <string name="text_movement_saved">Movimiento guardado</string>
+    <string name="text_movement_saved_multiple">Movimientos guardados</string>
+    <string name="text_movement_undo">Deshacer</string>
+    <string name="text_movement_cancel">Cancelar</string>
+    <string name="text_movement_done">Listo</string>
+    <string name="text_movement_close">Cerrar</string>
+    <string name="text_movement_register">Registrar movimiento</string>
+    <string name="text_movement_unset_amount">Sin monto</string>
+    <string name="text_movement_account_with_currency">%1$s · %2$s</string>
+    <string name="text_movement_undo_reason">Deshacer registro por texto</string>
+    <string-array name="text_movement_examples">
+        <item>Gasté 35 soles en almuerzo con la tarjeta BCP ayer</item>
+        <item>Pagué el taxi</item>
+        <item>50 en Tambo</item>
+        <item>Taxi 12 y almuerzo 28</item>
+        <item>Supermercado 86.40 hoy</item>
+    </string-array>
+</resources>

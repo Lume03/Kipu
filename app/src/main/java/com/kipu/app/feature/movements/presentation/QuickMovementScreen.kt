@@ -146,6 +146,11 @@ import java.time.ZoneOffset
 import java.util.Date
 import java.util.Locale
 
+@Composable
+fun QuickMovementTextScreen(viewModel: TextMovementViewModel, onClose: () -> Unit, onForm: () -> Unit) {
+    TextMovementScreen(viewModel = viewModel, onClose = onClose, onForm = onForm)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickMovementBottomSheet(

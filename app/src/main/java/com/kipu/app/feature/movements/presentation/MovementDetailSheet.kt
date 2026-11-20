@@ -586,6 +586,7 @@ fun MovementDetailSheet(
                         icon = Icons.Rounded.Payment,
                         label = "Método de registro",
                         value = when {
+                            tx.captureSource == com.kipu.app.feature.movements.domain.model.MovementSource.TEXT -> stringResource(R.string.text_movement_source)
                             item.cardAlias != null -> "Tarjeta · ${item.cardAlias}"
                             tx.type == MovementType.TRANSFER -> "Transferencia de fondos"
                             else -> tx.captureSource.label

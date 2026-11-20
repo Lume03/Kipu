@@ -1737,7 +1737,8 @@ private fun AdvancedFiltersControls(
                     selected = source in draft.sources,
                     enabled = allowed,
                     onClick = { onDraftChange(draft.copy(sources = draft.sources.toggle(source))) },
-                    label = { Text(source.label) },
+                    label = { Text(if (source == com.kipu.app.feature.movements.domain.model.MovementSource.TEXT)
+                    stringResource(R.string.text_movement_source) else source.label) },
                     modifier = Modifier.testTag("chip_filter_source_${source.name.lowercase()}")
                 )
             }

@@ -905,6 +905,13 @@ fun TransactionRow(
             }
         }
         val details: @Composable () -> Unit = {
+            if (tx.captureSource == com.kipu.app.feature.movements.domain.model.MovementSource.TEXT) {
+                RowStatusPill(
+                    text = stringResource(R.string.text_movement_source),
+                    background = emeraldColors.incomeBg,
+                    content = emeraldColors.primaryDeep,
+                )
+            }
             com.kipu.app.ui.component.EntitySyncNotice(com.kipu.app.core.sync.SyncModule.MOVEMENT, tx.id, compact = true)
             Text(
                 text = title,

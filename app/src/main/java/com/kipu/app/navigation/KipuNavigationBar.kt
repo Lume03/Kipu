@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.KipuMotionTokens
+import com.kipu.app.R
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 
 /** Root navigation styled to match the compact Planning reference and selected-state indicator. */
@@ -76,6 +78,7 @@ fun KipuNavigationBar(
     val isAnalisisSelected = currentRoute == ANALYSIS_ROUTE
     val colors = rememberCalmEmeraldColors()
     val largeText = LocalDensity.current.fontScale >= 1.3f
+    val registerMovementLabel = stringResource(R.string.text_movement_register)
 
     Surface(
         modifier = modifier
@@ -116,22 +119,6 @@ fun KipuNavigationBar(
                         tag = "nav_item_movimientos",
                         largeText = largeText,
                     )
-                    KipuRootNavigationItem(
-                        selected = isPlanificacionSelected,
-                        onClick = onNavigateToPlanificacion,
-                        icon = Icons.Default.TrackChanges,
-                        label = "Planificación",
-                        tag = "nav_item_planificacion",
-                        largeText = largeText,
-                    )
-                    KipuRootNavigationItem(
-                        selected = isAnalisisSelected,
-                        onClick = onNavigateToAnalisis,
-                        icon = Icons.Default.BarChart,
-                        label = "Análisis",
-                        tag = "nav_item_analisis",
-                        largeText = largeText,
-                    )
                 }
             }
 
@@ -150,7 +137,7 @@ fun KipuNavigationBar(
                         .testTag("btn_root_register")
                         .semantics {
                             contentDescription = registerContentDescription
-                                ?: if (isPlanificacionSelected) "Crear meta" else "Registrar movimiento"
+                                ?: if (isPlanificacionSelected) "Crear meta" else registerMovementLabel
                         },
                 ) {
                     Icon(
@@ -158,6 +145,34 @@ fun KipuNavigationBar(
                         contentDescription = null,
                         modifier = Modifier.size(28.dp),
                         tint = if (registerLocked && isPlanificacionSelected) colors.warningText else colors.onPrimaryDeep,
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier.weight(1f).testTag("kipu_bottom_navigation_pill_right"),
+                shape = RoundedCornerShape(32.dp),
+                color = colors.navCapsuleBg,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    KipuRootNavigationItem(
+                        selected = isPlanificacionSelected,
+                        onClick = onNavigateToPlanificacion,
+                        icon = Icons.Default.TrackChanges,
+                        label = "Planificación",
+                        tag = "nav_item_planificacion",
+                        largeText = largeText,
+                    )
+                    KipuRootNavigationItem(
+                        selected = isAnalisisSelected,
+                        onClick = onNavigateToAnalisis,
+                        icon = Icons.Default.BarChart,
+                        label = "Análisis",
+                        tag = "nav_item_analisis",
+                        largeText = largeText,
                     )
                 }
             }
