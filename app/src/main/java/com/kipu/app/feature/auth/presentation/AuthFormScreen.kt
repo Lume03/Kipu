@@ -182,7 +182,11 @@ internal fun AuthFormScreen(
                                 exit = shrinkVertically(tween(duration), shrinkTowards = Alignment.Top) + fadeOut(tween(duration))) {
                                 Column(Modifier.fillMaxWidth()) {
                                     Spacer(Modifier.height(10.dp))
-                                    AuthRequirementChips(uiState.password, registrationAttempted)
+                                    // Submitting clears the password (FR-006); an emptied field is not a failed requirement.
+                                    AuthRequirementChips(
+                                        uiState.password,
+                                        registrationAttempted && (uiState.password.isNotEmpty() || uiState.passwordError != null),
+                                    )
                                     Spacer(Modifier.height(sectionGap + 2.dp))
                                     AuthFloatingField(confirmation, { confirmation = it; confirmationError = null },
                                         "Confirmar contraseña", Icons.Outlined.Lock,

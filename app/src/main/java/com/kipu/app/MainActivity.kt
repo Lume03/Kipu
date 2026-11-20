@@ -266,10 +266,8 @@ class MainActivity : FragmentActivity() {
 
             LaunchedEffect(Unit) {
                 restorationJob = currentCoroutineContext()[Job]
-                val hasActionableDeepLink = pendingDeepLink is DeepLinkResult.ResetPassword ||
-                    pendingDeepLink is DeepLinkResult.ConfirmEmail ||
+                val hasActionableDeepLink = pendingDeepLink is DeepLinkResult.ConfirmEmail ||
                     authCallbackViewModel.state.value.handledCallback
-                // Recovery installs its own temporary session; never race it with restoration.
                 if (hasActionableDeepLink) return@LaunchedEffect
                 val restored = authRepository.restoreSession().getOrNull() as? AuthResult.Success
                 if (!hasActionableDeepLink) {

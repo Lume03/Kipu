@@ -62,6 +62,10 @@ otp_expiry = 600
 subject = "Tu código de Kipu: {{ .Token }}"
 content_path = "./supabase/templates/confirm_signup.html"
 
+[auth.email.template.recovery]
+  subject = "Tu código de recuperación de Kipu"
+  content_path = "./supabase/templates/recover_password.html"
+
 [functions.merchant-search]
 enabled = true
 verify_jwt = true

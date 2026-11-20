@@ -38,7 +38,10 @@ const defaultDeps: Dependencies = {
     },
   }),
   resetPasswordForEmail: async () => ({}),
-  sleep: async () => {},
+  beginRecoverySend: async () => ({
+    rate: { allowed: true, retry_after_seconds: 0 },
+    slot: { allowed: true, retry_after_seconds: 0 },
+  }),
 };
 
 // Adapt existing guard fakes to the transactional interface used in production.
@@ -465,7 +468,7 @@ Deno.test("default OTP adapters use signup, parse session and normalize timing",
       access_token: "access", refresh_token: "refresh", expires_in: 3600, token_type: "bearer", user: { id: "id" },
     } : {});
   }, delays);
-  const result = await deps.verifyOtpWithAuth!("user@example.com", "123456");
+  const result = await deps.verifyOtpWithAuth!("user@example.com", "123456", "signup");
   await deps.resendOtpWithAuth!("user@example.com");
   assertEquals(result.session, { accessToken: "access", refreshToken: "refresh", expiresIn: 3600, tokenType: "bearer", userId: "id" });
   assertEquals(calls, [
@@ -503,7 +506,7 @@ Deno.test("default rate adapter selects the unambiguous overload and rejects inv
 Deno.test("default OTP adapters retain provider codes and pad error timing", async () => {
   const delays: number[] = [];
   const deps = adapter(async () => Response.json({ error_code: "otp_expired" }, { status: 403 }), delays);
-  const result = await deps.verifyOtpWithAuth!("unknown@example.com", "123456");
+  const result = await deps.verifyOtpWithAuth!("unknown@example.com", "123456", "signup");
   assertEquals(result.error?.code, "otp_expired"); assertEquals(result.error?.status, 403);
   assertEquals(delays.length, 1); assert(delays[0] > 700 && delays[0] <= 800, "failed verifications must be padded");
 });

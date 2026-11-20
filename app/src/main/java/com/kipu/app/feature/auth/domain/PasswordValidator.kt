@@ -60,6 +60,7 @@ object PasswordValidator {
     }
 
     fun normalizeEmail(email: String): String = email.trim().lowercase()
+    fun normalizePassword(password: String): String = normalized(password)
 
     sealed interface ValidationResult {
         data object Valid : ValidationResult

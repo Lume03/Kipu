@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.accounts.domain.model.AccountPreset
 import com.kipu.app.feature.auth.domain.AuthRepository
+import com.kipu.app.feature.auth.domain.OTP_RESEND_SECONDS
 import com.kipu.app.feature.auth.domain.model.AuthResult
 import com.kipu.app.feature.auth.domain.model.OtpException
 import com.kipu.app.feature.auth.domain.model.OtpFailure
@@ -49,7 +50,6 @@ data class SetupOtpState(
 }
 
 const val OTP_DIGITS = 6
-private const val OTP_RESEND_SECONDS = 60
 private const val OTP_MAX_ATTEMPTS = 5
 
 sealed interface SetupEvent {

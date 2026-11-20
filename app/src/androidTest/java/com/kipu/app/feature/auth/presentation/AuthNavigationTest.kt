@@ -19,7 +19,7 @@ class AuthNavigationTest {
                 authDestinations(controller, onAuthenticated = {})
             }
             listOf(AUTH_START_ROUTE, AUTH_INTRO_ROUTE, AUTH_LOGIN_ROUTE,
-                AUTH_REGISTER_ROUTE, AUTH_RECOVERY_ROUTE, AUTH_RESET_PASSWORD_ROUTE).forEach {
+                AUTH_REGISTER_ROUTE, AUTH_RECOVERY_ROUTE).forEach {
                 assertNotNull(controller.graph.findNode(it))
             }
             controller.navigate(AUTH_LOGIN_ROUTE)
@@ -34,7 +34,7 @@ class AuthNavigationTest {
             val controller = TestNavHostController(ApplicationProvider.getApplicationContext()).apply {
                 navigatorProvider.addNavigator(ComposeNavigator())
             }
-            controller.graph = controller.createGraph(startDestination = AUTH_RESET_PASSWORD_ROUTE) {
+            controller.graph = controller.createGraph(startDestination = AUTH_RECOVERY_ROUTE) {
                 authDestinations(controller, onAuthenticated = {})
             }
             controller.navigateToAuthLogin()

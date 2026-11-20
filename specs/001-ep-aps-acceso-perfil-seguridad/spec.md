@@ -32,7 +32,7 @@ Permitir que una persona cree una cuenta Kipu, acceda exclusivamente a su propio
 
 - Registro e inicio de sesión mediante correo y contraseña de Kipu.
 - Mensajes de autenticación que no revelan información innecesaria sobre las cuentas.
-- Recuperación de acceso mediante un enlace temporal y de un solo uso.
+- Recuperación de acceso mediante un código temporal de seis dígitos y de un solo uso enviado por correo.
 - Persistencia y renovación de una sesión propia sin cambiar de propietario.
 - Cierre de sesión con advertencia cuando existan cambios locales pendientes.
 - Desbloqueo local biométrico opcional, sin almacenar información biométrica.
@@ -114,7 +114,7 @@ Como usuario de Kipu, quiero recuperar mi acceso y gestionar mi sesión, para vo
 
 **Why this priority**: HU-02 completa el ciclo mínimo de identidad iniciado por HU-01 y reduce el riesgo de pérdida de acceso o exposición durante la renovación, reapertura y salida de una sesión.
 
-**Independent Test**: Puede probarse solicitando recuperación con un correo existente y otro inexistente, usando enlaces válidos e inválidos, reabriendo una sesión vigente y cerrando una sesión con cambios pendientes. Entrega valor si todas las respuestas preservan privacidad y propiedad.
+**Independent Test**: Puede probarse solicitando recuperación con un correo existente y otro inexistente, ingresando códigos válidos, usados, vencidos e incorrectos, reabriendo una sesión vigente y cerrando una sesión con cambios pendientes. Entrega valor si todas las respuestas preservan privacidad y propiedad.
 
 **Preconditions**:
 
@@ -125,8 +125,8 @@ Como usuario de Kipu, quiero recuperar mi acceso y gestionar mi sesión, para vo
 
 1. **Correo registrado**: **Dado que** existe el correo ingresado, **Cuando** la persona solicita recuperación, **Entonces** se envían instrucciones y se muestra una confirmación neutra.
 2. **Correo inexistente**: **Dado que** el correo no está registrado, **Cuando** la persona solicita recuperación, **Entonces** se muestra la misma confirmación neutra sin enviar instrucciones.
-3. **Enlace válido**: **Dado que** el enlace está vigente y no ha sido usado, **Cuando** la persona confirma una contraseña que cumple la política, **Entonces** la clave se actualiza y permite iniciar sesión.
-4. **Enlace inválido**: **Dado que** el enlace venció, ya fue usado o fue alterado, **Cuando** la persona lo abre, **Entonces** se rechaza el cambio y se ofrece solicitar otro enlace.
+3. **Código válido**: **Dado que** el código está vigente y no ha sido usado, **Cuando** la persona ingresa los seis dígitos en Kipu y confirma una contraseña que cumple la política, **Entonces** la clave se actualiza y permite iniciar sesión.
+4. **Código inválido**: **Dado que** el código venció, ya fue usado o es incorrecto, **Cuando** la persona lo ingresa, **Entonces** se rechaza el cambio y puede solicitar otro código.
 5. **Sesión persistente**: **Dado que** la sesión propia sigue siendo válida, **Cuando** la persona cierra y abre la aplicación, **Entonces** recupera su espacio sin exponer otra cuenta.
 6. **Cierre con pendientes**: **Dado que** hay cambios locales no enviados, **Cuando** la persona solicita cerrar sesión, **Entonces** se advierten los pendientes antes de confirmar y no se muestran sus datos al siguiente usuario.
 
@@ -205,7 +205,7 @@ Como usuario de Kipu, quiero habilitar un desbloqueo biométrico opcional, para 
 4. **Reenvío de recuperación**: **Dado que** una solicitud de recuperación ya fue realizada, **Cuando** la persona vuelve a solicitarla, **Entonces** recibe la misma respuesta neutra y no se revela si algún envío anterior correspondió a una cuenta.
 5. **Revocación externa de permiso**: **Dado que** una autorización fue retirada desde los ajustes del dispositivo, **Cuando** Kipu vuelve a consultar la fuente, **Entonces** refleja el estado revocado y no procesa señales posteriores.
 6. **Preferencia por cuenta**: **Dado que** dos cuentas usan el mismo dispositivo, **Cuando** cada una modifica moneda, inicio de mes, tema o máscara de montos, **Entonces** cada espacio presenta únicamente sus propios valores y los recupera en otro dispositivo después de autenticarse, mientras biometría y permisos conservan la configuración local de cada dispositivo.
-7. **Registros operativos seguros**: **Dado que** ocurre un error de registro, sesión, recuperación, biometría o permisos, **Cuando** se registra información para diagnóstico, **Entonces** no se incluyen contraseñas, enlaces secretos, tokens, contenido privado de fuentes ni datos financieros sensibles.
+7. **Registros operativos seguros**: **Dado que** ocurre un error de registro, sesión, recuperación, biometría o permisos, **Cuando** se registra información para diagnóstico, **Entonces** no se incluyen contraseñas, códigos de recuperación, tokens, contenido privado de fuentes ni datos financieros sensibles.
 8. **Tecnología de asistencia**: **Dado que** una persona utiliza lector de pantalla, navegación por foco o texto ampliado, **Cuando** completa cualquiera de los cinco recorridos, **Entonces** puede identificar campos, errores, acciones, estados de privacidad y decisiones sobre permisos sin perder controles esenciales.
 
 ### Edge Cases
@@ -216,7 +216,7 @@ Como usuario de Kipu, quiero habilitar un desbloqueo biométrico opcional, para 
 - Los intentos fallidos repetidos de inicio o recuperación activan esperas progresivas según la política vigente, sin revelar si la cuenta existe ni producir un bloqueo permanente por sí solos.
 - La verificación de correo pendiente no se presenta como una sesión habilitada cuando la configuración exige verificar antes de ingresar.
 - Una respuesta tardía de autenticación después de cancelar no debe abrir el espacio de otra cuenta ni duplicar navegación.
-- Un enlace de recuperación vencido, usado o manipulado no cambia la contraseña y permite solicitar uno nuevo.
+- Un código de recuperación vencido, usado o incorrecto impide cambiar la contraseña y permite solicitar uno nuevo.
 - Cerrar sesión con cambios pendientes requiere una decisión explícita; cancelar conserva la sesión y confirmar protege los datos frente al siguiente usuario.
 - Cerrar sesión conserva los datos locales bajo su propietario original, pero los mantiene ocultos e inaccesibles hasta que vuelva a autenticarse esa misma cuenta.
 - Una sesión renovada conserva el mismo propietario; un cambio de identidad exige un nuevo acceso y separación de estado.
@@ -237,7 +237,7 @@ Como usuario de Kipu, quiero habilitar un desbloqueo biométrico opcional, para 
 - **RN-APS-001 - Identidad propia**: Cada sesión y cada dato privado deben conservar un único propietario identificable; autenticarse no autoriza acceso a datos de otra cuenta.
 - **RN-APS-002 - Credenciales limitadas**: Kipu utiliza correo y contraseña propios para este incremento y nunca solicita credenciales bancarias.
 - **RN-APS-003 - Respuestas neutras**: Los errores de acceso y las solicitudes de recuperación no deben revelar si un correo pertenece a una cuenta.
-- **RN-APS-004 - Recuperación temporal**: Un enlace de recuperación tiene la vigencia configurada, es de un solo uso y no cambia la contraseña si está vencido, usado o alterado.
+- **RN-APS-004 - Recuperación temporal**: El código de recuperación tiene seis dígitos, se envía por correo, caduca según la configuración de Auth y se consume al verificarlo. La app exige verificar el código antes de permitir el cambio de contraseña.
 - **RN-APS-005 - Propiedad de sesión**: Renovar o restaurar una sesión no puede cambiar su propietario; cambiar de cuenta exige establecer una nueva identidad válida.
 - **RN-APS-006 - Pendientes antes de salir**: Cerrar sesión no promete recuperar cambios que nunca se sincronizaron y debe advertir su existencia antes de confirmar.
 - **RN-APS-007 - Biometría local y opcional**: La biometría protege el desbloqueo local, no sustituye el inicio remoto y Kipu no almacena plantillas biométricas.
@@ -263,10 +263,12 @@ Como usuario de Kipu, quiero habilitar un desbloqueo biométrico opcional, para 
 
 #### Recuperación y Ciclo de Sesión
 
+**Decisión del dueño (2026-11-20).** La recuperación de contraseña usa un código por correo que se verifica en Kipu. La misma política de reenvío del registro aplica desde el primer envío (60 segundos de espera y hasta cinco reenvíos en una hora). La vigencia configurada del código es de diez minutos.
+
 - **FR-008**: El sistema DEBE aceptar una solicitud de recuperación por correo y mostrar la misma confirmación observable tanto si la cuenta existe como si no.
 - **FR-009**: Solo una solicitud correspondiente a una cuenta existente PUEDE producir instrucciones dirigidas a su correo, sin que la interfaz revele esa diferencia.
-- **FR-010**: Un enlace vigente y no usado DEBE permitir establecer una contraseña que cumpla la política.
-- **FR-011**: Un enlace vencido, usado o alterado DEBE rechazarse sin cambiar credenciales y DEBE ofrecer solicitar uno nuevo.
+- **FR-010**: Verificar en la app un código vigente y sin usar DEBE permitir establecer una contraseña que cumpla la política.
+- **FR-011**: Un código vencido, usado o incorrecto DEBE rechazarse sin cambiar credenciales y la app DEBE ofrecer solicitar uno nuevo con el mismo límite de reenvío que el registro.
 - **FR-012**: Una sesión propia todavía válida DEBE poder recuperarse al reabrir la aplicación sin pedir credenciales innecesariamente.
 - **FR-013**: Toda renovación de sesión DEBE conservar el mismo propietario y DEBE fallar de forma segura si no puede comprobarlo.
 - **FR-014**: Antes de cerrar una sesión con cambios locales no enviados, el sistema DEBE advertir qué riesgo existe y solicitar confirmación explícita.
@@ -328,7 +330,7 @@ Como usuario de Kipu, quiero habilitar un desbloqueo biométrico opcional, para 
 
 - **Identidad de Cuenta**: Representa la cuenta Kipu asociada a un correo y administrada por el servicio de identidad. Determina el propietario estable de sesiones y datos privados; no contiene credenciales bancarias.
 - **Sesión**: Autorización temporal de una identidad para acceder a su propio espacio. Tiene propietario, vigencia y estado; su renovación nunca cambia de propietario.
-- **Solicitud de Recuperación**: Petición privada para recuperar acceso. Produce una respuesta pública neutra y, cuando corresponde, un enlace temporal de un solo uso.
+- **Solicitud de Recuperación**: Petición privada para recuperar acceso. Produce una respuesta pública neutra y, cuando corresponde, un código temporal de seis dígitos y de un solo uso.
 - **Perfil y Preferencias**: Configuración propia de la cuenta para moneda principal, inicio de mes, tema y ocultamiento de montos. Acompaña a la cuenta entre dispositivos y cambia presentación, no hechos financieros.
 - **Preferencia de Protección Local**: Configuración propia de cada dispositivo que indica si la persona solicitó desbloqueo local. No se activa por sincronización, no contiene plantillas biométricas ni sustituye la sesión.
 - **Estado de Permiso o Fuente**: Configuración propia de cada dispositivo que refleja si una fuente opcional fue explicada, autorizada, rechazada o revocada y si la capacidad está permitida. No se activa por sincronización ni contiene por sí misma señales capturadas.
@@ -340,7 +342,7 @@ Como usuario de Kipu, quiero habilitar un desbloqueo biométrico opcional, para 
 |----------|---------------------|-------------------------|
 | Cuenta | Pendiente de verificación, habilitada, no habilitada | Registro puede dejarla pendiente o habilitada según la política; solo una cuenta habilitada puede iniciar sesión. |
 | Sesión | Ausente, válida, requiere renovación, cerrada | Acceso válido crea sesión; reapertura restaura la propia; renovación conserva propietario; cierre retira acceso visible. |
-| Recuperación | Solicitada, vigente, usada, vencida o inválida | Una solicitud válida puede emitir enlace; usarlo una vez lo vuelve no reutilizable; vencimiento o alteración impiden cambios. |
+| Recuperación | Solicitada, código vigente, verificada, contraseña actualizada, código vencido o inválido | El código se consume al verificarlo. Solo una verificación válida habilita el cambio de contraseña. |
 | Protección local | Desactivada, activa, bloqueada temporalmente | Activación exige autenticación local; retorno protege datos; éxito desbloquea; fallo o cancelación mantiene ocultamiento. |
 | Permiso o fuente | No solicitado, explicado, concedido, rechazado, revocado | Solo se solicita después de explicar; rechazo conserva núcleo manual; revocación detiene señales posteriores. |
 
@@ -368,7 +370,7 @@ Como usuario de Kipu, quiero habilitar un desbloqueo biométrico opcional, para 
 | RSK-APS-005 | Prometer persistencia o recuperación de cambios nunca sincronizados. | Advertir pendientes antes de cerrar y no afirmar que podrán restaurarse desde otro dispositivo. |
 | RSK-APS-006 | El registro de un correo existente permite inferir que la cuenta existe. | Limitar esa revelación al registro, aplicar protección ante abuso y mantener neutros los flujos de acceso y recuperación. |
 | DEC-APS-001 | HU-06 entra en el incremento de Sprint 9. | Partes A y B implementadas: exportación CSV/JSON v1, restauración remota idempotente por módulo (QA-S9-01 resuelto con 7/7 dos veces en A16 y S24), aviso de pendientes, y eliminación de cuenta durable con reauth password <=5 min. Migraciones 20261103152406, 20261103162347 y 20261103172646 aplicadas en remoto; Edge Function delete-account v2 desplegada (verify_jwt=false); validación API completada con cuenta desechable y resumen/cancelación en hardware; Room actual v37. |
-| DEC-APS-002 | La política exacta de contraseña, verificación y vigencia de enlaces es configurable. | La especificación exige cumplir y comunicar la política vigente; sus parámetros concretos se documentarán y validarán en el plan. |
+| DEC-APS-002 | La política exacta de contraseña, verificación y vigencia de códigos es configurable. | La especificación exige cumplir y comunicar la política vigente; sus parámetros concretos se documentarán y validarán en el plan. |
 
 ## Success Criteria *(mandatory)*
 
@@ -376,14 +378,14 @@ Como usuario de Kipu, quiero habilitar un desbloqueo biométrico opcional, para 
 
 - **SC-001**: El 100% de los intentos con credenciales incorrectas, cuentas no habilitadas o identidades ajenas termina sin crear una sesión válida ni mostrar datos privados.
 - **SC-002**: En una prueba con al menos 20 solicitudes distribuidas entre correos existentes e inexistentes, el 100% muestra la misma confirmación pública de recuperación y ningún participante puede determinar la existencia de la cuenta por el mensaje mostrado.
-- **SC-003**: El 100% de los enlaces válidos de la matriz permite un único cambio de contraseña, y el 100% de enlaces usados, vencidos o alterados se rechaza sin modificar credenciales.
+- **SC-003**: El 100% de los códigos válidos de la matriz habilita un cambio de contraseña en la app, y el 100% de los códigos usados, vencidos o incorrectos se rechaza sin modificar credenciales.
 - **SC-004**: En el 100% de las pruebas de reapertura y renovación, una sesión válida recupera únicamente el espacio de su propietario y nunca cambia de identidad.
 - **SC-005**: En el 100% de los cierres con cambios pendientes se presenta una advertencia antes de confirmar; después del cierre, otra cuenta observa 0 datos privados de la sesión anterior.
 - **SC-006**: El 100% de los inicios y retornos después de al menos 1 minuto continuo en segundo plano presenta el bloqueo cuando está activo; el 100% de los fallos o cancelaciones mantiene los montos ocultos y el 100% de los desbloqueos válidos permite continuar con la sesión propia.
 - **SC-007**: El 100% de los cambios de moneda, tema, inicio de mes y máscara sobrevive a una reapertura cuando fue guardado correctamente; 0 registros históricos cambia de importe o moneda como efecto de esas preferencias.
 - **SC-008**: El 100% de los rechazos o revocaciones de permisos opcionales conserva disponibles las operaciones manuales permitidas y procesa 0 señales posteriores no autorizadas.
 - **SC-009**: El 100% de los intentos de acceso cruzado de la matriz de dos cuentas es rechazado sin revelar ni modificar datos ajenos.
-- **SC-010**: En la revisión de registros producidos por todos los errores de la matriz se encuentran 0 contraseñas, enlaces secretos, tokens, contenidos privados de fuentes o datos financieros sensibles.
+- **SC-010**: En la revisión de registros producidos por todos los errores de la matriz se encuentran 0 contraseñas, códigos de recuperación, tokens, contenidos privados de fuentes o datos financieros sensibles.
 - **SC-011**: Al menos 18 de 20 participantes completan en el primer intento el registro, la recuperación o el ajuste de privacidad asignado y explican correctamente qué información protege cada control.
 - **SC-012**: El 100% de los recorridos críticos puede completarse con lector de pantalla y texto ampliado al 200%, sin perder campos, mensajes de error, acciones ni estado de privacidad.
 - **SC-013**: En al menos el 95% de 40 mediciones sobre dispositivos representativos, ocultar o revelar montos, guardar una preferencia local o presentar el bloqueo local responde visualmente en menos de 1 segundo.
@@ -395,7 +397,7 @@ Como usuario de Kipu, quiero habilitar un desbloqueo biométrico opcional, para 
 
 - La política concreta de complejidad de contraseña y la necesidad de verificar correo pueden evolucionar mediante configuración; este incremento siempre aplica y comunica la política vigente.
 - La recuperación requiere conectividad y acceso al correo asociado; su respuesta visible permanece neutra aunque el correo no exista.
-- El enlace de recuperación tiene una vigencia finita definida por la configuración aprobada y deja de ser válido después de usarse una vez.
+- El código de recuperación tiene una vigencia definida por la configuración de Auth y se consume al verificarlo.
 - Las sesiones pueden renovarse cuando existe una credencial de sesión válida; una renovación fallida no convierte una sesión ajena o vencida en válida.
 - Los cambios locales pendientes permanecen ligados a la cuenta que los creó y no se envían bajo otra identidad.
 - La moneda inicial es PEN. Cambiar la preferencia no convierte ni reescribe registros existentes.
@@ -421,7 +423,7 @@ Como usuario de Kipu, quiero habilitar un desbloqueo biométrico opcional, para 
 - Los 22 escenarios Gherkin oficiales de HU-01 a HU-05 pasan con evidencia reproducible.
 - Los escenarios complementarios de cambio de cuenta, sesión vencida, interrupciones, revocación externa, aislamiento de preferencias, registros seguros y accesibilidad cuentan con evidencia.
 - Los recorridos de correo existente e inexistente demuestran respuestas neutras de recuperación.
-- Los enlaces válidos, usados, vencidos y alterados se validan sin cambios no autorizados de credenciales.
+- Los códigos válidos, usados, vencidos e incorrectos se prueban sin cambios no autorizados de credenciales.
 - La reapertura, renovación, cierre con pendientes y cambio de cuenta demuestran propiedad estable y ausencia de exposición cruzada.
 - La biometría se valida como protección local opcional, incluyendo cancelación, fallo y dispositivo no compatible, sin almacenar muestras biométricas.
 - Las preferencias sobreviven una reapertura y ninguna cambia importes, monedas originales o cálculos.

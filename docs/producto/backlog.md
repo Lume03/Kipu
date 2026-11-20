@@ -260,7 +260,7 @@ Como usuario de Kipu, quiero recuperar mi acceso y gestionar mi sesión, para vo
 ### Reglas de Negocio
 
 1. La respuesta de recuperación no revela si existe el correo.
-2. El enlace tiene caducidad definida por la configuración de autenticación y es de un solo uso.
+2. El código de seis dígitos tiene caducidad definida por la configuración de autenticación y es de un solo uso.
 3. Cerrar sesión no promete recuperar cambios que nunca se sincronizaron; se advierten pendientes.
 4. Una sesión renovada no cambia de propietario.
 
@@ -276,15 +276,15 @@ Como usuario de Kipu, quiero recuperar mi acceso y gestionar mi sesión, para vo
 - **Cuando** solicita recuperación,
 - **Entonces** se muestra la misma confirmación neutra sin enviar instrucciones.
 
-#### Escenario 3: Enlace válido
-- **Dado que** el enlace está vigente y no ha sido usado,
-- **Cuando** confirma una contraseña que cumple la política,
+#### Escenario 3: Código válido
+- **Dado que** el código está vigente y no ha sido usado,
+- **Cuando** verifica el código en la app y confirma una contraseña que cumple la política,
 - **Entonces** la clave se actualiza y permite iniciar sesión.
 
-#### Escenario 4: Enlace inválido
-- **Dado que** el enlace venció o fue alterado,
-- **Cuando** lo abre,
-- **Entonces** se rechaza el cambio y se ofrece pedir otro enlace.
+#### Escenario 4: Código inválido
+- **Dado que** el código venció, ya se usó o es incorrecto,
+- **Cuando** intenta verificarlo en la app,
+- **Entonces** se rechaza el cambio y se ofrece pedir otro código.
 
 #### Escenario 5: Sesión persistente
 - **Dado que** la sesión propia sigue siendo válida,

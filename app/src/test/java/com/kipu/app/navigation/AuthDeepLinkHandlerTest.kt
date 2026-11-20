@@ -1,6 +1,5 @@
 package com.kipu.app.navigation
 
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -25,12 +24,11 @@ class AuthDeepLinkHandlerTest {
     }
 
     @Test
-    fun `valid recovery callback carries the full session URL`() {
+    fun `legacy recovery link does not open password reset`() {
         val handler = AuthDeepLinkHandler()
         val url = "https://kipu.app/auth/recovery#access_token=access&refresh_token=refresh&expires_in=3600&token_type=bearer&type=recovery"
         val result = handler.handleDeepLink(url)
-        assertTrue(result is DeepLinkResult.ResetPassword)
-        assertEquals(url, (result as DeepLinkResult.ResetPassword).callbackUrl)
+        assertTrue(result is DeepLinkResult.InvalidOrConsumed)
     }
 
     @Test
@@ -52,16 +50,5 @@ class AuthDeepLinkHandlerTest {
         val handler = AuthDeepLinkHandler()
         assertTrue(handler.handleDeepLink(null as String?) is DeepLinkResult.InvalidOrConsumed)
         assertTrue(handler.handleDeepLink("") is DeepLinkResult.InvalidOrConsumed)
-    }
-    @Test
-    fun `recovery can retry after failure and is consumed after success`() {
-        val handler = AuthDeepLinkHandler()
-        val url = "https://kipu.app/auth/recovery?code=test-code"
-        assertTrue(handler.handleDeepLink(url) is DeepLinkResult.ResetPassword)
-        assertTrue(handler.handleDeepLink(url) is DeepLinkResult.InvalidOrConsumed)
-        handler.finishRecovery(url, false)
-        assertTrue(handler.handleDeepLink(url) is DeepLinkResult.ResetPassword)
-        handler.finishRecovery(url, true)
-        assertTrue(handler.handleDeepLink(url) is DeepLinkResult.InvalidOrConsumed)
     }
 }

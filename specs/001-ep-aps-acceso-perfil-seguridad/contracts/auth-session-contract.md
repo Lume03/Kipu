@@ -11,13 +11,14 @@ Define the provider-independent boundary used by Android. Supabase-specific mode
 | `register` | normalized email, transient password | `ConfirmationRequired` | `AccountExists`, `RateLimited(retryAfter)`, `NetworkRequired`, `Rejected` |
 | `signIn` | normalized email, transient password | `Authenticated(owner)` | `InvalidCredentials` (neutral), `RateLimited`, `NetworkRequired` |
 | `requestRecovery` | normalized email | `RequestAccepted` for both existing/non-existing emails | `RateLimited`, `NetworkRequired`; public copy remains neutral |
-| `completeRecovery` | validated recovery event, transient new password | `PasswordUpdated` | `LinkInvalidOrExpired`, `RateLimited`, `NetworkRequired` |
+| `verifyRecovery` | normalized email and transient six-digit recovery code | Temporary recovery access token | `CodeInvalidOrExpired`, `RateLimited`, `NetworkRequired` |
+| `completeRecovery` | temporary recovery access token and transient new password | `PasswordUpdated` | `CodeInvalidOrExpired`, `NetworkRequired` |
 | `refresh` | no UI token input | `Authenticated(same owner)` | `NetworkRequired`, `ReauthenticationRequired`, `OwnerMismatch` |
 | `signOut` | confirmed pending-change decision | `SignedOut` | `Cancelled`; local cleanup still protects UI if remote revoke cannot complete |
 
 Superseded 2026-11-01 (D3): CAPTCHA eliminado; protección por rate limits. Las entradas `CAPTCHA proof` de `register`, `signIn` y `requestRecovery` dejan de ser requeridas.
 
-Passwords are accepted only as short-lived command input and are cleared from presentation state after dispatch. `auth-access` returns `{accessToken, refreshToken, expiresIn, tokenType}` only for successful sign-in with `Cache-Control: private, no-store` and `Pragma: no-cache`; the data adapter imports it directly, asks Auth to validate/retrieve the session user, compares that subject with the returned owner, and only then persists the encrypted session and exposes `Authenticated(owner)`. Any mismatch/failure clears the imported session. Commands and errors must not stringify password, token, recovery URI, session envelope or provider response headers.
+Passwords are accepted only as short-lived command input and are cleared from presentation state after dispatch. `auth-access` returns `{accessToken, refreshToken, expiresIn, tokenType}` only for successful sign-in with `Cache-Control: private, no-store` and `Pragma: no-cache`; the data adapter imports it directly, asks Auth to validate/retrieve the session user, compares that subject with the returned owner, and only then persists the encrypted session and exposes `Authenticated(owner)`. Any mismatch/failure clears the imported session. Commands and errors must not stringify password, token, recovery code, session envelope or provider response headers.
 
 ## Observable Session
 
@@ -39,6 +40,10 @@ Invariants:
 - Explicit logout sets `NoOwner` even if remote sign-out fails offline.
 - An expired remote token is never used for Data API calls. Previously verified local access may continue only for owner-scoped local operations.
 
+## Password Recovery
+
+The owner approved email-code recovery on 2026-11-20. The request and resend endpoint is `POST /functions/v1/auth-access/recovery`. It uses the same neutral outcome for registered and unregistered addresses and the registration resend limits. `POST /functions/v1/auth-access/verify-recovery` verifies the code with Supabase Auth type `recovery` and returns a temporary session. Android keeps its access token in memory and uses it for the password update without installing it as an application session.
+
 ## Deep-Link Contract
 
 Release callbacks must use the configured verified HTTPS origin and one of these paths:
@@ -46,7 +51,6 @@ Release callbacks must use the configured verified HTTPS origin and one of these
 | Path | Purpose | Accepted once |
 |------|---------|---------------|
 | `/auth/confirm` | Email confirmation result | Yes |
-| `/auth/recovery` | Password recovery | Yes |
 
 The handler rejects an unexpected scheme, host, path, purpose, missing provider proof, malformed URI or replay. Raw URIs and fragments are never logged. Debug custom schemes are not enabled in release manifests.
 

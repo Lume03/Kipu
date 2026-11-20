@@ -104,7 +104,7 @@ paths:
                 $ref: '#/components/schemas/Problem'
   /functions/v1/auth-access/recovery:
     post:
-      summary: Request password recovery with a neutral normalized response
+      summary: Request or resend a password recovery code with a neutral response
       security: []
       requestBody:
         required: true
@@ -135,6 +135,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /functions/v1/auth-access/verify-recovery:
+    post:
+      summary: Verify a six-digit password recovery code
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecoveryCodeVerification'
+      responses:
+        '200':
+          description: Temporary recovery session, never installed as an application session
+          headers:
+            Cache-Control:
+              schema:
+                const: private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionEnvelope'
+        '400':
+          description: Invalid or previously used code
+        '410':
+          description: Expired code
+        '422':
+          description: Invalid email or code format
+        '429':
+          description: Too many attempts
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+        '503':
+          description: Verification temporarily unavailable
   /rest/v1/profiles:
     get:
       summary: Read the authenticated user's profile
@@ -277,6 +312,18 @@ components:
           minLength: 1
           writeOnly: true
           description: "Deprecated 2026-11-01 (D3): CAPTCHA eliminado; protección por rate limits."
+    RecoveryCodeVerification:
+      type: object
+      additionalProperties: false
+      required: [email, token]
+      properties:
+        email:
+          type: string
+          format: email
+        token:
+          type: string
+          pattern: '^[0-9]{6}$'
+          writeOnly: true
     RecoveryAccepted:
       type: object
       additionalProperties: false

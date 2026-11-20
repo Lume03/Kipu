@@ -1,5 +1,12 @@
 package com.kipu.app.navigation
 
+import com.kipu.app.feature.accounts.presentation.dashboard.DashboardLoadingSkeleton
+import com.kipu.app.ui.component.KipuSkeletonBlock
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -25,14 +32,12 @@ import com.kipu.app.feature.auth.presentation.OnboardingScreen
 import com.kipu.app.feature.auth.presentation.OnboardingViewModel
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 
 const val AUTH_LOGIN_ROUTE = "auth/login"
 const val AUTH_REGISTER_ROUTE = "auth/register"
 const val AUTH_RECOVERY_ROUTE = "auth/recovery"
-const val AUTH_RESET_PASSWORD_ROUTE = "auth/reset-password"
 const val AUTH_START_ROUTE = "auth/start"
 const val AUTH_INTRO_ROUTE = "auth/introduction"
 
@@ -48,7 +53,29 @@ fun NavGraphBuilder.authDestinations(
     onAuthenticated: (com.kipu.app.feature.auth.presentation.AuthNavigationEvent.NavigateToHome) -> Unit,
 ) {
     composable(AUTH_START_ROUTE) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        // Session restore usually lands on "Mi dinero": preview its shape instead of a bare spinner.
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                KipuSkeletonBlock(Modifier.size(52.dp), height = 52.dp, cornerRadius = 26.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    KipuSkeletonBlock(Modifier.fillMaxWidth(0.3f), height = 12.dp)
+                    KipuSkeletonBlock(Modifier.fillMaxWidth(0.5f), height = 22.dp)
+                }
+                KipuSkeletonBlock(Modifier.size(48.dp), height = 48.dp, cornerRadius = 24.dp)
+                KipuSkeletonBlock(Modifier.size(48.dp), height = 48.dp, cornerRadius = 24.dp)
+            }
+            DashboardLoadingSkeleton()
+        }
     }
     composable(AUTH_INTRO_ROUTE) {
         val viewModel: OnboardingViewModel = hiltViewModel()
@@ -147,28 +174,23 @@ fun NavGraphBuilder.authDestinations(
         val viewModel: com.kipu.app.feature.auth.presentation.RecoveryViewModel = hiltViewModel()
         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-        com.kipu.app.feature.auth.presentation.RecoveryScreen(
-            uiState = uiState,
-            onEmailChanged = viewModel::onEmailChanged,
-            onSubmitRecovery = viewModel::submitRecoveryRequest,
-            onNavigateBack = { navController.popBackStack() },
-            onNavigateToRegister = { navController.navigate(AUTH_REGISTER_ROUTE) { launchSingleTop = true } },
-        )
-    }
-
-    composable(AUTH_RESET_PASSWORD_ROUTE) {
-        val viewModel: com.kipu.app.feature.auth.presentation.RecoveryViewModel = hiltViewModel()
-        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-
-        LaunchedEffect(Unit) { viewModel.showInvalidRecoveryLinkIfNeeded() }
-
-        com.kipu.app.feature.auth.presentation.ResetPasswordScreen(
-            uiState = uiState,
-            onPasswordChanged = viewModel::onNewPasswordChanged,
-            onSubmitNewPassword = viewModel::submitNewPassword,
-            onNavigateToLogin = {
-                navController.navigateToAuthLogin()
-            },
-        )
+        if (uiState.isCodeVerified || uiState.isPasswordResetSuccess) {
+            com.kipu.app.feature.auth.presentation.ResetPasswordScreen(
+                uiState = uiState,
+                onPasswordChanged = viewModel::onNewPasswordChanged,
+                onSubmitNewPassword = viewModel::submitNewPassword,
+                onNavigateToLogin = { navController.navigateToAuthLogin() },
+            )
+        } else {
+            com.kipu.app.feature.auth.presentation.RecoveryScreen(
+                uiState = uiState,
+                onEmailChanged = viewModel::onEmailChanged,
+                onSubmitRecovery = viewModel::submitRecoveryRequest,
+                onNavigateBack = { navController.popBackStack() },
+                onNavigateToRegister = { navController.navigate(AUTH_REGISTER_ROUTE) { launchSingleTop = true } },
+                onCodeChanged = viewModel::onCodeChanged,
+                onVerifyCode = viewModel::verifyCode,
+            )
+        }
     }
 }

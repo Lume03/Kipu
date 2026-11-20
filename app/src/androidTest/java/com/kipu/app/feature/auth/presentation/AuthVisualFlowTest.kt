@@ -142,14 +142,14 @@ class AuthVisualFlowTest {
 
     @Test fun recoveryRendersFormErrorAcceptedAndLoading() {
         val state = mutableStateOf(RecoveryUiState())
-        rule.setContent { KipuTheme(darkTheme = false) { RecoveryScreen(state.value, {}, {}, {}) } }
+        rule.setContent { KipuTheme(darkTheme = false) { RecoveryScreen(state.value, {}, {}, {}, onCodeChanged = {}, onVerifyCode = {}) } }
         capture("recovery")
         rule.runOnIdle { state.value = RecoveryUiState(email = "correo-invalido", emailError = "Formato de correo no válido.") }
         capture("recovery-error")
         rule.runOnIdle { state.value = RecoveryUiState(email = "demo@example.com", isRequestAccepted = true, resendSeconds = 45) }
         capture("recovery-accepted")
         rule.onNodeWithText("¡Revisa tu bandeja de entrada!").assertExists()
-        rule.onNodeWithText("Reenviar enlace en 00:45").assertIsNotEnabled()
+        rule.onNodeWithText("Reenviar código en 00:45").assertIsNotEnabled()
         rule.runOnIdle { state.value = RecoveryUiState(isLoading = true) }
         capture("recovery-loading")
     }
@@ -208,9 +208,9 @@ class AuthVisualFlowTest {
 
     @Test fun compactLayoutKeepsRecoveryActionReachable() {
         rule.setContent { KipuTheme(darkTheme = false) {
-            Box(Modifier.width(320.dp).height(480.dp)) { RecoveryScreen(RecoveryUiState(), {}, {}, {}) }
+            Box(Modifier.width(320.dp).height(480.dp)) { RecoveryScreen(RecoveryUiState(), {}, {}, {}, onCodeChanged = {}, onVerifyCode = {}) }
         } }
-        rule.onNodeWithText("Enviar enlace de recuperación").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Enviar código de recuperación").performScrollTo().assertIsDisplayed()
         capture("recovery-compact")
     }
 

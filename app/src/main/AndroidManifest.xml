@@ -169,7 +169,7 @@
                 <data
                     android:scheme="https"
                     android:host="kipu.app"
-                    android:pathPrefix="/auth" />
+                    android:pathPrefix="/auth/confirm" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

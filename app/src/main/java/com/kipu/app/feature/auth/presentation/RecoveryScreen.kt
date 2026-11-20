@@ -24,8 +24,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.kipu.app.feature.auth.domain.RECOVERY_CODE_LENGTH
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.KipuMotionTokens
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
@@ -38,6 +40,8 @@ fun RecoveryScreen(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
     onNavigateToRegister: () -> Unit = {},
+    onCodeChanged: (String) -> Unit,
+    onVerifyCode: () -> Unit,
 ) {
     val colors = rememberCalmEmeraldColors()
     val context = LocalContext.current
@@ -62,12 +66,6 @@ fun RecoveryScreen(
                         Icon(if (accepted) Icons.Outlined.MarkEmailRead else Icons.Outlined.LockReset,
                             null, Modifier.size(28.dp), tint = colors.primaryDeep)
                     }
-                    Spacer(Modifier.weight(1f))
-                    Surface(color = colors.background, shape = RoundedCornerShape(24.dp)) {
-                        Text(if (accepted) "Paso 2 de 2" else "Paso 1 de 2", color = colors.primaryDeep,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.labelLarge)
-                    }
                 }
                 Spacer(Modifier.height(24.dp))
                 Text(if (accepted) "¡Revisa tu bandeja de entrada!" else "Recuperar contraseña",
@@ -75,22 +73,29 @@ fun RecoveryScreen(
                 Spacer(Modifier.height(12.dp))
                 if (accepted) {
                     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                        Text("Si el correo está asociado a una cuenta Kipu, recibirás un enlace seguro para restablecer tu contraseña en:",
+                        Text("Si el correo está asociado a una cuenta Kipu, recibirás un código de seis dígitos en:",
                             style = MaterialTheme.typography.bodyLarge)
                         Spacer(Modifier.height(6.dp))
                         Text(uiState.submittedEmail.ifEmpty { uiState.email }, style = MaterialTheme.typography.titleSmall)
                     }
                     Spacer(Modifier.height(24.dp))
-                    RecoveryHint("El enlace es temporal y de un solo uso. Revisa también tu carpeta de spam.", Icons.Outlined.Schedule)
+                    AuthTextField(
+                        uiState.code, onCodeChanged, "Código de recuperación",
+                        enabled = !uiState.isLoading, keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done, onDone = onVerifyCode,
+                    )
+                    AuthErrorMessage(uiState.errorMessage)
                     Spacer(Modifier.height(24.dp))
-                    AuthPrimaryButton("Abrir aplicación de correo", {
+                    AuthPrimaryButton("Verificar código", onVerifyCode,
+                        enabled = uiState.code.length == RECOVERY_CODE_LENGTH, loading = uiState.isLoading, pill = true)
+                    TextButton({
                         try {
                             context.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_EMAIL))
                             mailError = null
                         } catch (_: ActivityNotFoundException) {
                             mailError = "No hay una aplicación de correo disponible. Abre tu correo desde el navegador."
                         }
-                    }, icon = Icons.Outlined.Email, pill = true)
+                    }) { Text("Abrir aplicación de correo") }
                     AuthErrorMessage(mailError)
                     Spacer(Modifier.height(16.dp))
                     Text("¿No recibiste el correo?", style = MaterialTheme.typography.bodyLarge)
@@ -100,13 +105,12 @@ fun RecoveryScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(when {
                             uiState.isLoading -> "Procesando…"
-                            uiState.resendSeconds > 0 -> "Reenviar enlace en 00:%02d".format(uiState.resendSeconds)
-                            else -> "Reenviar enlace"
+                            uiState.resendSeconds > 0 -> "Reenviar código en %02d:%02d".format(uiState.resendSeconds / 60, uiState.resendSeconds % 60)
+                            else -> "Reenviar código"
                         })
                     }
-                    AuthErrorMessage(uiState.errorMessage)
                 } else {
-                    Text("Ingresa el correo electrónico asociado a tu cuenta de Kipu y te enviaremos un enlace seguro para restablecerla.",
+                    Text("Ingresa tu correo para solicitar un código de recuperación de un solo uso.",
                         style = MaterialTheme.typography.bodyLarge)
                     val error = uiState.emailError ?: uiState.errorMessage
                     if (error != null) {
@@ -124,7 +128,7 @@ fun RecoveryScreen(
                     Spacer(Modifier.height(20.dp))
                     RecoveryHint("Revisa también tu carpeta de spam o correo no deseado.", Icons.Outlined.Info)
                     Spacer(Modifier.height(24.dp))
-                    AuthPrimaryButton(if (uiState.resendSeconds > 0) "Intenta en ${uiState.resendSeconds} segundos" else "Enviar enlace de recuperación", onSubmitRecovery,
+                    AuthPrimaryButton(if (uiState.resendSeconds > 0) "Intenta en ${uiState.resendSeconds} segundos" else "Enviar código de recuperación", onSubmitRecovery,
                         enabled = uiState.resendSeconds == 0,
                         loading = uiState.isLoading, icon = Icons.AutoMirrored.Outlined.ArrowForward, pill = true)
                 }

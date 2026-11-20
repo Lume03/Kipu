@@ -1,151 +1,170 @@
 package com.kipu.app.feature.auth.presentation
 
-import com.kipu.app.core.security.KeystoreEncryptedSessionStorage
-import com.kipu.app.core.session.SessionCoordinator
-import com.kipu.app.feature.auth.data.AuthSessionGate
-import com.kipu.app.feature.auth.data.RecoverySessionInstaller
+import com.kipu.app.feature.auth.data.remote.ApiResponse
+import com.kipu.app.feature.auth.data.remote.AuthApi
+import com.kipu.app.feature.auth.data.remote.LoginRequestDto
 import com.kipu.app.feature.auth.domain.CompletePasswordReset
-import com.kipu.app.navigation.AuthDeepLinkHandler
-import com.kipu.app.navigation.DeepLinkResult
-import io.github.jan.supabase.auth.Auth
-import io.github.jan.supabase.auth.auth
-import io.github.jan.supabase.auth.minimalConfig
-import io.github.jan.supabase.auth.providers.builtin.Email
-import io.github.jan.supabase.createSupabaseClient
+import com.kipu.app.feature.auth.domain.RequestPasswordRecovery
+import com.kipu.app.feature.auth.domain.VerifyPasswordRecovery
+import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
-import io.ktor.http.*
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.defaultRequest
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
-import io.mockk.mockk
+import io.ktor.http.headersOf
+import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.*
-import kotlinx.serialization.json.*
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
-/** Real installer/use case/SDK; only the Auth provider HTTP boundary is simulated. */
-@RunWith(RobolectricTestRunner::class)
-@Config(application = android.app.Application::class, sdk = [34])
-@OptIn(ExperimentalCoroutinesApi::class, io.github.jan.supabase.annotations.SupabaseInternal::class)
+/** Runs the ViewModel and Auth client against a stub of Edge and Supabase Auth. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class RecoveryAcceptanceTest {
     private val dispatcher = StandardTestDispatcher()
-    private val owner = "128b288e-5ef1-4bca-a8ad-9eaa32aa9d82"
-    private val userJson get() = """{"id":"$owner","aud":"authenticated","email":"owner@example.test"}"""
-    private var storedPassword = "OldPassword123"
-    private var providerError: String? = null
+    private val email = "owner@example.test"
+    private val sessionJson =
+        """{"accessToken":"temporary","refreshToken":"refresh","expiresIn":3600,"userId":"owner"}"""
+    private var password = "OldPassword123"
+    private var verified = false
+    private var expired = false
     private var rejectUpdate = false
     private var updates = 0
-    private val engine = MockEngine { request ->
-        val path = request.url.encodedPath
-        val body = (request.body as? TextContent)?.text.orEmpty()
-        val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
-        when {
-            path.endsWith("/user") && request.method == HttpMethod.Get -> {
-                if (providerError != null) respond("""{"code":401,"error_code":"$providerError","msg":"Recovery token rejected"}""", HttpStatusCode.Unauthorized, jsonHeaders)
-                else respond(userJson, HttpStatusCode.OK, jsonHeaders)
+
+    private val client = HttpClient(MockEngine { request ->
+        val payload = (request.body as? TextContent)?.text?.let { Json.parseToJsonElement(it).jsonObject }
+        val headers = headersOf(HttpHeaders.ContentType, "application/json")
+        when (request.url.encodedPath) {
+            "/functions/v1/auth-access/recovery" -> {
+                assertEquals(email, payload?.get("email")?.jsonPrimitive?.content)
+                respond("{}", HttpStatusCode.Accepted, headers)
             }
-            path.endsWith("/user") && request.method == HttpMethod.Put -> {
-                updates++
-                if (rejectUpdate) respond("""{"code":401,"error_code":"otp_expired","msg":"Recovery expired"}""", HttpStatusCode.Unauthorized, jsonHeaders)
-                else {
-                    storedPassword = Json.parseToJsonElement(body).jsonObject.getValue("password").jsonPrimitive.content
-                    respond(userJson, HttpStatusCode.OK, jsonHeaders)
+            "/functions/v1/auth-access/verify-recovery" -> {
+                assertEquals(email, payload?.get("email")?.jsonPrimitive?.content)
+                val code = payload?.get("token")?.jsonPrimitive?.content
+                when {
+                    expired -> respond("{}", HttpStatusCode.Gone, headers)
+                    code != "012345" || verified -> respond("{}", HttpStatusCode.BadRequest, headers)
+                    else -> {
+                        verified = true
+                        respond(sessionJson, HttpStatusCode.OK, headers)
+                    }
                 }
             }
-            path.endsWith("/logout") -> respond("{}", HttpStatusCode.OK, jsonHeaders)
-            path.endsWith("/token") -> {
-                val submitted = Json.parseToJsonElement(body).jsonObject.getValue("password").jsonPrimitive.content
-                if (submitted == storedPassword) respond("""{"access_token":"login-token","refresh_token":"refresh","expires_in":3600,"token_type":"bearer","user":$userJson}""", HttpStatusCode.OK, jsonHeaders)
-                else respond("""{"code":400,"error_code":"invalid_credentials","msg":"Invalid credentials"}""", HttpStatusCode.BadRequest, jsonHeaders)
+            "/auth/v1/user" -> {
+                assertEquals(HttpMethod.Put, request.method)
+                assertEquals("Bearer temporary", request.headers[HttpHeaders.Authorization])
+                updates++
+                if (rejectUpdate) respond("{}", HttpStatusCode.Unauthorized, headers)
+                else {
+                    password = payload!!.getValue("password").jsonPrimitive.content
+                    respond("{}", HttpStatusCode.OK, headers)
+                }
             }
-            else -> error("Unexpected Auth request: ${request.method} $path")
+            "/auth/v1/logout" -> {
+                assertEquals("local", request.url.parameters["scope"])
+                respond("", HttpStatusCode.NoContent)
+            }
+            "/functions/v1/auth-access/login" ->
+                if (payload?.get("password")?.jsonPrimitive?.content == password) {
+                    respond(sessionJson, HttpStatusCode.OK, headers)
+                } else respond("{}", HttpStatusCode.Unauthorized, headers)
+            else -> error("Unexpected Auth path: ${request.url.encodedPath}")
         }
+    }) {
+        expectSuccess = false
+        install(ContentNegotiation) { json() }
+        defaultRequest { url("https://provider.example.test/") }
     }
-    private val client = createSupabaseClient("https://provider.example.test", "public-test-key") {
-        httpEngine = engine
-        coroutineDispatcher = dispatcher
-        install(Auth) { minimalConfig(); autoSetupPlatform = false }
-    }
-    private val installer = RecoverySessionInstaller(client, mockk<KeystoreEncryptedSessionStorage>(relaxed = true),
-        mockk<SessionCoordinator>(relaxed = true), AuthSessionGate())
+    private val api = AuthApi(client)
+    private val verifyCode = VerifyPasswordRecovery(api)
 
     @Before fun setUp() { Dispatchers.setMain(dispatcher) }
-    @After fun tearDown() = kotlinx.coroutines.runBlocking {
-        client.close()
-        Dispatchers.resetMain()
+    @After fun tearDown() { client.close(); Dispatchers.resetMain() }
+
+    private fun requestCode() = RecoveryViewModel(RequestPasswordRecovery(api), CompletePasswordReset(api), verifyCode).apply {
+        onEmailChanged(email)
+        submitRecoveryRequest()
     }
 
-    private fun callback(token: String) = "https://kipu.app/auth/recovery#access_token=$token&refresh_token=refresh&expires_in=3600&token_type=bearer&type=recovery"
-    private fun viewModel() = RecoveryViewModel(mockk(), CompletePasswordReset(client, installer), installer)
-    private suspend fun login(password: String) = runCatching {
-        client.auth.signInWith(Email) { email = "owner@example.test"; this.password = password }
-    }
+    private suspend fun RecoveryViewModel.awaitOperation() = uiState.first { !it.isLoading }
 
-    @Test fun validLinkUpdatesPasswordAndNewPasswordSignsIn() = runTest(dispatcher) {
-        val handler = AuthDeepLinkHandler()
-        val link = handler.handleDeepLink(callback("valid-token")) as DeepLinkResult.ResetPassword
-        assertTrue(installer.install(link.callbackUrl).isSuccess)
-        assertTrue(installer.isReady())
-        val vm = viewModel()
-        vm.showInvalidRecoveryLinkIfNeeded()
-        assertNull(vm.uiState.value.errorMessage)
+    @Test fun validCodeUpdatesPasswordOnlyOnceAndNewPasswordSignsIn() = runTest(dispatcher) {
+        val vm = requestCode()
+        assertTrue(vm.awaitOperation().isRequestAccepted)
+        vm.onCodeChanged("012345")
+        vm.verifyCode()
+        vm.awaitOperation()
+        assertTrue(vm.uiState.value.isCodeVerified)
+        assertEquals("", vm.uiState.value.code)
+
         vm.onNewPasswordChanged("NewPassword456")
         vm.submitNewPassword()
-        vm.uiState.first { !it.isLoading }
-
+        vm.awaitOperation()
         assertTrue(vm.uiState.value.isPasswordResetSuccess)
         assertEquals("", vm.uiState.value.newPassword)
+        vm.submitNewPassword()
         assertEquals(1, updates)
-        assertFalse(installer.isReady())
-        assertTrue(handler.handleDeepLink(link.callbackUrl) is DeepLinkResult.InvalidOrConsumed)
-        assertTrue(CompletePasswordReset(client, installer)("AnotherPassword789").isFailure)
-        assertEquals(1, updates)
-        assertTrue(login("OldPassword123").isFailure)
-        assertTrue(login("NewPassword456").isSuccess)
-        assertEquals(owner, client.auth.currentUserOrNull()?.id)
+        assertTrue(verifyCode(email, "012345").isFailure)
+        assertTrue(api.login(LoginRequestDto(email, "OldPassword123")) is ApiResponse.Error)
+        assertTrue(api.login(LoginRequestDto(email, "NewPassword456")) is ApiResponse.Success)
     }
 
-    @Test fun expiredRecoveryLinkShowsErrorAndPreservesPassword() = runTest(dispatcher) { rejectedLink("otp_expired") }
-    @Test fun usedRecoveryLinkShowsErrorAndPreservesPassword() = runTest(dispatcher) { rejectedLink("token_already_used") }
-    @Test fun alteredRecoveryLinkShowsErrorAndPreservesPassword() = runTest(dispatcher) { rejectedLink("bad_jwt") }
-
-    private suspend fun TestScope.rejectedLink(error: String) {
-        providerError = error
-        val link = AuthDeepLinkHandler().handleDeepLink(callback("rejected-$error")) as DeepLinkResult.ResetPassword
-        assertTrue(installer.install(link.callbackUrl).isFailure)
-        assertFalse(installer.isReady())
-        val vm = viewModel()
-        vm.showInvalidRecoveryLinkIfNeeded()
-        assertTrue(vm.uiState.value.errorMessage.orEmpty().contains("enlace de recuperación"))
-        vm.onNewPasswordChanged("UnauthorizedPassword456")
-        vm.submitNewPassword()
-        vm.uiState.first { !it.isLoading }
-        assertFalse(vm.uiState.value.isPasswordResetSuccess)
+    @Test fun wrongCodeKeepsPasswordAndAllowsAnotherAttempt() = runTest(dispatcher) {
+        val vm = requestCode()
+        assertTrue(vm.awaitOperation().isRequestAccepted)
+        vm.onCodeChanged("123456")
+        vm.verifyCode()
+        vm.awaitOperation()
+        assertFalse(vm.uiState.value.isCodeVerified)
         assertNotNull(vm.uiState.value.errorMessage)
         assertEquals(0, updates)
-        assertEquals("OldPassword123", storedPassword)
-        assertTrue(login("UnauthorizedPassword456").isFailure)
-        assertTrue(login("OldPassword123").isSuccess)
+        assertEquals("OldPassword123", password)
+        vm.onCodeChanged("012345")
+        vm.verifyCode()
+        vm.awaitOperation()
+        assertTrue(vm.uiState.value.isCodeVerified)
     }
 
-    @Test fun providerRejectsExpiredSessionDuringUpdateWithoutChangingPassword() = runTest(dispatcher) {
-        assertTrue(installer.install(callback("initially-valid")).isSuccess)
+    @Test fun expiredCodeKeepsPassword() = runTest(dispatcher) {
+        expired = true
+        val vm = requestCode()
+        assertTrue(vm.awaitOperation().isRequestAccepted)
+        vm.onCodeChanged("012345")
+        vm.verifyCode()
+        vm.awaitOperation()
+        assertFalse(vm.uiState.value.isCodeVerified)
+        assertNotNull(vm.uiState.value.errorMessage)
+        assertEquals(0, updates)
+    }
+
+    @Test fun expiredSessionReturnsToCodeEntry() = runTest(dispatcher) {
+        val vm = requestCode()
+        assertTrue(vm.awaitOperation().isRequestAccepted)
+        vm.onCodeChanged("012345")
+        vm.verifyCode()
+        vm.awaitOperation()
         rejectUpdate = true
-        val vm = viewModel()
         vm.onNewPasswordChanged("NewPassword456")
         vm.submitNewPassword()
-        vm.uiState.first { !it.isLoading }
+        vm.awaitOperation()
+        assertFalse(vm.uiState.value.isCodeVerified)
         assertFalse(vm.uiState.value.isPasswordResetSuccess)
-        assertTrue(vm.uiState.value.errorMessage.orEmpty().contains("enlace de recuperación"))
-        assertEquals("OldPassword123", storedPassword)
-        assertEquals(1, updates)
-        assertTrue(login("OldPassword123").isSuccess)
+        assertNotNull(vm.uiState.value.errorMessage)
+        assertEquals("OldPassword123", password)
     }
 }

@@ -5,7 +5,10 @@ import androidx.lifecycle.viewModelScope
 import com.kipu.app.feature.auth.domain.CompletePasswordReset
 import com.kipu.app.feature.auth.domain.PasswordValidator
 import com.kipu.app.feature.auth.domain.RequestPasswordRecovery
-import com.kipu.app.feature.auth.data.RecoverySessionInstaller
+import com.kipu.app.feature.auth.domain.OTP_RESEND_SECONDS
+import com.kipu.app.feature.auth.domain.RECOVERY_CODE_LENGTH
+import com.kipu.app.feature.auth.domain.RecoveryCodeException
+import com.kipu.app.feature.auth.domain.VerifyPasswordRecovery
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,7 +25,7 @@ import kotlinx.coroutines.Job
 class RecoveryViewModel @Inject constructor(
     private val requestPasswordRecovery: RequestPasswordRecovery,
     private val completePasswordReset: CompletePasswordReset,
-    private val recoverySessionInstaller: RecoverySessionInstaller,
+    private val verifyPasswordRecovery: VerifyPasswordRecovery,
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
 
@@ -33,6 +36,7 @@ class RecoveryViewModel @Inject constructor(
     ))
     val uiState: StateFlow<RecoveryUiState> = _uiState.asStateFlow()
     private var cooldownJob: Job? = null
+    private var recoveryAccessToken: String? = null
 
     init {
         val until = savedStateHandle.get<Long>("resendUntil") ?: 0L
@@ -50,14 +54,6 @@ class RecoveryViewModel @Inject constructor(
                 _uiState.update { state -> state.copy(resendSeconds = (state.resendSeconds - 1).coerceAtLeast(0)) }
             }
             savedStateHandle["resendUntil"] = 0L
-        }
-    }
-
-    fun showInvalidRecoveryLinkIfNeeded() {
-        if (!recoverySessionInstaller.isReady()) {
-            _uiState.update {
-                it.copy(errorMessage = "El enlace de recuperación es inválido, ya fue usado o ha vencido.")
-            }
         }
     }
 
@@ -83,7 +79,7 @@ class RecoveryViewModel @Inject constructor(
     }
 
     fun submitRecoveryRequest() {
-        if (_uiState.value.isLoading || _uiState.value.resendSeconds > 0) return
+        if (_uiState.value.isLoading || _uiState.value.resendSeconds > 0 || _uiState.value.isCodeVerified) return
         val email = _uiState.value.submittedEmail.ifEmpty { _uiState.value.email }
         val emailValidation = PasswordValidator.validateEmail(email)
         if (!emailValidation.isValid) {
@@ -104,11 +100,11 @@ class RecoveryViewModel @Inject constructor(
                             isRequestAccepted = true,
                             errorMessage = null,
                             submittedEmail = email,
-                            resendSeconds = 45,
+                            code = "",
                         )
                     }
                     // A finite cooldown provides feedback and prevents accidental repeated sends.
-                    startCooldown(45)
+                    startCooldown(OTP_RESEND_SECONDS)
                 },
                 onFailure = { error ->
                     if (error is RecoveryRequestException && error.retryAfterSeconds > 0) {
@@ -126,6 +122,29 @@ class RecoveryViewModel @Inject constructor(
         }
     }
 
+    fun onCodeChanged(code: String) {
+        _uiState.update {
+            it.copy(code = code.filter { digit -> digit in '0'..'9' }.take(RECOVERY_CODE_LENGTH), errorMessage = null)
+        }
+    }
+
+    fun verifyCode() {
+        val state = _uiState.value
+        if (state.isLoading || state.isCodeVerified || !state.isRequestAccepted || state.code.length != RECOVERY_CODE_LENGTH) return
+        _uiState.update { it.copy(isLoading = true, errorMessage = null, code = "") }
+        viewModelScope.launch {
+            verifyPasswordRecovery(state.submittedEmail, state.code).fold(
+                onSuccess = { accessToken ->
+                    recoveryAccessToken = accessToken
+                    _uiState.update { it.copy(isLoading = false, isCodeVerified = true) }
+                },
+                onFailure = { error ->
+                    _uiState.update { it.copy(isLoading = false, errorMessage = error.message) }
+                },
+            )
+        }
+    }
+
     fun submitNewPassword() {
         if (_uiState.value.isLoading || _uiState.value.isPasswordResetSuccess) return
         val password = _uiState.value.newPassword
@@ -137,9 +156,10 @@ class RecoveryViewModel @Inject constructor(
 
         _uiState.update { it.copy(isLoading = true, errorMessage = null, newPassword = "") }
         viewModelScope.launch {
-            val result = completePasswordReset(password)
+            val result = completePasswordReset(recoveryAccessToken, password)
             result.fold(
                 onSuccess = {
+                    recoveryAccessToken = null
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -149,9 +169,11 @@ class RecoveryViewModel @Inject constructor(
                     }
                 },
                 onFailure = { throwable ->
+                    if (throwable is RecoveryCodeException) recoveryAccessToken = null
                     _uiState.update {
                         it.copy(
                             isLoading = false,
+                            isCodeVerified = recoveryAccessToken != null,
                             errorMessage = throwable.message ?: "Error al actualizar la contraseña.",
                             newPassword = "",
                         )

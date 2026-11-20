@@ -57,3 +57,6 @@ data class ProblemDto(
 data class RecoveryRequestDto(
     val email: String,
 )
+
+@Serializable
+internal class RecoveryPasswordDto(val password: String)

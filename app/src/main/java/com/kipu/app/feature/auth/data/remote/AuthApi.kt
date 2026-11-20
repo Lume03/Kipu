@@ -6,7 +6,9 @@ import com.kipu.app.feature.auth.data.withAuthTimeout
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -14,6 +16,7 @@ import io.ktor.http.contentType
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface ApiResponse<out T> {
     data class Success<T>(val data: T) : ApiResponse<T>
@@ -81,10 +84,16 @@ class AuthApi @Inject constructor(
     }
 
     /** Confirms the 6-digit code mailed at registration; success returns the same session envelope as [login]. */
-    suspend fun verifyOtp(request: VerifyOtpRequestDto): ApiResponse<SessionEnvelopeDto> {
+    suspend fun verifyOtp(request: VerifyOtpRequestDto): ApiResponse<SessionEnvelopeDto> =
+        verifyCode("verify-otp", request)
+
+    suspend fun verifyRecovery(request: VerifyOtpRequestDto): ApiResponse<SessionEnvelopeDto> =
+        verifyCode("verify-recovery", request)
+
+    private suspend fun verifyCode(path: String, request: VerifyOtpRequestDto): ApiResponse<SessionEnvelopeDto> {
         return try {
             withAuthTimeout {
-                val response = httpClient.post("functions/v1/auth-access/verify-otp") {
+                val response = httpClient.post("functions/v1/auth-access/$path") {
                     contentType(ContentType.Application.Json)
                     setBody(request)
                 }
@@ -100,7 +109,6 @@ class AuthApi @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            SecureLog.e("AuthApi", "Verify OTP request failed (${e.javaClass.simpleName})", e)
             ApiResponse.NetworkFailure(e)
         }
     }
@@ -145,6 +153,36 @@ class AuthApi @Inject constructor(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ApiResponse.NetworkFailure(e)
+        }
+    }
+
+    suspend fun updateRecoveryPassword(accessToken: String, newPassword: String): ApiResponse<Unit> {
+        return try {
+            val status = withAuthTimeout {
+                httpClient.put("auth/v1/user") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(RecoveryPasswordDto(newPassword))
+                }.status
+            }
+            if (status != HttpStatusCode.OK) return ApiResponse.Error(status.value, null)
+            try {
+                withAuthTimeout {
+                    withTimeoutOrNull(1_500) {
+                        httpClient.post("auth/v1/logout?scope=local") { bearerAuth(accessToken) }
+                    }
+                    Unit
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The password is already updated. The temporary session is never persisted.
+            }
+            ApiResponse.Success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

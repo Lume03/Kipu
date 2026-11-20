@@ -19,6 +19,7 @@ type ProviderResult = { error?: { message: string; status?: number; code?: strin
 export type Dependencies = {
   beginOtpVerify?: (ip: string, email: string, attemptId: string) => Promise<{ rate: OtpSlot; status?: OtpStatus }>;
   beginOtpResend?: (ip: string, email: string) => Promise<{ rate: OtpSlot; slot?: OtpSlot }>;
+  beginRecoverySend?: (ip: string, guardKey: string) => Promise<{ rate: OtpSlot; slot?: OtpSlot }>;
   finishOtpVerify?: (email: string, attemptId: string, outcome: "failure" | "success" | "release") => Promise<OtpFailure | Record<string, never>>;
   getOtpStatus?: (email: string, attemptId: string) => Promise<OtpStatus>;
   registerOtpFailure?: (email: string, attemptId: string) => Promise<OtpFailure>;
@@ -26,7 +27,7 @@ export type Dependencies = {
   resetOtpFailures?: (email: string, attemptId: string) => Promise<void>;
   releaseOtpAttempt?: (email: string, attemptId: string) => Promise<void>;
   consumeResendSlot?: (email: string) => Promise<OtpSlot>;
-  verifyOtpWithAuth?: (email: string, token: string) => Promise<ProviderResult>;
+  verifyOtpWithAuth?: (email: string, token: string, type: "signup" | "recovery") => Promise<ProviderResult>;
   resendOtpWithAuth?: (email: string) => Promise<ProviderResult>;
   consumeRateBucket: (bucketKey: string) => Promise<RateBucketResult>;
   checkEmailExists: (email: string) => Promise<boolean>;
@@ -49,10 +50,7 @@ export type Dependencies = {
     };
     error?: { message: string; status?: number; code?: string };
   }>;
-  resetPasswordForEmail: (
-    email: string,
-  ) => Promise<{ error?: { message: string } }>;
-  sleep?: (ms: number) => Promise<void>;
+  resetPasswordForEmail: (email: string) => Promise<ProviderResult>;
 };
 
 const corsHeaders = {
@@ -120,7 +118,7 @@ export function createAuthAccessHandler(deps: Dependencies) {
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid body");
       body = parsed as Record<string, unknown>;
     } catch {
-      if (path === "verify-otp" || path === "resend-otp") {
+      if (["verify-otp", "resend-otp", "recovery", "verify-recovery"].includes(path ?? "")) {
         return json({ type: "invalid_request", status: 422, title: "Solicitud inválida", detail: "Envía un objeto JSON válido." }, 422, { "content-type": "application/problem+json" });
       }
       return json({ status: 400, title: "Invalid JSON body" }, 400);
@@ -142,7 +140,9 @@ export function createAuthAccessHandler(deps: Dependencies) {
       return { allowed: true, retryAfterSeconds: 0 };
     }
 
-    if (path === "verify-otp" || path === "resend-otp") {
+    const verifyCode = path === "verify-otp" || path === "verify-recovery";
+    const recoveryCode = path === "recovery" || path === "verify-recovery";
+    if (verifyCode || recoveryCode || path === "resend-otp") {
       const problem = (type: string, status: number, title: string, detail: string, extra: Record<string, unknown> = {}) =>
         json({ type, title, status, detail, ...extra }, status, {
           "content-type": "application/problem+json",
@@ -150,42 +150,47 @@ export function createAuthAccessHandler(deps: Dependencies) {
         });
       const unavailable = () => problem("provider_unavailable", 503, "Servicio no disponible", "No se pudo procesar la solicitud. Inténtalo nuevamente.");
       const limited = (type: string, seconds: number) => problem(type, 429, "Demasiados intentos", "Espera antes de intentar nuevamente.", { retry_after_seconds: seconds });
-      if (!validateEmail(body.email) || (path === "verify-otp" && (typeof body.token !== "string" || !/^[0-9]{6}$/.test(body.token)))) {
+      if (!validateEmail(body.email) || (verifyCode && (typeof body.token !== "string" || !/^[0-9]{6}$/.test(body.token)))) {
         return problem("invalid_request", 422, "Solicitud inválida", "Revisa el correo y el código ingresados.");
       }
       const attemptId = crypto.randomUUID();
+      const guardKey = recoveryCode ? `recovery:${normalizedEmail}` : normalizedEmail;
       let attemptActive = false;
       try {
-        const begin = path === "verify-otp" ? await deps.beginOtpVerify!(clientIp, normalizedEmail, attemptId) : await deps.beginOtpResend!(clientIp, normalizedEmail);
+        const begin = verifyCode
+          ? await deps.beginOtpVerify!(clientIp, guardKey, attemptId)
+          : await (recoveryCode ? deps.beginRecoverySend! : deps.beginOtpResend!)(clientIp, guardKey);
         const status = "status" in begin ? begin.status : undefined;
         if (status?.locked) return limited("otp_locked", status.retry_after_seconds);
         if (status?.busy) return unavailable();
         attemptActive = status !== undefined && !status.locked && !status.busy && begin.rate.allowed;
         if (!begin.rate.allowed) return limited("rate_limited", begin.rate.retry_after_seconds);
-        if (path === "verify-otp" && status) {
-          const result = await deps.verifyOtpWithAuth!(normalizedEmail, body.token as string);
+        if (verifyCode) {
+          if (!status) return unavailable();
+          const result = await deps.verifyOtpWithAuth!(normalizedEmail, body.token as string, recoveryCode ? "recovery" : "signup");
           if (result.error) {
             if (![400, 403, 404, 422].includes(result.error.status ?? 0)) return unavailable();
             if (status.last_sent_at && Date.now() - Date.parse(status.last_sent_at) > 600_000) {
               return problem("otp_expired", 410, "Código vencido", "Solicita un nuevo código de verificación.");
             }
             attemptActive = false; // On RPC failure the lease expires; never issue a second finish.
-            const failure = await deps.finishOtpVerify!(normalizedEmail, attemptId, "failure") as OtpFailure;
+            const failure = await deps.finishOtpVerify!(guardKey, attemptId, "failure") as OtpFailure;
             if (failure.locked) return limited("otp_locked", failure.retry_after_seconds);
             return problem("otp_invalid", 400, "Código incorrecto", "El código ingresado no es válido.", { attempts_left: Math.max(0, 5 - failure.failures) });
           }
           if (!result.session) return unavailable();
           attemptActive = false;
-          await deps.finishOtpVerify!(normalizedEmail, attemptId, "success");
+          await deps.finishOtpVerify!(guardKey, attemptId, "success");
           return json(result.session, 200, { "Cache-Control": "private, no-store", "Pragma": "no-cache" });
         }
         const slot = "slot" in begin ? begin.slot : undefined;
         if (!slot) return unavailable();
         if (!slot.allowed) return limited(slot.reason === "limit" ? "resend_limit" : "resend_cooldown", slot.retry_after_seconds);
-        if (!deps.resendOtpWithAuth) return unavailable();
+        const sendCode = recoveryCode ? deps.resetPasswordForEmail : deps.resendOtpWithAuth;
+        if (!sendCode) return unavailable();
         let result: ProviderResult;
         try {
-          result = await deps.resendOtpWithAuth(normalizedEmail);
+          result = await sendCode(normalizedEmail);
         } catch {
           // A slow SMTP call can time out only for a real address as well.
           result = {};
@@ -195,14 +200,14 @@ export function createAuthAccessHandler(deps: Dependencies) {
         // mail delivery. Storage and invalid API credentials fail
         // closed without exposing a provider error tied to an identity.
         if (result.error && (!result.error.status || result.error.status === 401)) return unavailable();
-        await deps.markOtpSent!(normalizedEmail);
+        await deps.markOtpSent!(guardKey);
         return json({ status: "ACCEPTED" }, 202);
       } catch {
         return unavailable();
       } finally {
         if (attemptActive) {
           // A failed release retains the lease for 30s, closing access safely.
-          try { await deps.finishOtpVerify!(normalizedEmail, attemptId, "release"); } catch { /* lease expires */ }
+          try { await deps.finishOtpVerify!(guardKey, attemptId, "release"); } catch { /* lease expires */ }
         }
       }
     }
@@ -341,34 +346,6 @@ export function createAuthAccessHandler(deps: Dependencies) {
       );
     }
 
-    if (path === "recovery") {
-      const { email } = body;
-
-      const rate = await checkRateLimits("recovery");
-      if (!rate.allowed) {
-        return json(
-          {
-            status: 429,
-            title: "Too Many Requests",
-            retry_after_seconds: rate.retryAfterSeconds,
-          },
-          429,
-          { "Retry-After": rate.retryAfterSeconds.toString() },
-        );
-      }
-
-      if (validateEmail(email)) {
-        await deps.resetPasswordForEmail(normalizedEmail);
-      }
-
-      // Timing normalization to protect against timing enumeration (SC-002)
-      if (deps.sleep) {
-        await deps.sleep(50);
-      }
-
-      return json({ status: "ACCEPTED" }, 202);
-    }
-
     return json({ status: 404, title: "Endpoint Not Found" }, 404);
   };
 }
@@ -414,7 +391,7 @@ export function createDefaultDeps(runtime: {
       const x = v as Record<string, unknown>;
       return typeof x.allowed === "boolean" && integer(x.retry_after_seconds) && (x.allowed || ((x.retry_after_seconds as number) > 0 && (reasons.length === 0 || reasons.includes(String(x.reason)))));
     };
-    if (name === "auth_otp_begin_verify" || name === "auth_otp_begin_resend") {
+    if (["auth_otp_begin_verify", "auth_otp_begin_resend", "auth_otp_begin_recovery_send"].includes(name)) {
       if (!slotValid(data.rate, [])) throw new Error("Invalid OTP rate response");
       const rate = data.rate as OtpSlot;
       if (name === "auth_otp_begin_verify") {
@@ -440,7 +417,7 @@ export function createDefaultDeps(runtime: {
         const error = await response.json().catch(() => ({}));
         return { error: { message: "Auth request failed", status: response.status, code: error.error_code ?? error.code } };
       }
-      if (endpoint === "resend") { await response.arrayBuffer(); return {}; }
+      if (endpoint !== "verify") { await response.arrayBuffer(); return {}; }
       const data = await response.json();
       if (typeof data.access_token !== "string" || !data.access_token || typeof data.refresh_token !== "string" || !data.refresh_token || typeof data.expires_in !== "number" || !Number.isFinite(data.expires_in) || data.expires_in <= 0 || typeof data.token_type !== "string" || !data.token_type || typeof data.user?.id !== "string" || !data.user.id) throw new Error("Invalid session");
       succeeded = true;
@@ -448,13 +425,14 @@ export function createDefaultDeps(runtime: {
     } finally {
       // Resend always pads to 4.1s: only known emails trigger an SMTP send.
       // Verify pads failures to 0.8s; a session already proves knowledge of the code.
-      if (endpoint === "resend") await sleep(Math.max(0, 4100 - (performance.now() - started)));
+      if (endpoint !== "verify") await sleep(Math.max(0, 4100 - (performance.now() - started)));
       else if (!succeeded) await sleep(Math.max(0, 800 - (performance.now() - started)));
     }
   };
   return {
     beginOtpVerify: async (ip, email, attemptId) => await otpRpc("auth_otp_begin_verify", email, attemptId, { p_ip_key: ip }) as { rate: OtpSlot; status: OtpStatus },
     beginOtpResend: async (ip, email) => await otpRpc("auth_otp_begin_resend", email, undefined, { p_ip_key: ip }) as { rate: OtpSlot; slot?: OtpSlot },
+    beginRecoverySend: async (ip, guardKey) => await otpRpc("auth_otp_begin_recovery_send", guardKey, undefined, { p_ip_key: ip }) as { rate: OtpSlot; slot?: OtpSlot },
     finishOtpVerify: async (email, attemptId, outcome) => await otpRpc("auth_otp_finish_verify", email, attemptId, { p_outcome: outcome }) as OtpFailure,
     getOtpStatus: async (email, attemptId) => await otpRpc("auth_otp_status", email, attemptId) as OtpStatus,
     registerOtpFailure: async (email, attemptId) => await otpRpc("auth_otp_register_failure", email, attemptId) as OtpFailure,
@@ -462,7 +440,7 @@ export function createDefaultDeps(runtime: {
     resetOtpFailures: async (email, attemptId) => { await otpRpc("auth_otp_reset_failures", email, attemptId); },
     releaseOtpAttempt: async (email, attemptId) => { await otpRpc("auth_otp_release_attempt", email, attemptId); },
     consumeResendSlot: async (email) => await otpRpc("auth_otp_consume_resend", email) as OtpSlot,
-    verifyOtpWithAuth: (email, token) => authOtp("verify", { type: "signup", email, token }),
+    verifyOtpWithAuth: (email, token, type) => authOtp("verify", { type, email, token }),
     resendOtpWithAuth: (email) => authOtp("resend", { type: "signup", email }),
     consumeRateBucket: async (bucketKey: string): Promise<RateBucketResult> => {
       const baseUrl = getBaseUrl();
@@ -583,26 +561,8 @@ export function createDefaultDeps(runtime: {
       };
     },
 
-    resetPasswordForEmail: async (email: string) => {
-      const baseUrl = getBaseUrl();
-      const anonKey = getAnonKey();
-      const redirectTo = env("KIPU_AUTH_REDIRECT_URL") ?? "https://kipu.app/auth/recovery";
-      const res = await fetch(`${baseUrl}/auth/v1/recover?redirect_to=${encodeURIComponent(redirectTo)}`, {
-        method: "POST",
-        headers: {
-          apikey: anonKey,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ email }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ message: "Password recovery failed" }));
-        return { error: { message: err.msg || err.message || "Password recovery failed" } };
-      }
-      return {};
-    },
+    resetPasswordForEmail: (email) => authOtp("recover", { email }),
 
-    sleep,
   };
 }
 
