@@ -1,0 +1,143 @@
+package com.kipu.app.feature.movements.presentation
+
+import com.kipu.app.core.session.LocalAccess
+import com.kipu.app.core.session.RemoteSession
+import com.kipu.app.core.session.SessionCoordinator
+import com.kipu.app.feature.movements.data.TextMovementStore
+import com.kipu.app.feature.movements.data.TextMovementWriteException
+import com.kipu.app.feature.movements.data.TextMovementWriteIssue
+import com.kipu.app.feature.movements.domain.DraftField
+import com.kipu.app.feature.movements.domain.LocalRuleParser
+import com.kipu.app.feature.movements.domain.textDraftTestContext
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TextMovementViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+    private val access = MutableStateFlow<LocalAccess>(LocalAccess.Available("owner", RemoteSession.RefreshRequired("owner")))
+    private val session = mockk<SessionCoordinator> { every { localAccess } returns access }
+    private val store = mockk<TextMovementStore>()
+    private lateinit var viewModel: TextMovementViewModel
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+        coEvery { store.loadContext("owner") } returns textDraftTestContext
+        viewModel = TextMovementViewModel(session, store, LocalRuleParser())
+    }
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
+    @Test
+    fun missingAmountAndUnknownAccountBlockSave() = runTest {
+        interpret("Pagué el taxi")
+        runCurrent()
+        assertEquals(DraftField.AMOUNT, viewModel.state.value.blockingField)
+        assertFalse(viewModel.state.value.canSave)
+        viewModel.save()
+        runCurrent()
+        coVerify(exactly = 0) { store.save(any(), any(), any()) }
+
+        assertTrue(viewModel.correct(0, "fueron 12"))
+        assertEquals(DraftField.ACCOUNT, viewModel.state.value.blockingField)
+        assertTrue(viewModel.correct(0, "con efectivo"))
+        assertTrue(viewModel.state.value.canSave)
+    }
+
+    @Test
+    fun partialCorrectionOnlyChangesAmount() = runTest {
+        interpret("Gasté 35 en almuerzo con BCP ayer")
+        runCurrent()
+        val before = viewModel.state.value.drafts.single()
+        assertTrue(viewModel.correct(0, "fueron 45"))
+        assertEquals(before.copy(amountMinor = 4500), viewModel.state.value.drafts.single())
+    }
+
+    @Test
+    fun pickingCategoryAlternativeResolvesReview() = runTest {
+        interpret("50 en Tambo con efectivo")
+        runCurrent()
+        val draft = viewModel.state.value.drafts.single()
+        assertEquals(listOf("food", "home"), draft.categoryAlternatives)
+        assertFalse(viewModel.state.value.canSave)
+        viewModel.updateDraft(0) { it.copy(categoryId = "home", categoryAlternatives = emptyList()) }
+        assertTrue(viewModel.state.value.canSave)
+    }
+
+    @Test
+    fun duplicateRequiresExplicitConfirmation() = runTest {
+        interpret("Taxi 12 con efectivo")
+        runCurrent()
+        coEvery { store.save("owner", any(), false) } throws TextMovementWriteException(TextMovementWriteIssue.DUPLICATE)
+        coEvery { store.save("owner", any(), true) } returns listOf("id")
+        viewModel.save()
+        runCurrent()
+        assertTrue(viewModel.state.value.possibleDuplicate)
+        assertFalse(viewModel.state.value.canSave)
+        assertNull(viewModel.undo.value)
+        viewModel.save(allowDuplicate = true)
+        runCurrent()
+        assertEquals(listOf("id"), viewModel.undo.value?.ids)
+    }
+
+    @Test
+    fun undoReversesAllMovementsInTheBatchOnce() = runTest {
+        interpret("Taxi 12 con efectivo y almuerzo 28 en BCP")
+        runCurrent()
+        val drafts = viewModel.state.value.drafts
+        val ids = listOf("taxi", "almuerzo")
+        coEvery { store.save("owner", drafts, false) } returns ids
+        coEvery { store.undo("owner", ids, "QA") } returns Unit
+        viewModel.save()
+        runCurrent()
+        val notice = requireNotNull(viewModel.undo.value)
+        viewModel.undoSave(notice, "QA")
+        viewModel.undoSave(notice, "QA")
+        runCurrent()
+        coVerify(exactly = 1) { store.undo("owner", ids, "QA") }
+        assertNull(viewModel.undo.value)
+    }
+
+    @Test
+    fun undoExpiresAfterSixSeconds() = runTest {
+        interpret("Taxi 12 con efectivo")
+        runCurrent()
+        coEvery { store.save("owner", any(), false) } returns listOf("id")
+        viewModel.save()
+        runCurrent()
+        advanceTimeBy(5999)
+        runCurrent()
+        assertNotNull(viewModel.undo.value)
+        advanceTimeBy(1)
+        runCurrent()
+        assertNull(viewModel.undo.value)
+        viewModel.undoSave(TextMovementUndo("owner", listOf("id")), "QA")
+        coVerify(exactly = 0) { store.undo(any(), any(), any()) }
+    }
+
+    private fun interpret(text: String) {
+        viewModel.changePhrase(text)
+        viewModel.interpret()
+    }
+}

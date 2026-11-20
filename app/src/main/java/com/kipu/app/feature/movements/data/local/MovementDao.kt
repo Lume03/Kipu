@@ -113,6 +113,22 @@ interface MovementDao {
         windowMillis: Long,
     ): List<TransactionEntity>
 
+    @Query(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM transactions
+            WHERE user_id = :owner AND type = :type AND amount_minor = :amount
+              AND currency_code = :currency AND category_id = :category
+              AND occurred_at >= :start AND occurred_at < :end
+              AND status IN ('ACTIVE', 'CONFIRMED', 'REVISED')
+              AND sync_status NOT IN ('FAILED_PERMANENT', 'CONFLICT')
+        )
+        """
+    )
+    suspend fun hasTextMovementDuplicate(
+        owner: String, type: String, amount: Long, currency: String, category: String, start: Long, end: Long,
+    ): Boolean
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTransaction(transaction: TransactionEntity)
 

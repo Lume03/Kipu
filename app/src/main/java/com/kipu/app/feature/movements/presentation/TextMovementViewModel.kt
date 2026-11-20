@@ -1,0 +1,189 @@
+package com.kipu.app.feature.movements.presentation
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.kipu.app.core.session.LocalAccess
+import com.kipu.app.core.session.SessionCoordinator
+import com.kipu.app.feature.movements.data.TextMovementStore
+import com.kipu.app.feature.movements.data.TextMovementWriteException
+import com.kipu.app.feature.movements.data.TextMovementWriteIssue
+import com.kipu.app.feature.movements.domain.DraftField
+import com.kipu.app.feature.movements.domain.LocalRuleParser
+import com.kipu.app.feature.movements.domain.MovementDraft
+import com.kipu.app.feature.movements.domain.MovementDraftContext
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class TextMovementError { UNRECOGNIZED, LOAD_FAILED, SAVE_FAILED }
+
+data class TextMovementState(
+    val phrase: String = "",
+    val drafts: List<MovementDraft> = emptyList(),
+    val context: MovementDraftContext? = null,
+    val busy: Boolean = false,
+    val submitted: Boolean = false,
+    val possibleDuplicate: Boolean = false,
+    val error: TextMovementError? = null,
+) {
+    val blockingField: DraftField?
+        get() = drafts.firstNotNullOfOrNull { it.blockingField }
+
+    val canSave: Boolean
+        get() = drafts.isNotEmpty() && !busy && !submitted && !possibleDuplicate && blockingField == null
+}
+
+data class TextMovementUndo(val owner: String, val ids: List<String>)
+
+@HiltViewModel
+class TextMovementViewModel @Inject constructor(
+    private val session: SessionCoordinator,
+    private val store: TextMovementStore,
+    private val parser: LocalRuleParser,
+) : ViewModel() {
+    private val _state = MutableStateFlow(TextMovementState())
+    val state = _state.asStateFlow()
+
+    private val _undo = MutableStateFlow<TextMovementUndo?>(null)
+    val undo = _undo.asStateFlow()
+
+    private val _undoFailed = MutableStateFlow(false)
+    val undoFailed = _undoFailed.asStateFlow()
+
+    private var expiry: Job? = null
+    private val owner: String? get() = (session.localAccess.value as? LocalAccess.Available)?.userId
+
+    init {
+        viewModelScope.launch {
+            var lastOwner: String? = null
+            session.localAccess.collect { access ->
+                val current = when (access) {
+                    is LocalAccess.Available -> access.userId
+                    is LocalAccess.Protected -> access.userId
+                    LocalAccess.NoOwner -> null
+                }
+                if (current != lastOwner) {
+                    _undo.value = null
+                    _undoFailed.value = false
+                    if (lastOwner != null) _state.value = TextMovementState()
+                    lastOwner = current
+                }
+            }
+        }
+    }
+
+    fun changePhrase(phrase: String) {
+        if (!_state.value.busy) _state.update { it.copy(phrase = phrase, error = null) }
+    }
+
+    fun interpret() {
+        val current = _state.value
+        val user = owner ?: return
+        if (current.busy || current.phrase.isBlank()) return
+        _state.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val context = store.loadContext(user)
+                if (user != owner) return@launch
+                val results = parser.parse(current.phrase, context)
+                _state.update {
+                    it.copy(context = context, drafts = results, possibleDuplicate = false,
+                        error = TextMovementError.UNRECOGNIZED.takeIf { results.isEmpty() })
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (user == owner) _state.update { it.copy(error = TextMovementError.LOAD_FAILED) }
+            } finally {
+                _state.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    fun editPhrase() {
+        if (!_state.value.busy) _state.update { it.copy(drafts = emptyList(), possibleDuplicate = false, error = null) }
+    }
+
+    fun discard() {
+        if (!_state.value.busy) _state.value = TextMovementState()
+    }
+
+    fun updateDraft(index: Int, transform: (MovementDraft) -> MovementDraft) {
+        _state.update { current ->
+            if (current.busy || index !in current.drafts.indices) return@update current
+            current.copy(drafts = current.drafts.mapIndexed { i, draft -> if (i == index) transform(draft) else draft },
+                possibleDuplicate = false, error = null)
+        }
+    }
+
+    fun removeDraft(index: Int) {
+        _state.update { current ->
+            if (current.busy || current.drafts.size <= 1) return@update current
+            current.copy(drafts = current.drafts.filterIndexed { i, _ -> i != index }, possibleDuplicate = false, error = null)
+        }
+    }
+
+    fun correct(index: Int, text: String): Boolean {
+        val context = _state.value.context ?: return false
+        val original = _state.value.drafts.getOrNull(index) ?: return false
+        if (_state.value.busy) return false
+        val corrected = parser.correct(text, original, context)
+        if (corrected == original) return false
+        updateDraft(index) { corrected }
+        return true
+    }
+
+    fun save(allowDuplicate: Boolean = false) {
+        val current = _state.value
+        val user = owner ?: return
+        if (current.busy || current.submitted || current.drafts.isEmpty() || current.blockingField != null ||
+            current.possibleDuplicate != allowDuplicate) return
+        _state.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val ids = store.save(user, current.drafts, allowDuplicate)
+                if (user != owner) return@launch
+                _state.update { it.copy(submitted = true, possibleDuplicate = false) }
+                val notice = TextMovementUndo(user, ids)
+                expiry?.cancel()
+                _undo.value = notice
+                expiry = viewModelScope.launch {
+                    delay(6000)
+                    if (_undo.value == notice) _undo.value = null
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (user == owner) {
+                    val duplicate = (error as? TextMovementWriteException)?.issue == TextMovementWriteIssue.DUPLICATE
+                    _state.update { it.copy(possibleDuplicate = duplicate, error = TextMovementError.SAVE_FAILED.takeUnless { duplicate }) }
+                }
+            } finally {
+                _state.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    fun undoSave(notice: TextMovementUndo, reason: String) {
+        if (notice != _undo.value || notice.owner != owner) return
+        expiry?.cancel()
+        _undo.value = null
+        viewModelScope.launch {
+            try {
+                store.undo(notice.owner, notice.ids, reason)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (notice.owner == owner) _undoFailed.value = true
+            }
+        }
+    }
+
+    fun clearUndoError() { _undoFailed.value = false }
+}

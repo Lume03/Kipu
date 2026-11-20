@@ -1,0 +1,224 @@
+package com.kipu.app.feature.movements.data
+
+import androidx.room.withTransaction
+import com.kipu.app.core.database.KipuDatabase
+import com.kipu.app.core.finance.domain.model.CardId
+import com.kipu.app.core.finance.domain.model.Money
+import com.kipu.app.core.finance.domain.model.OperationId
+import com.kipu.app.core.finance.domain.model.UserId
+import com.kipu.app.feature.accounts.domain.model.AccountPreset
+import com.kipu.app.feature.accounts.domain.model.AccountType
+import com.kipu.app.feature.accounts.domain.model.CreditCard
+import com.kipu.app.feature.accounts.domain.model.MovementAccountSource
+import com.kipu.app.feature.accounts.domain.usecase.ConfirmCreditPurchase
+import com.kipu.app.feature.accounts.domain.usecase.ObserveInstruments
+import com.kipu.app.feature.categories.domain.CategoriesRepository
+import com.kipu.app.feature.categories.domain.CategoryRules
+import com.kipu.app.feature.categories.domain.MerchantAliasEvaluation
+import com.kipu.app.feature.categories.domain.MerchantAliasRules
+import com.kipu.app.feature.categories.domain.MerchantCategoryPreferenceRules
+import com.kipu.app.feature.categories.domain.MerchantPreferenceResolution
+import com.kipu.app.feature.categories.domain.MerchantTextMatcher
+import com.kipu.app.feature.categories.domain.model.CategoryType
+import com.kipu.app.feature.categories.domain.usecase.ObserveCategories
+import com.kipu.app.feature.movements.data.sync.MovementSyncScheduler
+import com.kipu.app.feature.movements.domain.DraftAccount
+import com.kipu.app.feature.movements.domain.DraftCategory
+import com.kipu.app.feature.movements.domain.DraftMerchant
+import com.kipu.app.feature.movements.domain.MovementDraft
+import com.kipu.app.feature.movements.domain.MovementDraftContext
+import com.kipu.app.feature.movements.domain.MovementMaintenanceRepository
+import com.kipu.app.feature.movements.domain.RegisterTransaction
+import com.kipu.app.feature.movements.domain.VoidTransaction
+import com.kipu.app.feature.movements.domain.model.MovementMutationResult
+import com.kipu.app.feature.movements.domain.model.MovementRevisionCommand
+import com.kipu.app.feature.movements.domain.model.MovementSource
+import com.kipu.app.feature.movements.domain.model.MovementType
+import com.kipu.app.feature.movements.domain.model.RegisterTransactionCommand
+import com.kipu.app.feature.movements.domain.model.RegisterTransactionResult
+import java.time.LocalDate
+import java.time.ZonedDateTime
+import java.util.UUID
+import javax.inject.Inject
+import kotlinx.coroutines.flow.first
+
+enum class TextMovementWriteIssue { DUPLICATE, SAVE_FAILED, UNDO_FAILED }
+class TextMovementWriteException(val issue: TextMovementWriteIssue) : IllegalStateException()
+
+class TextMovementStore @Inject constructor(
+    private val instruments: ObserveInstruments,
+    private val observeCategories: ObserveCategories,
+    private val categories: CategoriesRepository,
+    private val database: KipuDatabase,
+    private val registerTransaction: RegisterTransaction,
+    private val confirmCreditPurchase: ConfirmCreditPurchase,
+    private val maintenance: MovementMaintenanceRepository,
+    private val voidTransaction: VoidTransaction,
+    private val syncScheduler: MovementSyncScheduler,
+    private val displayPreferences: MovementDisplayPreferences,
+) {
+    suspend fun loadContext(owner: String): MovementDraftContext {
+        val user = UserId(owner)
+        val availableCategories = observeCategories(user).first().flatMap { root ->
+            (listOf(root) + root.subcategories).filter { item ->
+                !root.category.isPlanLocked && !item.category.isPlanLocked &&
+                    CategoryRules.isEligibleForAssignment(item.category, root.category)
+            }
+        }
+        val assignments = availableCategories.map { item ->
+            DraftCategory(item.category.id.value, item.displayName, when (item.category.categoryType) {
+                CategoryType.EXPENSE -> MovementType.EXPENSE
+                CategoryType.INCOME -> MovementType.INCOME
+                CategoryType.GENERAL -> null
+            })
+        }
+        val accounts = instruments.observeAccounts(activeOnly = true).first()
+            .filter { it.userId == user && !it.isPlanLocked && !it.isArchived && it.type != AccountType.CREDIT_LIABILITY }
+            .map { account ->
+                val aliases = when (account.type) {
+                    AccountType.CASH -> listOf("efectivo", "cash")
+                    else -> listOfNotNull(account.preset?.name?.takeUnless { it == "GENERIC" }?.replace('_', ' '))
+                }
+                DraftAccount(account.id.value, account.alias, account.currency, aliases)
+            }
+        val cards = instruments.observeCards(activeOnly = true).first().filterIsInstance<CreditCard>()
+            .filter { it.userId == user && !it.isPlanLocked && !it.isArchived }
+            .map { card ->
+                DraftAccount(
+                    card.id.value, card.alias ?: listOf(card.issuer, card.network.name).joinToString(" "), card.currency,
+                    listOf(card.issuer, card.network.name, "tarjeta " + card.lastFourDigits), isCredit = true,
+                )
+            }
+        val catalog = categories.observeMerchantCatalog().first()
+        val aliasRules = categories.observeMerchantAliasRules(user).first()
+        val preferences = categories.observeMerchantCategoryPreferences(user).first()
+        val merchantsById = catalog.filter { it.isActive }.associateBy { it.id }
+        val classificationCategories = availableCategories.map { it.category }
+        return MovementDraftContext(LocalDate.now(), assignments, accounts + cards) { text, type ->
+            val aliasText = merchantPhrase.find(text)?.groupValues?.get(1)?.trim() ?: text
+            val alias = MerchantAliasRules.evaluate(user, aliasText, aliasRules, merchantsById.keys)
+            val merchant = when (alias) {
+                is MerchantAliasEvaluation.Match -> merchantsById[alias.merchantId]
+                is MerchantAliasEvaluation.NeedsReview -> null
+                MerchantAliasEvaluation.NoMatch -> MerchantTextMatcher.suggest(aliasText, catalog)
+            }
+            merchant?.let {
+                val classification = MerchantCategoryPreferenceRules.resolve(
+                    user, it.id, preferences, classificationCategories, type, it.defaultCategoryId,
+                )
+                val category = when (classification) {
+                    is MerchantPreferenceResolution.Preferred -> classification.categoryId
+                    is MerchantPreferenceResolution.Suggested -> classification.categoryId
+                        .takeUnless { MerchantAliasRules.normalize(merchant.name) in ambiguousMerchants }
+                    else -> null
+                }
+                DraftMerchant(it.id.value.takeIf { alias is MerchantAliasEvaluation.Match || classification is MerchantPreferenceResolution.Preferred }, it.name, category?.value)
+            }
+        }
+    }
+
+    suspend fun save(owner: String, drafts: List<MovementDraft>, allowDuplicate: Boolean): List<String> {
+        val context = loadContext(owner)
+        val now = ZonedDateTime.now()
+        val zone = now.zone
+        val dao = database.movementDao()
+        val ids = database.withTransaction {
+            drafts.map { draft ->
+                require(draft.blockingField == null && draft.date <= now.toLocalDate())
+                val account = context.accounts.single { it.id == draft.accountId }
+                require(!account.isCredit || draft.type == MovementType.EXPENSE)
+                require(draft.currency == null || draft.currency == account.currency)
+                val amount = requireNotNull(draft.amountMinor)
+                val category = requireNotNull(draft.categoryId)
+                require(context.categories.any { it.id == category && (it.type == null || it.type == draft.type) })
+                val start = draft.date.atStartOfDay(zone).toInstant().toEpochMilli()
+                val end = draft.date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                if (!allowDuplicate && dao.hasTextMovementDuplicate(owner, draft.type.name, amount, account.currency.name, category, start, end)) {
+                    throw TextMovementWriteException(TextMovementWriteIssue.DUPLICATE)
+                }
+                val occurredAt = draft.date.atTime(now.toLocalTime()).atZone(zone).toInstant()
+                val operation = OperationId.generate()
+                val note = draft.note.takeIf(String::isNotBlank)
+                if (account.isCredit) {
+                    confirmCreditPurchase(
+                        cardId = CardId(account.id),
+                        amount = Money(amount, account.currency),
+                        merchant = note ?: account.name,
+                        effectiveAt = occurredAt,
+                        operationId = operation,
+                        categoryId = category,
+                        merchantId = draft.merchantId,
+                        note = note,
+                    ).getOrThrow()
+                    val id = checkNotNull(dao.getReceipt(owner, operation.value)?.transactionId)
+                    dao.setCaptureSource(owner, id, MovementSource.TEXT.name)
+                    id
+                } else {
+                    val selected = checkNotNull(database.accountDao().getById(owner, account.id))
+                    require(!selected.isArchived)
+                    val source = MovementAccountSource.of(
+                        selected.id, selected.linkedAccountId, AccountPreset.fromId(selected.presetId)?.name,
+                    )
+                    when (val result = registerTransaction(
+                        RegisterTransactionCommand(
+                            idempotencyKey = operation.value,
+                            userId = owner,
+                            type = draft.type,
+                            amountMinor = amount,
+                            currency = account.currency.name,
+                            sourceAccountId = source.accountId,
+                            categoryId = category,
+                            merchantId = draft.merchantId,
+                            occurredAt = occurredAt.toEpochMilli(),
+                            note = note,
+                            ignoreSimilarityWarning = allowDuplicate,
+                            captureSource = MovementSource.TEXT,
+                            paymentChannel = source.paymentChannel,
+                        ),
+                    )) {
+                        is RegisterTransactionResult.Success -> result.transaction.id
+                        is RegisterTransactionResult.SimilarTransactionWarning ->
+                            throw TextMovementWriteException(TextMovementWriteIssue.DUPLICATE)
+                        else -> throw TextMovementWriteException(TextMovementWriteIssue.SAVE_FAILED)
+                    }
+                }
+            }
+        }
+        // The existing registration paths also enqueue work; this enqueue observes the complete batch.
+        runCatching { syncScheduler.scheduleSync(owner) }
+        return ids
+    }
+
+    suspend fun undo(owner: String, transactionIds: List<String>, reason: String) {
+        database.withTransaction {
+            transactionIds.forEach { id ->
+                val head = checkNotNull(maintenance.getRevisionHead(owner, id))
+                val result = voidTransaction(owner, MovementRevisionCommand.Void(
+                    idempotencyKey = UUID.randomUUID().toString(),
+                    transactionId = id,
+                    expectedRevision = head.commandBaseRevision,
+                    reason = reason,
+                ))
+                if (result !is MovementMutationResult.Success) {
+                    throw TextMovementWriteException(TextMovementWriteIssue.UNDO_FAILED)
+                }
+            }
+        }
+        runCatching { syncScheduler.scheduleSync(owner) }
+        transactionIds.forEach { id ->
+            // Visibility is cosmetic; an error here cannot undo the committed reversal.
+            try {
+                displayPreferences.hide(owner, id)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: IllegalStateException) {
+                // The audited reversal is still visible in the history.
+            }
+        }
+    }
+
+    private companion object {
+        val merchantPhrase = Regex("""\ben (.+?)(?=\s+(?:con|desde|hoy|ayer|anteayer)\b|$)""", RegexOption.IGNORE_CASE)
+        val ambiguousMerchants = setOf("tambo", "tambo+", "wong")
+    }
+}
