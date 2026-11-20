@@ -57,6 +57,8 @@ import com.kipu.app.feature.movements.presentation.QuickMovementTextScreen
 import com.kipu.app.feature.movements.presentation.TextMovementViewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import androidx.navigation.NavType
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import com.kipu.app.core.security.LocalAuthenticatorGateway
@@ -133,6 +135,7 @@ import kotlinx.coroutines.currentCoroutineContext
 class MainActivity : FragmentActivity() {
     private companion object {
         const val TEXT_MOVEMENT_ROUTE = "movements/write"
+        const val TEXT_MOVEMENT_PATTERN = "$TEXT_MOVEMENT_ROUTE?voice={voice}"
     }
     @Inject lateinit var foregroundSync: com.kipu.app.core.sync.ForegroundSyncCoordinator
 
@@ -424,22 +427,29 @@ class MainActivity : FragmentActivity() {
                             val savedOne = stringResource(R.string.text_movement_saved)
                             val savedSeveral = stringResource(R.string.text_movement_saved_multiple)
                             val undoLabel = stringResource(R.string.text_movement_undo)
-                            val undoReason = stringResource(R.string.text_movement_undo_reason)
+                            val undoTextReason = stringResource(R.string.text_movement_undo_reason)
+                            val undoVoiceReason = stringResource(R.string.voice_movement_undo_reason)
                             val undoError = stringResource(R.string.text_movement_undo_error)
                             val openMovementForm = {
                                 if (rootTabRoute == ANALYSIS_ROUTE) navController.selectRootTab(RootTab.MONEY)
                                 navController.currentBackStackEntry?.savedStateHandle?.set("open_register_movement", true)
                             }
+                            val openMovementEntry = { voice: Boolean ->
+                                showMovementEntry = false
+                                textMovementViewModel.discard()
+                                navController.navigate("$TEXT_MOVEMENT_ROUTE?voice=$voice") { launchSingleTop = true }
+                            }
                             LaunchedEffect(undoTextMovement, accessState) {
                                 val notice = undoTextMovement ?: return@LaunchedEffect
                                 if ((accessState as? LocalAccess.Available)?.userId != notice.owner) return@LaunchedEffect
-                                if (navController.currentDestination?.route == TEXT_MOVEMENT_ROUTE) {
+                                if (navController.currentDestination?.route == TEXT_MOVEMENT_PATTERN) {
                                     navController.popBackStack()
                                     navController.selectRootTab(RootTab.MOVEMENTS)
                                 }
                                 val message = if (notice.ids.size == 1) savedOne else savedSeveral
                                 if (movementSnackbar.showSnackbar(message, undoLabel, duration = SnackbarDuration.Indefinite) == SnackbarResult.ActionPerformed) {
-                                    textMovementViewModel.undoSave(notice, undoReason)
+                                    val reason = if (notice.captureSource == com.kipu.app.feature.movements.domain.model.MovementSource.VOICE) undoVoiceReason else undoTextReason
+                                    textMovementViewModel.undoSave(notice, reason)
                                 }
                             }
                             LaunchedEffect(undoTextMovementFailed) {
@@ -470,6 +480,9 @@ class MainActivity : FragmentActivity() {
                                             } else {
                                                 null
                                             },
+                                            onRegisterLongClick = if (
+                                                rootTabRoute != PLANNING_ROUTE && accessState is LocalAccess.Available
+                                            ) ({ openMovementEntry(true) }) else null,
                                             onRegisterClick = {
                                                 if (accessState is LocalAccess.Available) {
                                                     if (rootTabRoute == PLANNING_ROUTE) {
@@ -568,9 +581,13 @@ class MainActivity : FragmentActivity() {
                                     predictivePopEnterTransition = { popEnter() },
                                     predictivePopExitTransition = { popExit() },
                                 ) {
-                                    composable(TEXT_MOVEMENT_ROUTE) {
+                                    composable(
+                                        TEXT_MOVEMENT_PATTERN,
+                                        arguments = listOf(navArgument("voice") { type = NavType.BoolType; defaultValue = false }),
+                                    ) { entry ->
                                         QuickMovementTextScreen(
                                             viewModel = textMovementViewModel,
+                                            startWithVoice = entry.arguments?.getBoolean("voice") == true,
                                             onClose = { navController.popBackStack() },
                                             onForm = {
                                                 navController.popBackStack()
@@ -610,11 +627,8 @@ class MainActivity : FragmentActivity() {
                             if (showMovementEntry && shouldShowBottomBar && accessState is LocalAccess.Available && lockState != LocalLockState.LOCKED) {
                                 MovementEntrySheet(
                                     onDismiss = { showMovementEntry = false },
-                                    onWrite = {
-                                        showMovementEntry = false
-                                        textMovementViewModel.discard()
-                                        navController.navigate(TEXT_MOVEMENT_ROUTE) { launchSingleTop = true }
-                                    },
+                                    onVoice = { openMovementEntry(true) },
+                                    onWrite = { openMovementEntry(false) },
                                     onForm = {
                                         showMovementEntry = false
                                         openMovementForm()

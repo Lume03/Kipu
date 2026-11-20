@@ -4,7 +4,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,8 +27,6 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.TrackChanges
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -69,6 +69,7 @@ fun KipuNavigationBar(
     onNavigateToAnalisis: () -> Unit = {},
     registerContentDescription: String? = null,
     registerLocked: Boolean = false,
+    onRegisterLongClick: (() -> Unit)? = null,
 ) {
     val isDineroSelected = currentRoute == ACCOUNTS_DASHBOARD_ROUTE
     val isMovimientosSelected = currentRoute == MOVEMENTS_HISTORY_PATTERN ||
@@ -123,29 +124,36 @@ fun KipuNavigationBar(
             }
 
             if (onRegisterClick != null) {
-                FloatingActionButton(
-                    onClick = onRegisterClick,
+                val interaction = remember { MutableInteractionSource() }
+                val pressed by interaction.collectIsPressedAsState()
+                val locked = registerLocked && isPlanificacionSelected
+                val description = registerContentDescription
+                    ?: if (isPlanificacionSelected) PlanningTab.GOALS.createDescription else registerMovementLabel
+                val longClickLabel = stringResource(R.string.voice_movement_shortcut_action)
+                Surface(
                     shape = CircleShape,
-                    containerColor = if (registerLocked && isPlanificacionSelected) colors.warningBg else colors.primaryDeep,
-                    contentColor = if (registerLocked && isPlanificacionSelected) colors.warningText else colors.onPrimaryDeep,
-                    elevation = FloatingActionButtonDefaults.elevation(
-                        defaultElevation = 4.dp,
-                        pressedElevation = 6.dp,
-                    ),
-                    modifier = Modifier
-                        .size(56.dp)
-                        .testTag("btn_root_register")
-                        .semantics {
-                            contentDescription = registerContentDescription
-                                ?: if (isPlanificacionSelected) "Crear meta" else registerMovementLabel
-                        },
+                    color = if (locked) colors.warningBg else colors.primaryDeep,
+                    contentColor = if (locked) colors.warningText else colors.onPrimaryDeep,
+                    shadowElevation = if (pressed) 6.dp else 4.dp,
+                    modifier = Modifier.size(56.dp).testTag("btn_root_register"),
                 ) {
-                    Icon(
-                        imageVector = if (registerLocked && isPlanificacionSelected) Icons.Default.Lock else Icons.Default.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(28.dp),
-                        tint = if (registerLocked && isPlanificacionSelected) colors.warningText else colors.onPrimaryDeep,
-                    )
+                    Box(
+                        Modifier.combinedClickable(
+                            interactionSource = interaction,
+                            indication = androidx.compose.material3.ripple(),
+                            role = Role.Button,
+                            onLongClickLabel = longClickLabel.takeIf { onRegisterLongClick != null },
+                            onLongClick = onRegisterLongClick,
+                            onClick = onRegisterClick,
+                        ).semantics { contentDescription = description },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (locked) Icons.Default.Lock else Icons.Default.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
                 }
             }
 

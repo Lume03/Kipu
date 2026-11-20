@@ -2,7 +2,6 @@
 <resources>
     <string name="text_movement_entry_title">¿Cómo quieres registrar?</string>
     <string name="text_movement_voice">Hablar</string>
-    <string name="text_movement_voice_later">Próximamente</string>
     <string name="text_movement_write">Escribir una frase</string>
     <string name="text_movement_write_description">Por ejemplo “taxi 12 ayer con efectivo”.</string>
     <string name="text_movement_form">Llenar el formulario</string>

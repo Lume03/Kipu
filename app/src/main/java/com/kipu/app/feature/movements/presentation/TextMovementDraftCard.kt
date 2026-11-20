@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -32,6 +33,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,6 +42,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -143,22 +148,48 @@ internal fun TextMovementDraftCard(
             }
         }
     }
+    var dictating by rememberSaveable { mutableStateOf(false) }
+    var focusCorrection by remember { mutableStateOf(false) }
+    val correctionFocus = remember { FocusRequester() }
+    LaunchedEffect(focusCorrection) {
+        if (focusCorrection) {
+            correctionFocus.requestFocus()
+            focusCorrection = false
+        }
+    }
     val correctionLabel = stringResource(R.string.text_movement_correction)
     OutlinedTextField(
         value = correction, onValueChange = { correction = it; correctionError = false },
         placeholder = { Text(stringResource(R.string.text_movement_correction_placeholder)) },
-        enabled = !busy, modifier = Modifier.fillMaxWidth().semantics { contentDescription = correctionLabel },
+        enabled = !busy, modifier = Modifier.fillMaxWidth().focusRequester(correctionFocus)
+            .semantics { contentDescription = correctionLabel },
         trailingIcon = {
-            IconButton(onClick = {
-                correctionError = !viewModel.correct(index, correction)
-                if (!correctionError) { correction = ""; focus.clearFocus() }
-            }, enabled = correction.isNotBlank() && !busy) {
-                Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.text_movement_apply))
+            Row {
+                IconButton(onClick = { focus.clearFocus(); dictating = true }, enabled = !busy) {
+                    Icon(Icons.Default.Mic, stringResource(R.string.voice_movement_correction))
+                }
+                IconButton(onClick = {
+                    correctionError = !viewModel.correct(index, correction)
+                    if (!correctionError) { correction = ""; focus.clearFocus() }
+                }, enabled = correction.isNotBlank() && !busy) {
+                    Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.text_movement_apply))
+                }
             }
         },
         supportingText = if (correctionError) ({ Text(stringResource(R.string.text_movement_no_correction)) }) else null,
         isError = correctionError,
     )
+    if (dictating) {
+        VoiceMovementSheet(
+            onTranscript = { text ->
+                dictating = false
+                correctionError = !viewModel.correct(index, text)
+                correction = text.takeIf { correctionError }.orEmpty()
+            },
+            onWrite = { dictating = false; focusCorrection = true },
+            onCancel = { dictating = false },
+        )
+    }
     editing?.let { field ->
         DraftFieldEditor(field, draft, context, close = { editing = null }) { changed ->
             edit { changed }

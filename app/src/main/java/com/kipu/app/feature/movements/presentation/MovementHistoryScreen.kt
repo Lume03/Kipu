@@ -905,9 +905,9 @@ fun TransactionRow(
             }
         }
         val details: @Composable () -> Unit = {
-            if (tx.captureSource == com.kipu.app.feature.movements.domain.model.MovementSource.TEXT) {
+            if (tx.captureSource.isPhraseEntry) {
                 RowStatusPill(
-                    text = stringResource(R.string.text_movement_source),
+                    text = movementSourceLabel(tx.captureSource),
                     background = emeraldColors.incomeBg,
                     content = emeraldColors.primaryDeep,
                 )

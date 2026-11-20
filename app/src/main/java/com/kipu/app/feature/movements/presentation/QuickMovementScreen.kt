@@ -147,8 +147,10 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun QuickMovementTextScreen(viewModel: TextMovementViewModel, onClose: () -> Unit, onForm: () -> Unit) {
-    TextMovementScreen(viewModel = viewModel, onClose = onClose, onForm = onForm)
+fun QuickMovementTextScreen(
+    viewModel: TextMovementViewModel, startWithVoice: Boolean, onClose: () -> Unit, onForm: () -> Unit,
+) {
+    TextMovementScreen(viewModel, startWithVoice, onClose, onForm)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

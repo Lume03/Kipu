@@ -465,7 +465,7 @@ private fun MovementFiltersSheetContent(
 
                         draft.sources.forEach { source ->
                             ActiveFilterDismissChip(
-                                text = "Fuente ${source.label}",
+                                text = "Fuente ${movementSourceLabel(source)}",
                                 bgColor = themeColors.selectedSurface,
                                 borderColor = semanticColors.incomeBorder,
                                 textColor = themeColors.primary,
@@ -1737,8 +1737,7 @@ private fun AdvancedFiltersControls(
                     selected = source in draft.sources,
                     enabled = allowed,
                     onClick = { onDraftChange(draft.copy(sources = draft.sources.toggle(source))) },
-                    label = { Text(if (source == com.kipu.app.feature.movements.domain.model.MovementSource.TEXT)
-                    stringResource(R.string.text_movement_source) else source.label) },
+                    label = { Text(movementSourceLabel(source)) },
                     modifier = Modifier.testTag("chip_filter_source_${source.name.lowercase()}")
                 )
             }

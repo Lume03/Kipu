@@ -17,7 +17,9 @@ enum class WalletPaymentChannel(val label: String) {
 }
 
 enum class MovementSource(val label: String) {
-    MANUAL("Manual"), NOTIFICATION("Notificación"), OCR("OCR"), TEXT("Texto"),
+    MANUAL("Manual"), NOTIFICATION("Notificación"), OCR("OCR"), TEXT("Texto"), VOICE("Voz");
+
+    val isPhraseEntry: Boolean get() = this == TEXT || this == VOICE
 }
 
 data class AdvancedHistoryCriteria(

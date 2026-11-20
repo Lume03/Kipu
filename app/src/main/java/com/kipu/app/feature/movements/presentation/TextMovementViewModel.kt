@@ -11,6 +11,7 @@ import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.MovementDraft
 import com.kipu.app.feature.movements.domain.MovementDraftContext
+import com.kipu.app.feature.movements.domain.model.MovementSource
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -25,6 +26,7 @@ enum class TextMovementError { UNRECOGNIZED, LOAD_FAILED, SAVE_FAILED }
 
 data class TextMovementState(
     val phrase: String = "",
+    val captureSource: MovementSource = MovementSource.TEXT,
     val drafts: List<MovementDraft> = emptyList(),
     val context: MovementDraftContext? = null,
     val busy: Boolean = false,
@@ -39,7 +41,9 @@ data class TextMovementState(
         get() = drafts.isNotEmpty() && !busy && !submitted && !possibleDuplicate && blockingField == null
 }
 
-data class TextMovementUndo(val owner: String, val ids: List<String>)
+data class TextMovementUndo(
+    val owner: String, val ids: List<String>, val captureSource: MovementSource = MovementSource.TEXT,
+)
 
 @HiltViewModel
 class TextMovementViewModel @Inject constructor(
@@ -80,6 +84,12 @@ class TextMovementViewModel @Inject constructor(
 
     fun changePhrase(phrase: String) {
         if (!_state.value.busy) _state.update { it.copy(phrase = phrase, error = null) }
+    }
+
+    fun interpretVoice(phrase: String) {
+        if (_state.value.busy) return
+        _state.update { it.copy(phrase = phrase, captureSource = MovementSource.VOICE, error = null) }
+        interpret()
     }
 
     fun interpret() {
@@ -147,10 +157,10 @@ class TextMovementViewModel @Inject constructor(
         _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
             try {
-                val ids = store.save(user, current.drafts, allowDuplicate)
+                val ids = store.save(user, current.drafts, allowDuplicate, current.captureSource)
                 if (user != owner) return@launch
                 _state.update { it.copy(submitted = true, possibleDuplicate = false) }
-                val notice = TextMovementUndo(user, ids)
+                val notice = TextMovementUndo(user, ids, current.captureSource)
                 expiry?.cancel()
                 _undo.value = notice
                 expiry = viewModelScope.launch {

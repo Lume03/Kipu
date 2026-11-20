@@ -117,7 +117,10 @@ class TextMovementStore @Inject constructor(
         }
     }
 
-    suspend fun save(owner: String, drafts: List<MovementDraft>, allowDuplicate: Boolean): List<String> {
+    suspend fun save(
+        owner: String, drafts: List<MovementDraft>, allowDuplicate: Boolean, captureSource: MovementSource,
+    ): List<String> {
+        require(captureSource.isPhraseEntry)
         val context = loadContext(owner)
         val now = ZonedDateTime.now()
         val zone = now.zone
@@ -151,7 +154,7 @@ class TextMovementStore @Inject constructor(
                         note = note,
                     ).getOrThrow()
                     val id = checkNotNull(dao.getReceipt(owner, operation.value)?.transactionId)
-                    dao.setCaptureSource(owner, id, MovementSource.TEXT.name)
+                    dao.setCaptureSource(owner, id, captureSource.name)
                     id
                 } else {
                     val selected = checkNotNull(database.accountDao().getById(owner, account.id))
@@ -172,7 +175,7 @@ class TextMovementStore @Inject constructor(
                             occurredAt = occurredAt.toEpochMilli(),
                             note = note,
                             ignoreSimilarityWarning = allowDuplicate,
-                            captureSource = MovementSource.TEXT,
+                            captureSource = captureSource,
                             paymentChannel = source.paymentChannel,
                         ),
                     )) {

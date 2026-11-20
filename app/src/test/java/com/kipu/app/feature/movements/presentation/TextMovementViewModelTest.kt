@@ -9,6 +9,7 @@ import com.kipu.app.feature.movements.data.TextMovementWriteIssue
 import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.textDraftTestContext
+import com.kipu.app.feature.movements.domain.model.MovementSource
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -57,7 +58,7 @@ class TextMovementViewModelTest {
         assertFalse(viewModel.state.value.canSave)
         viewModel.save()
         runCurrent()
-        coVerify(exactly = 0) { store.save(any(), any(), any()) }
+        coVerify(exactly = 0) { store.save(any(), any(), any(), any()) }
 
         assertTrue(viewModel.correct(0, "fueron 12"))
         assertEquals(DraftField.ACCOUNT, viewModel.state.value.blockingField)
@@ -89,8 +90,8 @@ class TextMovementViewModelTest {
     fun duplicateRequiresExplicitConfirmation() = runTest {
         interpret("Taxi 12 con efectivo")
         runCurrent()
-        coEvery { store.save("owner", any(), false) } throws TextMovementWriteException(TextMovementWriteIssue.DUPLICATE)
-        coEvery { store.save("owner", any(), true) } returns listOf("id")
+        coEvery { store.save("owner", any(), false, MovementSource.TEXT) } throws TextMovementWriteException(TextMovementWriteIssue.DUPLICATE)
+        coEvery { store.save("owner", any(), true, MovementSource.TEXT) } returns listOf("id")
         viewModel.save()
         runCurrent()
         assertTrue(viewModel.state.value.possibleDuplicate)
@@ -107,7 +108,7 @@ class TextMovementViewModelTest {
         runCurrent()
         val drafts = viewModel.state.value.drafts
         val ids = listOf("taxi", "almuerzo")
-        coEvery { store.save("owner", drafts, false) } returns ids
+        coEvery { store.save("owner", drafts, false, MovementSource.TEXT) } returns ids
         coEvery { store.undo("owner", ids, "QA") } returns Unit
         viewModel.save()
         runCurrent()
@@ -123,7 +124,7 @@ class TextMovementViewModelTest {
     fun undoExpiresAfterSixSeconds() = runTest {
         interpret("Taxi 12 con efectivo")
         runCurrent()
-        coEvery { store.save("owner", any(), false) } returns listOf("id")
+        coEvery { store.save("owner", any(), false, MovementSource.TEXT) } returns listOf("id")
         viewModel.save()
         runCurrent()
         advanceTimeBy(5999)
@@ -134,6 +135,23 @@ class TextMovementViewModelTest {
         assertNull(viewModel.undo.value)
         viewModel.undoSave(TextMovementUndo("owner", listOf("id")), "QA")
         coVerify(exactly = 0) { store.undo(any(), any(), any()) }
+    }
+
+    @Test
+    fun voiceUsesTheSameDraftAndStoresItsOriginAfterConfirmation() = runTest {
+        viewModel.interpretVoice("Taxi 12 con efectivo")
+        runCurrent()
+        val draft = viewModel.state.value.drafts.single()
+        assertEquals(1200L, draft.amountMinor)
+        assertEquals(MovementSource.VOICE, viewModel.state.value.captureSource)
+        assertTrue(viewModel.correct(0, "fueron 45"))
+        val corrected = viewModel.state.value.drafts
+        coVerify(exactly = 0) { store.save(any(), any(), any(), any()) }
+
+        coEvery { store.save("owner", corrected, false, MovementSource.VOICE) } returns listOf("voice")
+        viewModel.save()
+        runCurrent()
+        assertEquals(MovementSource.VOICE, viewModel.undo.value?.captureSource)
     }
 
     private fun interpret(text: String) {

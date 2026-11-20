@@ -41,6 +41,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -54,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.R
 import com.kipu.app.feature.movements.domain.DraftField
+import com.kipu.app.feature.movements.domain.model.MovementSource
 import com.kipu.app.ui.component.KipuCard
 import com.kipu.app.ui.component.KipuPrimaryButton
 import com.kipu.app.ui.theme.KipuModalSystemBars
@@ -61,7 +65,7 @@ import com.kipu.app.ui.theme.kipuBottomSheetProperties
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MovementEntrySheet(onDismiss: () -> Unit, onWrite: () -> Unit, onForm: () -> Unit) {
+fun MovementEntrySheet(onDismiss: () -> Unit, onVoice: () -> Unit, onWrite: () -> Unit, onForm: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -74,9 +78,11 @@ fun MovementEntrySheet(onDismiss: () -> Unit, onWrite: () -> Unit, onForm: () ->
         ) {
             Text(stringResource(R.string.text_movement_entry_title), style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() })
-            EntryOption(Icons.Default.Mic, R.string.text_movement_voice, R.string.text_movement_voice_later, enabled = false) {}
-            EntryOption(Icons.Default.Edit, R.string.text_movement_write, R.string.text_movement_write_description, primary = true, onClick = onWrite)
+            EntryOption(Icons.Default.Mic, R.string.text_movement_voice, R.string.voice_movement_entry_description, primary = true, onClick = onVoice)
+            EntryOption(Icons.Default.Edit, R.string.text_movement_write, R.string.text_movement_write_description, onClick = onWrite)
             EntryOption(Icons.AutoMirrored.Filled.List, R.string.text_movement_form, R.string.text_movement_form_description, onClick = onForm)
+            Text(stringResource(R.string.voice_movement_shortcut), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -86,7 +92,6 @@ private fun EntryOption(
     icon: ImageVector,
     @StringRes title: Int,
     @StringRes description: Int,
-    enabled: Boolean = true,
     primary: Boolean = false,
     onClick: () -> Unit,
 ) {
@@ -99,11 +104,11 @@ private fun EntryOption(
     ) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(12.dp),
+                .clickable(role = Role.Button, onClick = onClick).padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(icon, null, tint = if (enabled) colors.primary else colors.onSurfaceVariant)
+            Icon(icon, null, tint = colors.primary)
             Column(Modifier.weight(1f)) {
                 Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
                 Text(stringResource(description), style = MaterialTheme.typography.bodySmall)
@@ -113,7 +118,10 @@ private fun EntryOption(
 }
 
 @Composable
-internal fun TextMovementScreen(viewModel: TextMovementViewModel, onClose: () -> Unit, onForm: () -> Unit) {
+internal fun TextMovementScreen(
+    viewModel: TextMovementViewModel, startWithVoice: Boolean, onClose: () -> Unit, onForm: () -> Unit,
+) {
+    var voiceEntry by rememberSaveable { mutableStateOf(startWithVoice) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val reviewing = state.drafts.isNotEmpty()
     val focus = LocalFocusManager.current
@@ -145,7 +153,7 @@ internal fun TextMovementScreen(viewModel: TextMovementViewModel, onClose: () ->
                 Text(title, style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f).semantics { heading() })
                 if (reviewing) Text(
-                    stringResource(R.string.text_movement_source),
+                    movementSourceLabel(state.captureSource),
                     color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.padding(horizontal = 8.dp),
@@ -212,6 +220,17 @@ internal fun TextMovementScreen(viewModel: TextMovementViewModel, onClose: () ->
         }
     }
 
+    if (voiceEntry) {
+        VoiceMovementSheet(
+            onTranscript = { text ->
+                voiceEntry = false
+                viewModel.interpretVoice(text)
+            },
+            onWrite = { voiceEntry = false },
+            onCancel = { voiceEntry = false; close() },
+        )
+    }
+
     if (state.possibleDuplicate) {
         AlertDialog(
             onDismissRequest = close,
@@ -252,4 +271,11 @@ private fun TextMovementInput(state: TextMovementState, onPhrase: (String) -> Un
         TextMovementError.LOAD_FAILED -> Text(stringResource(R.string.text_movement_load_error), color = MaterialTheme.colorScheme.error)
         else -> Unit
     }
+}
+
+@Composable
+internal fun movementSourceLabel(source: MovementSource): String = when (source) {
+    MovementSource.TEXT -> stringResource(R.string.text_movement_source)
+    MovementSource.VOICE -> stringResource(R.string.voice_movement_source)
+    else -> source.label
 }
