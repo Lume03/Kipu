@@ -13,7 +13,7 @@ import org.junit.Test
 class QuickMovementRecurrenceOptionTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun expenseOptionIsInsideMoreDetailsAndTogglesWithoutSaving() = checkExpenseOption(false)
+    @Test fun expenseOptionIsInsideMoreOptionsAndTogglesWithoutSaving() = checkExpenseOption(false)
     @Test fun expenseOptionWorksInDarkTheme() = checkExpenseOption(true)
 
     private fun checkExpenseOption(dark: Boolean) {
@@ -35,7 +35,7 @@ class QuickMovementRecurrenceOptionTest {
             }
         }
         compose.onNodeWithTag("quick_register_recurrence").assertDoesNotExist()
-        compose.onNodeWithText("M\u00e1s detalles").performScrollTo().performClick()
+        compose.onNodeWithText("Más opciones").performScrollTo().performClick()
         compose.onNodeWithTag("quick_register_recurrence").performScrollTo().assertIsOff().performClick().assertIsOn()
         compose.runOnIdle { assertTrue(optedIn); assertTrue(!saved) }
         compose.onNodeWithTag("tab_income").performScrollTo().performClick()

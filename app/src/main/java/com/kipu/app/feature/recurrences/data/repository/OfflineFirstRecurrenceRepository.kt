@@ -82,7 +82,8 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
         require(userId.isNotBlank()) { "Owner is required" }
         validateDraft(draft)
         val now = clock.millis()
-        val recurrenceId = UUID.randomUUID().toString()
+        val recurrenceId = draft.recurrenceId ?: UUID.randomUUID().toString()
+        recurrenceDao.get(userId, recurrenceId)?.let { return RecurrenceCommandResult.Pending(it.toDomain(), recurrenceId) }
         val operationId = UUID.randomUUID().toString()
         val envelope = envelope("CREATE_RECURRENCE", recurrenceId, createPayload(draft), operationId)
         val entity = RecurrenceEntity(

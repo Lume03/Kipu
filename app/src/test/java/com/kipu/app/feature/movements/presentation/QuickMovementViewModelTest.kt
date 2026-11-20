@@ -164,22 +164,61 @@ class QuickMovementViewModelTest {
     }
 
     @Test
-    fun `successful card expense can hand off recurrence without a second account expense`() = runTest {
+    fun `card expense cannot opt into recurrence and saves without handoff`() = runTest {
         advanceUntilIdle()
         val event = async { viewModel.events.first() }
         val card = viewModel.uiState.value.availableCreditCards.first()
+        viewModel.onRegisterRecurrenceChanged(true)
         viewModel.onSourceCardSelected(card.id.value)
+        assertEquals(false, viewModel.uiState.value.registerRecurrenceAfterSave)
+        viewModel.onRegisterRecurrenceChanged(true)
+        assertEquals(false, viewModel.uiState.value.registerRecurrenceAfterSave)
         viewModel.onAmountChanged("25.50")
         viewModel.onCategorySelected(viewModel.uiState.value.availableCategories.first { it.id == testCategoryId.value })
-        viewModel.onMerchantProvisionalText("Servicio")
-        viewModel.onRegisterRecurrenceChanged(true)
         viewModel.onSave()
         advanceUntilIdle()
-        val source = (event.await() as QuickMovementUiEvent.TransactionSaved).recurrenceSource
+        val saved = event.await() as QuickMovementUiEvent.TransactionSaved
         assertEquals(1, fakeInstrumentsRepo.confirmedPurchases.size)
         assertTrue(fakeMovementRepo.registeredCommands.isEmpty())
-        assertEquals(card.id.value, source?.transaction?.cardId)
-        assertEquals(2550L, source?.transaction?.amountMinor)
+        assertNull(saved.recurrenceSource)
+        assertNull(saved.recurrenceDraft)
+    }
+
+    @Test
+    fun `invalid recurrence configuration blocks saving without writing`() = runTest {
+        advanceUntilIdle()
+        viewModel.onAmountChanged("25.50")
+        viewModel.onCategorySelected(viewModel.uiState.value.availableCategories.first { it.id == testCategoryId.value })
+        viewModel.onRegisterRecurrenceChanged(true)
+        viewModel.onRecurrenceConfigChanged(QuickRecurrenceConfig(frequency = "CUSTOM", customInterval = 0))
+        viewModel.onSave()
+        advanceUntilIdle()
+        assertEquals("Completa la frecuencia", viewModel.uiState.value.generalError)
+        assertTrue(fakeMovementRepo.registeredCommands.isEmpty())
+        assertEquals(false, viewModel.uiState.value.isSaving)
+    }
+
+    @Test
+    fun `leaving expense turns recurrence off and returning does not rearm it`() = runTest {
+        advanceUntilIdle()
+        viewModel.onRegisterRecurrenceChanged(true)
+        viewModel.onTypeSelected(MovementType.INCOME)
+        assertEquals(false, viewModel.uiState.value.registerRecurrenceAfterSave)
+        viewModel.onRegisterRecurrenceChanged(true)
+        assertEquals(false, viewModel.uiState.value.registerRecurrenceAfterSave)
+        viewModel.onTypeSelected(MovementType.EXPENSE)
+        assertEquals(false, viewModel.uiState.value.registerRecurrenceAfterSave)
+    }
+
+    @Test
+    fun `selecting no link when already unlinked changes nothing`() = runTest {
+        advanceUntilIdle()
+        viewModel.onAmountChanged("10")
+        viewModel.onCategorySelected(viewModel.uiState.value.availableCategories.first { it.id == testCategoryId.value })
+        viewModel.onRegisterRecurrenceChanged(true)
+        val before = viewModel.uiState.value
+        viewModel.onApplicationSelected(null)
+        assertEquals(before, viewModel.uiState.value)
     }
 
     @Test
@@ -197,8 +236,14 @@ class QuickMovementViewModelTest {
         assertEquals(1, fakeMovementRepo.registeredCommands.size)
         assertEquals(2550L, saved.recurrenceSource?.transaction?.amountMinor)
         assertEquals("Servicio", saved.recurrenceSource?.merchantName)
+        assertEquals("Servicio", saved.recurrenceDraft?.templateTransaction?.get("concept")?.toString()?.trim('"'))
+        assertEquals("MONTHLY", saved.recurrenceDraft?.frequency)
         assertEquals(testAccountId.value, saved.recurrenceSource?.transaction?.sourceAccountId)
+        // The form stays locked until the screen finishes creating the rule.
+        assertEquals(true, viewModel.uiState.value.isSaving)
+        viewModel.onRecurrenceFinished()
         assertEquals(false, viewModel.uiState.value.registerRecurrenceAfterSave)
+        assertEquals(false, viewModel.uiState.value.isSaving)
     }
 
     @Test

@@ -39,6 +39,8 @@ data class RecurrenceDraft(
     val endDate: LocalDate?,
     val nextDueDate: LocalDate,
     val reminderLeadDays: Int = 2,
+    /** Stable id of one creation attempt: retrying with the same draft never creates a second rule. */
+    val recurrenceId: String? = null,
 )
 
 data class RecurrenceUpdate(

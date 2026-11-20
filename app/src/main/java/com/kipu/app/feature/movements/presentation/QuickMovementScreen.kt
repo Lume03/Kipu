@@ -43,6 +43,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
@@ -75,6 +78,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -125,6 +129,8 @@ import com.kipu.app.feature.accounts.presentation.components.CreditPurchaseDraft
 import com.kipu.app.feature.accounts.presentation.components.CreditPurchaseTermsSection
 import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.core.finance.domain.model.Money
+import com.kipu.app.feature.debts.domain.model.DebtObligationType
+import com.kipu.app.feature.goals.domain.model.GoalStatus
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.ui.component.formatMinorUnits
 import com.kipu.app.ui.component.symbol
@@ -133,6 +139,8 @@ import com.kipu.app.ui.theme.KipuMotionTokens
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.text.SimpleDateFormat
 import java.time.Instant
+import com.kipu.app.core.di.LIMA_BUSINESS_ZONE
+import androidx.compose.runtime.saveable.rememberSaveable
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Date
@@ -161,6 +169,7 @@ fun QuickMovementBottomSheet(
     val emeraldColors = rememberCalmEmeraldColors()
     var recurrenceSource by remember { mutableStateOf<com.kipu.app.feature.movements.domain.model.TransactionItem?>(null) }
     val recurrenceState by recurrenceViewModel.state.collectAsStateWithLifecycle()
+    var recurrenceFallbackDraft by remember { mutableStateOf<com.kipu.app.feature.recurrences.domain.RecurrenceDraft?>(null) }
     var completedMovementType by remember { mutableStateOf<MovementType?>(null) }
     val currentMerchant by androidx.compose.runtime.rememberUpdatedState(merchantPickerState.selectedMerchant)
     val closeSheet = {
@@ -187,6 +196,12 @@ fun QuickMovementBottomSheet(
                     if (event.recurrenceSource != null) {
                         recurrenceViewModel.clearSavedRule()
                         completedMovementType = event.movementType
+                        if (event.recurrenceDraft != null) {
+                            val error = recurrenceViewModel.createAndAwait(event.recurrenceDraft, event.recurrenceSource.transaction.userId)
+                            viewModel.onRecurrenceFinished()
+                            if (error == null) { onSaved(event.movementType); onDismissRequest(); return@collect }
+                            recurrenceFallbackDraft = event.recurrenceDraft
+                        }
                         val merchant = currentMerchant?.takeIf { it.id.value == event.recurrenceSource.transaction.merchantId }
                         recurrenceSource = event.recurrenceSource.copy(
                             merchantLogoKey = merchant?.logoKey, merchantLogoUrl = merchant?.logoUrl,
@@ -221,7 +236,9 @@ fun QuickMovementBottomSheet(
         val source = recurrenceSource
         if (source != null) {
             com.kipu.app.feature.recurrences.presentation.RecurrenceRegistrationScreen(
-                source = source, onDismiss = closeSheet, onCreate = recurrenceViewModel::create,
+                source = source, onDismiss = closeSheet,
+                onCreate = { draft -> recurrenceViewModel.create(draft, source.transaction.userId) },
+                initialDraft = recurrenceFallbackDraft,
                 isSaving = recurrenceState.isSaving, saveError = recurrenceState.errorMessage,
                 savedRule = recurrenceState.savedRule,
             )
@@ -245,6 +262,7 @@ fun QuickMovementBottomSheet(
             onOpenDatePicker = { showDatePicker = true },
             onToggleMoreDetails = viewModel::onToggleMoreDetails,
             onRegisterRecurrenceChanged = viewModel::onRegisterRecurrenceChanged,
+            onRecurrenceConfigChanged = viewModel::onRecurrenceConfigChanged,
             onSave = viewModel::onSave,
             onCreditPurchaseDraftChanged = viewModel::onCreditPurchaseDraftChanged,
             onClose = onDismissRequest,
@@ -365,6 +383,7 @@ fun QuickMovementContent(
     onCreditPurchaseDraftChanged: (CreditPurchaseDraft) -> Unit = {},
     onRememberCategoryChanged: (Boolean) -> Unit = {},
     onRegisterRecurrenceChanged: (Boolean) -> Unit = {},
+    onRecurrenceConfigChanged: (QuickRecurrenceConfig) -> Unit = {},
     onApplicationSelected: (String?) -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
@@ -376,9 +395,27 @@ fun QuickMovementContent(
     var showSourceAccountPicker by remember { mutableStateOf(false) }
     var showDestinationAccountPicker by remember { mutableStateOf(false) }
     var sourceAccountPickerCurrency by remember { mutableStateOf<String?>(null) }
-    var showOptionalFields by remember { mutableStateOf(false) }
+    var showOptionalFields by rememberSaveable {
+        mutableStateOf(uiState.registerRecurrenceAfterSave || uiState.selectedApplicationId != null ||
+            uiState.merchantName.isNotBlank() || uiState.note.isNotBlank())
+    }
     val offline = rememberNetworkOffline()
     val balanceMasked = LocalBalanceMasked.current
+    val hasApplication = uiState.selectedApplicationId != null
+    val showExpenseOptions = uiState.type == MovementType.EXPENSE && !hasApplication
+    val showRecurrence = showExpenseOptions && uiState.selectedSourceCardId == null
+    val showNote = uiState.selectedDestinationCardId == null && !hasApplication
+    val applicationLabel = when (uiState.type) {
+        MovementType.EXPENSE -> "Pago de deuda (opcional)"
+        MovementType.INCOME -> "Cobro de préstamo (opcional)"
+        MovementType.TRANSFER -> "Aporte a meta (opcional)"
+    }
+    val applicationName = uiState.selectedApplicationId?.let { id ->
+        when (uiState.type) {
+            MovementType.TRANSFER -> uiState.availableGoals.firstOrNull { it.id == id }?.name
+            else -> uiState.availableDebts.firstOrNull { it.debtId == id }?.counterpartyName
+        } ?: applicationLabel.substringBefore(" (")
+    }
 
     // Separate field validation errors from general transient errors
     val fieldErrors = remember(uiState.amountError, uiState.accountError, uiState.categoryError, uiState.destinationAccountError, uiState.creditPurchaseValidation, uiState.selectedSourceCardId, uiState.type) {
@@ -895,25 +932,6 @@ fun QuickMovementContent(
                 }
             }
 
-            TextButton(
-                onClick = { showApplicationPicker = true },
-                enabled = !uiState.isSaving,
-                modifier = Modifier.fillMaxWidth().testTag("quick_apply_to"),
-            ) {
-                val selectedName = uiState.availableDebts.firstOrNull { it.debtId == uiState.selectedApplicationId }?.counterpartyName
-                    ?: uiState.availableGoals.firstOrNull { it.id == uiState.selectedApplicationId }?.name
-                Text(selectedName?.let { "Aplicar a: $it" } ?: when (uiState.type) {
-                    MovementType.EXPENSE -> "Aplicar a… deuda (pago de principal)"
-                    MovementType.INCOME -> "Aplicar a… préstamo (cobro de principal)"
-                    MovementType.TRANSFER -> "Aplicar a… meta"
-                })
-            }
-            if (uiState.selectedApplicationId != null) {
-                Text(if (uiState.type == MovementType.TRANSFER) "Traslado y reserva de meta en una sola operación."
-                    else "Solo principal: no se registra ingreso ni gasto operativo.",
-                    style = MaterialTheme.typography.bodySmall)
-            }
-
             // Category Row (for Expense and Income)
             AnimatedVisibility(
                 visible = uiState.type != MovementType.TRANSFER && uiState.selectedApplicationId == null,
@@ -939,6 +957,32 @@ fun QuickMovementContent(
                 }
             }
 
+            if (uiState.type == MovementType.TRANSFER && hasApplication) {
+                Text(
+                    text = "El aporte a la meta se registra con la fecha actual.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = emeraldColors.secondaryMuted,
+                )
+            } else {
+                val formattedDate = remember(uiState.occurredAt) { formatTransactionDate(uiState.occurredAt) }
+                CalmEmeraldSelectionRow(
+                    icon = Icons.Default.CalendarToday,
+                    iconContainer = emeraldColors.transferBg,
+                    iconTint = emeraldColors.transferBlue,
+                    label = "Fecha y hora",
+                    value = formattedDate,
+                    supportingText = null,
+                    onClick = onOpenDatePicker,
+                    modifier = Modifier.testTag("selector_occurred_at"),
+                )
+            }
+
+            val addedOptions = listOfNotNull(
+                uiState.merchantName.takeIf { showExpenseOptions && it.isNotBlank() },
+                "Nota".takeIf { showNote && uiState.note.isNotBlank() },
+                applicationName,
+                "Repite".takeIf { showRecurrence && uiState.registerRecurrenceAfterSave },
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -953,19 +997,36 @@ fun QuickMovementContent(
                     }
                     .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Más detalles",
+                        text = "Más opciones",
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = emeraldColors.secondaryMuted,
                     )
-                    if (!showOptionalFields && uiState.merchantName.isNotBlank()) {
+                    if (!showOptionalFields) {
                         Text(
-                            text = uiState.merchantName,
+                            text = if (addedOptions.isNotEmpty()) addedOptions.joinToString(" · ")
+                            else if (uiState.type == MovementType.EXPENSE) "Comercio, nota, vincular, repetir"
+                            else "Nota, vincular",
                             style = MaterialTheme.typography.bodySmall,
                             color = emeraldColors.secondaryMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (!showOptionalFields && addedOptions.isNotEmpty()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = emeraldColors.incomeBg,
+                        contentColor = emeraldColors.incomeText,
+                    ) {
+                        Text(
+                            text = if (addedOptions.size == 1) "1 agregado" else "${addedOptions.size} agregados",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }
                 }
@@ -983,51 +1044,14 @@ fun QuickMovementContent(
                 exit = fadeOut(tween(animDuration)) + shrinkVertically(tween(animDuration)),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // Keep these optional controls in one visibility group so resizing the sheet
-                    // (for example, when the keyboard opens) cannot hide the merchant selector.
-                    val dateBg = emeraldColors.transferBg
-                    val dateTint = emeraldColors.transferBlue
-                    val formattedDate = remember(uiState.occurredAt) { formatTransactionDate(uiState.occurredAt) }
-
-                    if (uiState.type != MovementType.TRANSFER || uiState.selectedApplicationId == null) {
-                    CalmEmeraldSelectionRow(
-                        icon = Icons.Default.CalendarToday,
-                        iconContainer = dateBg,
-                        iconTint = dateTint,
-                        label = "Fecha y hora",
-                        value = formattedDate,
-                        supportingText = null,
-                        onClick = onOpenDatePicker,
-                        modifier = Modifier.testTag("selector_occurred_at"),
-                    )
-                    } else {
-                        Text("El aporte a la meta se registra con la fecha actual.", style = MaterialTheme.typography.bodySmall)
-                    }
-
-                    if (uiState.type == MovementType.EXPENSE && uiState.selectedApplicationId == null) {
+                    if (showExpenseOptions) {
                         MerchantSelectionRow(
                             merchantName = uiState.merchantName,
                             onOpenMerchantPicker = onOpenMerchantPicker,
                             onClearMerchant = onClearMerchant,
                         )
                     }
-                    if (uiState.type == MovementType.EXPENSE && uiState.selectedApplicationId == null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                                .toggleable(value = uiState.registerRecurrenceAfterSave, role = Role.Switch, onValueChange = onRegisterRecurrenceChanged)
-                                .testTag("quick_register_recurrence"),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Gasto recurrente", style = MaterialTheme.typography.bodyLarge, color = emeraldColors.primaryText)
-                                Text("Configurar después de guardar el gasto", style = MaterialTheme.typography.bodySmall, color = emeraldColors.secondaryMuted)
-                            }
-                            androidx.compose.material3.Switch(checked = uiState.registerRecurrenceAfterSave, onCheckedChange = null,
-                                colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = emeraldColors.primaryDeep, checkedThumbColor = emeraldColors.onPrimaryDeep))
-                        }
-                    }
-                    // The note lives in the same optional section; card payments do not take notes.
-                    if (uiState.selectedDestinationCardId == null && uiState.selectedApplicationId == null) {
+                    if (showNote) {
                         OutlinedTextField(
                             value = uiState.note,
                             onValueChange = onNoteChanged,
@@ -1042,8 +1066,45 @@ fun QuickMovementContent(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .testTag("input_note"),
                         )
+                    }
+                    CalmEmeraldSelectionRow(
+                        icon = Icons.Default.Link,
+                        iconContainer = emeraldColors.transferBg,
+                        iconTint = emeraldColors.transferBlue,
+                        label = applicationLabel,
+                        value = applicationName ?: "Sin vincular",
+                        supportingText = when {
+                            !hasApplication -> null
+                            uiState.type == MovementType.TRANSFER -> "Traslado y reserva de meta en una sola operación."
+                            else -> "Solo principal: no se registra ingreso ni gasto operativo."
+                        },
+                        onClick = { if (!uiState.isSaving) showApplicationPicker = true },
+                        modifier = Modifier.testTag("quick_apply_to").semantics {
+                            contentDescription = "Vincular: ${applicationLabel.substringBefore(" (")}, ${applicationName ?: "sin vincular"}"
+                        },
+                    )
+                    if (showExpenseOptions && !showRecurrence) {
+                        Text("Repetir no está disponible con tarjeta de crédito", style = MaterialTheme.typography.bodySmall, color = emeraldColors.secondaryMuted)
+                    }
+                    if (showRecurrence) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                                .toggleable(value = uiState.registerRecurrenceAfterSave, role = Role.Switch, onValueChange = onRegisterRecurrenceChanged)
+                                .testTag("quick_register_recurrence"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Repetir este gasto", style = MaterialTheme.typography.bodyLarge, color = emeraldColors.primaryText,
+                                modifier = Modifier.weight(1f))
+                            androidx.compose.material3.Switch(checked = uiState.registerRecurrenceAfterSave, onCheckedChange = null,
+                                colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = emeraldColors.primaryDeep, checkedThumbColor = emeraldColors.onPrimaryDeep))
+                        }
+                        if (uiState.registerRecurrenceAfterSave) {
+                            QuickRecurrencePanel(uiState.recurrenceConfig, uiState.occurredAt, onRecurrenceConfigChanged)
+                        }
                     }
                 }
             }
@@ -1058,7 +1119,8 @@ fun QuickMovementContent(
             MovementType.INCOME -> "Aplicar cobro de principal"
             MovementType.TRANSFER -> "Confirmar aporte a meta"
         } else when (uiState.type) {
-            MovementType.EXPENSE -> "Guardar gasto"
+            MovementType.EXPENSE -> if (uiState.registerRecurrenceAfterSave)
+                "Guardar gasto y configurar repetición" else "Guardar gasto"
             MovementType.INCOME -> "Guardar ingreso"
             MovementType.TRANSFER -> if (uiState.selectedDestinationCardId != null) "Confirmar pago de tarjeta" else "Confirmar transferencia"
         }
@@ -1163,37 +1225,13 @@ fun QuickMovementContent(
     }
 
     if (showApplicationPicker) {
-        val options = when (uiState.type) {
-            MovementType.TRANSFER -> uiState.availableGoals.map { it.id to (it.name +
-                if (it.status == com.kipu.app.feature.goals.domain.model.GoalStatus.LOCKED_BY_PLAN) " · Sin cupo activo" else "") }
-            else -> uiState.availableDebts.filter {
-                it.obligationType == if (uiState.type == MovementType.EXPENSE)
-                    com.kipu.app.feature.debts.domain.model.DebtObligationType.PAYABLE
-                else com.kipu.app.feature.debts.domain.model.DebtObligationType.RECEIVABLE
-            }.map { it.debtId to it.counterpartyName }
-        }
-        AlertDialog(
+        MovementApplicationBottomSheet(
+            uiState = uiState,
             onDismissRequest = { showApplicationPicker = false },
-            title = { Text("Aplicar a…") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    TextButton(onClick = { onApplicationSelected(null); showApplicationPicker = false }) {
-                        Text("Sin aplicar a una obligación o meta")
-                    }
-                    if (options.isEmpty()) Text(when (uiState.type) {
-                        MovementType.EXPENSE -> "No tienes deudas activas."
-                        MovementType.INCOME -> "No tienes préstamos activos."
-                        MovementType.TRANSFER -> "No tienes metas activas."
-                    })
-                    options.forEach { (id, label) ->
-                        TextButton(onClick = { onApplicationSelected(id); showApplicationPicker = false },
-                            modifier = Modifier.fillMaxWidth()) { Text(label) }
-                    }
-                    if (uiState.type == MovementType.TRANSFER) Text(
-                        "Si la meta no tiene cupo en Free, selecciona su cupo o sustituye una meta activa desde Metas antes de aportar.")
-                }
+            onSelect = { id ->
+                onApplicationSelected(id)
+                showApplicationPicker = false
             },
-            confirmButton = { TextButton(onClick = { showApplicationPicker = false }) { Text("Cerrar") } },
         )
     }
 
@@ -1267,6 +1305,150 @@ fun QuickMovementContent(
                 onNavigateToNewAccount()
             },
         )
+    }
+}
+
+@Composable
+private fun MovementApplicationOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = rememberCalmEmeraldColors()
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(shape)
+            .background(if (selected) colors.incomeBg else colors.surfaceCard)
+            .border(1.dp, if (selected) colors.primaryDeep else colors.borderSubtle, shape)
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (enabled) colors.primaryText else colors.secondaryMuted,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.secondaryMuted,
+            )
+        }
+        RadioButton(selected = selected, enabled = enabled, onClick = null)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MovementApplicationBottomSheet(
+    uiState: QuickMovementUiState,
+    onDismissRequest: () -> Unit,
+    onSelect: (String?) -> Unit,
+) {
+    val colors = rememberCalmEmeraldColors()
+    val balanceMasked = LocalBalanceMasked.current
+    val (title, subtitle) = when (uiState.type) {
+        MovementType.EXPENSE -> "Vincular a una deuda" to "Registra este gasto como pago de principal"
+        MovementType.INCOME -> "Vincular a un préstamo" to "Registra este ingreso como cobro de principal"
+        MovementType.TRANSFER -> "Vincular a una meta" to "Cuenta esta transferencia como aporte"
+    }
+    val isTransfer = uiState.type == MovementType.TRANSFER
+    val debts = if (isTransfer) emptyList() else {
+        val obligationType = if (uiState.type == MovementType.EXPENSE)
+            DebtObligationType.PAYABLE else DebtObligationType.RECEIVABLE
+        uiState.availableDebts.filter { it.obligationType == obligationType }
+    }
+    val goals = if (isTransfer) uiState.availableGoals else emptyList()
+
+    ModalBottomSheet(
+        properties = kipuBottomSheetProperties(),
+        onDismissRequest = onDismissRequest,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = colors.surfaceCard,
+    ) {
+        KipuModalSystemBars()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleLarge, color = colors.primaryText)
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.secondaryMuted)
+            }
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MovementApplicationOptionRow(
+                    title = "No vincular",
+                    subtitle = "No cambia ninguna deuda, préstamo ni meta",
+                    selected = uiState.selectedApplicationId == null,
+                    enabled = !uiState.isSaving,
+                    onClick = { onSelect(null) },
+                )
+                debts.forEach { debt ->
+                    val currency = when (debt.currencyCode) {
+                        "PEN" -> "S/"
+                        "USD" -> "$"
+                        else -> debt.currencyCode
+                    }
+                    val amount = if (balanceMasked) "••••" else "$currency ${formatMinorUnits(debt.remainingPrincipalMinor)}"
+                    val detail = if (debt.obligationType == DebtObligationType.PAYABLE)
+                        "Deuda por pagar" else "Préstamo por cobrar"
+                    MovementApplicationOptionRow(
+                        title = debt.counterpartyName,
+                        subtitle = "$detail · Principal pendiente $amount",
+                        selected = uiState.selectedApplicationId == debt.debtId,
+                        enabled = !uiState.isSaving,
+                        onClick = { onSelect(debt.debtId) },
+                    )
+                }
+                goals.forEach { goal ->
+                    val locked = goal.status == GoalStatus.LOCKED_BY_PLAN
+                    val amount = if (balanceMasked) "••••" else formatMoneyInline(goal.target)
+                    MovementApplicationOptionRow(
+                        title = goal.name,
+                        subtitle = if (locked) "Sin cupo en el plan Free" else "Meta de ahorro · Objetivo $amount",
+                        selected = uiState.selectedApplicationId == goal.id,
+                        enabled = !locked && !uiState.isSaving,
+                        onClick = { onSelect(goal.id) },
+                    )
+                }
+            }
+            if (debts.isEmpty() && goals.isEmpty()) {
+                val (emptyTitle, explanation) = when (uiState.type) {
+                    MovementType.EXPENSE -> "No tienes deudas activas" to "Aquí aparecerán las deudas con principal pendiente."
+                    MovementType.INCOME -> "No tienes préstamos por cobrar" to "Aquí aparecerán los préstamos con principal pendiente."
+                    MovementType.TRANSFER -> "No tienes metas activas" to "Aquí aparecerán las metas a las que puedes aportar."
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(Icons.Default.Link, contentDescription = null, tint = colors.primaryDeep)
+                    Text(emptyTitle, style = MaterialTheme.typography.titleSmall, color = colors.primaryText, textAlign = TextAlign.Center)
+                    Text(explanation, style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted, textAlign = TextAlign.Center)
+                }
+            }
+            if (isTransfer) {
+                Text(
+                    text = "En el plan Free solo puedes aportar a metas con cupo activo. Para aportar a una sin cupo, libera o sustituye otra desde Metas.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.secondaryMuted,
+                )
+            }
+        }
     }
 }
 
@@ -1466,15 +1648,16 @@ private fun formatMoneyInline(money: Money): String =
 private fun formatTransactionDate(timestamp: Long): String {
     val date = Date(timestamp)
     val locale = Locale("es", "PE")
-    val dateCalendar = java.util.Calendar.getInstance().apply { time = date }
-    val nowCalendar = java.util.Calendar.getInstance()
+    val tz = java.util.TimeZone.getTimeZone(LIMA_BUSINESS_ZONE)
+    val dateCalendar = java.util.Calendar.getInstance(tz).apply { time = date }
+    val nowCalendar = java.util.Calendar.getInstance(tz)
     val isToday = dateCalendar.get(java.util.Calendar.YEAR) == nowCalendar.get(java.util.Calendar.YEAR) &&
         dateCalendar.get(java.util.Calendar.DAY_OF_YEAR) == nowCalendar.get(java.util.Calendar.DAY_OF_YEAR)
-    val timeText = SimpleDateFormat("hh:mm a", Locale.US).format(date)
+    val timeText = SimpleDateFormat("hh:mm a", Locale.US).apply { timeZone = tz }.format(date)
     return if (isToday) {
         "Hoy · $timeText"
     } else {
-        val dateText = SimpleDateFormat("d MMM yyyy", locale).format(date)
+        val dateText = SimpleDateFormat("d MMM yyyy", locale).apply { timeZone = tz }.format(date)
         "$dateText · $timeText"
     }
 }
@@ -1685,13 +1868,13 @@ internal fun SavingMovementDialog() {
 }
 
 private fun toUtcDateMillis(occurredAt: Long): Long {
-    val zone = ZoneId.systemDefault()
+    val zone = LIMA_BUSINESS_ZONE
     val localDate = Instant.ofEpochMilli(occurredAt).atZone(zone).toLocalDate()
     return localDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
 }
 
 private fun datePickerMillisToLocalInstant(selectedDateMillis: Long, occurredAt: Long): Long {
-    val zone = ZoneId.systemDefault()
+    val zone = LIMA_BUSINESS_ZONE
     val selectedDate = Instant.ofEpochMilli(selectedDateMillis).atZone(ZoneOffset.UTC).toLocalDate()
     val existingLocalTime = Instant.ofEpochMilli(occurredAt).atZone(zone).toLocalTime()
     return selectedDate.atTime(existingLocalTime).atZone(zone).toInstant().toEpochMilli()

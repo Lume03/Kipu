@@ -57,21 +57,33 @@ class RecurrencePresentationViewModel @Inject constructor(
         }
     }
 
-    fun create(draft: RecurrenceDraft) {
-        val userId = activeUserId ?: return
+    /** [ownerUserId] is the owner of the expense the rule comes from; a different active user is refused. */
+    fun create(draft: RecurrenceDraft, ownerUserId: String? = null) {
         if (_state.value.isSaving || _state.value.savedRule != null) return
         _state.update { it.copy(isSaving = true, errorMessage = null, savedRule = null) }
-        viewModelScope.launch {
-            try {
-                when (val result = repository.create(userId, draft)) {
-                    is RecurrenceCommandResult.Pending -> _state.update { it.copy(isSaving = false, savedRule = result.recurrence) }
-                    is RecurrenceCommandResult.Synced -> _state.update { it.copy(isSaving = false, savedRule = result.recurrence) }
-                    is RecurrenceCommandResult.Conflict -> _state.update { it.copy(isSaving = false, errorMessage = "Conflicto de revisión; vuelve a cargar la lista.") }
-                    is RecurrenceCommandResult.Rejected -> _state.update { it.copy(isSaving = false, errorMessage = result.message) }
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { _state.update { it.copy(isSaving = false, errorMessage = error.message ?: "No se pudo guardar la recurrencia") } }
-        }
+        viewModelScope.launch { performCreate(draft, ownerUserId) }
+    }
+
+    /** Creates the rule and returns its own result (null on success), independent of the shared state. */
+    suspend fun createAndAwait(draft: RecurrenceDraft, ownerUserId: String): String? {
+        _state.update { it.copy(isSaving = true, errorMessage = null, savedRule = null) }
+        return performCreate(draft, ownerUserId)
+    }
+
+    private suspend fun performCreate(draft: RecurrenceDraft, ownerUserId: String?): String? {
+        val userId = activeUserId
+        val fallback = "No se pudo guardar la recurrencia"
+        val error = if (userId == null || (ownerUserId != null && ownerUserId != userId)) fallback else try {
+            when (val result = repository.create(userId, draft)) {
+                is RecurrenceCommandResult.Pending -> { _state.update { it.copy(savedRule = result.recurrence) }; null }
+                is RecurrenceCommandResult.Synced -> { _state.update { it.copy(savedRule = result.recurrence) }; null }
+                is RecurrenceCommandResult.Conflict -> "Conflicto de revisión; vuelve a cargar la lista."
+                is RecurrenceCommandResult.Rejected -> result.message
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) { error.message ?: fallback }
+        _state.update { it.copy(isSaving = false, errorMessage = error) }
+        return error
     }
 
     fun pause(rule: RecurrenceRule) = runCommand("No se pudo pausar la recurrencia") { lifecycle.pause(rule) }

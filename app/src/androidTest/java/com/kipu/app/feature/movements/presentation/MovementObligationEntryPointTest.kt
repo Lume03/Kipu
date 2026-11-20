@@ -26,16 +26,22 @@ class MovementObligationEntryPointTest {
 
     @Test fun expenseOffersDebtPrincipalApplication() {
         show(MovementType.EXPENSE)
-        compose.onNode(hasText("deuda", substring = true, ignoreCase = true) and hasClickAction()).assertExists()
+        assertApplicationPicker("Pago de deuda (opcional)", "Vincular a una deuda")
     }
 
     @Test fun incomeOffersLoanPrincipalCollection() {
         show(MovementType.INCOME)
-        compose.onNode(hasText("préstamo", substring = true, ignoreCase = true) and hasClickAction()).assertExists()
+        assertApplicationPicker("Cobro de préstamo (opcional)", "Vincular a un préstamo")
     }
 
     @Test fun transferOffersGoalSelectionBeforeQuotaValidation() {
         show(MovementType.TRANSFER)
-        compose.onNode(hasText("meta", substring = true, ignoreCase = true) and hasClickAction()).assertExists()
+        assertApplicationPicker("Aporte a meta (opcional)", "Vincular a una meta")
+    }
+
+    private fun assertApplicationPicker(label: String, title: String) {
+        compose.onNodeWithText("Más opciones").performScrollTo().performClick()
+        compose.onNodeWithTag("quick_apply_to").performScrollTo().assert(hasText(label)).performClick()
+        compose.onNodeWithText(title).assertIsDisplayed()
     }
 }

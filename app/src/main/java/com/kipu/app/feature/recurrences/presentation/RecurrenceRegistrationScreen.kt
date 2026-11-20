@@ -56,15 +56,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kipu.app.feature.movements.domain.model.TransactionItem
 import com.kipu.app.feature.recurrences.domain.RecurrenceDraft
+import com.kipu.app.feature.recurrences.domain.buildRecurrenceDraft
+import com.kipu.app.feature.recurrences.domain.customIntervalRange
 import com.kipu.app.feature.recurrences.domain.model.RecurrenceRule
 import com.kipu.app.feature.recurrences.domain.model.RecurrenceSyncState
 import com.kipu.app.feature.recurrences.domain.schedule.RecurrenceScheduleCalculator
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.component.formatMinorUnits
 import java.time.LocalDate
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,19 +75,22 @@ fun RecurrenceRegistrationScreen(
     saveError: String? = null,
     savedRule: RecurrenceRule? = null,
     onManageRecurrences: (() -> Unit)? = null,
+    initialDraft: RecurrenceDraft? = null,
 ) {
     val transaction = source.transaction
-    var amountMode by rememberSaveable(source.transaction.id) { mutableStateOf("FIXED") }
-    var frequency by rememberSaveable(source.transaction.id) { mutableStateOf("MONTHLY") }
-    var customIntervalUnit by rememberSaveable(source.transaction.id) { mutableStateOf("WEEK") }
-    var customInterval by rememberSaveable(source.transaction.id) { mutableStateOf("1") }
-    var nextDueDate by rememberSaveable(source.transaction.id) { mutableStateOf(LocalDate.now(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).toString()) }
-    var reminderLeadDays by rememberSaveable(source.transaction.id) { mutableStateOf("2") }
+    var amountMode by rememberSaveable(source.transaction.id) { mutableStateOf(initialDraft?.amountMode ?: "FIXED") }
+    var frequency by rememberSaveable(source.transaction.id) { mutableStateOf(initialDraft?.frequency ?: "MONTHLY") }
+    var customIntervalUnit by rememberSaveable(source.transaction.id) { mutableStateOf(initialDraft?.customIntervalUnit ?: "WEEK") }
+    var customInterval by rememberSaveable(source.transaction.id) { mutableStateOf(initialDraft?.intervalCount?.toString() ?: "1") }
+    var nextDueDate by rememberSaveable(source.transaction.id) { mutableStateOf((initialDraft?.nextDueDate ?: LocalDate.now(com.kipu.app.core.di.LIMA_BUSINESS_ZONE)).toString()) }
+    var reminderLeadDays by rememberSaveable(source.transaction.id) { mutableStateOf(initialDraft?.reminderLeadDays?.toString() ?: "2") }
     var concept by rememberSaveable(source.transaction.id) {
         mutableStateOf(source.merchantName?.takeIf(String::isNotBlank)
             ?: source.categoryName?.takeIf(String::isNotBlank) ?: "Obligación")
     }
     var validationError by remember { mutableStateOf<String?>(null) }
+    // Keep the original anchor of a failed quick draft while its due date is unchanged.
+    fun anchorFor(date: LocalDate) = initialDraft?.takeIf { it.nextDueDate == date }?.startDate ?: date
     val parsedDate = remember(nextDueDate) { runCatching { LocalDate.parse(nextDueDate) }.getOrNull() }
 
     val colors = rememberCalmEmeraldColors()
@@ -236,33 +238,20 @@ fun RecurrenceRegistrationScreen(
                         concept.isBlank() -> validationError = "Escribe un concepto"
                         frequency !in FREQUENCIES -> validationError = "Selecciona una frecuencia válida"
                         reminderLeadDays.toIntOrNull()?.let { it in 0..30 } != true -> validationError = "El aviso debe estar entre 0 y 30 días"
-                        frequency == "CUSTOM" && customInterval.toLongOrNull()?.let { it in if (customIntervalUnit == "WEEK") 1L..5200L else 1L..1200L } != true -> validationError = "El intervalo debe estar dentro del rango permitido"
-                        !RecurrenceScheduleCalculator.isOccurrence(date, frequency, if (frequency == "CUSTOM") customInterval.toLong() else 1L, if (frequency == "CUSTOM") customIntervalUnit else null, date) -> validationError = "La próxima fecha no pertenece a la secuencia"
+                        frequency == "CUSTOM" && customInterval.toLongOrNull()?.let { it in customIntervalRange(customIntervalUnit) } != true -> validationError = "El intervalo debe estar dentro del rango permitido"
+                        !RecurrenceScheduleCalculator.isOccurrence(anchorFor(date), frequency, if (frequency == "CUSTOM") customInterval.toLong() else 1L, if (frequency == "CUSTOM") customIntervalUnit else null, date) -> validationError = "La próxima fecha no pertenece a la secuencia"
                         else -> {
                             validationError = null
                             onCreate(
-                                RecurrenceDraft(
-                                    templateTransaction = JsonObject(
-                                        mapOf(
-                                            "concept" to JsonPrimitive(concept.trim()),
-                                            "type" to JsonPrimitive(transaction.type.name),
-                                            "amount_minor" to JsonPrimitive(transaction.amountMinor),
-                                            "currency_code" to JsonPrimitive(transaction.currency),
-                                            "source_account_id" to (transaction.sourceAccountId?.let(::JsonPrimitive) ?: JsonNull),
-                                            "destination_account_id" to (transaction.destinationAccountId?.let(::JsonPrimitive) ?: JsonNull),
-                                            "category_id" to (transaction.categoryId?.let(::JsonPrimitive) ?: JsonNull),
-                                            "merchant_id" to (transaction.merchantId?.let(::JsonPrimitive) ?: JsonNull),
-                                            "merchant_provisional_text" to (transaction.merchantProvisionalText?.let(::JsonPrimitive) ?: JsonNull),
-                                        ),
-                                    ),
-                                    amountMode = amountMode,
-                                    frequency = frequency,
-                                    intervalCount = if (frequency == "CUSTOM") customInterval.toLong() else 1L,
-                                    customIntervalUnit = if (frequency == "CUSTOM") customIntervalUnit else null,
-                                    startDate = date,
-                                    endDate = null,
-                                    nextDueDate = date,
-                                    reminderLeadDays = reminderLeadDays.toInt(),
+                                buildRecurrenceDraft(
+                                    concept = concept, type = transaction.type.name, amountMinor = transaction.amountMinor,
+                                    currency = transaction.currency, sourceAccountId = transaction.sourceAccountId,
+                                    destinationAccountId = transaction.destinationAccountId, categoryId = transaction.categoryId,
+                                    merchantId = transaction.merchantId, merchantProvisionalText = transaction.merchantProvisionalText,
+                                    amountMode = amountMode, frequency = frequency,
+                                    customInterval = customInterval.toLongOrNull() ?: 1L, customUnit = customIntervalUnit,
+                                    startDate = anchorFor(date), nextDueDate = date, reminderLeadDays = reminderLeadDays.toInt(),
+                                    recurrenceId = initialDraft?.recurrenceId,
                                 ),
                             )
                         }

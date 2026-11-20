@@ -220,23 +220,21 @@ class QuickMovementScreenTest {
     }
 
     @Test
-    fun merchantAndDateAreProgressivelyDisclosedAsOptionalDetails() {
+    fun dateIsInMainFormAndMerchantAndNoteAreInsideMoreOptions() {
         compose.setContent {
             KipuTheme {
                 QuickMovementContentForTest(state = QuickMovementUiState())
             }
         }
 
-        compose.onNodeWithText("Más detalles").assertIsDisplayed()
+        compose.onNodeWithTag("selector_occurred_at").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("input_merchant").assertDoesNotExist()
-        compose.onNodeWithTag("selector_occurred_at").assertDoesNotExist()
         compose.onNodeWithTag("input_note").assertDoesNotExist()
 
-        compose.onNodeWithText("Más detalles").performClick()
-        compose.onNodeWithTag("input_merchant").assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithText("Más opciones").performScrollTo().performClick()
+        compose.onNodeWithTag("input_merchant").performScrollTo().assertIsDisplayed().assertHasClickAction()
         compose.onNodeWithText("Comercio").assertIsDisplayed()
         compose.onNodeWithText("Agregar comercio").assertIsDisplayed()
-        compose.onNodeWithTag("selector_occurred_at").assertIsDisplayed()
         compose.onNodeWithTag("input_note").performScrollTo().assertIsDisplayed()
     }
 

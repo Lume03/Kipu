@@ -129,6 +129,7 @@ data class QuickMovementUiState(
     val note: String = "",
     val isMoreDetailsExpanded: Boolean = false,
     val registerRecurrenceAfterSave: Boolean = false,
+    val recurrenceConfig: QuickRecurrenceConfig = QuickRecurrenceConfig(),
     val isSaving: Boolean = false,
     val availableAccounts: List<Account> = emptyList(),
     val availableCreditCards: List<CreditCard> = emptyList(),
@@ -175,6 +176,7 @@ sealed interface QuickMovementUiEvent {
         val message: String,
         val movementType: MovementType = MovementType.EXPENSE,
         val recurrenceSource: com.kipu.app.feature.movements.domain.model.TransactionItem? = null,
+        val recurrenceDraft: com.kipu.app.feature.recurrences.domain.RecurrenceDraft? = null,
     ) : QuickMovementUiEvent
     data class ShowMessage(val message: String) : QuickMovementUiEvent
 }
@@ -451,6 +453,7 @@ class QuickMovementViewModel @Inject constructor(
             }
             current.copy(
                 selectedApplicationId = if (typeChanged) null else current.selectedApplicationId,
+                registerRecurrenceAfterSave = current.registerRecurrenceAfterSave && type == MovementType.EXPENSE,
                 type = type,
                 availableCategories = options,
                 selectedCategoryId = selection?.id,
@@ -482,7 +485,7 @@ class QuickMovementViewModel @Inject constructor(
     }
 
     fun onApplicationSelected(id: String?) {
-        if (_uiState.value.isSaving) return
+        if (_uiState.value.isSaving || _uiState.value.selectedApplicationId == id) return
         _uiState.update { current -> current.copy(
             selectedApplicationId = id,
             selectedSourceCardId = if (id != null) null else current.selectedSourceCardId,
@@ -527,6 +530,7 @@ class QuickMovementViewModel @Inject constructor(
             current.copy(
                 selectedSourceAccountId = null,
                 selectedSourceCardId = card.id.value,
+                registerRecurrenceAfterSave = false,
                 currency = card.currency.name,
                 selectedDestinationAccountId = null,
                 accountError = null,
@@ -586,6 +590,15 @@ class QuickMovementViewModel @Inject constructor(
             note = savedStateHandle["movement.note"] ?: "",
             isMoreDetailsExpanded = savedStateHandle["movement.moreDetails"] ?: false,
             registerRecurrenceAfterSave = savedStateHandle["movement.recurrence"] ?: false,
+            recurrenceConfig = QuickRecurrenceConfig(
+                frequency = savedStateHandle["movement.recurrence.frequency"] ?: "MONTHLY",
+                weekday = savedStateHandle["movement.recurrence.weekday"],
+                dayOfMonth = savedStateHandle["movement.recurrence.dayOfMonth"],
+                customInterval = savedStateHandle["movement.recurrence.interval"] ?: 1,
+                customUnit = savedStateHandle["movement.recurrence.unit"] ?: "WEEK",
+                amountMode = savedStateHandle["movement.recurrence.amountMode"] ?: "FIXED",
+                reminderLeadDays = savedStateHandle["movement.recurrence.lead"] ?: 2,
+            ),
             creditPurchaseDraft = draft,
             creditPurchaseValidation = validateCreditPurchaseDraft(draft),
         )
@@ -609,6 +622,15 @@ class QuickMovementViewModel @Inject constructor(
         savedStateHandle["movement.note"] = state.note
         savedStateHandle["movement.moreDetails"] = state.isMoreDetailsExpanded
         savedStateHandle["movement.recurrence"] = state.registerRecurrenceAfterSave
+        state.recurrenceConfig.let {
+            savedStateHandle["movement.recurrence.frequency"] = it.frequency
+            savedStateHandle["movement.recurrence.weekday"] = it.weekday
+            savedStateHandle["movement.recurrence.dayOfMonth"] = it.dayOfMonth
+            savedStateHandle["movement.recurrence.interval"] = it.customInterval
+            savedStateHandle["movement.recurrence.unit"] = it.customUnit
+            savedStateHandle["movement.recurrence.amountMode"] = it.amountMode
+            savedStateHandle["movement.recurrence.lead"] = it.reminderLeadDays
+        }
     }
 
     private fun restoreCreditPurchaseDraft() = CreditPurchaseDraft(
@@ -861,8 +883,35 @@ class QuickMovementViewModel @Inject constructor(
     }
 
     fun onRegisterRecurrenceChanged(enabled: Boolean) {
-        _uiState.update { it.copy(registerRecurrenceAfterSave = enabled) }
+        _uiState.update {
+            // Only an expense with no link and paid from an account can repeat (card purchases cannot).
+            val allowed = it.type == MovementType.EXPENSE && it.selectedApplicationId == null && it.selectedSourceCardId == null
+            it.copy(registerRecurrenceAfterSave = enabled && allowed)
+        }
     }
+
+    fun onRecurrenceConfigChanged(config: QuickRecurrenceConfig) {
+        _uiState.update { it.copy(recurrenceConfig = config, generalError = null) }
+    }
+
+    private fun recurrenceSchedule(state: QuickMovementUiState) = quickRecurrenceSchedule(
+        state.recurrenceConfig, java.time.Instant.ofEpochMilli(state.occurredAt).atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).toLocalDate())
+
+    private fun recurrenceDraft(state: QuickMovementUiState, transaction: com.kipu.app.feature.movements.domain.model.Transaction) =
+        recurrenceSchedule(state)?.takeIf { state.registerRecurrenceAfterSave && transaction.type == MovementType.EXPENSE && transaction.userId == getUserId() }?.let { schedule ->
+            buildQuickRecurrenceDraft(
+                state.recurrenceConfig, schedule,
+                concept = state.merchantName.takeIf(String::isNotBlank) ?: state.selectedCategoryName?.takeIf(String::isNotBlank) ?: "Obligación",
+                type = transaction.type.name, amountMinor = transaction.amountMinor, currency = transaction.currency,
+                sourceAccountId = transaction.sourceAccountId, destinationAccountId = transaction.destinationAccountId,
+                categoryId = transaction.categoryId, merchantId = transaction.merchantId,
+                merchantProvisionalText = transaction.merchantProvisionalText,
+                recurrenceId = UUID.randomUUID().toString(),
+            )
+        }
+
+    /** The screen finished (or handed off) the rule creation: unlock and clear the form. */
+    fun onRecurrenceFinished() = resetForm()
 
     private fun recurrenceSource(state: QuickMovementUiState, transaction: com.kipu.app.feature.movements.domain.model.Transaction): com.kipu.app.feature.movements.domain.model.TransactionItem? =
         if (state.registerRecurrenceAfterSave && transaction.type == MovementType.EXPENSE && transaction.userId == getUserId()) {
@@ -922,6 +971,11 @@ class QuickMovementViewModel @Inject constructor(
 
         if (state.selectedApplicationId != null) {
             saveApplication(state, amountMinor)
+            return
+        }
+
+        if (state.type == MovementType.EXPENSE && state.registerRecurrenceAfterSave && recurrenceSchedule(state) == null) {
+            _uiState.update { it.copy(generalError = "Completa la frecuencia") }
             return
         }
 
@@ -1147,13 +1201,7 @@ class QuickMovementViewModel @Inject constructor(
                         learnRememberedCategory(UserId(owner), option, categoriesRepository, setMerchantCategoryPreference)
                     }
                     _uiState.update { it.copy(isSaving = false) }
-                    _events.send(QuickMovementUiEvent.TransactionSaved("Compra con tarjeta registrada y pendiente de sincronización", recurrenceSource = recurrenceSource(state,
-                        com.kipu.app.feature.movements.domain.model.Transaction(
-                            id = confirmedOperationId.value, userId = purchaseOwner.orEmpty(), type = MovementType.EXPENSE,
-                            amountMinor = amountMinor, currency = state.currency, categoryId = state.selectedCategoryId,
-                            merchantId = state.selectedMerchantId, merchantProvisionalText = state.merchantProvisionalText,
-                            occurredAt = state.occurredAt, cardId = card.id.value, operationKind = "CARD_PURCHASE", installmentCount = terms.installmentsCount,
-                        ))))
+                    _events.send(QuickMovementUiEvent.TransactionSaved("Compra con tarjeta registrada y pendiente de sincronización"))
                     resetForm()
                 },
                 onFailure = {
@@ -1196,7 +1244,9 @@ class QuickMovementViewModel @Inject constructor(
                         val option = resolveRememberCategory(UserId(command.userId), categoriesRepository, input, state.rememberCategory)
                         learnRememberedCategory(UserId(command.userId), option, categoriesRepository, setMerchantCategoryPreference)
                     }
-                    _uiState.update { it.copy(isSaving = false) }
+                    val draft = recurrenceDraft(state, result.transaction)
+                    // The form stays locked while the screen creates the rule; it calls onRecurrenceFinished().
+                    if (draft == null) _uiState.update { it.copy(isSaving = false) }
                     val message = when (result.transaction.syncStatus) {
                         MovementSyncStatus.SYNCED, MovementSyncStatus.MIGRATED_LOCAL ->
                             "Movimiento guardado y sincronizado"
@@ -1205,8 +1255,9 @@ class QuickMovementViewModel @Inject constructor(
                         MovementSyncStatus.PENDING, MovementSyncStatus.IN_FLIGHT ->
                             "Guardado en este dispositivo · Pendiente de sincronización"
                     }
-                    _events.send(QuickMovementUiEvent.TransactionSaved(message, command.type, recurrenceSource(state, result.transaction)))
-                    resetForm()
+                    _events.send(QuickMovementUiEvent.TransactionSaved(message, command.type, recurrenceSource(state, result.transaction), draft))
+                    // shortcut: process death between this save and the rule creation loses the rule (same as the old follow-up screen); upgrade with a persisted pending-rule record.
+                    if (draft == null) resetForm()
                 }
                 is RegisterTransactionResult.SimilarTransactionWarning -> {
                     _uiState.update {

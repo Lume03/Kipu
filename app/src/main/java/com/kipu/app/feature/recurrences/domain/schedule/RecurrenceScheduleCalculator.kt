@@ -41,9 +41,10 @@ object RecurrenceScheduleCalculator {
     fun isOccurrence(anchor: LocalDate, frequency: String, intervalCount: Long, customIntervalUnit: String?, candidate: LocalDate): Boolean {
         requireCommonDate(candidate)
         if (candidate < anchor) return false
-        var index = estimateIndex(anchor, frequency, intervalCount, customIntervalUnit, candidate)
+        // +1: a clamped anchor (29 Feb) makes the whole-year estimate one short; the loop walks back if it overshoots.
+        var index = estimateIndex(anchor, frequency, intervalCount, customIntervalUnit, candidate) + 1
         while (index >= 0) {
-            val date = try { occurrenceAt(anchor, frequency, intervalCount, customIntervalUnit, index) } catch (_: IllegalArgumentException) { return false }
+            val date = try { occurrenceAt(anchor, frequency, intervalCount, customIntervalUnit, index) } catch (_: IllegalArgumentException) { index--; continue }
             if (date == candidate) return true
             if (date < candidate) return false
             index--
