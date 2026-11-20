@@ -533,7 +533,11 @@ private fun CaptureCandidateCard(
     val whenLabel = captureRelativeDateTime(candidate.occurredAt ?: candidate.createdAt)
     val amountSpoken = if (isMasked) "monto oculto" else (amount ?: "monto pendiente")
     val summary = "$directionLabel de $amountSpoken en $title, ${candidate.provider.displayName()}, $whenLabel, " +
-        candidate.confidence.displayName().lowercase() + if (missing.isNotEmpty()) ", faltan ${missing.size} datos" else ""
+        candidate.confidence.displayName().lowercase() + when (missing.size) {
+            0 -> ""
+            1 -> ", falta 1 dato"
+            else -> ", faltan ${missing.size} datos"
+        }
     val primaryReason = candidate.confidenceReasons.firstOrNull()
 
     Surface(

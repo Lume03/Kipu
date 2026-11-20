@@ -73,7 +73,7 @@ class ExtractCaptureCandidateTest {
         assertEquals("00123456", candidate.operationReference)
         assertEquals(CaptureCandidateStatus.PENDING, candidate.status)
         assertNull(candidate.resolvedTransactionId)
-        assertEquals(CaptureConfidenceLevel.LOW, CaptureConfidenceScorer().score(candidate).level)
+        assertEquals(CaptureConfidenceLevel.MEDIUM, CaptureConfidenceScorer().score(candidate).level)
         assertTrue(CaptureReason.INSTRUMENT_UNRESOLVED in candidate.confidenceReasons)
         assertFalse(candidate.evidenceSnippet.orEmpty().contains("00123456"))
     }

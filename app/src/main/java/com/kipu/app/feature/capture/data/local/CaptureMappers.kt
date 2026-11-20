@@ -3,6 +3,7 @@ package com.kipu.app.feature.capture.data.local
 import com.kipu.app.feature.capture.domain.CaptureCandidateRecord
 import com.kipu.app.feature.capture.domain.CaptureCandidateStatus
 import com.kipu.app.feature.capture.domain.CaptureConfidenceLevel
+import com.kipu.app.feature.capture.domain.CaptureConfidenceScorer
 import com.kipu.app.feature.capture.domain.CaptureDirection
 import com.kipu.app.feature.capture.domain.CaptureInstrumentKind
 import com.kipu.app.feature.capture.domain.CaptureProvider
@@ -108,7 +109,12 @@ fun CaptureCandidateEntity.toDomain() = CaptureCandidateRecord(
     followupsPending = followupsPending,
     rememberMerchantAlias = rememberMerchantAlias,
     rememberMerchantCategory = rememberMerchantCategory,
-)
+).let { record ->
+    // Pending rows scored under an older rule are re-scored on read, so the inbox always shows the current level.
+    if (record.status == CaptureCandidateStatus.PENDING) record.copy(confidence = PENDING_SCORER.score(record).level) else record
+}
+
+private val PENDING_SCORER = CaptureConfidenceScorer()
 
 fun ExpectedPayment.toEntity() = ExpectedPaymentEntity(
     id = id,

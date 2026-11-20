@@ -24,7 +24,7 @@ class CaptureMappersTest {
         amountMinor = 12_000, currency = "PEN", occurredAt = 1_000, occurredAtInferred = true,
         merchantSourceText = "PLAZA VEA", merchantId = "m1", categoryId = "cat1", cardLast4 = "1234",
         instrumentKind = CaptureInstrumentKind.CREDIT_CARD, accountId = null, cardId = "card1",
-        instrumentAmbiguous = false, confidence = CaptureConfidenceLevel.MEDIUM,
+        instrumentAmbiguous = false, confidence = CaptureConfidenceLevel.HIGH,
         confidenceReasons = listOf(CaptureReason.DATE_INFERRED, CaptureReason.CREDIT_CARD_REQUIRES_REVIEW),
         creditMode = CreditMode.INSTALLMENTS, installmentCount = 3, resolvedTransactionId = null,
         resolutionKey = null, evidenceSnippet = "Consumo de S/ 120.00", evidenceExpiresAt = 9_000,

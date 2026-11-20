@@ -1,5 +1,12 @@
 package com.kipu.app.feature.capture.presentation
 
+import java.time.LocalDate
+import com.kipu.app.feature.accounts.domain.model.InstallmentSimulation
+import com.kipu.app.core.finance.domain.model.Money
+import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.core.finance.domain.model.CardId
+import com.kipu.app.core.finance.domain.InstallmentCalculator
+import androidx.compose.runtime.remember
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -159,6 +166,7 @@ fun CaptureReviewScreen(
     modifier: Modifier = Modifier,
     onRememberMerchant: (Boolean) -> Unit = {},
     onRememberCategory: (Boolean) -> Unit = {},
+    onInterest: (Boolean) -> Unit = {},
 ) {
     val merchantPicker: MerchantPickerViewModel = hiltViewModel()
     val merchantPickerState by merchantPicker.uiState.collectAsStateWithLifecycle()
@@ -175,6 +183,7 @@ fun CaptureReviewScreen(
         onInstrument = onInstrument,
         onCreditMode = onCreditMode,
         onInstallments = onInstallments,
+        onInterest = onInterest,
         onConfirm = onConfirm,
         onConfirmDespiteSimilar = onConfirmDespiteSimilar,
         onDismissSimilar = onDismissSimilar,
@@ -221,6 +230,7 @@ internal fun CaptureReviewContent(
     onRememberCategory: (Boolean) -> Unit = {},
     merchantDiscovery: MerchantDiscoveryUi? = null,
     mergeSuggestion: @Composable () -> Unit = {},
+    onInterest: (Boolean) -> Unit = {},
 ) {
     val palette = rememberCalmEmeraldColors()
     val merchantLabel = merchantPickerState.catalogEntries.firstOrNull { it.id.value == state.merchantId }?.name
@@ -289,6 +299,7 @@ internal fun CaptureReviewContent(
                     onShowConfidence = { picker = CapturePicker.CONFIDENCE },
                     onCreditMode = onCreditMode,
                     onInstallments = onInstallments,
+                    onInterest = onInterest,
                     onRetry = onConfirm,
                     onDiscard = { showDiscard = true },
                     onOpenPermissions = onOpenPermissions,
@@ -442,6 +453,7 @@ private fun ReviewForm(
     onOpenPermissions: () -> Unit,
     onRememberMerchant: (Boolean) -> Unit,
     onRememberCategory: (Boolean) -> Unit,
+    onInterest: (Boolean) -> Unit = {},
 ) {
     val palette = rememberCalmEmeraldColors()
     val reducedMotion = rememberReducedMotionEnabled()
@@ -588,7 +600,7 @@ private fun ReviewForm(
             }
 
             AnimatedVisibility(state.showCreditMode, enter = enterAnim, exit = exitAnim) {
-                CreditModeSection(state, editable, onCreditMode, onInstallments)
+                CreditModeSection(state, editable, onCreditMode, onInstallments, onInterest)
             }
         }
         Spacer(Modifier.height(4.dp))
@@ -897,6 +909,7 @@ private fun CreditModeSection(
     editable: Boolean,
     onCreditMode: (CreditMode) -> Unit,
     onInstallments: (String) -> Unit,
+    onInterest: (Boolean) -> Unit,
 ) {
     val palette = rememberCalmEmeraldColors()
     val reducedMotion = rememberReducedMotionEnabled()
@@ -921,23 +934,26 @@ private fun CreditModeSection(
                 enter = if (reducedMotion) EnterTransition.None else fadeIn() + expandVertically(),
                 exit = if (reducedMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
             ) {
-                InstallmentsStepper(state, editable, onInstallments)
+                InstallmentsStepper(state, editable, onInstallments, onInterest)
             }
         }
     }
 }
 
 @Composable
-private fun InstallmentsStepper(state: CaptureReviewUiState, editable: Boolean, onInstallments: (String) -> Unit) {
+private fun InstallmentsStepper(
+    state: CaptureReviewUiState,
+    editable: Boolean,
+    onInstallments: (String) -> Unit,
+    onInterest: (Boolean) -> Unit,
+) {
     val palette = rememberCalmEmeraldColors()
     val reducedMotion = rememberReducedMotionEnabled()
     val count = state.installmentsText.toIntOrNull()
     val total = parseCaptureAmountMinor(state.amountText)
+    val cardTea = state.selectedInstrument?.teaBps
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Número de cuotas", style = MaterialTheme.typography.bodyMedium, color = palette.secondaryMuted, modifier = Modifier.weight(1f))
-            KipuStatusChip("Sin interés", KipuChipTone.NEUTRAL)
-        }
+        Text("Número de cuotas", style = MaterialTheme.typography.bodyMedium, color = palette.secondaryMuted)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StepButton(Icons.Rounded.Remove, "Menos cuotas", editable && (count ?: 2) > 2) {
                 onInstallments(((count ?: 3) - 1).coerceIn(2, 36).toString())
@@ -963,21 +979,68 @@ private fun InstallmentsStepper(state: CaptureReviewUiState, editable: Boolean, 
             }
         }
         state.installmentsError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = palette.expenseText) }
-        if (count != null && count in 2..36 && total != null) {
-            val base = total / count
-            val last = total - base * (count - 1)
-            val parts = (List(count - 1) { base } + last).take(4).map { formatCaptureAmount(it, state.currency).orEmpty() }
-            Surface(shape = RoundedCornerShape(14.dp), color = palette.pillTrack, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(
-                        "$count cuotas: " + parts.joinToString(" · ") + if (count > 4) " …" else "",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.primaryText,
-                    )
-                    Text("Suman ${formatCaptureAmount(total, state.currency)}, el monto de la compra.", style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
-                }
-            }
+
+        Text("Intereses", style = MaterialTheme.typography.bodyMedium, color = palette.secondaryMuted)
+        KipuSegmentedControl(
+            options = listOf(false, true),
+            selected = state.withInterest,
+            onSelect = onInterest,
+            label = { if (it) "Con intereses" else "Sin intereses" },
+            enabled = editable,
+            tag = { if (it) "capture_credit_with_interest" else "capture_credit_interest_free" },
+        )
+        if (cardTea == null) {
+            Text(
+                "Para calcular intereses, guarda la TEA de la tarjeta en Tasas y TEA.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.secondaryMuted,
+            )
+        }
+
+        val simulation = remember(count, total, state.withInterest, cardTea, state.currency) {
+            if (count == null || count !in 2..36 || total == null || total <= 0L) null
+            else runCatching {
+                val currency = Currency.valueOf(state.currency ?: "PEN")
+                InstallmentCalculator.simulate(
+                    cardId = CardId(state.selectedInstrument?.id ?: "preview"),
+                    principal = Money(total, currency),
+                    installmentsCount = count,
+                    firstDueDate = LocalDate.now().plusMonths(1),
+                    dueDay = 1,
+                    teaBps = cardTea.takeIf { state.withInterest },
+                )
+            }.getOrNull()
+        }
+        simulation?.let { InstallmentsPreview(it, state.currency, state.withInterest && cardTea != null, cardTea) }
+    }
+}
+
+/** One readable line per distinct amount: "2 cuotas de S/ 27.95" or "1 de S/ 11.22 + 4 de S/ 11.17". */
+@Composable
+private fun InstallmentsPreview(simulation: InstallmentSimulation, currency: String?, financed: Boolean, teaBps: Int?) {
+    val palette = rememberCalmEmeraldColors()
+    val amounts = simulation.schedule.map { it.amount.minorUnits }
+    val groups = buildList<Pair<Int, Long>> {
+        amounts.forEach { amount ->
+            if (isNotEmpty() && last().second == amount) set(lastIndex, last().first + 1 to amount) else add(1 to amount)
+        }
+    }
+    val headline = if (groups.size == 1) {
+        "${groups.single().first} cuotas de ${formatCaptureAmount(groups.single().second, currency)}"
+    } else {
+        groups.joinToString(" + ") { (n, amount) -> "$n de ${formatCaptureAmount(amount, currency)}" }
+    }
+    val detail = if (financed) {
+        "Total aprox. ${formatCaptureAmount(simulation.totalFinanced.minorUnits, currency)} · " +
+            "interés ${formatCaptureAmount(simulation.totalInterest.minorUnits, currency)} con TEA " +
+            "%.2f%%".format(java.util.Locale.US, (teaBps ?: 0) / 100.0)
+    } else {
+        "Suman ${formatCaptureAmount(simulation.totalFinanced.minorUnits, currency)}, sin intereses."
+    }
+    Surface(shape = RoundedCornerShape(14.dp), color = palette.pillTrack, modifier = Modifier.fillMaxWidth().testTag("capture_installments_preview")) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(headline, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = palette.primaryText)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
         }
     }
 }
@@ -1225,9 +1288,9 @@ private fun ConfidenceSheet(level: CaptureConfidenceLevel, reasons: List<Capture
     val palette = rememberCalmEmeraldColors()
     SheetScaffold("Qué significa la confianza", onDismiss) {
         listOf(
-            CaptureConfidenceLevel.HIGH to "Datos completos y claros. Con cuenta o billetera se registra solo.",
-            CaptureConfidenceLevel.MEDIUM to "Leímos lo principal, pero algo conviene revisarlo.",
-            CaptureConfidenceLevel.LOW to "Faltan datos clave. Complétalos antes de confirmar.",
+            CaptureConfidenceLevel.HIGH to "Leímos bien monto, tipo y cuenta. Si no falta nada, con cuenta o billetera se registra solo.",
+            CaptureConfidenceLevel.MEDIUM to "Leímos lo principal, pero la cuenta, el comercio o un posible duplicado conviene revisarlo.",
+            CaptureConfidenceLevel.LOW to "No pudimos leer monto, moneda o tipo, o hay varias dudas. Revísalo antes de confirmar.",
         ).forEach { (option, text) ->
             Row(
                 Modifier

@@ -15,8 +15,6 @@ class CaptureConfidenceScorerTest {
 
     @Test fun `exactly one doubtful element is MEDIUM and explains it`() {
         listOf(
-            captureCandidate().copy(occurredAtInferred = true) to CaptureReason.DATE_INFERRED,
-            captureCandidate().copy(categoryId = null) to CaptureReason.CATEGORY_UNRESOLVED,
             captureCandidate().copy(accountId = null, cardId = null) to CaptureReason.INSTRUMENT_UNRESOLVED,
             captureCandidate().copy(accountId = null, cardId = null, instrumentAmbiguous = true) to CaptureReason.INSTRUMENT_AMBIGUOUS,
             captureCandidate().copy(confidenceReasons = listOf(CaptureReason.POSSIBLE_DUPLICATE)) to CaptureReason.POSSIBLE_DUPLICATE,
@@ -27,9 +25,10 @@ class CaptureConfidenceScorerTest {
         }
     }
 
-    @Test fun `unknown merchant without category counts as one element`() {
-        val result = scorer.score(captureCandidate().copy(merchantId = null, categoryId = null))
-        assertEquals(CaptureConfidenceLevel.MEDIUM, result.level)
+    @Test fun `notification time and missing category are explained but keep HIGH`() {
+        val result = scorer.score(captureCandidate().copy(occurredAtInferred = true, merchantId = null, categoryId = null))
+        assertEquals(CaptureConfidenceLevel.HIGH, result.level)
+        assertTrue(CaptureReason.DATE_INFERRED in result.reasons)
         assertTrue(CaptureReason.MERCHANT_UNRESOLVED in result.reasons)
         assertTrue(CaptureReason.CATEGORY_UNRESOLVED in result.reasons)
     }
@@ -47,7 +46,7 @@ class CaptureConfidenceScorerTest {
     }
 
     @Test fun `two doubtful elements are LOW`() {
-        val result = scorer.score(captureCandidate().copy(occurredAtInferred = true, categoryId = null))
+        val result = scorer.score(captureCandidate().copy(accountId = null, cardId = null, confidenceReasons = listOf(CaptureReason.POSSIBLE_DUPLICATE)))
         assertEquals(CaptureConfidenceLevel.LOW, result.level)
     }
 

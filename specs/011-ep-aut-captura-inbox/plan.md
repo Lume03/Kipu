@@ -51,8 +51,9 @@
 ### 2.4 Scoring de Confianza y Autorregistro Seguro (HU-47)
 - **Scorer Determinista (`CaptureConfidenceScorer`)**:
   - `CaptureConfidenceLevel`:
-    - **LOW**: Falta monto, moneda o dirección, o concurren 2 o más elementos dudosos (instrumento no resuelto/ambiguo, fecha inferida, comercio ambiguo, posible duplicado).
+    - **LOW**: Falta monto, moneda o dirección, o concurren 2 o más elementos dudosos (instrumento no resuelto/ambiguo, comercio ambiguo, posible duplicado).
     - **MEDIUM**: Exactamente un elemento dudoso no crítico.
+    - Fecha inferida de la hora del aviso y categoría sin resolver son razones informativas: no bajan el nivel (decisión del dueño, 2026-11-20), pero el autorregistro las sigue exigiendo.
     - **HIGH**: Completamente resuelto, sin ambigüedades ni carencias críticas.
   - Compras con tarjeta de crédito: Aunque alcancen puntuación alta, siempre reciben la razón `CREDIT_CARD_REQUIRES_REVIEW` (RN-17) y nunca se autorregistran.
 - **Cadena de Post-Procesamiento (`ScoreAndAutoRegisterPostProcessor`)**:

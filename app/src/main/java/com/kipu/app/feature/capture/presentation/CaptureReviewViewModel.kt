@@ -66,6 +66,8 @@ data class CaptureInstrumentChoice(
     val accountId: String? = null,
     /** Bank, issuer or wallet name/preset used to show its logo; null shows a generic icon. */
     val brandKey: String? = null,
+    /** Personal TEA saved on a credit card, used to approximate financed installments. */
+    val teaBps: Int? = null,
 )
 
 data class CaptureCategoryChoice(
@@ -100,6 +102,7 @@ data class CaptureReviewUiState(
     val selectedInstrument: CaptureInstrumentChoice? = null,
     val creditMode: CreditMode = CreditMode.DIRECT,
     val installmentsText: String = "",
+    val withInterest: Boolean = false,
     val instruments: List<CaptureInstrumentChoice> = emptyList(),
     val categories: List<CaptureCategoryChoice> = emptyList(),
     val amountError: String? = null,
@@ -220,7 +223,8 @@ class CaptureReviewViewModel @Inject constructor(
                 merchantId = candidate.merchantId,
                 categoryId = candidate.categoryId,
                 creditMode = candidate.creditMode ?: CreditMode.DIRECT,
-                installmentsText = candidate.installmentCount?.toString().orEmpty(),
+                installmentsText = candidate.installmentCount?.toString()
+                    ?: if (candidate.creditMode == CreditMode.INSTALLMENTS) "2" else "",
                 selectedInstrument = preselectedInstrument(candidate, current.instruments),
                 categories = categoriesFor(direction),
             )
@@ -302,6 +306,7 @@ class CaptureReviewViewModel @Inject constructor(
                             currency = card.currency.name,
                             accountId = card.liabilityAccountId.value,
                             brandKey = card.issuer,
+                            teaBps = card.personalTeaBps,
                         )
                     }
                 accountChoices + cardChoices
@@ -406,6 +411,7 @@ class CaptureReviewViewModel @Inject constructor(
             // Switching away from credit eliminates installments (HU-48 regla 2).
             creditMode = if (credit) current.creditMode else CreditMode.DIRECT,
             installmentsText = if (credit) current.installmentsText else "",
+            withInterest = credit && current.withInterest && choice.teaBps != null,
             direction = direction,
             categories = categoriesFor(direction),
             categoryId = current.categoryId?.takeIf { id -> categoriesFor(direction).any { it.id == id } },
@@ -416,8 +422,14 @@ class CaptureReviewViewModel @Inject constructor(
         it.copy(
             creditMode = mode,
             installmentsError = null,
-            installmentsText = if (mode == CreditMode.DIRECT) "" else it.installmentsText,
+            // Installments start at the minimum valid count instead of an empty value.
+            installmentsText = if (mode == CreditMode.DIRECT) "" else it.installmentsText.ifBlank { "2" },
+            withInterest = mode == CreditMode.INSTALLMENTS && it.withInterest,
         )
+    }
+
+    fun onInterestSelected(withInterest: Boolean) = _state.update {
+        it.copy(withInterest = withInterest && it.selectedInstrument?.teaBps != null)
     }
 
     fun onInstallmentsChanged(text: String) {
@@ -510,6 +522,7 @@ class CaptureReviewViewModel @Inject constructor(
             cardId = if (isCredit) instrument.id else null,
             creditMode = if (isCredit) state.creditMode else null,
             installmentCount = if (needsInstallments) installments else null,
+            teaBps = if (needsInstallments && state.withInterest) instrument.teaBps else null,
             acceptSimilar = acceptSimilar,
             rememberMerchantAlias = state.rememberMerchant?.takeIf { it.merchantId == state.merchantId }?.checked == true,
             rememberMerchantCategory = state.rememberCategory?.takeIf { it.merchantId == state.merchantId && it.categoryId == state.categoryId }?.checked == true,

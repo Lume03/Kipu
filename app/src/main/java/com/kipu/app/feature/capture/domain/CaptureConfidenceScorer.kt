@@ -8,12 +8,15 @@ data class CaptureConfidenceAssessment(
 )
 
 /**
- * Deterministic, explainable confidence (HU-47). Reasons are derived from the candidate fields so the
- * same record always yields the same level:
+ * Deterministic, explainable confidence (HU-47): how sure Kipu is that it read the notification right.
+ * Reasons are derived from the candidate fields so the same record always yields the same level:
  * - LOW when amount, currency or direction is missing, or two or more elements are doubtful.
- * - MEDIUM when exactly one non-critical element (instrument, date, category, merchant match,
- *   possible duplicate) is doubtful.
- * - HIGH otherwise. Credit cards may score HIGH but are never registered automatically.
+ * - MEDIUM when exactly one element is doubtful (instrument, merchant alias match, possible duplicate).
+ * - HIGH otherwise.
+ * A date taken from the notification time and a category still to choose are explained but are not
+ * reading doubts: push notifications arrive in real time, and the category is missing data the review
+ * asks for. Auto-registration keeps requiring both separately. Credit cards may score HIGH but are never
+ * registered automatically.
  */
 class CaptureConfidenceScorer @Inject constructor() {
     fun score(candidate: CaptureCandidateRecord): CaptureConfidenceAssessment {
@@ -46,14 +49,11 @@ class CaptureConfidenceScorer @Inject constructor() {
     private companion object {
         val CRITICAL = setOf(CaptureReason.AMOUNT_MISSING, CaptureReason.CURRENCY_MISSING, CaptureReason.DIRECTION_MISSING)
 
-        // MERCHANT_UNRESOLVED is informative only: a category is resolved solely through a known merchant,
-        // so a missing merchant is already counted as CATEGORY_UNRESOLVED.
+        // DATE_INFERRED, MERCHANT_UNRESOLVED and CATEGORY_UNRESOLVED are informative only (see class doc).
         val DOUBTFUL = setOf(
             CaptureReason.INSTRUMENT_AMBIGUOUS,
             CaptureReason.INSTRUMENT_UNRESOLVED,
-            CaptureReason.DATE_INFERRED,
             CaptureReason.MERCHANT_AMBIGUOUS,
-            CaptureReason.CATEGORY_UNRESOLVED,
             CaptureReason.POSSIBLE_DUPLICATE,
         )
     }

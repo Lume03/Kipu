@@ -103,6 +103,7 @@ fun NavGraphBuilder.captureDestinations(navController: NavController) {
             onInstrument = viewModel::onInstrumentSelected,
             onCreditMode = viewModel::onCreditModeSelected,
             onInstallments = viewModel::onInstallmentsChanged,
+            onInterest = viewModel::onInterestSelected,
             onConfirm = viewModel::confirm,
             onConfirmDespiteSimilar = viewModel::confirmDespiteSimilar,
             onDismissSimilar = viewModel::dismissSimilar,

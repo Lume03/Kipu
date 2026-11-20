@@ -105,8 +105,9 @@ class AutoRegisterCaptureCandidateTest {
         val inferred = stored(captureCandidate(owner).copy(occurredAtInferred = true, confidence = CaptureConfidenceLevel.LOW))
         postProcessor.process(inferred)
         val row = store.row(owner, inferred.id)!!
+        // A notification-time date no longer lowers confidence, but auto-registration still requires a reliable date.
         assertEquals(CaptureCandidateStatus.PENDING, row.status)
-        assertEquals(CaptureConfidenceLevel.MEDIUM, row.confidence)
+        assertEquals(CaptureConfidenceLevel.HIGH, row.confidence)
         assertEquals(listOf(CaptureReason.DATE_INFERRED), row.confidenceReasons)
         assertEquals(1, registered.size)
     }

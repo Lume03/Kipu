@@ -4,6 +4,10 @@ import com.kipu.app.core.finance.domain.model.CardId
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.core.finance.domain.model.OperationId
+import com.kipu.app.feature.accounts.domain.model.Financing
+import com.kipu.app.feature.accounts.domain.model.PurchaseRateSource
+import com.kipu.app.feature.accounts.domain.model.PurchaseTerms
+import com.kipu.app.feature.accounts.domain.model.PurchaseType
 import com.kipu.app.feature.accounts.domain.usecase.ConfirmCreditPurchase
 import com.kipu.app.feature.movements.domain.RegisterTransaction
 import com.kipu.app.feature.movements.domain.model.MovementType
@@ -49,6 +53,8 @@ data class ConfirmCaptureCommand(
     val cardId: String?,
     val creditMode: CreditMode? = null,
     val installmentCount: Int? = null,
+    /** Card TEA chosen for a financed purchase; null registers the installments interest-free. */
+    val teaBps: Int? = null,
     val note: String? = null,
     /** Set only after the user saw and accepted a [CaptureConfirmationResult.SimilarTransactionWarning]. */
     val acceptSimilar: Boolean = false,
@@ -277,6 +283,7 @@ class ConfirmCaptureCandidate @Inject constructor(
                 merchant = command.merchantText?.takeIf(String::isNotBlank) ?: DEFAULT_CREDIT_MERCHANT,
                 effectiveAt = Instant.ofEpochMilli(command.occurredAt),
                 installments = if (command.creditMode == CreditMode.INSTALLMENTS) requireNotNull(command.installmentCount) else 1,
+                terms = creditTerms(command),
                 operationId = OperationId(key),
                 categoryId = requireNotNull(command.categoryId),
                 merchantId = command.merchantId,
@@ -289,6 +296,12 @@ class ConfirmCaptureCandidate @Inject constructor(
             onSuccess = { LedgerOutcome.Registered(CaptureResolutionKey.creditTransactionId(command.ownerId, key)) },
             onFailure = { LedgerOutcome.Failed(null, it.message ?: "No se pudo registrar la compra") },
         )
+    }
+
+    private fun creditTerms(command: ConfirmCaptureCommand): PurchaseTerms {
+        val count = if (command.creditMode == CreditMode.INSTALLMENTS) requireNotNull(command.installmentCount) else 1
+        val tea = command.teaBps?.takeIf { count > 1 && it > 0 } ?: return PurchaseTerms.interestFree(count)
+        return PurchaseTerms(PurchaseType.INSTALLMENTS, Financing.WITH_INTEREST, count, tea, PurchaseRateSource.PERSONAL)
     }
 
     private suspend fun registerMovement(
