@@ -16,7 +16,7 @@
     <string name="text_movement_source">Texto</string>
     <string name="text_movement_understood">Entendí</string>
     <string name="text_movement_edit_phrase">Editar la frase</string>
-    <string name="text_movement_local">Interpretado en tu teléfono.</string>
+    <string name="text_movement_local">Movimiento interpretado con reglas locales.</string>
     <string name="text_movement_discard">Descartar</string>
     <string name="text_movement_save">Guardar</string>
     <string name="text_movement_save_multiple">Guardar %1$d</string>

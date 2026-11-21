@@ -4,16 +4,20 @@ package com.kipu.app.feature.movements.domain
 interface SpeechToText {
     fun isAvailable(): Boolean
     fun start(onEvent: (SpeechEvent) -> Unit)
+    fun startSystem(onEvent: (SpeechEvent) -> Unit)
     fun stop()
     fun cancel()
 }
 
 sealed interface SpeechEvent {
+    object Preparing : SpeechEvent
+    object Ready : SpeechEvent
     data class Partial(val text: String) : SpeechEvent
     data class Final(val text: String) : SpeechEvent
     data object EndOfSpeech : SpeechEvent
     data object NoMatch : SpeechEvent
     data object Error : SpeechEvent
     data object PermissionDenied : SpeechEvent
+    data object SystemProviderRequired : SpeechEvent
     data object Unavailable : SpeechEvent
 }

@@ -4,7 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
+import android.speech.RecognitionSupport
+import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import com.kipu.app.feature.movements.domain.SpeechEvent
@@ -13,36 +17,69 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 
 class AndroidSpeechToText @Inject constructor(
-    @ApplicationContext private val context: Context,
-) : SpeechToText {
+    @ApplicationContext context: Context,
+) : SpeechToText by FallbackSpeechToText(AndroidSpeechRecognitionEngine(context))
+
+private class AndroidSpeechRecognitionEngine(private val context: Context) : SpeechRecognitionEngine {
     private var recognizer: SpeechRecognizer? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var supportTimeout: Runnable? = null
 
-    override fun isAvailable(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+    override fun isAvailable(provider: SpeechProvider): Boolean = when (provider) {
+        SpeechProvider.ON_DEVICE -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        SpeechProvider.SYSTEM -> SpeechRecognizer.isRecognitionAvailable(context)
+    }
 
-    override fun start(onEvent: (SpeechEvent) -> Unit) {
-        cancel()
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !isAvailable()) {
-            onEvent(SpeechEvent.Unavailable)
+    override fun installedLocalLanguages(onResult: (List<String>) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !isAvailable(SpeechProvider.ON_DEVICE)) {
+            onResult(emptyList())
             return
         }
+        val active = create(SpeechProvider.ON_DEVICE)
+        if (active == null) {
+            onResult(emptyList())
+            return
+        }
+        recognizer = active
+        fun finish(languages: List<String>) {
+            if (recognizer !== active) return
+            cancel()
+            onResult(languages)
+        }
+        val timeout = Runnable { finish(emptyList()) }
+        supportTimeout = timeout
+        main.postDelayed(timeout, 1_500)
+        active.checkRecognitionSupport(request(), context.mainExecutor, object : RecognitionSupportCallback {
+            override fun onSupportResult(recognitionSupport: RecognitionSupport) {
+                finish(recognitionSupport.installedOnDeviceLanguages)
+            }
 
+            override fun onError(error: Int) = finish(emptyList())
+        })
+    }
+
+    override fun start(provider: SpeechProvider, language: String, onEvent: (SpeechEvent) -> Unit) {
+        cancel()
         try {
-            // EXTRA_PREFER_OFFLINE alone is advisory. Only bind the on-device service.
-            val active = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            val active = create(provider)
+            if (active == null) {
+                onEvent(SpeechEvent.Unavailable)
+                return
+            }
             recognizer = active
+            var speechStarted = false
             fun emit(event: SpeechEvent) {
                 if (recognizer === active) onEvent(event)
             }
             active.setRecognitionListener(object : RecognitionListener {
                 override fun onPartialResults(results: Bundle?) {
-                    emit(SpeechEvent.Partial(results.bestText()))
+                    val text = results.bestText()
+                    if (text.isNotBlank()) speechStarted = true
+                    emit(SpeechEvent.Partial(text))
                 }
 
-                override fun onResults(results: Bundle?) {
-                    emit(SpeechEvent.Final(results.bestText()))
-                }
-
+                override fun onResults(results: Bundle?) = emit(SpeechEvent.Final(results.bestText()))
                 override fun onEndOfSpeech() = emit(SpeechEvent.EndOfSpeech)
 
                 override fun onError(error: Int) = emit(when (error) {
@@ -50,27 +87,22 @@ class AndroidSpeechToText @Inject constructor(
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> SpeechEvent.PermissionDenied
                     SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
                     SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> SpeechEvent.Unavailable
-                    else -> SpeechEvent.Error
+                    else -> if (speechStarted) SpeechEvent.Error else SpeechEvent.Unavailable
                 })
 
-                override fun onReadyForSpeech(params: Bundle?) = Unit
-                override fun onBeginningOfSpeech() = Unit
+                override fun onReadyForSpeech(params: Bundle?) = emit(SpeechEvent.Ready)
+                override fun onBeginningOfSpeech() {
+                    if (recognizer === active) speechStarted = true
+                }
+
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
             })
-            active.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-PE")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            })
+            active.startListening(request(language))
         } catch (_: SecurityException) {
             cancel()
             onEvent(SpeechEvent.PermissionDenied)
-        } catch (_: UnsupportedOperationException) {
-            cancel()
-            onEvent(SpeechEvent.Unavailable)
         } catch (_: IllegalStateException) {
             cancel()
             onEvent(SpeechEvent.Unavailable)
@@ -82,12 +114,31 @@ class AndroidSpeechToText @Inject constructor(
     }
 
     override fun cancel() {
+        supportTimeout?.let(main::removeCallbacks)
+        supportTimeout = null
         val active = recognizer
         recognizer = null
-        if (active != null) {
-            active.cancel()
-            active.destroy()
+        active?.destroy()
+    }
+
+    private fun create(provider: SpeechProvider): SpeechRecognizer? = when (provider) {
+        SpeechProvider.ON_DEVICE -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isAvailable(provider)) {
+                try {
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                } catch (_: UnsupportedOperationException) {
+                    null
+                }
+            } else null
         }
+        SpeechProvider.SYSTEM -> SpeechRecognizer.createSpeechRecognizer(context)
+    }
+
+    private fun request(language: String? = null) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        language?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
     }
 
     private fun Bundle?.bestText(): String =

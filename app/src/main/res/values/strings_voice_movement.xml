@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="voice_movement_source">Voz</string>
-    <string name="voice_movement_entry_description">Dilo en voz alta. Tu teléfono lo convierte en texto.</string>
+    <string name="voice_movement_entry_description">Dicta un movimiento para revisarlo.</string>
     <string name="voice_movement_shortcut">Mantén presionado el + para hablar.</string>
     <string name="voice_movement_shortcut_action">Hablar</string>
     <string name="voice_movement_correction">Corregir hablando</string>
     <string name="voice_movement_permission_title">Kipu necesita tu micrófono</string>
-    <string name="voice_movement_permission_body">Solo se usa mientras dictas. Tu teléfono convierte el audio en texto y el audio se queda en el dispositivo.</string>
+    <string name="voice_movement_permission_body">Solo se usa mientras dictas. Si usas el servicio de voz de Android, este puede procesar el audio por internet. Kipu recibe el texto.</string>
     <string name="voice_movement_permission_allow">Permitir micrófono</string>
     <string name="voice_movement_denied_title">El micrófono está desactivado</string>
     <string name="voice_movement_denied_body">Puedes activarlo en los ajustes de Android. Mientras tanto, escribir funciona igual.</string>
@@ -15,11 +15,16 @@
     <string name="voice_movement_listening">Escuchando</string>
     <string name="voice_movement_prompt">Di el monto y qué fue. Por ejemplo “gasté 20 en taxi”.</string>
     <string name="voice_movement_processing">Preparando tu transcripción…</string>
-    <string name="voice_movement_privacy">El audio se procesa en tu teléfono.</string>
+    <string name="voice_movement_preparing">Preparando el dictado…</string>
+    <string name="voice_movement_cancel_hint">Espera a que aparezca «Escuchando» para empezar.</string>
+    <string name="voice_movement_processing_body">Espera mientras el servicio termina de transcribir.</string>
+    <string name="voice_movement_system_title">Usar el servicio de voz de Android</string>
+    <string name="voice_movement_system_notice">El servicio de voz de Android procesa el audio y puede usar internet. Kipu recibe solo el texto.</string>
+    <string name="voice_movement_system_continue">Continuar con el servicio de voz</string>
     <string name="voice_movement_no_match_title">No alcancé a escucharte</string>
     <string name="voice_movement_no_match_body">Acércate un poco y di el monto y qué fue. Por ejemplo “gasté 20 en taxi”.</string>
     <string name="voice_movement_retry">Intentar de nuevo</string>
-    <string name="voice_movement_unavailable_title">Dictado local no disponible</string>
-    <string name="voice_movement_unavailable_body">Este dispositivo no tiene disponible el reconocimiento local en español de Perú. Puedes escribir el movimiento.</string>
+    <string name="voice_movement_unavailable_title">Dictado no disponible</string>
+    <string name="voice_movement_unavailable_body">El servicio de voz no está disponible en este momento. Puedes escribir el movimiento.</string>
     <string name="voice_movement_undo_reason">Deshacer registro por voz</string>
 </resources>

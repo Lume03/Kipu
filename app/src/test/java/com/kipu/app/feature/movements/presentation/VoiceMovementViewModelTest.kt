@@ -20,6 +20,7 @@ import org.junit.Test
 private class FakeSpeechToText : SpeechToText {
     var available = true
     var starts = 0
+    var systemStarts = 0
     var stops = 0
     var active = false
     // Keep the callback so cancellation can be tested against delayed platform events.
@@ -31,6 +32,12 @@ private class FakeSpeechToText : SpeechToText {
         starts++
         active = true
         callback = onEvent
+        onEvent(SpeechEvent.Ready)
+    }
+
+    override fun startSystem(onEvent: (SpeechEvent) -> Unit) {
+        systemStarts++
+        start(onEvent)
     }
 
     override fun stop() { stops++ }
@@ -113,6 +120,20 @@ class VoiceMovementViewModelTest {
         viewModel.open(VoicePermission.GRANTED)
         assertEquals(VoiceStage.UNAVAILABLE, viewModel.state.value.stage)
         assertEquals(0, speech.starts)
+    }
+
+    @Test fun systemProviderWaitsForConfirmationAndIdentifiesTheActiveService() = runTest {
+        viewModel.open(VoicePermission.GRANTED)
+        speech.emit(SpeechEvent.SystemProviderRequired)
+        assertEquals(VoiceStage.SYSTEM_CONFIRMATION, viewModel.state.value.stage)
+        assertEquals(0, speech.systemStarts)
+        assertFalse(speech.active)
+
+        viewModel.confirmSystemProvider()
+        assertEquals(1, speech.systemStarts)
+        assertEquals(VoiceState(VoiceStage.LISTENING, usesSystemProvider = true), viewModel.state.value)
+        speech.emit(SpeechEvent.EndOfSpeech)
+        assertTrue(viewModel.state.value.usesSystemProvider)
     }
 
     @Test fun stalledFinalAndBackgroundBothReleaseTheMicrophone() = runTest {

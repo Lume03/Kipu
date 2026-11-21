@@ -14,12 +14,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class VoicePermission { GRANTED, FIRST_REQUEST, DENIED, SETTINGS_REQUIRED }
-enum class VoiceStage { IDLE, EXPLAIN_PERMISSION, DENIED, LISTENING, PROCESSING, NO_SPEECH, UNAVAILABLE, COMPLETE }
+enum class VoiceStage { IDLE, EXPLAIN_PERMISSION, DENIED, SYSTEM_CONFIRMATION, PREPARING, LISTENING, PROCESSING, NO_SPEECH, UNAVAILABLE, COMPLETE }
 
 data class VoiceState(
     val stage: VoiceStage = VoiceStage.IDLE,
     val transcript: String = "",
     val canRequestPermission: Boolean = false,
+    val usesSystemProvider: Boolean = false,
 )
 
 @HiltViewModel
@@ -33,14 +34,23 @@ class VoiceMovementViewModel @Inject constructor(private val speech: SpeechToTex
         release()
         _state.value = when {
             !speech.isAvailable() -> VoiceState(VoiceStage.UNAVAILABLE)
-            permission == VoicePermission.GRANTED -> VoiceState(VoiceStage.LISTENING)
+            permission == VoicePermission.GRANTED -> VoiceState(VoiceStage.PREPARING)
             permission == VoicePermission.FIRST_REQUEST -> VoiceState(VoiceStage.EXPLAIN_PERMISSION)
             else -> VoiceState(VoiceStage.DENIED, canRequestPermission = permission == VoicePermission.DENIED)
         }
-        if (state.value.stage != VoiceStage.LISTENING) return
+        if (state.value.stage == VoiceStage.PREPARING) startListening()
+    }
+
+    fun confirmSystemProvider() {
+        if (state.value.stage == VoiceStage.SYSTEM_CONFIRMATION) startListening(usesSystemProvider = true)
+    }
+
+    private fun startListening(usesSystemProvider: Boolean = false) {
+        _state.value = VoiceState(VoiceStage.PREPARING, usesSystemProvider = usesSystemProvider)
         val session = generation
         setTimeout(20_000)
-        speech.start { event -> if (generation == session) accept(event) }
+        val onEvent: (SpeechEvent) -> Unit = { event -> if (generation == session) accept(event) }
+        if (usesSystemProvider) speech.startSystem(onEvent) else speech.start(onEvent)
     }
 
     fun permissionResult(permission: VoicePermission) {
@@ -59,14 +69,19 @@ class VoiceMovementViewModel @Inject constructor(private val speech: SpeechToTex
     }
 
     fun interrupt() {
-        if (state.value.stage == VoiceStage.LISTENING || state.value.stage == VoiceStage.PROCESSING) {
+        if (state.value.stage in setOf(VoiceStage.PREPARING, VoiceStage.LISTENING, VoiceStage.PROCESSING)) {
             settle(VoiceStage.NO_SPEECH)
         }
     }
 
     private fun accept(event: SpeechEvent) {
         when (event) {
-            is SpeechEvent.Partial -> if (event.text.isNotBlank()) _state.update { it.copy(transcript = event.text) }
+            SpeechEvent.Preparing -> _state.update { it.copy(stage = VoiceStage.PREPARING, transcript = "") }
+            SpeechEvent.Ready -> ready()
+            is SpeechEvent.Partial -> if (event.text.isNotBlank()) {
+                ready()
+                _state.update { it.copy(transcript = event.text) }
+            }
             is SpeechEvent.Final -> {
                 val text = event.text.trim()
                 if (text.isBlank()) settle(VoiceStage.NO_SPEECH) else settle(VoiceStage.COMPLETE, text)
@@ -74,7 +89,15 @@ class VoiceMovementViewModel @Inject constructor(private val speech: SpeechToTex
             SpeechEvent.EndOfSpeech -> processing()
             SpeechEvent.NoMatch, SpeechEvent.Error -> settle(VoiceStage.NO_SPEECH)
             SpeechEvent.PermissionDenied -> settle(VoiceStage.DENIED)
+            SpeechEvent.SystemProviderRequired -> settle(VoiceStage.SYSTEM_CONFIRMATION)
             SpeechEvent.Unavailable -> settle(VoiceStage.UNAVAILABLE)
+        }
+    }
+
+    private fun ready() {
+        if (state.value.stage == VoiceStage.PREPARING) {
+            _state.update { it.copy(stage = VoiceStage.LISTENING) }
+            setTimeout(20_000)
         }
     }
 

@@ -114,6 +114,7 @@ internal fun VoiceMovementSheet(
             state = state,
             onPermission = ::requestPermission,
             onSettings = { openMicrophoneSettings(activity) },
+            onSystemProvider = viewModel::confirmSystemProvider,
             onRetry = { viewModel.open(currentPermission()) },
             onFinish = viewModel::finish,
             onWrite = write,
@@ -127,6 +128,7 @@ private fun VoiceMovementContent(
     state: VoiceState,
     onPermission: () -> Unit,
     onSettings: () -> Unit,
+    onSystemProvider: () -> Unit,
     onRetry: () -> Unit,
     onFinish: () -> Unit,
     onWrite: () -> Unit,
@@ -136,10 +138,12 @@ private fun VoiceMovementContent(
     val (title, description) = when (state.stage) {
         VoiceStage.EXPLAIN_PERMISSION -> R.string.voice_movement_permission_title to R.string.voice_movement_permission_body
         VoiceStage.DENIED -> R.string.voice_movement_denied_title to R.string.voice_movement_denied_body
+        VoiceStage.SYSTEM_CONFIRMATION -> R.string.voice_movement_system_title to R.string.voice_movement_system_notice
+        VoiceStage.PREPARING -> R.string.voice_movement_preparing to R.string.voice_movement_cancel_hint
         VoiceStage.UNAVAILABLE -> R.string.voice_movement_unavailable_title to R.string.voice_movement_unavailable_body
         VoiceStage.NO_SPEECH -> R.string.voice_movement_no_match_title to R.string.voice_movement_no_match_body
         VoiceStage.LISTENING -> R.string.voice_movement_listening to R.string.voice_movement_prompt
-        else -> R.string.voice_movement_processing to R.string.voice_movement_privacy
+        else -> R.string.voice_movement_processing to R.string.voice_movement_processing_body
     }
     val color = MaterialTheme.colorScheme
     val active = state.stage == VoiceStage.LISTENING || state.stage == VoiceStage.PROCESSING
@@ -162,6 +166,9 @@ private fun VoiceMovementContent(
             liveRegion = LiveRegionMode.Polite
         })
         Text(stringResource(description), color = color.onSurfaceVariant)
+        if (state.usesSystemProvider) {
+            Text(stringResource(R.string.voice_movement_system_notice), color = color.onSurfaceVariant)
+        }
         if (active && state.transcript.isNotBlank()) {
             KipuCard(Modifier.fillMaxWidth()) {
                 Text(state.transcript, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
@@ -175,6 +182,7 @@ private fun VoiceMovementContent(
                     Text(stringResource(R.string.voice_movement_settings))
                 }
             }
+            VoiceStage.SYSTEM_CONFIRMATION -> VoiceAction(R.string.voice_movement_system_continue, onSystemProvider)
             VoiceStage.NO_SPEECH -> VoiceAction(R.string.voice_movement_retry, onRetry)
             VoiceStage.LISTENING, VoiceStage.PROCESSING -> KipuPrimaryButton(
                 stringResource(R.string.text_movement_done), onFinish, enabled = state.stage == VoiceStage.LISTENING,
