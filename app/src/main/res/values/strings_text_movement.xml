@@ -16,7 +16,15 @@
     <string name="text_movement_source">Texto</string>
     <string name="text_movement_understood">Entendí</string>
     <string name="text_movement_edit_phrase">Editar la frase</string>
-    <string name="text_movement_local">Movimiento interpretado con reglas locales.</string>
+    <string name="text_movement_local">Interpretado en tu teléfono.</string>
+    <string name="text_movement_ai">Parte con IA. Se envió solo el texto, con los nombres de cuentas y categorías.</string>
+    <string name="text_movement_ai_count">%1$d de %2$d interpretaciones con IA este mes.</string>
+    <string name="text_movement_offline">Sin conexión. Puedes completar lo que falta y guardar sin internet.</string>
+    <string name="text_movement_quota_exhausted">Alcanzaste tu cuota de IA de este mes. Puedes completar lo que falta a mano.</string>
+    <string name="text_movement_daily_limit">La IA alcanzó el límite de hoy. Puedes completar lo que falta a mano.</string>
+    <string name="text_movement_ai_unavailable">La IA no pudo ayudar. Puedes completar el movimiento a mano.</string>
+    <string name="text_movement_ai_consent_title">Interpretar movimientos con IA</string>
+    <string name="text_movement_ai_consent_description">Si faltan datos, Kipu puede enviar tu frase escrita o dictada a Google Gemini, junto con la fecha, moneda y nombres de cuentas y categorías. Evita incluir datos personales en la frase.</string>
     <string name="text_movement_discard">Descartar</string>
     <string name="text_movement_save">Guardar</string>
     <string name="text_movement_save_multiple">Guardar %1$d</string>

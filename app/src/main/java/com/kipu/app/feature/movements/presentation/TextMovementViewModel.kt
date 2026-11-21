@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.SessionCoordinator
+import com.kipu.app.feature.movements.data.InterpretationStatus
+import com.kipu.app.feature.movements.data.MovementAiQuota
+import com.kipu.app.feature.movements.data.MovementInterpretation
 import com.kipu.app.feature.movements.data.TextMovementStore
 import com.kipu.app.feature.movements.data.TextMovementWriteException
 import com.kipu.app.feature.movements.data.TextMovementWriteIssue
@@ -24,7 +27,7 @@ import kotlinx.coroutines.launch
 
 enum class TextMovementError { UNRECOGNIZED, LOAD_FAILED, SAVE_FAILED }
 
-data class TextMovementState(
+internal data class TextMovementState(
     val phrase: String = "",
     val captureSource: MovementSource = MovementSource.TEXT,
     val drafts: List<MovementDraft> = emptyList(),
@@ -33,6 +36,8 @@ data class TextMovementState(
     val submitted: Boolean = false,
     val possibleDuplicate: Boolean = false,
     val error: TextMovementError? = null,
+    val interpretationStatus: InterpretationStatus = InterpretationStatus.LOCAL,
+    val aiQuota: MovementAiQuota? = null,
 ) {
     val blockingField: DraftField?
         get() = drafts.firstNotNullOfOrNull { it.blockingField }
@@ -50,9 +55,10 @@ class TextMovementViewModel @Inject constructor(
     private val session: SessionCoordinator,
     private val store: TextMovementStore,
     private val parser: LocalRuleParser,
+    private val interpretation: MovementInterpretation,
 ) : ViewModel() {
     private val _state = MutableStateFlow(TextMovementState())
-    val state = _state.asStateFlow()
+    internal val state = _state.asStateFlow()
 
     private val _undo = MutableStateFlow<TextMovementUndo?>(null)
     val undo = _undo.asStateFlow()
@@ -61,6 +67,7 @@ class TextMovementViewModel @Inject constructor(
     val undoFailed = _undoFailed.asStateFlow()
 
     private var expiry: Job? = null
+    private var interpreting: Job? = null
     private val owner: String? get() = (session.localAccess.value as? LocalAccess.Available)?.userId
 
     init {
@@ -73,17 +80,24 @@ class TextMovementViewModel @Inject constructor(
                     LocalAccess.NoOwner -> null
                 }
                 if (current != lastOwner) {
+                    interpreting?.cancel()
                     _undo.value = null
                     _undoFailed.value = false
                     if (lastOwner != null) _state.value = TextMovementState()
                     lastOwner = current
+                }
+                if (access !is LocalAccess.Available) {
+                    interpreting?.cancel()
+                    _state.value = TextMovementState()
                 }
             }
         }
     }
 
     fun changePhrase(phrase: String) {
-        if (!_state.value.busy) _state.update { it.copy(phrase = phrase, error = null) }
+        if (!_state.value.busy) _state.update {
+            it.copy(phrase = phrase, error = null, interpretationStatus = InterpretationStatus.LOCAL, aiQuota = null)
+        }
     }
 
     fun interpretVoice(phrase: String) {
@@ -96,28 +110,33 @@ class TextMovementViewModel @Inject constructor(
         val current = _state.value
         val user = owner ?: return
         if (current.busy || current.phrase.isBlank()) return
-        _state.update { it.copy(busy = true, error = null) }
-        viewModelScope.launch {
+        _state.update { it.copy(busy = true, error = null, interpretationStatus = InterpretationStatus.LOCAL, aiQuota = null) }
+        interpreting = viewModelScope.launch {
             try {
                 val context = store.loadContext(user)
                 if (user != owner) return@launch
-                val results = parser.parse(current.phrase, context)
+                val result = interpretation.interpret(user, current.phrase, context) { user == owner }
+                if (user != owner) return@launch
                 _state.update {
-                    it.copy(context = context, drafts = results, possibleDuplicate = false,
-                        error = TextMovementError.UNRECOGNIZED.takeIf { results.isEmpty() })
+                    it.copy(context = context, drafts = result.drafts, possibleDuplicate = false,
+                        error = TextMovementError.UNRECOGNIZED.takeIf { result.drafts.isEmpty() },
+                        interpretationStatus = result.status, aiQuota = result.quota)
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 if (user == owner) _state.update { it.copy(error = TextMovementError.LOAD_FAILED) }
             } finally {
-                _state.update { it.copy(busy = false) }
+                if (user == owner) _state.update { it.copy(busy = false) }
             }
         }
     }
 
     fun editPhrase() {
-        if (!_state.value.busy) _state.update { it.copy(drafts = emptyList(), possibleDuplicate = false, error = null) }
+        if (!_state.value.busy) _state.update {
+            it.copy(drafts = emptyList(), possibleDuplicate = false, error = null,
+                interpretationStatus = InterpretationStatus.LOCAL, aiQuota = null)
+        }
     }
 
     fun discard() {

@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -30,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -38,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kipu.app.R
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -48,6 +51,7 @@ fun DataPrivacyScreen(
     accountDeletion: @Composable (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val movementAiEnabled by viewModel.movementAiEnabled.collectAsStateWithLifecycle(initialValue = false)
     var confirmation by remember { mutableStateOf<String?>(null) }
     val csv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) {
         it?.let { uri -> viewModel.export(uri, false) }
@@ -74,6 +78,24 @@ fun DataPrivacyScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PrivacyHero(state.pending, state.busy, onRefresh = viewModel::refresh)
+
+            ActionGroup {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(movementAiEnabled, role = Role.Switch, onValueChange = viewModel::setMovementAiEnabled)
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.text_movement_ai_consent_title),
+                            style = MaterialTheme.typography.titleSmall, color = colors.primaryText)
+                        Text(stringResource(R.string.text_movement_ai_consent_description),
+                            style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
+                    }
+                    Switch(checked = movementAiEnabled, onCheckedChange = null)
+                }
+            }
 
             SectionLabel("Exportar")
             ActionGroup {

@@ -3,6 +3,10 @@ package com.kipu.app.feature.movements.presentation
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.RemoteSession
 import com.kipu.app.core.session.SessionCoordinator
+import com.kipu.app.feature.movements.data.InterpretationStatus
+import com.kipu.app.feature.movements.data.MovementAiQuota
+import com.kipu.app.feature.movements.data.MovementInterpretation
+import com.kipu.app.feature.movements.data.MovementInterpretationResult
 import com.kipu.app.feature.movements.data.TextMovementStore
 import com.kipu.app.feature.movements.data.TextMovementWriteException
 import com.kipu.app.feature.movements.data.TextMovementWriteIssue
@@ -38,13 +42,18 @@ class TextMovementViewModelTest {
     private val access = MutableStateFlow<LocalAccess>(LocalAccess.Available("owner", RemoteSession.RefreshRequired("owner")))
     private val session = mockk<SessionCoordinator> { every { localAccess } returns access }
     private val store = mockk<TextMovementStore>()
+    private val interpretation = mockk<MovementInterpretation>()
     private lateinit var viewModel: TextMovementViewModel
 
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         coEvery { store.loadContext("owner") } returns textDraftTestContext
-        viewModel = TextMovementViewModel(session, store, LocalRuleParser())
+        val parser = LocalRuleParser()
+        coEvery { interpretation.interpret("owner", any(), textDraftTestContext, any()) } answers {
+            MovementInterpretationResult(parser.parse(secondArg(), thirdArg()))
+        }
+        viewModel = TextMovementViewModel(session, store, parser, interpretation)
     }
 
     @After
@@ -73,6 +82,23 @@ class TextMovementViewModelTest {
         val before = viewModel.state.value.drafts.single()
         assertTrue(viewModel.correct(0, "fueron 45"))
         assertEquals(before.copy(amountMinor = 4500), viewModel.state.value.drafts.single())
+    }
+
+    @Test
+    fun voiceFallbackShowsQuotaAndStillRequiresConfirmation() = runTest {
+        val text = "Pagué treinta por almuerzo con efectivo"
+        val drafts = LocalRuleParser().parse("Gasté 30 en almuerzo con efectivo", textDraftTestContext)
+        val quota = MovementAiQuota(1, 100)
+        coEvery { interpretation.interpret("owner", text, textDraftTestContext, any()) } returns
+            MovementInterpretationResult(drafts, InterpretationStatus.AI, quota)
+        viewModel.interpretVoice(text)
+        runCurrent()
+        val state = viewModel.state.value
+        assertEquals(MovementSource.VOICE, state.captureSource)
+        assertEquals(InterpretationStatus.AI, state.interpretationStatus)
+        assertEquals(quota, state.aiQuota)
+        assertTrue(state.canSave)
+        coVerify(exactly = 0) { store.save(any(), any(), any(), any()) }
     }
 
     @Test

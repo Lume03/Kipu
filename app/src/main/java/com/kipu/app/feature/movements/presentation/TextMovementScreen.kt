@@ -52,10 +52,13 @@ import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.R
+import com.kipu.app.feature.movements.data.InterpretationStatus
 import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.model.MovementSource
 import com.kipu.app.ui.component.KipuCard
@@ -210,11 +213,12 @@ internal fun TextMovementScreen(
                     state.drafts.forEachIndexed { index, draft ->
                         TextMovementDraftCard(index, draft, requireNotNull(state.context), state.busy, state.drafts.size > 1, viewModel)
                     }
-                    Text(stringResource(R.string.text_movement_local), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (state.error == TextMovementError.SAVE_FAILED) {
                         Text(stringResource(R.string.text_movement_save_error), color = MaterialTheme.colorScheme.error)
                     }
+                }
+                if (!state.busy && (reviewing || state.interpretationStatus != InterpretationStatus.LOCAL)) {
+                    InterpretationDetails(state)
                 }
             }
         }
@@ -243,6 +247,38 @@ internal fun TextMovementScreen(
             },
             dismissButton = { TextButton(onClick = close, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.text_movement_discard)) } },
         )
+    }
+}
+
+@Composable
+private fun InterpretationDetails(state: TextMovementState) {
+    val status = state.interpretationStatus
+    val message = when (status) {
+        InterpretationStatus.LOCAL, InterpretationStatus.AI -> null
+        InterpretationStatus.OFFLINE -> R.string.text_movement_offline
+        InterpretationStatus.QUOTA -> R.string.text_movement_quota_exhausted
+        InterpretationStatus.DAILY_LIMIT -> R.string.text_movement_daily_limit
+        InterpretationStatus.UNAVAILABLE -> R.string.text_movement_ai_unavailable
+    }
+    Column(
+        Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        message?.let {
+            Text(stringResource(it), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface)
+        }
+        if (state.drafts.isNotEmpty() || status == InterpretationStatus.AI) {
+            Text(
+                stringResource(if (status == InterpretationStatus.AI) R.string.text_movement_ai else R.string.text_movement_local),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        state.aiQuota?.let {
+            Text(stringResource(R.string.text_movement_ai_count, it.used, it.limit),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

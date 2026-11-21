@@ -1,0 +1,105 @@
+package com.kipu.app.feature.movements.data
+
+import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.feature.auth.data.AuthSessionVerifier
+import com.kipu.app.feature.movements.domain.LocalRuleParser
+import com.kipu.app.feature.movements.domain.MovementDraft
+import com.kipu.app.feature.movements.domain.MovementDraftContext
+import com.kipu.app.feature.movements.domain.model.MovementType
+import java.time.LocalDate
+import javax.inject.Inject
+import kotlin.math.roundToLong
+import kotlinx.coroutines.CancellationException
+
+internal enum class InterpretationStatus { LOCAL, AI, OFFLINE, QUOTA, DAILY_LIMIT, UNAVAILABLE }
+
+internal data class MovementInterpretationResult(
+    val drafts: List<MovementDraft>,
+    val status: InterpretationStatus = InterpretationStatus.LOCAL,
+    val quota: MovementAiQuota? = null,
+)
+
+class MovementInterpretation @Inject constructor(
+    private val parser: LocalRuleParser,
+    private val consent: MovementAiConsent,
+    private val network: AuthSessionVerifier,
+    private val api: MovementAiApi,
+) {
+    internal suspend fun interpret(
+        owner: String,
+        phrase: String,
+        context: MovementDraftContext,
+        isCurrentOwner: () -> Boolean,
+    ): MovementInterpretationResult {
+        val local = parser.parse(phrase, context)
+        val result = MovementInterpretationResult(local)
+        if (local.isNotEmpty() && local.all { it.blockingField == null }) return result
+        if (!parser.supports(phrase) || !isCurrentOwner()) return result
+        if (!network.isOnline()) return result.copy(status = InterpretationStatus.OFFLINE)
+        if (!consent.enabled(owner) || phrase.codePointCount(0, phrase.length) > 300) return result
+        val currency = parser.explicitCurrency(phrase)
+            ?: local.mapNotNull { it.currency }.distinct().singleOrNull()
+            ?: context.accounts.map { it.currency }.distinct().singleOrNull()
+            ?: Currency.PEN
+        val accounts = context.accounts.filter { it.currency == currency }
+        val request = MovementAiRequest(
+            texto = phrase.trim(),
+            fecha_hoy = context.today.toString(),
+            categorias = context.categories.map { it.name }.toCatalog(),
+            cuentas = accounts.map { it.name }.toCatalog(),
+            moneda = currency.name,
+        )
+        try {
+            val status = api.quota(owner)
+            status?.blockedStatus()?.let { return result.copy(status = it, quota = status.quota) }
+            val quota = status?.quota ?: return result.copy(status = InterpretationStatus.UNAVAILABLE)
+            if (quota.used >= quota.limit) return result.copy(status = InterpretationStatus.QUOTA, quota = quota)
+            if (!isCurrentOwner() || !consent.enabled(owner)) return result
+            if (!network.isOnline()) return result.copy(status = InterpretationStatus.OFFLINE)
+            val response = api.parse(owner, request) ?: return result.copy(status = InterpretationStatus.UNAVAILABLE)
+            response.blockedStatus()?.let { return result.copy(status = it, quota = response.quota) }
+            if (response.quota == null) return result.copy(status = InterpretationStatus.UNAVAILABLE)
+            val drafts = if (local.isEmpty() || local.size == response.movimientos.size) {
+                response.movimientos.mapIndexed { index, suggestion ->
+                    val known = local.getOrNull(index)
+                    val suggestedAmount = suggestion.monto?.let { (it * 100).roundToLong() }
+                    if (local.size > 1 && (known?.amountMinor == null || known.amountMinor != suggestedAmount ||
+                        local.count { it.amountMinor == suggestedAmount } != 1)) return@mapIndexed requireNotNull(known)
+                    val type = known?.type ?: if (suggestion.tipo == "ingreso") MovementType.INCOME else MovementType.EXPENSE
+                    val category = context.categories.singleOrNull {
+                        it.name.trim() == suggestion.categoria && (it.type == null || it.type == type)
+                    }
+                    val account = accounts.singleOrNull {
+                        it.name.trim() == suggestion.cuenta && (!it.isCredit || type == MovementType.EXPENSE)
+                    }
+                    val base = known ?: MovementDraft(type = type, date = context.today)
+                    base.copy(
+                        amountMinor = base.amountMinor ?: suggestedAmount,
+                        categoryId = base.categoryId ?: category?.id.takeIf { base.categoryAlternatives.isEmpty() },
+                        accountId = base.accountId ?: account?.id.takeUnless { base.accountNeedsReview },
+                        currency = base.currency ?: currency,
+                        date = if (known != null && (local.size > 1 || parser.explicitDate(phrase, context.today) != null)) known.date
+                            else suggestion.fecha?.let(LocalDate::parse) ?: base.date,
+                        note = base.note.ifBlank { suggestion.nota.orEmpty() },
+                    )
+                }.filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() }
+            } else local
+            return MovementInterpretationResult(drafts.ifEmpty { local }, InterpretationStatus.AI, response.quota)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return result.copy(status = if (network.isOnline()) InterpretationStatus.UNAVAILABLE else InterpretationStatus.OFFLINE)
+        }
+    }
+
+    private fun MovementAiResponse.blockedStatus(): InterpretationStatus? = when (code) {
+        "QUOTA_EXHAUSTED" -> InterpretationStatus.QUOTA
+        "DAILY_LIMIT" -> InterpretationStatus.DAILY_LIMIT
+        "AI_DISABLED" -> InterpretationStatus.LOCAL
+        null -> null
+        else -> InterpretationStatus.UNAVAILABLE
+    }
+
+    private fun List<String>.toCatalog(): List<String> =
+        map(String::trim).filter { it.isNotEmpty() && it.length <= 120 }.distinct().take(100)
+}

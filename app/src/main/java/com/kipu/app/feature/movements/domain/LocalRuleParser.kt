@@ -11,13 +11,32 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
 
     override fun parse(text: String, context: MovementDraftContext): List<MovementDraft> {
         val parts = text.trim().split(separator)
-        if (nonStandardOperation.containsMatchIn(normalize(text))) return emptyList()
+        if (!supports(text)) return emptyList()
         val pieces = parts.map { extract(it, context) }
         val fields = if (pieces.size > 1 && pieces.all {
             it.amount != null || it.categoryId != null || it.alternatives.isNotEmpty()
         }) pieces else listOf(extract(text, context))
         return fields.map { it.toDraft(context.today) }
             .filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() }
+    }
+
+    internal fun supports(text: String): Boolean = !nonStandardOperation.containsMatchIn(normalize(text))
+
+    internal fun explicitCurrency(text: String): Currency? = currencyIn(normalize(text))
+
+    internal fun explicitDate(text: String, today: LocalDate): LocalDate? = dateIn(normalize(text), today)
+
+    private fun dateIn(text: String, today: LocalDate): LocalDate? = when {
+        text.has("anteayer") || text.has("antes de ayer") -> today.minusDays(2)
+        text.has("ayer") || text.has("anoche") -> today.minusDays(1)
+        text.has("hoy") || text.has("esta manana") || text.has("esta noche") -> today
+        else -> null
+    }
+
+    private fun currencyIn(text: String): Currency? = when {
+        dollars.containsMatchIn(text) -> Currency.USD
+        soles.containsMatchIn(text) -> Currency.PEN
+        else -> null
     }
 
     override fun correct(text: String, draft: MovementDraft, context: MovementDraftContext): MovementDraft {
@@ -55,11 +74,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             else -> null
         }
         val effectiveType = type ?: defaultType ?: MovementType.EXPENSE
-        val currency = when {
-            dollars.containsMatchIn(text) -> Currency.USD
-            soles.containsMatchIn(text) -> Currency.PEN
-            else -> null
-        }
+        val currency = currencyIn(text)
         val accountText = accountMarker.find(text)?.groupValues?.get(1) ?: text
         val accountMatches = context.accounts.asSequence()
             .filter { !it.isCredit || effectiveType == MovementType.EXPENSE }
@@ -100,12 +115,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             account = account,
             currency = currency,
             accountNeedsReview = account == null && accountMatches.isNotEmpty(),
-            date = when {
-                text.has("anteayer") || text.has("antes de ayer") -> context.today.minusDays(2)
-                text.has("ayer") || text.has("anoche") -> context.today.minusDays(1)
-                text.has("hoy") || text.has("esta manana") || text.has("esta noche") -> context.today
-                else -> null
-            },
+            date = dateIn(text, context.today),
             note = merchant?.name ?: ambiguousShop?.replaceFirstChar(Char::uppercaseChar)
                 ?: exact.firstOrNull()?.name ?: rule?.second?.replaceFirstChar(Char::uppercaseChar).orEmpty(),
             merchantId = merchant?.id,

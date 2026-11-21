@@ -26,7 +26,7 @@ class PortabilityViewModelTest {
             val partial = RestoreResult("owner", mapOf("goals" to false, "movements" to true))
             coEvery { restore("owner", null) } returns partial
             coEvery { restore("owner", partial) } returns partial.copy(modules = mapOf("goals" to true, "movements" to true))
-            val vm = PortabilityViewModel(session, pending, store, restore, mockk<Context>(relaxed = true))
+            val vm = PortabilityViewModel(session, pending, store, restore, mockk<Context>(relaxed = true), mockk())
             advanceUntilIdle()
             assertEquals(2, vm.state.value.pending?.total)
             vm.restore(); advanceUntilIdle()

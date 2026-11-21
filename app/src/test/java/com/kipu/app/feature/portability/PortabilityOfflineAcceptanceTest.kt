@@ -41,7 +41,7 @@ class PortabilityOfflineAcceptanceTest {
                 every { getSystemService(Context.CONNECTIVITY_SERVICE) } returns connectivity
                 every { contentResolver } returns resolver
             }
-            val vm = PortabilityViewModel(session, pending, store, restore, context)
+            val vm = PortabilityViewModel(session, pending, store, restore, context, mockk())
             advanceUntilIdle()
             vm.restore(); advanceUntilIdle()
             assertTrue(vm.state.value.message!!.startsWith("Sin conexi\u00f3n."))
@@ -80,7 +80,7 @@ class PortabilityOfflineAcceptanceTest {
             val network = mockk<Network>()
             val connectivity = mockk<ConnectivityManager> { every { activeNetwork } answers { if (online) network else null } }
             val context = mockk<Context> { every { getSystemService(Context.CONNECTIVITY_SERVICE) } returns connectivity }
-            val vm = PortabilityViewModel(session, pending, mockk(), restore, context)
+            val vm = PortabilityViewModel(session, pending, mockk(), restore, context, mockk())
             advanceUntilIdle()
             vm.restore(); advanceUntilIdle()
             assertTrue(vm.state.value.message!!.startsWith("Sin conexi\u00f3n."))

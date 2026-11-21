@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kipu.app.core.session.SessionCoordinator
+import com.kipu.app.feature.movements.data.MovementAiConsent
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -12,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -32,15 +34,22 @@ class PortabilityViewModel @Inject constructor(
     private val store: PortabilityStore,
     private val restoreData: RestoreUserData,
     @ApplicationContext private val context: Context,
+    private val movementAiConsent: MovementAiConsent,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(PortabilityState())
     val state = mutableState.asStateFlow()
     private val owner = session.currentOwner?.verifiedUserId
+    val movementAiEnabled by lazy { owner?.let(movementAiConsent::observe) ?: flowOf(false) }
 
     init { refresh() }
 
     private fun checkedOwner(): String = requireNotNull(owner).also {
         check(session.currentOwner?.verifiedUserId == it)
+    }
+
+    fun setMovementAiEnabled(enabled: Boolean) {
+        val currentOwner = owner ?: return
+        if (session.currentOwner?.verifiedUserId == currentOwner) movementAiConsent.setEnabled(currentOwner, enabled)
     }
     fun refresh() = runOperation {
         mutableState.value = mutableState.value.copy(pending = pendingChanges(checkedOwner()))
