@@ -174,6 +174,9 @@ class MainActivity : FragmentActivity() {
     lateinit var localAuthenticatorGateway: LocalAuthenticatorGateway
 
     @Inject
+    lateinit var kipuPinCredentials: com.kipu.app.core.security.KipuPinCredentials
+
+    @Inject
     lateinit var authDeepLinkHandler: AuthDeepLinkHandler
 
     @Inject
@@ -645,6 +648,12 @@ class MainActivity : FragmentActivity() {
                             if (lockState == LocalLockState.LOCKED) {
                                 LockScreenOverlay(
                                     gateway = localAuthenticatorGateway,
+                                    pinCredentials = kipuPinCredentials,
+                                    ownerId = when (val access = accessState) {
+                                        is LocalAccess.Protected -> access.userId
+                                        is LocalAccess.Available -> access.userId
+                                        else -> null
+                                    },
                                     onUnlockSuccess = { localLockCoordinator.unlock() },
                                     onSignOutRequested = {
                                         scope.launch {

@@ -155,23 +155,103 @@ class BiometricSettingsViewModelTest {
         }
     }
 
+    private class FakePins : com.kipu.app.core.security.KipuPinCredentials {
+        val pins = mutableMapOf<String, String>()
+        override fun hasPin(ownerId: String) = ownerId in pins
+        override fun setPin(ownerId: String, pin: String) { pins[ownerId] = pin }
+        override fun clear(ownerId: String) { pins.remove(ownerId) }
+        override fun lockoutRemainingMillis(ownerId: String) = 0L
+        override fun verify(ownerId: String, pin: String): com.kipu.app.core.security.PinVerification = when (pins[ownerId]) {
+            null -> com.kipu.app.core.security.PinVerification.NotSet
+            pin -> com.kipu.app.core.security.PinVerification.Success
+            else -> com.kipu.app.core.security.PinVerification.Wrong(4)
+        }
+    }
+
+    private fun BiometricSettingsViewModel.type(pin: String) = pin.forEach(::onPinDigit)
+
     @Test
-    fun `attempting to enable when device cannot authenticate sets error message`() = runTest(testDispatcher) {
+    fun `without biometrics or screen lock enabling starts creating a Kipu PIN`() = runTest(testDispatcher) {
         Dispatchers.setMain(testDispatcher)
         try {
             val dao = FakeDeviceDao()
-            val gateway = FakeGateway(canAuth = false)
             val coordinator = FakeCoordinator(LocalOwner(userId.toString(), false))
-            val lockCoordinator = LocalLockCoordinator(dao, coordinator, { 0L }, CoroutineScope(Dispatchers.Unconfined))
-
-            val viewModel = BiometricSettingsViewModel(dao, lockCoordinator, gateway, coordinator)
+            val lock = LocalLockCoordinator(dao, coordinator, { 0L }, CoroutineScope(Dispatchers.Unconfined))
+            val pins = FakePins()
+            val vm = BiometricSettingsViewModel(dao, lock, FakeGateway(canAuth = false), coordinator, pins)
             advanceUntilIdle()
 
-            viewModel.toggleLocalUnlock(null)
+            vm.toggleLocalUnlock(null)
+            assertTrue(vm.uiState.value.pinFlow?.kind == PinFlowKind.CREATE)
+
+            vm.type("111111")
+            assertTrue(vm.uiState.value.pinFlow?.isError == true)
+            assertTrue(vm.uiState.value.pinFlow?.step == PinFlowStep.ENTER_NEW)
+
+            vm.type("482915")
+            assertTrue(vm.uiState.value.pinFlow?.step == PinFlowStep.CONFIRM_NEW)
+            vm.type("482910")
+            assertTrue(vm.uiState.value.pinFlow?.step == PinFlowStep.ENTER_NEW)
+            assertTrue(pins.pins.isEmpty())
+
+            vm.type("482915")
+            vm.type("482915")
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.pinFlow == null)
+            assertTrue(pins.pins[userId.toString()] == "482915")
+            assertTrue(vm.uiState.value.hasKipuPin)
+            assertTrue(dao.findSettings(userId)?.localUnlockEnabled == true)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `removing the only unlock method requires the PIN and turns the lock off`() = runTest(testDispatcher) {
+        Dispatchers.setMain(testDispatcher)
+        try {
+            val dao = FakeDeviceDao()
+            dao.entity = DeviceAccountSettingsEntity(userId = userId, localUnlockEnabled = true)
+            val coordinator = FakeCoordinator(LocalOwner(userId.toString(), false))
+            val lock = LocalLockCoordinator(dao, coordinator, { 0L }, CoroutineScope(Dispatchers.Unconfined))
+            val pins = FakePins().apply { pins[userId.toString()] = "482915" }
+            val vm = BiometricSettingsViewModel(dao, lock, FakeGateway(canAuth = false), coordinator, pins)
             advanceUntilIdle()
 
-            assertNotNull(viewModel.uiState.value.errorMessage)
-            assertFalse(viewModel.uiState.value.isLocalUnlockEnabled)
+            vm.startPinFlow(PinFlowKind.REMOVE)
+            vm.type("000001")
+            assertTrue(vm.uiState.value.pinFlow?.isError == true)
+            assertTrue(pins.hasPin(userId.toString()))
+
+            vm.type("482915")
+            advanceUntilIdle()
+            assertFalse(pins.hasPin(userId.toString()))
+            assertFalse(vm.uiState.value.isLocalUnlockEnabled)
+            assertTrue(dao.findSettings(userId)?.localUnlockEnabled == false)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `with a PIN and no phone lock, disabling asks for the PIN first`() = runTest(testDispatcher) {
+        Dispatchers.setMain(testDispatcher)
+        try {
+            val dao = FakeDeviceDao()
+            dao.entity = DeviceAccountSettingsEntity(userId = userId, localUnlockEnabled = true)
+            val coordinator = FakeCoordinator(LocalOwner(userId.toString(), false))
+            val lock = LocalLockCoordinator(dao, coordinator, { 0L }, CoroutineScope(Dispatchers.Unconfined))
+            val pins = FakePins().apply { pins[userId.toString()] = "482915" }
+            val vm = BiometricSettingsViewModel(dao, lock, FakeGateway(canAuth = false), coordinator, pins)
+            advanceUntilIdle()
+
+            vm.toggleLocalUnlock(null)
+            assertTrue(vm.uiState.value.pinFlow?.kind == PinFlowKind.VERIFY_TO_DISABLE)
+            assertTrue(dao.findSettings(userId)?.localUnlockEnabled == true)
+            vm.type("482915")
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isLocalUnlockEnabled)
+            assertTrue(pins.hasPin(userId.toString()))
         } finally {
             Dispatchers.resetMain()
         }

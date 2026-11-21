@@ -35,4 +35,10 @@ abstract class SettingsModule {
     abstract fun bindLocalAuthenticatorGateway(
         impl: com.kipu.app.core.security.AndroidXBiometricGateway,
     ): com.kipu.app.core.security.LocalAuthenticatorGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindKipuPinCredentials(
+        impl: com.kipu.app.core.security.SharedPrefsKipuPinCredentials,
+    ): com.kipu.app.core.security.KipuPinCredentials
 }
