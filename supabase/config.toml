@@ -70,6 +70,11 @@ content_path = "./supabase/templates/confirm_signup.html"
 enabled = true
 verify_jwt = true
 
+[functions.parse-movement]
+enabled = true
+# The handler validates the user's bearer token through Supabase Auth.
+verify_jwt = false
+
 [functions.delete-account]
 enabled = true
 # The handler verifies Auth and supports receipt reconciliation after Auth removal.

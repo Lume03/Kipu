@@ -1,0 +1,116 @@
+# Interpretación de movimientos con IA
+
+Kipu construye primero un borrador en Android. Si queda un campo necesario por completar, la app
+comprueba que el dispositivo tenga internet, que la cuenta haya activado el consentimiento en
+**Ajustes → Datos y privacidad** y que quede cuota antes de enviar la frase. Esto aplica al texto
+escrito y a la transcripción de voz. El usuario revisa y confirma el borrador antes de guardarlo
+en el ledger. Si la IA no está disponible, puede completar el borrador local.
+
+## Contrato de `parse-movement`
+
+Usar `/functions/v1/parse-movement` con `Authorization: Bearer <JWT de usuario>`. La Edge Function
+valida el token con Supabase Auth y deriva de ahí la identidad para la cuota. Las respuestas llevan
+`Cache-Control: no-store`. `OPTIONS` atiende la solicitud CORS sin token.
+
+`GET` devuelve el campo `quota` y permite comprobar disponibilidad sin enviar la frase ni consumir
+una unidad. `POST` acepta JSON con estos cinco campos.
+
+```json
+{
+  "texto": "Pagué treinta por un cebiche desde Efectivo ayer",
+  "fecha_hoy": "2026-11-21",
+  "categorias": ["Alimentación", "Transporte"],
+  "cuentas": ["Efectivo", "Ahorros BCP"],
+  "moneda": "PEN"
+}
+```
+
+La frase admite de 1 a 300 caracteres, la moneda `PEN` o `USD`, y cada catálogo hasta 100 nombres
+de 120 caracteres. La fecha usa ISO `AAAA-MM-DD`. Una interpretación aceptada devuelve esta forma.
+
+```json
+{
+  "movimientos": [
+    {
+      "tipo": "gasto",
+      "monto": 30,
+      "categoria": "Alimentación",
+      "cuenta": "Efectivo",
+      "fecha": "2026-11-20",
+      "nota": "Cebiche",
+      "confianza": 0.9
+    }
+  ],
+  "quota": { "code": null, "used": 1, "limit": 20, "reset_on": "2026-12-01" }
+}
+```
+
+Se aceptan hasta cinco sugerencias. El tipo puede ser `gasto` o `ingreso`. El monto está expresado
+en unidades de la moneda indicada y admite hasta dos decimales. La confianza va de 0 a 1.
+Monto, categoría, cuenta, fecha y nota pueden ser `null`. El servidor descarta los nombres que
+no coinciden exactamente con los catálogos y Android vuelve a resolver los nombres contra el
+contexto actual antes de completar campos. Si un nombre es ambiguo, el usuario lo elige.
+
+| HTTP | Código | Significado |
+| --- | --- | --- |
+| 400 | `INVALID_REQUEST` | Formato, longitud o datos de entrada inválidos |
+| 401 | `UNAUTHENTICATED` | JWT ausente o no válido para una cuenta |
+| 403 | `AI_DISABLED` | Acceso al proveedor deshabilitado para la cuenta |
+| 405 | `METHOD_NOT_ALLOWED` | Método distinto de GET, POST u OPTIONS |
+| 429 | `QUOTA_EXHAUSTED`, `DAILY_LIMIT` | Límite mensual del usuario o diario global |
+| 502 | `INVALID_MODEL_OUTPUT` | Salida fuera de esquema sin reintento disponible o tras repetir |
+| 503 | `AUTH_UNAVAILABLE`, `QUOTA_UNAVAILABLE`, `AI_UNAVAILABLE` | Servicio temporalmente indisponible |
+
+Los errores tienen `code` y `retryable`, y añaden `quota` cuando hay información de consumo.
+El cliente vuelve al borrador local. La función puede repetir una vez una respuesta que no
+cumpla el esquema. Las dos llamadas comparten una ventana de ocho segundos a partir de la
+primera llamada al proveedor.
+
+## Privacidad
+
+El consentimiento es específico de la cuenta y del dispositivo, y empieza desactivado. Gemini
+recibe la frase, la fecha de referencia, la moneda y los nombres de las opciones de categoría y
+cuenta. Los saldos, el historial, los identificadores y el perfil de usuario quedan fuera del cuerpo
+enviado. La función rechaza direcciones de correo, UUID y números largos reconocibles en la
+entrada. Las frases y sus etiquetas pueden contener otros datos personales que la validación
+no detecta. El usuario puede desactivar el envío desde el mismo ajuste. La función no
+registra frases, sugerencias ni audio. Para voz, Android entrega a Kipu el texto del reconocedor.
+
+La capa gratuita queda reservada para QA con frases **y catálogos inventados**. Google puede
+usar las entradas y respuestas de los servicios gratuitos para mejorar sus productos. Antes de
+habilitar producción, usar la modalidad estándar de pago con condiciones que excluyan el uso
+para mejora de productos o una configuración aprobada sin retención. Revisar el tratamiento y
+la retención aplicables al proyecto de Google concreto. La modalidad de pago puede conservar
+datos durante un plazo limitado por motivos de seguridad y cumplimiento. [Términos de Gemini](https://aistudio.google.com/docs/terms)
+
+## Operación
+
+- Para QA, configurar `GEMINI_QA_USER_ID` con el UUID verificado de la cuenta de pruebas. El
+  acceso general sigue desactivado hasta establecer `GEMINI_PRODUCTION_ENABLED=true`. Cambiarlo
+  tras validar las condiciones de producción.
+- `GEMINI_MODEL` permite cambiar el modelo desde los secretos de Supabase. El valor de respaldo
+  es `gemini-3.5-flash-lite`, un modelo estable con salida estructurada y capa gratuita según
+  la documentación consultada el 21 de noviembre de 2026. Probar cada cambio con datos
+  inventados. [Modelo](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite) · [Precios](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite)
+- La función llama a `POST https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent`
+  con el encabezado `x-goog-api-key`, `responseMimeType: application/json` y `responseSchema`.
+  El esquema REST sigue aceptando `responseSchema`, que está marcado como obsoleto en favor de
+  `responseJsonSchema`. [Método generateContent](https://aistudio.google.com/api-reference/generate-content) · [Esquema REST v1beta](https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta)
+- Para rotar la clave, crear una nueva restringida a Gemini en el proyecto de Google autorizado.
+  Cargar el valor en memoria de un proceso seguro y ejecutar en PowerShell
+  `supabase secrets set "GEMINI_API_KEY=$env:GEMINI_API_KEY" --project-ref <proyecto>`.
+  Evitar pegar el valor en la línea de comandos o registrarlo en archivos o logs. Eliminar la
+  variable de proceso, verificar con una frase inventada y revocar la clave anterior tras comprobar
+  la nueva. [Administración de claves de Gemini](https://aistudio.google.com/docs/api-key)
+- Las cuotas iniciales son 20 interpretaciones al mes para Free, 100 para Pro/Premium y 500
+  llamadas al proveedor por día para toda la app. El día y mes empiezan a medianoche de Lima.
+  La reserva mensual se cobra al admitir el intento, aunque Gemini falle. Cada llamada, incluido
+  un reintento, consume una unidad global. Ajustar los límites como administrador en
+  `internal.movement_ai_limits` (`free_monthly`, `pro_monthly`, `global_daily`). Usar
+  `global_daily = 0` para pausar los envíos conservando los contadores. El RPC comprueba el plan
+  efectivo del usuario y serializa ambas reservas. Las tablas internas tienen RLS forzada.
+
+Verificación local con `supabase db reset --local`, `supabase test db --local`,
+`python supabase/tests/database/movement_ai_quota_concurrency.py` y
+`deno test supabase/functions/parse-movement`. Ejecutar el arnés de concurrencia en la base
+local recién reiniciada que usa el contenedor `supabase_db_kipu`.

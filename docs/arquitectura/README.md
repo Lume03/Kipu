@@ -11,6 +11,10 @@
 
 Los tres documentos detallados conservan la versión de modelado 2.1 del 20/09/2026. Están integrados como base global, no como certificación del esquema actualmente desplegado. Las advertencias de sus cabeceras identifican refinamientos posteriores; no se oculta el contenido detrás de un índice ni se reescribe el modelo sin validación.
 
+## Integraciones
+
+- [Interpretación de movimientos con IA](interpretacion-movimientos-ia.md).
+
 ## Refinamientos por dominio
 
 | Dominio | Modelo | Requisitos |
