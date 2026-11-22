@@ -2,6 +2,7 @@ package com.kipu.app.feature.movements.data
 
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.auth.data.AuthSessionVerifier
+import com.kipu.app.feature.categories.domain.MerchantAliasRules
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.DraftStatus
@@ -90,6 +91,12 @@ class MovementInterpretation @Inject constructor(
                         it.name.trim() == suggestion.cuenta && (!it.isCredit || type == MovementType.EXPENSE)
                     }
                     val base = known ?: MovementDraft(type = type, date = context.today, typeIdentified = false)
+                    val product = suggestion.producto?.takeIf { type == MovementType.EXPENSE }
+                    val merchantName = suggestion.comercio?.takeIf { type == MovementType.EXPENSE && base.merchantId == null }
+                    val merchantId = base.merchantId ?: merchantName?.let { context.resolveMerchant(it, type)?.id }
+                    val provisional = merchantName ?: base.merchantProvisionalText?.takeUnless {
+                        product != null && MerchantAliasRules.normalize(it) == MerchantAliasRules.normalize(product)
+                    }
                     base.copy(
                         type = type,
                         typeIdentified = base.typeIdentified || suggestedType != null,
@@ -99,7 +106,9 @@ class MovementInterpretation @Inject constructor(
                         currency = base.currency ?: account?.currency ?: currency.takeIf { known == null },
                         date = if (known != null && (local.size > 1 || parser.explicitDate(phrase, context.today) != null)) known.date
                             else suggestion.fecha?.let(LocalDate::parse) ?: base.date,
-                        note = base.note.ifBlank { suggestion.nota.orEmpty() },
+                        note = product?.replaceFirstChar(Char::uppercaseChar) ?: base.note.ifBlank { suggestion.nota.orEmpty() },
+                        merchantId = merchantId,
+                        merchantProvisionalText = provisional.takeIf { merchantId == null },
                     )
                 }.filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() ||
                     it.accountId != null || it.accountAlternatives.isNotEmpty() }

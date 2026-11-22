@@ -29,7 +29,9 @@ data class DraftAccount(
     val lastFour: String? = null,
 )
 
-data class DraftMerchant(val id: String?, val name: String, val categoryId: String?)
+data class DraftMerchant(
+    val id: String?, val name: String, val categoryId: String?, val categoryPreferred: Boolean = false,
+)
 
 data class MovementDraft(
     val type: MovementType = MovementType.EXPENSE,

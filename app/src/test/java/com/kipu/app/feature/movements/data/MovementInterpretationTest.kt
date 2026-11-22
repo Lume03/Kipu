@@ -99,6 +99,24 @@ class MovementInterpretationTest {
     }
 
     @Test
+    fun aiSeparatesAnUnknownProductAndOffersOnlyTheBrandForDiscovery() = runTest {
+        coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.parse("owner", any()) } returns MovementAiResponse(
+            listOf(MovementAiSuggestion("gasto", 1.0, "Compras", null, confianza = 0.9,
+                comercio = "Nimbus", producto = "maleta")), quota.copy(used = 1),
+        )
+        val shopping = context.copy(categories = context.categories + DraftCategory("shopping", "Compras"))
+        val result = interpret("Gasté 179 en una maleta Nimbus", shopping)
+        assertEquals(InterpretationStatus.AI, result.status)
+        val draft = result.drafts.single()
+        assertEquals(17900L, draft.amountMinor)
+        assertEquals("Nimbus", draft.merchantProvisionalText)
+        assertNull(draft.merchantId)
+        assertEquals("Maleta", draft.note)
+        assertEquals("shopping", draft.categoryId)
+    }
+
+    @Test
     fun missingTypeCanBeFilledWhenAmountAndGeneralCategoryAreKnown() = runTest {
         val neutralContext = context.copy(categories = context.categories + DraftCategory("other", "Varios"))
         coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)

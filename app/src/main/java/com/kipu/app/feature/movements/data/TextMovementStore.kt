@@ -142,7 +142,7 @@ class TextMovementStore @Inject constructor(
                     else -> null
                 }
                 // The merchant is always proposed (with its logo) because the review shows it and it can be changed there.
-                DraftMerchant(it.id.value, it.name, category?.value)
+                DraftMerchant(it.id.value, it.name, category?.value, classification is MerchantPreferenceResolution.Preferred)
             }
         }
     }

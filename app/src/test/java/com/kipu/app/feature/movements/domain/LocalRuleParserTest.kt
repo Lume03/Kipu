@@ -274,4 +274,38 @@ class LocalRuleParserDraftTest {
         assertEquals(listOf("la Tiendita,", "Tiendita,", "Tiendita", text),
             DraftMerchantPhrase.aliasCandidates(text).toList())
     }
+
+    @Test
+    fun productIsTheNoteAndTheExplicitStoreTakesPrecedenceOverTheBrand() {
+        val context = textDraftTestContext.copy(
+            categories = textDraftTestContext.categories + listOf(
+                DraftCategory("shopping", "Compras"), DraftCategory("department", "Tiendas por departamento"),
+            ),
+            resolveMerchant = { text, _ ->
+                when {
+                    text.contains("Nike", ignoreCase = true) -> DraftMerchant("nike", "Nike", "department")
+                    text.contains("Saga", ignoreCase = true) -> DraftMerchant("saga", "Saga", "department")
+                    else -> null
+                }
+            },
+        )
+        val crepier = parser.parse("gasté 189 en una mochila crepier", context).single()
+        assertEquals("Crepier", crepier.merchantProvisionalText)
+        assertEquals("Mochila", crepier.note)
+        assertEquals("shopping", crepier.categoryId)
+
+        val saga = parser.parse("compré zapatillas Nike 350 en Saga", context).single()
+        assertEquals("saga", saga.merchantId)
+        assertEquals("Zapatillas", saga.note)
+        assertEquals("shopping", saga.categoryId)
+
+        val polo = parser.parse("gasté 72 en un polo de algodón", context).single()
+        assertNull(polo.merchantProvisionalText)
+        assertEquals("Polo de algodón", polo.note)
+
+        val phone = parser.parse("compré un celular Samsung 1200 en Ripley", context).single()
+        assertEquals("Ripley", phone.merchantProvisionalText)
+        assertEquals("Celular", phone.note)
+        assertEquals("shopping", phone.categoryId)
+    }
 }

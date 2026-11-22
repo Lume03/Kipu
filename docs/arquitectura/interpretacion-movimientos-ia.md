@@ -37,7 +37,9 @@ de 120 caracteres. La fecha usa ISO `AAAA-MM-DD`. Una interpretación aceptada d
       "categoria": "Alimentación",
       "cuenta": "Efectivo",
       "fecha": "2026-11-20",
-      "nota": "Cebiche",
+      "nota": null,
+      "comercio": null,
+      "producto": "Cebiche",
       "confianza": 0.9
     }
   ],
@@ -47,9 +49,15 @@ de 120 caracteres. La fecha usa ISO `AAAA-MM-DD`. Una interpretación aceptada d
 
 Se aceptan hasta cinco sugerencias. El tipo puede ser `gasto` o `ingreso`. El monto está expresado
 en unidades de la moneda indicada y admite hasta dos decimales. La confianza va de 0 a 1.
-Monto, categoría, cuenta, fecha y nota pueden ser `null`. El servidor descarta los nombres que
-no coinciden exactamente con los catálogos y Android vuelve a resolver los nombres contra el
-contexto actual antes de completar campos. Si un nombre es ambiguo, el usuario lo elige.
+Monto, categoría, cuenta, fecha, nota, comercio y producto pueden ser `null`. El servidor
+descarta categorías y cuentas ajenas a los catálogos enviados. Comprueba que el comercio
+(hasta 60 caracteres) y el producto (hasta 120) aparezcan como palabras de la frase.
+Si se nombran una tienda y la marca del producto, la tienda identifica el comercio.
+La categoría se elige por el artículo y puede apoyarse en el rubro de la marca.
+
+Android resuelve el comercio contra el catálogo visible y propone el nombre para buscar
+logo si aún no figura allí. La nota de revisión muestra el producto cuando está identificado.
+Las respuestas anteriores que omiten ambos campos se siguen leyendo con valores `null`.
 
 | HTTP | Código | Significado |
 | --- | --- | --- |

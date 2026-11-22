@@ -87,6 +87,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             currency = value.account?.currency ?: value.currency ?: draft.currency,
             accountAlternatives = if (replacingAccount) value.accountAlternatives else pendingAccounts,
             date = value.date ?: draft.date,
+            note = value.productNote ?: draft.note,
             merchantId = when {
                 value.merchantId != null -> value.merchantId
                 value.merchantProvisionalText != null -> null
@@ -109,12 +110,17 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val currency = currencyIn(text)
         val payment = DraftAccountMatcher.find(text, context.accounts, effectiveType, currency)
         val categories = context.categories.filter { it.type == null || it.type == effectiveType }
-        val merchant = context.resolveMerchant(raw, effectiveType)
+        val product = DraftProductPhrase.find(raw).takeIf { effectiveType == MovementType.EXPENSE }
+        val merchant = if (product == null) context.resolveMerchant(raw, effectiveType)
+            else product.merchant?.let { context.resolveMerchant(it, effectiveType) }
         val matched = categories.filter { text.has(normalize(it.name)) }
         val exact = matched.filter { candidate -> matched.none { it.parentId == candidate.id } }
         val ranked = exact.groupBy { it.name.length + if (text.has(normalize(it.parentName.orEmpty()))) 1000 else 0 }
         val preferred = ranked.maxByOrNull { it.key }?.value.orEmpty()
-        val category = preferred.singleOrNull()?.id ?: merchant?.categoryId?.takeIf { id ->
+        val productCategory = product?.let { findCategory(categories, it.categoryNames) }
+        val category = preferred.singleOrNull()?.id ?: productCategory.takeIf {
+            preferred.isEmpty() && merchant?.categoryPreferred != true
+        } ?: merchant?.categoryId?.takeIf { id ->
             categories.any { it.id == id } && (preferred.isEmpty() || preferred.any { it.id == id })
         }
         val ambiguousShop = shopWords.firstOrNull { text.has(it) }
@@ -122,7 +128,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             keywords.find(text)?.value?.let { names to it }
         }
         val provisional = if (merchant == null && effectiveType == MovementType.EXPENSE) {
-            DraftMerchantPhrase.location(raw)?.takeUnless { candidate ->
+            (if (product == null) DraftMerchantPhrase.location(raw) else product.merchant)?.takeUnless { candidate ->
                 val name = normalize(candidate)
                 categories.any { normalize(it.name) == name } ||
                     context.accounts.any { account -> (account.aliases + account.name).any { normalize(it) == name } } ||
@@ -142,7 +148,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val creditOnly = payment.options.isNotEmpty() && payment.options.all { it.isCredit }
         return Fields(
             type = type,
-            typeIdentified = type != null || merchant != null || creditOnly ||
+            typeIdentified = type != null || product != null || merchant != null || creditOnly ||
                 (categoryChoices.isNotEmpty() && categoryChoices.all { id ->
                     categories.any { it.id == id && it.type == effectiveType }
                 }),
@@ -153,10 +159,11 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             currency = currency,
             accountAlternatives = payment.alternatives,
             date = dateIn(text, context.today),
-            note = merchant?.name ?: ambiguousShop?.replaceFirstChar(Char::uppercaseChar)
+            note = product?.note ?: merchant?.name ?: ambiguousShop?.replaceFirstChar(Char::uppercaseChar)
                 ?: preferred.singleOrNull()?.name ?: rule?.second?.replaceFirstChar(Char::uppercaseChar).orEmpty(),
             merchantId = merchant?.id,
             merchantProvisionalText = provisional,
+            productNote = product?.note,
         )
     }
 
@@ -176,6 +183,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val note: String,
         val merchantId: String?,
         val merchantProvisionalText: String?,
+        val productNote: String?,
     ) {
         fun toDraft(today: LocalDate) = MovementDraft(
             type = type ?: MovementType.EXPENSE,

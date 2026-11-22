@@ -24,6 +24,8 @@ const movement = {
   cuenta: "Efectivo",
   fecha: null,
   nota: "Cebiche",
+  comercio: null,
+  producto: null,
   confianza: 0.9,
 };
 
@@ -44,6 +46,25 @@ Deno.test("provider diagnostics contain counts and HTTP status only", async () =
     { outcome: "ok", attempt: 1, movements: 1, with_amount: 1 },
     { outcome: "http_error", attempt: 1, status: 429 },
   ]);
+});
+
+Deno.test("separates product and merchant and discards names absent from the phrase", async () => {
+  const phrase = { ...input, texto: "gasté 189 en una mochila crepiér" };
+  const app = harness([JSON.stringify({
+    movimientos: [{ ...movement, comercio: "Crepier", producto: "Mochila" }],
+  })]);
+  const response = await app.request("POST", phrase);
+  assertEquals(response.status, 200);
+  const selected = (await response.json()).movimientos[0];
+  assertEquals([selected.comercio, selected.producto], ["Crepier", "Mochila"]);
+
+  const invented = harness([JSON.stringify({
+    movimientos: [{ ...movement, comercio: "Otra tienda", producto: "Maleta" }],
+  })]);
+  const inventedResponse = await invented.request("POST", phrase);
+  assertEquals(inventedResponse.status, 200);
+  const rejected = (await inventedResponse.json()).movimientos[0];
+  assertEquals([rejected.comercio, rejected.producto], [null, null]);
 });
 
 type Deps = Parameters<typeof createParseMovementHandler>[0];

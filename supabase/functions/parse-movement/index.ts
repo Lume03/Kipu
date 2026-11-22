@@ -115,6 +115,8 @@ const fields = {
   cuenta: label,
   fecha: { ...label, format: "date" },
   nota: { ...label, maxLength: 300 },
+  comercio: { ...label, maxLength: 60 },
+  producto: { ...label, maxLength: 120 },
   confianza: { type: "NUMBER", minimum: 0, maximum: 1 },
 };
 const responseSchema = {
@@ -138,8 +140,17 @@ const instruction = "Extrae movimientos financieros de una frase en español. " 
   "Usa solo la moneda indicada; si la frase dice otra moneda, devuelve una lista vacía. " +
   "Devuelve monto en unidades de moneda, con hasta dos decimales. Usa null si falta un dato. " +
   "Resuelve fechas relativas respecto a fecha_hoy; si no se menciona fecha, usa null. " +
-  "Si la frase nombra un comercio, infiere su categoría por el rubro que indica el nombre " +
-  "o por el rubro conocido de la marca (prioriza el contexto peruano si la moneda es PEN). " +
+  "Distingue el artículo o servicio comprado (producto) de la tienda o marca (comercio). " +
+  "Usa palabras de la frase para ambos y null si no se mencionan. Si aparecen tienda y marca " +
+  "del artículo, devuelve la tienda. Describe el producto con su tipo y detalles de material o " +
+  "sabor, omitiendo marcas, tiendas, precios y medios de pago. Ejemplos: 'mochila Crepier' tiene " +
+  "producto Mochila y comercio Crepier, 'celular Samsung en Ripley' tiene producto Celular y " +
+  "comercio Ripley. Reserva nota para detalles adicionales. Elige la categoría por el artículo, " +
+  "apoyándote en el rubro de la marca " +
+  "cuando ayude. Para una mochila prefiere moda o accesorios y luego la categoría general " +
+  "de compras disponible. Para un celular prefiere electrónica y luego compras. " +
+  "Si solo se menciona la tienda, clasifica por su rubro. " +
+  "Prioriza el contexto peruano si la moneda es PEN. " +
   "Por ejemplo, para Yopo en Perú el rubro es comida rápida, aunque la frase solo diga Yopo. " +
   "Elige la categoría más específica de la lista que encaje, o su categoría general disponible. " +
   "Si no puedes identificar el rubro, deja la categoría en null. " +
@@ -154,6 +165,22 @@ class ProviderHttpError extends Error {
   }
 }
 
+const labelWords = (value: string) =>
+  value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+    .match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
+
+function groundedLabel(value: unknown, phrase: string, maxLength: number) {
+  if (value === null) return null;
+  if (typeof value !== "string" || [...value].length > maxLength) {
+    throw new InvalidModelOutput();
+  }
+  const words = labelWords(value);
+  if (!words || identifier.test(value) || /[\p{Cc}\p{Cf}]/u.test(value)) {
+    return null;
+  }
+  return phrase.includes(` ${words} `) ? value.trim() : null;
+}
+
 function validated(value: unknown, payload: Input) {
   if (
     !record(value) || Object.keys(value).length !== 1 ||
@@ -161,6 +188,7 @@ function validated(value: unknown, payload: Input) {
   ) {
     throw new InvalidModelOutput();
   }
+  const phrase = ` ${labelWords(payload.texto)} `;
   return value.movimientos.map((m: unknown) => {
     if (
       !record(m) || Object.keys(m).length !== Object.keys(fields).length ||
@@ -191,6 +219,8 @@ function validated(value: unknown, payload: Input) {
       nota: typeof m.nota === "string" && !identifier.test(m.nota)
         ? m.nota
         : null,
+      comercio: groundedLabel(m.comercio, phrase, 60),
+      producto: groundedLabel(m.producto, phrase, 120),
       confianza: m.confianza,
     };
   });
