@@ -22,6 +22,7 @@ class AndroidSpeechToText @Inject constructor(
 
 private class AndroidSpeechRecognitionEngine(private val context: Context) : SpeechRecognitionEngine {
     private var recognizer: SpeechRecognizer? = null
+    private var activeProvider: SpeechProvider? = null
     private val main = Handler(Looper.getMainLooper())
     private var supportTimeout: Runnable? = null
 
@@ -36,15 +37,15 @@ private class AndroidSpeechRecognitionEngine(private val context: Context) : Spe
             onResult(emptyList())
             return
         }
-        val active = create(SpeechProvider.ON_DEVICE)
+        val active = forProvider(SpeechProvider.ON_DEVICE)
         if (active == null) {
             onResult(emptyList())
             return
         }
-        recognizer = active
         fun finish(languages: List<String>) {
-            if (recognizer !== active) return
-            cancel()
+            if (recognizer !== active || supportTimeout == null) return
+            supportTimeout?.let(main::removeCallbacks)
+            supportTimeout = null
             onResult(languages)
         }
         val timeout = Runnable { finish(emptyList()) }
@@ -60,14 +61,14 @@ private class AndroidSpeechRecognitionEngine(private val context: Context) : Spe
     }
 
     override fun start(provider: SpeechProvider, language: String, onEvent: (SpeechEvent) -> Unit) {
-        cancel()
         try {
-            val active = create(provider)
+            // Reuse the local service after its terminal error. Unbinding a second recognizer from
+            // a support check can otherwise end the newly started microphone session on Android.
+            val active = forProvider(provider)
             if (active == null) {
                 onEvent(SpeechEvent.Unavailable)
                 return
             }
-            recognizer = active
             var speechStarted = false
             fun emit(event: SpeechEvent) {
                 if (recognizer === active) onEvent(event)
@@ -118,7 +119,16 @@ private class AndroidSpeechRecognitionEngine(private val context: Context) : Spe
         supportTimeout = null
         val active = recognizer
         recognizer = null
+        activeProvider = null
         active?.destroy()
+    }
+
+    private fun forProvider(provider: SpeechProvider): SpeechRecognizer? {
+        if (activeProvider != provider) cancel()
+        return recognizer ?: create(provider)?.also {
+            recognizer = it
+            activeProvider = provider
+        }
     }
 
     private fun create(provider: SpeechProvider): SpeechRecognizer? = when (provider) {

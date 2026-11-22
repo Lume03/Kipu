@@ -30,6 +30,7 @@ class FallbackSpeechToTextTest {
 
         assertEquals(listOf("es-PE", "es-419", "es-US"), engine.attempts.map { it.second })
         assertEquals(1, engine.queries)
+        assertEquals(1, engine.cancellations)
         assertEquals(SpeechEvent.Ready, events.last())
     }
 
@@ -99,6 +100,7 @@ class FallbackSpeechToTextTest {
         var system = true
         var languages = emptyList<String>()
         var queries = 0
+        var cancellations = 0
         var deferDiscovery = false
         private lateinit var callback: (SpeechEvent) -> Unit
         private lateinit var discover: (List<String>) -> Unit
@@ -119,6 +121,6 @@ class FallbackSpeechToTextTest {
         fun emit(event: SpeechEvent) = callback(event)
         fun completeDiscovery() = discover(languages)
         override fun stop() = Unit
-        override fun cancel() = Unit
+        override fun cancel() { cancellations++ }
     }
 }

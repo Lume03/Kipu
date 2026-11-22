@@ -2,8 +2,11 @@ package com.kipu.app.feature.movements.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.SessionCoordinator
+import com.kipu.app.feature.categories.domain.CategoriesRepository
+import com.kipu.app.feature.categories.domain.usecase.SetMerchantCategoryPreference
 import com.kipu.app.feature.movements.data.InterpretationStatus
 import com.kipu.app.feature.movements.data.MovementAiQuota
 import com.kipu.app.feature.movements.data.MovementInterpretation
@@ -58,6 +61,8 @@ class TextMovementViewModel @Inject constructor(
     private val store: TextMovementStore,
     private val parser: LocalRuleParser,
     private val interpretation: MovementInterpretation,
+    private val categories: CategoriesRepository,
+    private val setMerchantCategoryPreference: SetMerchantCategoryPreference,
 ) : ViewModel() {
     private val _state = MutableStateFlow(TextMovementState())
     internal val state = _state.asStateFlow()
@@ -152,7 +157,12 @@ class TextMovementViewModel @Inject constructor(
     fun updateDraft(index: Int, transform: (MovementDraft) -> MovementDraft) {
         _state.update { current ->
             if (current.busy || index !in current.drafts.indices) return@update current
-            current.copy(drafts = current.drafts.mapIndexed { i, draft -> if (i == index) transform(draft) else draft },
+            current.copy(drafts = current.drafts.mapIndexed { i, draft ->
+                if (i != index) draft else transform(draft).let { updated ->
+                    if (updated.merchantId != draft.merchantId || updated.categoryId != draft.categoryId ||
+                        updated.type != draft.type) updated.copy(rememberCategory = false) else updated
+                }
+            },
                 possibleDuplicate = false, error = null)
         }
     }
@@ -171,17 +181,31 @@ class TextMovementViewModel @Inject constructor(
     fun selectMerchant(index: Int, merchantId: String?, merchantName: String?) {
         val context = _state.value.context ?: return
         updateDraft(index) { draft ->
-            if (merchantId == null) return@updateDraft draft.copy(merchantId = null)
+            if (merchantId == null) return@updateDraft draft.copy(
+                merchantId = null,
+                merchantProvisionalText = merchantName?.trim()?.takeIf(String::isNotEmpty),
+            )
             val suggested = merchantName?.let { context.resolveMerchant(it, draft.type) }?.categoryId
                 ?.takeIf { id -> context.categories.any { it.id == id && (it.type == null || it.type == draft.type) } }
             val fillCategory = draft.categoryId == null && suggested != null
             draft.copy(
                 merchantId = merchantId,
+                merchantProvisionalText = null,
                 categoryId = if (fillCategory) suggested else draft.categoryId,
                 categoryAlternatives = if (fillCategory) emptyList() else draft.categoryAlternatives,
                 note = draft.note.ifBlank { merchantName.orEmpty() },
             )
         }
+    }
+
+    internal suspend fun canRemember(draft: MovementDraft, merchantName: String?, categoryName: String?): Boolean {
+        val user = owner ?: return false
+        if (draft.merchantId == null || draft.categoryId == null || merchantName == null) return false
+        return resolveRememberCategory(
+            UserId(user), categories,
+            RememberCategoryInput(draft.merchantId, merchantName, draft.categoryId, categoryName, draft.type),
+            null,
+        ) != null && owner == user
     }
 
     fun selectAccount(index: Int, accountId: String) {
@@ -219,6 +243,17 @@ class TextMovementViewModel @Inject constructor(
                 expiry = viewModelScope.launch {
                     delay(6000)
                     if (_undo.value == notice) _undo.value = null
+                }
+                viewModelScope.launch {
+                    for (draft in current.drafts.filter { it.rememberCategory }) {
+                        if (owner != user) break
+                        val merchant = draft.merchantId ?: continue
+                        val category = draft.categoryId ?: continue
+                        learnRememberedCategory(
+                            UserId(user), RememberOption("", true, merchant, category),
+                            categories, setMerchantCategoryPreference,
+                        )
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error

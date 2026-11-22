@@ -4,7 +4,9 @@ import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.categories.domain.MerchantAliasRules
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.core.finance.domain.MoneyInputParser
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
 import javax.inject.Inject
 
 class LocalRuleParser @Inject constructor() : MovementDraftParser {
@@ -32,7 +34,8 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         text.has("anteayer") || text.has("antes de ayer") -> today.minusDays(2)
         text.has("ayer") || text.has("anoche") -> today.minusDays(1)
         text.has("hoy") || text.has("esta manana") || text.has("esta noche") -> today
-        else -> null
+        else -> pastWeekday.find(text)?.let { it.groups[1]?.value ?: it.groups[2]?.value }
+            ?.let(weekdays::get)?.let { today.with(TemporalAdjusters.previousOrSame(it)) }
     }
 
     private fun currencyIn(text: String): Currency? = when {
@@ -47,6 +50,13 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
      */
     internal fun joinSpokenNumbers(text: String): String =
         spokenCompound.replace(text) { (it.groupValues[1].toInt() + it.groupValues[2].toInt()).toString() }
+            .let { numeric ->
+                writtenCompound.replace(numeric) {
+                    val tens = spoken.getValue(normalize(it.groupValues[1]))
+                    val units = spoken.getValue(normalize(it.groupValues[2]))
+                    (tens + units).toString()
+                }
+            }
 
     override fun correct(input: String, draft: MovementDraft, context: MovementDraftContext): MovementDraft {
         val text = joinSpokenNumbers(input)
@@ -77,7 +87,13 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             currency = value.account?.currency ?: value.currency ?: draft.currency,
             accountAlternatives = if (replacingAccount) value.accountAlternatives else pendingAccounts,
             date = value.date ?: draft.date,
-            merchantId = value.merchantId ?: draft.merchantId,
+            merchantId = when {
+                value.merchantId != null -> value.merchantId
+                value.merchantProvisionalText != null -> null
+                else -> draft.merchantId
+            },
+            merchantProvisionalText = if (value.merchantId != null) null
+                else value.merchantProvisionalText ?: draft.merchantProvisionalText,
         )
     }
 
@@ -105,6 +121,14 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val rule = dictionary.firstNotNullOfOrNull { (names, keywords) ->
             keywords.find(text)?.value?.let { names to it }
         }
+        val provisional = if (merchant == null && effectiveType == MovementType.EXPENSE) {
+            DraftMerchantPhrase.location(raw)?.takeUnless { candidate ->
+                val name = normalize(candidate)
+                categories.any { normalize(it.name) == name } ||
+                    context.accounts.any { account -> (account.aliases + account.name).any { normalize(it) == name } } ||
+                    dictionary.any { (_, keywords) -> keywords.matches(name) }
+            }
+        } else null
         val alternatives = when {
             category != null -> emptyList()
             preferred.size > 1 -> preferred.map { it.id }
@@ -132,6 +156,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             note = merchant?.name ?: ambiguousShop?.replaceFirstChar(Char::uppercaseChar)
                 ?: preferred.singleOrNull()?.name ?: rule?.second?.replaceFirstChar(Char::uppercaseChar).orEmpty(),
             merchantId = merchant?.id,
+            merchantProvisionalText = provisional,
         )
     }
 
@@ -150,6 +175,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val date: LocalDate?,
         val note: String,
         val merchantId: String?,
+        val merchantProvisionalText: String?,
     ) {
         fun toDraft(today: LocalDate) = MovementDraft(
             type = type ?: MovementType.EXPENSE,
@@ -161,6 +187,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             date = date ?: today,
             note = note,
             merchantId = merchantId,
+            merchantProvisionalText = merchantProvisionalText,
             categoryAlternatives = alternatives,
             accountAlternatives = accountAlternatives,
         )
@@ -168,15 +195,25 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
 
     companion object {
         private val separator = Regex("\\s+y\\s+|;\\s*|,(?=\\s)|\\n+", RegexOption.IGNORE_CASE)
-        private val spokenCompound = Regex("""\b([2-9]0)\s+y\s+([1-9])\b""")
+        private val spokenCompound = Regex("""\b([2-9]0)\s+y\s+([1-9])\b""", RegexOption.IGNORE_CASE)
+        private val writtenCompound = Regex(
+            """\b(treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\s+y\s+(un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)\b""",
+            RegexOption.IGNORE_CASE,
+        )
         private val number = Regex("(?<![\\p{L}\\d.,+-])-?\\d+(?:[.,]\\d+)*(?![\\p{L}\\d])")
         private val explicitNote = Regex("^nota\\s*:?\\s+(.+)$", RegexOption.IGNORE_CASE)
-        private val income = Regex("\\b(?:me (?:pagaron|depositaron|abonaron)|cobre|recibi|ingreso)\\b")
+        private val income = Regex("\\b(?:me (?:pagaron|depositaron|abonaron|yapearon|plinearon)|cobre|recibi|ingreso)\\b")
         private val incomeCategory = word("sueldo|salario|quincena|freelance|honorarios", false)
         private val nonStandardOperation = word("transferi|traspase|pago de tarjeta|pague mi tarjeta|abono a mi tarjeta", false)
         private val expense = Regex("\\b(?:gaste|gasto|pague|compre|compreme|consumi)\\b")
         private val dollars = Regex("us\\$|\\$|\\b(?:usd|dolares|dolar)\\b")
         private val soles = Regex("s/|\\b(?:pen|soles|sol|lucas|luca)\\b")
+        private val weekdays = mapOf("lunes" to DayOfWeek.MONDAY, "martes" to DayOfWeek.TUESDAY,
+            "miercoles" to DayOfWeek.WEDNESDAY, "jueves" to DayOfWeek.THURSDAY, "viernes" to DayOfWeek.FRIDAY,
+            "sabado" to DayOfWeek.SATURDAY, "domingo" to DayOfWeek.SUNDAY)
+        private val pastWeekday = weekdays.keys.joinToString("|").let {
+            Regex("""\b(?:el ($it)(?!\s+proximo\b)|($it) pasado)\b""")
+        }
         private val shopWords = listOf("tambo", "wong")
         private val food = listOf("comida", "alimentacion", "restaurantes")
         private val home = listOf("hogar", "vivienda", "supermercado", "supermercados", "servicios del hogar")
@@ -192,9 +229,11 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         private val amountPrefix = Regex("(?:s/|(?:us)?\\$|\\bpor)$")
         private val amountSuffix = Regex("^(?:sol(?:es)?|lucas?|dolar(?:es)?|pen|usd)\\b")
         private val spoken = mapOf(
-            "un" to 1L, "una" to 1L, "dos" to 2L, "tres" to 3L, "cuatro" to 4L,
-            "cinco" to 5L, "diez" to 10L, "quince" to 15L, "veinte" to 20L,
-            "treinta" to 30L, "cuarenta" to 40L, "cincuenta" to 50L, "cien" to 100L,
+            "un" to 1L, "una" to 1L, "uno" to 1L, "dos" to 2L, "tres" to 3L, "cuatro" to 4L,
+            "cinco" to 5L, "seis" to 6L, "siete" to 7L, "ocho" to 8L, "nueve" to 9L,
+            "diez" to 10L, "quince" to 15L, "veinte" to 20L,
+            "treinta" to 30L, "cuarenta" to 40L, "cincuenta" to 50L, "sesenta" to 60L,
+            "setenta" to 70L, "ochenta" to 80L, "noventa" to 90L, "cien" to 100L,
         )
 
         private fun normalize(text: String) = MerchantAliasRules.normalize(text)

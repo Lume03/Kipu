@@ -24,6 +24,7 @@ internal class FallbackSpeechToText(private val engine: SpeechRecognitionEngine)
         cancel()
         val session = generation
         fun offerSystem() {
+            engine.cancel()
             onEvent(if (engine.isAvailable(SpeechProvider.SYSTEM)) SpeechEvent.SystemProviderRequired else SpeechEvent.Unavailable)
         }
         fun tryLocal(language: String, unavailable: () -> Unit) {
@@ -31,7 +32,6 @@ internal class FallbackSpeechToText(private val engine: SpeechRecognitionEngine)
             engine.start(SpeechProvider.ON_DEVICE, language) attempt@{ event ->
                 if (session != generation) return@attempt
                 if (event == SpeechEvent.Unavailable) {
-                    engine.cancel()
                     unavailable()
                 } else {
                     onEvent(event)

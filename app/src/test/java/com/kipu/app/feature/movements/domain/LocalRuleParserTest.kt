@@ -161,6 +161,15 @@ class LocalRuleParserTest(private val phrase: String, private val expected: Expe
                 accounts = multipleAccounts),
             case("Taxi 12 con Presupuesto 2", 1200, "transport", "custom", accounts = multipleAccounts +
                 DraftAccount("custom", "Presupuesto 2", Currency.PEN, accountType = AccountType.SAVINGS)),
+            case("gaste treinta y cinco soles en almuerzo con efectivo", 3500, "food", "cash"),
+            case("gaste NOVENTA Y OCHO lucas en almuerzo con efectivo", 9800, "food", "cash"),
+            case("Taxi 36 el lunes con BCP", 3600, "transport", "bcp", 4),
+            case("Taxi 36 con la tarjeta el miércoles", 3600, "transport", "visa", 2),
+            case("Taxi 36 martes pasado con la tarjeta", 3600, "transport", "visa", 3),
+            case("Me yapearon 44 de freelance", 4400, "freelance", "yape", type = MovementType.INCOME,
+                accounts = multipleAccounts),
+            case("Me plinearon 44 de freelance", 4400, "freelance", "plin", type = MovementType.INCOME,
+                accounts = multipleAccounts),
         )
 
         private fun case(
@@ -239,5 +248,30 @@ class LocalRuleParserDraftTest {
         val draft = parser.parse("28 en Pollito Azul", textDraftTestContext).single()
         assertEquals("merchant", draft.merchantId)
         assertEquals("Pollito Azul", draft.note)
+    }
+
+    @Test
+    fun unknownMerchantKeepsTheOriginalNameApartFromTheCategoryAndNote() {
+        val draft = parser.parse("Gasté 25 en Yopo anteayer con efectivo", textDraftTestContext).single()
+        assertEquals("Yopo", draft.merchantProvisionalText)
+        assertNull(draft.merchantId)
+        assertNull(draft.categoryId)
+        assertEquals("cash", draft.accountId)
+        assertEquals(today.minusDays(2), draft.date)
+        assertEquals("", draft.note)
+        assertEquals("Ferretería Tornillo Nube",
+            parser.parse("Compré en la Ferretería Tornillo Nube 27 con BCP", textDraftTestContext)
+                .single().merchantProvisionalText)
+        for (phrase in listOf("Gasté 25 en efectivo", "Gasté 25 en almuerzo", "Me pagaron 250 por freelance en BCP")) {
+            assertNull(phrase, parser.parse(phrase, textDraftTestContext).single().merchantProvisionalText)
+        }
+        assertNull(parser.correct("en Pollito Azul", draft, textDraftTestContext).merchantProvisionalText)
+    }
+
+    @Test
+    fun merchantAliasKeepsTheOriginalArticleAndPunctuation() {
+        val text = "Gasté 25 en la Tiendita, con efectivo"
+        assertEquals(listOf("la Tiendita,", "Tiendita,", "Tiendita", text),
+            DraftMerchantPhrase.aliasCandidates(text).toList())
     }
 }

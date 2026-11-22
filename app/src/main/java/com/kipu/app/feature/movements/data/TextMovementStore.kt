@@ -27,6 +27,7 @@ import com.kipu.app.feature.movements.data.sync.MovementSyncScheduler
 import com.kipu.app.feature.movements.domain.DraftAccount
 import com.kipu.app.feature.movements.domain.DraftCategory
 import com.kipu.app.feature.movements.domain.DraftMerchant
+import com.kipu.app.feature.movements.domain.DraftMerchantPhrase
 import com.kipu.app.feature.movements.domain.MovementDraft
 import com.kipu.app.feature.movements.domain.MovementDraftContext
 import com.kipu.app.feature.movements.domain.MovementMaintenanceRepository
@@ -118,16 +119,18 @@ class TextMovementStore @Inject constructor(
         val merchantsById = catalog.filter { it.isActive }.associateBy { it.id }
         val classificationCategories = availableCategories.map { it.category }
         MovementDraftContext(LocalDate.now(), assignments, accounts + cards) { text, type ->
-            val aliasText = (merchantPhrase.find(text) ?: merchantPaymentPhrase.find(text))
-                ?.groupValues?.get(1)?.trim() ?: text
-            val alias = listOf(aliasText, aliasText.replace(merchantArticle, ""), text).asSequence()
-                .distinct()
+            val alias = DraftMerchantPhrase.aliasCandidates(text)
                 .map { MerchantAliasRules.evaluate(user, it, aliasRules, merchantsById.keys) }
                 .firstOrNull { it != MerchantAliasEvaluation.NoMatch } ?: MerchantAliasEvaluation.NoMatch
             val merchant = when (alias) {
                 is MerchantAliasEvaluation.Match -> merchantsById[alias.merchantId]
                 is MerchantAliasEvaluation.NeedsReview -> null
-                MerchantAliasEvaluation.NoMatch -> MerchantTextMatcher.suggest(aliasText, catalog)
+                MerchantAliasEvaluation.NoMatch -> {
+                    val candidate = DraftMerchantPhrase.location(text)
+                        ?: if (type == MovementType.EXPENSE) DraftMerchantPhrase.payment(text) else null
+                    MerchantTextMatcher.suggestForMovement(text, candidate, catalog)
+                        ?: candidate?.let { MerchantTextMatcher.suggestForMovement(text, null, catalog) }
+                }
             }
             merchant?.let {
                 val classification = MerchantCategoryPreferenceRules.resolve(
@@ -136,7 +139,6 @@ class TextMovementStore @Inject constructor(
                 val category = when (classification) {
                     is MerchantPreferenceResolution.Preferred -> classification.categoryId
                     is MerchantPreferenceResolution.Suggested -> classification.categoryId
-                        .takeUnless { MerchantAliasRules.normalize(merchant.name) in ambiguousMerchants }
                     else -> null
                 }
                 // The merchant is always proposed (with its logo) because the review shows it and it can be changed there.
@@ -174,7 +176,7 @@ class TextMovementStore @Inject constructor(
                     confirmCreditPurchase(
                         cardId = CardId(account.id),
                         amount = Money(amount, account.currency),
-                        merchant = note ?: account.name,
+                        merchant = draft.merchantProvisionalText ?: note ?: account.name,
                         effectiveAt = occurredAt,
                         operationId = operation,
                         categoryId = category,
@@ -200,6 +202,7 @@ class TextMovementStore @Inject constructor(
                             sourceAccountId = source.accountId,
                             categoryId = category,
                             merchantId = draft.merchantId,
+                            merchantProvisionalText = draft.merchantProvisionalText,
                             occurredAt = occurredAt.toEpochMilli(),
                             note = note,
                             ignoreSimilarityWarning = allowDuplicate,
@@ -248,10 +251,4 @@ class TextMovementStore @Inject constructor(
         }
     }
 
-    private companion object {
-        val merchantPhrase = Regex("""\ben (?![\d$])(.+?)(?=\s+(?:con|desde|hoy|ayer|anteayer|anoche)\b|$)""", RegexOption.IGNORE_CASE)
-        val merchantPaymentPhrase = Regex("""\b(?:a|por) (?![\d$])(.+?)(?=\s+(?:con|desde|hoy|ayer|anteayer|anoche)\b|$)""", RegexOption.IGNORE_CASE)
-        val merchantArticle = Regex("""^(?:el|la|los|las|un|una) """, RegexOption.IGNORE_CASE)
-        val ambiguousMerchants = setOf("tambo", "tambo+", "wong")
-    }
 }

@@ -19,4 +19,26 @@ class MerchantTextMatcherTest {
         cases.forEach { (raw, expected) -> assertEquals(raw, expected, MerchantTextMatcher.suggest(raw, catalog)?.id?.value) }
         assertNull(MerchantTextMatcher.suggest("Tambo", catalog.map { it.copy(isActive = false) }))
     }
+
+    @Test fun movementPrefersClassifiedBrandedEntryOverUnclassifiedDuplicate() {
+        val blank = MerchantCatalogEntry(MerchantId("blank"), "Plaza Vea", "plaza vea")
+        val branded = blank.copy(id = MerchantId("plaza"), defaultCategoryId = CategoryId("supermarkets"), logoKey = "logo")
+        val equal = branded.copy(id = MerchantId("another"))
+        assertEquals(branded, MerchantTextMatcher.suggestForMovement("16 en Plaza Vea", "Plaza Vea", listOf(blank, branded)))
+        assertNull(MerchantTextMatcher.suggestForMovement("16 en Plaza Vea", "Plaza Vea", listOf(branded, equal)))
+        assertNull(MerchantTextMatcher.suggest("16 en Plaza Vea", listOf(blank, branded)))
+    }
+
+    @Test fun movementCorrectsUniqueSmallTypoOnlyInNamedMerchant() {
+        val classified = listOf("Starbucks", "Cineplanet").map {
+            MerchantCatalogEntry(MerchantId(it), it, it.lowercase(), defaultCategoryId = CategoryId("category"), logoKey = "logo")
+        }
+        for ((typed, expected) in mapOf("Starbuks" to "Starbucks", "Cineplanett" to "Cineplanet", "Satrbucks" to "Starbucks")) {
+            assertEquals(expected, MerchantTextMatcher.suggestForMovement("25 en $typed", typed, classified)?.name)
+        }
+        assertNull(MerchantTextMatcher.suggestForMovement("Yopo 25", "Yopo", classified))
+        assertNull(MerchantTextMatcher.suggestForMovement("Starbuks 25", null, classified))
+        val another = classified.first().copy(id = MerchantId("other"), name = "Starbuxs", normalizedName = "starbuxs")
+        assertNull(MerchantTextMatcher.suggestForMovement("25 en Starbuks", "Starbuks", classified + another))
+    }
 }

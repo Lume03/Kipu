@@ -4,6 +4,13 @@ import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.RemoteSession
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.core.finance.domain.model.UserId
+import com.kipu.app.feature.categories.domain.CategoriesRepository
+import com.kipu.app.feature.categories.domain.model.Category
+import com.kipu.app.feature.categories.domain.model.CategoryId
+import com.kipu.app.feature.categories.domain.model.CategoryOrigin
+import com.kipu.app.feature.categories.domain.model.MerchantId
+import com.kipu.app.feature.categories.domain.usecase.SetMerchantCategoryPreference
 import com.kipu.app.feature.movements.data.InterpretationStatus
 import com.kipu.app.feature.movements.data.MovementAiQuota
 import com.kipu.app.feature.movements.data.MovementInterpretation
@@ -24,6 +31,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -42,21 +50,24 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class TextMovementViewModelTest {
     private val dispatcher = StandardTestDispatcher()
-    private val access = MutableStateFlow<LocalAccess>(LocalAccess.Available("owner", RemoteSession.RefreshRequired("owner")))
+    private val ownerId = "00000000-0000-0000-0000-000000000001"
+    private val access = MutableStateFlow<LocalAccess>(LocalAccess.Available(ownerId, RemoteSession.RefreshRequired(ownerId)))
     private val session = mockk<SessionCoordinator> { every { localAccess } returns access }
     private val store = mockk<TextMovementStore>()
     private val interpretation = mockk<MovementInterpretation>()
+    private val categories = mockk<CategoriesRepository>()
     private lateinit var viewModel: TextMovementViewModel
 
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
-        coEvery { store.loadContext("owner") } returns textDraftTestContext
+        coEvery { store.loadContext(ownerId) } returns textDraftTestContext
         val parser = LocalRuleParser()
-        coEvery { interpretation.interpret("owner", any(), textDraftTestContext, any(), any()) } answers {
+        coEvery { interpretation.interpret(ownerId, any(), textDraftTestContext, any(), any()) } answers {
             MovementInterpretationResult(parser.parse(secondArg(), thirdArg()))
         }
-        viewModel = TextMovementViewModel(session, store, parser, interpretation)
+        viewModel = TextMovementViewModel(session, store, parser, interpretation,
+            categories, SetMerchantCategoryPreference(categories))
     }
 
     @After
@@ -88,11 +99,57 @@ class TextMovementViewModelTest {
     }
 
     @Test
+    fun selectingNewMerchantKeepsCategoryAndLearnsOnlyAfterOptedInSave() = runTest {
+        val user = UserId(ownerId)
+        every { categories.observePremiumVerified(user) } returns flowOf(true)
+        every { categories.observeCategories(user) } returns flowOf(
+            listOf(Category(CategoryId("food"), null, null, CategoryOrigin.SYSTEM, true)),
+        )
+        every { categories.observeMerchantCategoryPreferences(user) } returns flowOf(emptyList())
+        coEvery { categories.saveMerchantCategoryPreference(any(), null) } returns Result.success(Unit)
+        coEvery { store.save(user.value, any(), false, MovementSource.TEXT) } returns listOf("movement")
+        fun prepare() {
+            viewModel.updateDraft(0) { it.copy(categoryId = "food") }
+            viewModel.selectMerchant(0, "yopo", "Yopo")
+        }
+        interpret("Gasté 25 en Yopo con efectivo")
+        runCurrent()
+        assertEquals("Yopo", viewModel.state.value.drafts.single().merchantProvisionalText)
+        prepare()
+        val draft = viewModel.state.value.drafts.single()
+        assertNull(draft.merchantProvisionalText)
+        assertEquals("food", draft.categoryId)
+        assertTrue(viewModel.canRemember(draft, "Yopo", "Alimentación"))
+        assertFalse(draft.rememberCategory)
+        viewModel.save()
+        runCurrent()
+        coVerify(exactly = 0) { categories.saveMerchantCategoryPreference(any(), any()) }
+
+        viewModel.discard()
+        interpret("Gasté 25 en Yopo con efectivo")
+        runCurrent()
+        prepare()
+        viewModel.updateDraft(0) { it.copy(rememberCategory = true) }
+        viewModel.selectMerchant(0, "another", "Otro")
+        assertFalse(viewModel.state.value.drafts.single().rememberCategory)
+        viewModel.selectMerchant(0, "yopo", "Yopo")
+        viewModel.updateDraft(0) { it.copy(rememberCategory = true) }
+        coVerify(exactly = 0) { categories.saveMerchantCategoryPreference(any(), any()) }
+        viewModel.save()
+        runCurrent()
+        coVerify(exactly = 1) {
+            categories.saveMerchantCategoryPreference(match {
+                it.merchantId == MerchantId("yopo") && it.categoryId == CategoryId("food")
+            }, null)
+        }
+    }
+
+    @Test
     fun voiceFallbackShowsQuotaAndStillRequiresConfirmation() = runTest {
         val text = "Pagué treinta por almuerzo con efectivo"
         val drafts = LocalRuleParser().parse("Gasté 30 en almuerzo con efectivo", textDraftTestContext)
         val quota = MovementAiQuota(1, 100)
-        coEvery { interpretation.interpret("owner", text, textDraftTestContext, any(), any()) } returns
+        coEvery { interpretation.interpret(ownerId, text, textDraftTestContext, any(), any()) } returns
             MovementInterpretationResult(drafts, InterpretationStatus.AI, quota)
         viewModel.interpretVoice(text)
         runCurrent()
@@ -108,7 +165,7 @@ class TextMovementViewModelTest {
     fun waitingForAiShowsTheActiveStepAndHidesQuotaOnFailure() = runTest {
         val phrase = "Pagué treinta por almuerzo con efectivo"
         val response = CompletableDeferred<MovementInterpretationResult>()
-        coEvery { interpretation.interpret("owner", phrase, textDraftTestContext, any(), any()) } coAnswers {
+        coEvery { interpretation.interpret(ownerId, phrase, textDraftTestContext, any(), any()) } coAnswers {
             arg<() -> Unit>(3).invoke()
             response.await()
         }
@@ -145,8 +202,8 @@ class TextMovementViewModelTest {
         val phrase = "Taxi 12 con tarjeta de crédito"
         val second = DraftAccount("qore", "Qore", Currency.PEN, isCredit = true)
         val context = textDraftTestContext.copy(accounts = textDraftTestContext.accounts + second)
-        coEvery { store.loadContext("owner") } returns context
-        coEvery { interpretation.interpret("owner", phrase, context, any(), any()) } returns
+        coEvery { store.loadContext(ownerId) } returns context
+        coEvery { interpretation.interpret(ownerId, phrase, context, any(), any()) } returns
             MovementInterpretationResult(LocalRuleParser().parse(phrase, context))
         interpret(phrase)
         runCurrent()
@@ -165,8 +222,8 @@ class TextMovementViewModelTest {
     fun duplicateRequiresExplicitConfirmation() = runTest {
         interpret("Taxi 12 con efectivo")
         runCurrent()
-        coEvery { store.save("owner", any(), false, MovementSource.TEXT) } throws TextMovementWriteException(TextMovementWriteIssue.DUPLICATE)
-        coEvery { store.save("owner", any(), true, MovementSource.TEXT) } returns listOf("id")
+        coEvery { store.save(ownerId, any(), false, MovementSource.TEXT) } throws TextMovementWriteException(TextMovementWriteIssue.DUPLICATE)
+        coEvery { store.save(ownerId, any(), true, MovementSource.TEXT) } returns listOf("id")
         viewModel.save()
         runCurrent()
         assertTrue(viewModel.state.value.possibleDuplicate)
@@ -183,15 +240,15 @@ class TextMovementViewModelTest {
         runCurrent()
         val drafts = viewModel.state.value.drafts
         val ids = listOf("taxi", "almuerzo")
-        coEvery { store.save("owner", drafts, false, MovementSource.TEXT) } returns ids
-        coEvery { store.undo("owner", ids, "QA") } returns Unit
+        coEvery { store.save(ownerId, drafts, false, MovementSource.TEXT) } returns ids
+        coEvery { store.undo(ownerId, ids, "QA") } returns Unit
         viewModel.save()
         runCurrent()
         val notice = requireNotNull(viewModel.undo.value)
         viewModel.undoSave(notice, "QA")
         viewModel.undoSave(notice, "QA")
         runCurrent()
-        coVerify(exactly = 1) { store.undo("owner", ids, "QA") }
+        coVerify(exactly = 1) { store.undo(ownerId, ids, "QA") }
         assertNull(viewModel.undo.value)
     }
 
@@ -199,7 +256,7 @@ class TextMovementViewModelTest {
     fun undoExpiresAfterSixSeconds() = runTest {
         interpret("Taxi 12 con efectivo")
         runCurrent()
-        coEvery { store.save("owner", any(), false, MovementSource.TEXT) } returns listOf("id")
+        coEvery { store.save(ownerId, any(), false, MovementSource.TEXT) } returns listOf("id")
         viewModel.save()
         runCurrent()
         advanceTimeBy(5999)
@@ -208,7 +265,7 @@ class TextMovementViewModelTest {
         advanceTimeBy(1)
         runCurrent()
         assertNull(viewModel.undo.value)
-        viewModel.undoSave(TextMovementUndo("owner", listOf("id")), "QA")
+        viewModel.undoSave(TextMovementUndo(ownerId, listOf("id")), "QA")
         coVerify(exactly = 0) { store.undo(any(), any(), any()) }
     }
 
@@ -223,7 +280,7 @@ class TextMovementViewModelTest {
         val corrected = viewModel.state.value.drafts
         coVerify(exactly = 0) { store.save(any(), any(), any(), any()) }
 
-        coEvery { store.save("owner", corrected, false, MovementSource.VOICE) } returns listOf("voice")
+        coEvery { store.save(ownerId, corrected, false, MovementSource.VOICE) } returns listOf("voice")
         viewModel.save()
         runCurrent()
         assertEquals(MovementSource.VOICE, viewModel.undo.value?.captureSource)

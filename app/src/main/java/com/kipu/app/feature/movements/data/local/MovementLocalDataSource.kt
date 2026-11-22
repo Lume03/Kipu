@@ -458,7 +458,7 @@ class MovementLocalDataSource @Inject constructor(
             }
 
             if (command.merchantId != null) {
-                val merchant = database.merchantCatalogDao().getMerchantById(command.merchantId)
+                val merchant = database.merchantCatalogDao().getMerchantById(command.merchantId, command.userId)
                 if (merchant == null || !merchant.isActive) {
                     return@withTransaction RegisterTransactionResult.ValidationError(
                         "merchant", "El comercio no está disponible en el catálogo"
@@ -756,10 +756,10 @@ class MovementLocalDataSource @Inject constructor(
 
         val merchantIds = listOfNotNull(oldMerchantId, newPayload.merchantId).distinct()
         for (mId in merchantIds) {
-            val m = database.merchantCatalogDao().getMerchantById(mId)
+            val m = database.merchantCatalogDao().getMerchantById(mId, userId)
             if (m != null) {
                 merchantMap[mId] = MovementMerchantReference(
-                    userId = null,
+                    userId = m.userId,
                     visible = m.isActive,
                     eligible = m.isActive,
                 )

@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -45,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -114,6 +117,12 @@ internal fun TextMovementDraftCard(
     val merchantPicker: MerchantPickerViewModel = hiltViewModel()
     val merchantState by merchantPicker.uiState.collectAsStateWithLifecycle()
     val merchant = merchantState.catalogEntries.firstOrNull { it.id.value == draft.merchantId }
+    val merchantLabel = merchant?.name ?: draft.merchantProvisionalText
+    val category = categories.firstOrNull { it.id == draft.categoryId }
+    val canRemember by produceState(false, draft.merchantId, draft.categoryId, draft.type, merchant?.name) {
+        value = false
+        value = viewModel.canRemember(draft, merchant?.name, category?.name)
+    }
     val expense = draft.type == MovementType.EXPENSE
     val expenseLabel = stringResource(R.string.text_movement_expense)
     val incomeLabel = stringResource(R.string.text_movement_income)
@@ -143,7 +152,6 @@ internal fun TextMovementDraftCard(
         InlineAmount(draft, busy, expense) { minor -> edit { it.copy(amountMinor = minor) } }
 
         KipuFieldGroup {
-            val category = categories.firstOrNull { it.id == draft.categoryId }
             KipuFieldRow(
                 icon = Icons.Rounded.Category, iconBg = colors.warningBg, iconTint = colors.warningText,
                 label = stringResource(R.string.text_movement_category),
@@ -161,9 +169,12 @@ internal fun TextMovementDraftCard(
             KipuFieldRow(
                 icon = Icons.Rounded.Storefront, iconBg = colors.incomeBg, iconTint = colors.primaryDeep,
                 label = stringResource(R.string.text_movement_merchant),
-                value = merchant?.name ?: stringResource(R.string.text_movement_pick),
-                valueMuted = merchant == null,
-                onClick = { picker = DraftPicker.MERCHANT }, enabled = !busy,
+                value = merchantLabel ?: stringResource(R.string.text_movement_pick),
+                valueMuted = merchantLabel == null,
+                onClick = {
+                    merchantPicker.onQueryChanged(draft.merchantProvisionalText.orEmpty())
+                    picker = DraftPicker.MERCHANT
+                }, enabled = !busy,
                 tag = "text_movement_merchant_$index",
                 leading = merchant?.let { entry ->
                     {
@@ -176,8 +187,32 @@ internal fun TextMovementDraftCard(
                         )
                     }
                 },
-                badge = if (merchant == null) ({ KipuStatusChip(stringResource(R.string.text_movement_optional), KipuChipTone.NEUTRAL) }) else null,
+                badge = when {
+                    draft.merchantProvisionalText != null -> ({
+                        KipuStatusChip(stringResource(R.string.text_movement_search_logo), KipuChipTone.NEUTRAL)
+                    })
+                    merchantLabel == null -> ({
+                        KipuStatusChip(stringResource(R.string.text_movement_optional), KipuChipTone.NEUTRAL)
+                    })
+                    else -> null
+                },
             )
+            if (canRemember && category != null && merchant != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(draft.rememberCategory, enabled = !busy, role = Role.Checkbox) { checked ->
+                            edit { it.copy(rememberCategory = checked) }
+                        }.padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = draft.rememberCategory, onCheckedChange = null, enabled = !busy)
+                    Text(
+                        stringResource(R.string.text_movement_remember_category, category.name, merchant.name),
+                        style = MaterialTheme.typography.bodySmall, color = colors.primaryText,
+                    )
+                }
+            }
             KipuFieldRowDivider()
             val account = context.accounts.firstOrNull { it.id == draft.accountId }
             KipuFieldRow(
@@ -246,7 +281,11 @@ internal fun TextMovementDraftCard(
                 merchantPicker.onQueryChanged("")
                 picker = null
             },
-            onSetProvisionalText = {},
+            onSetProvisionalText = { name ->
+                viewModel.selectMerchant(index, null, name)
+                merchantPicker.onQueryChanged("")
+                picker = null
+            },
             onClearSelection = {
                 viewModel.selectMerchant(index, null, null)
                 merchantPicker.onQueryChanged("")
@@ -255,7 +294,6 @@ internal fun TextMovementDraftCard(
             onDismiss = { merchantPicker.onQueryChanged(""); picker = null },
             title = stringResource(R.string.text_movement_merchant),
             subtitle = stringResource(R.string.text_movement_merchant_picker_subtitle),
-            allowProvisionalText = false,
             selectedMerchantIds = setOfNotNull(draft.merchantId),
             discovery = rememberMerchantDiscovery(),
         )

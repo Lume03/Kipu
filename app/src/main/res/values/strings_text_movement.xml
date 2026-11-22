@@ -95,6 +95,8 @@
     <string name="text_movement_step_ai_hint">En curso…</string>
     <string name="text_movement_merchant">Comercio</string>
     <string name="text_movement_optional">Opcional</string>
+    <string name="text_movement_search_logo">Buscar logo</string>
+    <string name="text_movement_remember_category">Recordar %1$s para %2$s</string>
     <string name="text_movement_note_placeholder">Agregar una nota</string>
     <string name="text_movement_edit">Editar</string>
     <string name="text_movement_selected">Elegida</string>

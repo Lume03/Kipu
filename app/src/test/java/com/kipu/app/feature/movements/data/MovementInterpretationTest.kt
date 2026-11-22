@@ -83,6 +83,22 @@ class MovementInterpretationTest {
     }
 
     @Test
+    fun aiFillsTheCategoryWithoutReplacingTheProposedMerchant() = runTest {
+        coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.parse("owner", any()) } returns MovementAiResponse(
+            listOf(MovementAiSuggestion("gasto", 25.0, "Alimentación", null, confianza = 0.9)),
+            quota.copy(used = 1),
+        )
+        val result = interpret("Gasté 25 en Yopo")
+        val draft = result.drafts.single()
+        assertEquals(InterpretationStatus.AI, result.status)
+        assertEquals("Yopo", draft.merchantProvisionalText)
+        assertNull(draft.merchantId)
+        assertNull(draft.accountId)
+        assertEquals("food", draft.categoryId)
+    }
+
+    @Test
     fun missingTypeCanBeFilledWhenAmountAndGeneralCategoryAreKnown() = runTest {
         val neutralContext = context.copy(categories = context.categories + DraftCategory("other", "Varios"))
         coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)
