@@ -74,7 +74,9 @@ cuenta. Los saldos, el historial, los identificadores y el perfil de usuario que
 enviado. La función rechaza direcciones de correo, UUID y números largos reconocibles en la
 entrada. Las frases y sus etiquetas pueden contener otros datos personales que la validación
 no detecta. El usuario puede desactivar el envío desde el mismo ajuste. La función no
-registra frases, sugerencias ni audio. Para voz, Android entrega a Kipu el texto del reconocedor.
+registra frases, sugerencias ni audio. Los eventos `parse-movement gemini` registran el intento,
+su resultado y el número de sugerencias y de montos presentes. Para voz, Android entrega a
+Kipu el texto del reconocedor.
 
 La capa gratuita queda reservada para QA con frases **y catálogos inventados**. Google puede
 usar las entradas y respuestas de los servicios gratuitos para mejorar sus productos. Antes de

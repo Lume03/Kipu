@@ -9,7 +9,8 @@ import javax.inject.Inject
 
 class LocalRuleParser @Inject constructor() : MovementDraftParser {
 
-    override fun parse(text: String, context: MovementDraftContext): List<MovementDraft> {
+    override fun parse(input: String, context: MovementDraftContext): List<MovementDraft> {
+        val text = joinSpokenNumbers(input)
         val parts = text.trim().split(separator)
         if (!supports(text)) return emptyList()
         val pieces = parts.map { extract(it, context) }
@@ -17,7 +18,8 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             it.amount != null || it.categoryId != null || it.alternatives.isNotEmpty()
         }) pieces else listOf(extract(text, context))
         return fields.map { it.toDraft(context.today) }
-            .filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() }
+            .filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() ||
+                it.accountId != null || it.accountAlternatives.isNotEmpty() }
     }
 
     internal fun supports(text: String): Boolean = !nonStandardOperation.containsMatchIn(normalize(text))
@@ -39,7 +41,15 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         else -> null
     }
 
-    override fun correct(text: String, draft: MovementDraft, context: MovementDraftContext): MovementDraft {
+    /**
+     * Dictation writes "treinta y cinco" as "30 y 5"; in Spanish "tens y units" is one number, never two
+     * movements, so it is joined before splitting ("taxi 12 y almuerzo 28" is unaffected).
+     */
+    internal fun joinSpokenNumbers(text: String): String =
+        spokenCompound.replace(text) { (it.groupValues[1].toInt() + it.groupValues[2].toInt()).toString() }
+
+    override fun correct(input: String, draft: MovementDraft, context: MovementDraftContext): MovementDraft {
+        val text = joinSpokenNumbers(input)
         explicitNote.find(text.trim())?.let { return draft.copy(note = it.groupValues[1].trim()) }
         if (nonStandardOperation.containsMatchIn(normalize(text))) return draft
         val value = extract(text, context, draft.type)
@@ -51,15 +61,20 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             it.id == draft.accountId && (!it.isCredit || type == MovementType.EXPENSE) &&
                 (value.currency == null || value.currency == it.currency)
         }
+        val pendingAccounts = draft.accountAlternatives.filter { id -> context.accounts.any {
+            it.id == id && (!it.isCredit || type == MovementType.EXPENSE) &&
+                (value.currency == null || value.currency == it.currency)
+        } }
         val replacingCategory = value.categoryId != null || value.alternatives.isNotEmpty()
+        val replacingAccount = value.account != null || value.accountAlternatives.isNotEmpty()
         return draft.copy(
             type = type,
             amountMinor = value.amount ?: draft.amountMinor,
             categoryId = if (replacingCategory) value.categoryId else draft.categoryId.takeIf { categoryCompatible },
             categoryAlternatives = if (replacingCategory || type != draft.type) value.alternatives else draft.categoryAlternatives,
-            accountId = value.account?.id ?: draft.accountId.takeIf { compatibleAccount && !value.accountNeedsReview },
+            accountId = if (replacingAccount) value.account?.id else draft.accountId.takeIf { compatibleAccount },
             currency = value.account?.currency ?: value.currency ?: draft.currency,
-            accountNeedsReview = value.account == null && (value.accountNeedsReview || draft.accountNeedsReview),
+            accountAlternatives = if (replacingAccount) value.accountAlternatives else pendingAccounts,
             date = value.date ?: draft.date,
             merchantId = value.merchantId ?: draft.merchantId,
         )
@@ -75,28 +90,23 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         }
         val effectiveType = type ?: defaultType ?: MovementType.EXPENSE
         val currency = currencyIn(text)
-        val accountText = accountMarker.find(text)?.groupValues?.get(1) ?: text
-        val accountMatches = context.accounts.asSequence()
-            .filter { !it.isCredit || effectiveType == MovementType.EXPENSE }
-            .filter { currency == null || currency == it.currency }
-            .mapNotNull { account ->
-                (listOf(account.name) + account.aliases).map(::normalize)
-                    .filter { it.isNotBlank() && accountText.has(it) }
-                    .maxOfOrNull(String::length)?.let { account to it }
-            }.toList()
-        val bestScore = accountMatches.maxOfOrNull { it.second }
-        val account = accountMatches.filter { it.second == bestScore }.singleOrNull()?.first
+        val payment = DraftAccountMatcher.find(text, context.accounts, effectiveType, currency)
         val categories = context.categories.filter { it.type == null || it.type == effectiveType }
         val merchant = context.resolveMerchant(raw, effectiveType)
-        val exact = categories.filter { text.has(normalize(it.name)) }
-            .sortedByDescending { it.name.length }
-        val category = exact.firstOrNull()?.id ?: merchant?.categoryId?.takeIf { id -> categories.any { it.id == id } }
+        val matched = categories.filter { text.has(normalize(it.name)) }
+        val exact = matched.filter { candidate -> matched.none { it.parentId == candidate.id } }
+        val ranked = exact.groupBy { it.name.length + if (text.has(normalize(it.parentName.orEmpty()))) 1000 else 0 }
+        val preferred = ranked.maxByOrNull { it.key }?.value.orEmpty()
+        val category = preferred.singleOrNull()?.id ?: merchant?.categoryId?.takeIf { id ->
+            categories.any { it.id == id } && (preferred.isEmpty() || preferred.any { it.id == id })
+        }
         val ambiguousShop = shopWords.firstOrNull { text.has(it) }
         val rule = dictionary.firstNotNullOfOrNull { (names, keywords) ->
             keywords.find(text)?.value?.let { names to it }
         }
         val alternatives = when {
             category != null -> emptyList()
+            preferred.size > 1 -> preferred.map { it.id }
             ambiguousShop != null && effectiveType == MovementType.EXPENSE ->
                 listOfNotNull(findCategory(categories, food), findCategory(categories, home)).distinct()
             rule != null -> listOfNotNull(findCategory(categories, rule.first))
@@ -104,20 +114,15 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         }
         return Fields(
             type = type,
-            amount = amount(accountMatches.fold(text) { rest, (matched, _) ->
-                (listOf(matched.name) + matched.aliases).fold(rest) { remaining, alias ->
-                    val name = normalize(alias)
-                    if (name.any(Char::isDigit)) remaining.replace(word(name), " ") else remaining
-                }
-            }),
+            amount = amount(payment.amountText),
             categoryId = category ?: alternatives.singleOrNull(),
             alternatives = alternatives.takeIf { it.size > 1 }.orEmpty(),
-            account = account,
+            account = payment.selected,
             currency = currency,
-            accountNeedsReview = account == null && accountMatches.isNotEmpty(),
+            accountAlternatives = payment.alternatives,
             date = dateIn(text, context.today),
             note = merchant?.name ?: ambiguousShop?.replaceFirstChar(Char::uppercaseChar)
-                ?: exact.firstOrNull()?.name ?: rule?.second?.replaceFirstChar(Char::uppercaseChar).orEmpty(),
+                ?: preferred.singleOrNull()?.name ?: rule?.second?.replaceFirstChar(Char::uppercaseChar).orEmpty(),
             merchantId = merchant?.id,
         )
     }
@@ -132,7 +137,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val alternatives: List<String>,
         val account: DraftAccount?,
         val currency: Currency?,
-        val accountNeedsReview: Boolean,
+        val accountAlternatives: List<String>,
         val date: LocalDate?,
         val note: String,
         val merchantId: String?,
@@ -147,15 +152,15 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             note = note,
             merchantId = merchantId,
             categoryAlternatives = alternatives,
-            accountNeedsReview = accountNeedsReview,
+            accountAlternatives = accountAlternatives,
         )
     }
 
     companion object {
         private val separator = Regex("\\s+y\\s+|;\\s*|,(?=\\s)|\\n+", RegexOption.IGNORE_CASE)
+        private val spokenCompound = Regex("""\b([2-9]0)\s+y\s+([1-9])\b""")
         private val number = Regex("(?<![\\p{L}\\d.,+-])-?\\d+(?:[.,]\\d+)*(?![\\p{L}\\d])")
         private val explicitNote = Regex("^nota\\s*:?\\s+(.+)$", RegexOption.IGNORE_CASE)
-        private val accountMarker = Regex("\\b(?:con|desde) (.+)")
         private val income = Regex("\\b(?:me (?:pagaron|depositaron|abonaron)|cobre|recibi|ingreso)\\b")
         private val incomeCategory = word("sueldo|salario|quincena|freelance|honorarios", false)
         private val nonStandardOperation = word("transferi|traspase|pago de tarjeta|pague mi tarjeta|abono a mi tarjeta", false)

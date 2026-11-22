@@ -27,6 +27,25 @@ const movement = {
   confianza: 0.9,
 };
 
+Deno.test("provider diagnostics contain counts and HTTP status only", async () => {
+  const events: unknown[] = [];
+  const reportProvider: Deps["reportProvider"] = (event) => events.push(event);
+  assertEquals(
+    (await harness(undefined, { reportProvider }).request()).status,
+    200,
+  );
+  const failure = harness([], {
+    reportProvider,
+    fetchImpl: () =>
+      Promise.resolve(new Response("private upstream error", { status: 429 })),
+  });
+  assertEquals((await failure.request()).status, 503);
+  assertEquals(events, [
+    { outcome: "ok", attempt: 1, movements: 1, with_amount: 1 },
+    { outcome: "http_error", attempt: 1, status: 429 },
+  ]);
+});
+
 type Deps = Parameters<typeof createParseMovementHandler>[0];
 type ProviderBody = {
   generationConfig: {

@@ -32,8 +32,23 @@ class MovementInterpretationTest {
     @Test
     fun consentOffNeverCallsQuotaOrModel() = runTest {
         every { consent.enabled("owner") } returns false
-        assertEquals(InterpretationStatus.LOCAL, interpret().status)
+        assertEquals(InterpretationStatus.CONSENT_OFF, interpret().status)
         assertNoRequests()
+    }
+
+    @Test
+    fun picksAlreadyOfferedByLocalRulesDoNotCallQuotaOrModel() = runTest {
+        val result = interpret("50 en Tambo con efectivo")
+        assertEquals(InterpretationStatus.LOCAL, result.status)
+        assertEquals(listOf("food", "home"), result.drafts.single().categoryAlternatives)
+        assertNoRequests()
+    }
+
+    @Test
+    fun rolloutDenialShowsTheReasonWithoutSendingPhrase() = runTest {
+        coEvery { api.quota("owner") } returns MovementAiResponse(code = "AI_DISABLED")
+        assertEquals(InterpretationStatus.DISABLED, interpret().status)
+        coVerify(exactly = 0) { api.parse(any(), any()) }
     }
 
     @Test

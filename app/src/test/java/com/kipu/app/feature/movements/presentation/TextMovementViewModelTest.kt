@@ -3,6 +3,7 @@ package com.kipu.app.feature.movements.presentation
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.RemoteSession
 import com.kipu.app.core.session.SessionCoordinator
+import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.movements.data.InterpretationStatus
 import com.kipu.app.feature.movements.data.MovementAiQuota
 import com.kipu.app.feature.movements.data.MovementInterpretation
@@ -11,6 +12,7 @@ import com.kipu.app.feature.movements.data.TextMovementStore
 import com.kipu.app.feature.movements.data.TextMovementWriteException
 import com.kipu.app.feature.movements.data.TextMovementWriteIssue
 import com.kipu.app.feature.movements.domain.DraftField
+import com.kipu.app.feature.movements.domain.DraftAccount
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.textDraftTestContext
 import com.kipu.app.feature.movements.domain.model.MovementSource
@@ -62,6 +64,7 @@ class TextMovementViewModelTest {
     @Test
     fun missingAmountAndUnknownAccountBlockSave() = runTest {
         interpret("Pagué el taxi")
+        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         assertEquals(DraftField.AMOUNT, viewModel.state.value.blockingField)
         assertFalse(viewModel.state.value.canSave)
@@ -78,6 +81,7 @@ class TextMovementViewModelTest {
     @Test
     fun partialCorrectionOnlyChangesAmount() = runTest {
         interpret("Gasté 35 en almuerzo con BCP ayer")
+        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         val before = viewModel.state.value.drafts.single()
         assertTrue(viewModel.correct(0, "fueron 45"))
@@ -92,6 +96,7 @@ class TextMovementViewModelTest {
         coEvery { interpretation.interpret("owner", text, textDraftTestContext, any()) } returns
             MovementInterpretationResult(drafts, InterpretationStatus.AI, quota)
         viewModel.interpretVoice(text)
+        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         val state = viewModel.state.value
         assertEquals(MovementSource.VOICE, state.captureSource)
@@ -104,6 +109,7 @@ class TextMovementViewModelTest {
     @Test
     fun pickingCategoryAlternativeResolvesReview() = runTest {
         interpret("50 en Tambo con efectivo")
+        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         val draft = viewModel.state.value.drafts.single()
         assertEquals(listOf("food", "home"), draft.categoryAlternatives)
@@ -113,8 +119,31 @@ class TextMovementViewModelTest {
     }
 
     @Test
+    fun choosingAccountChipResolvesReviewWithoutChangingTheAmountOrCategory() = runTest {
+        val phrase = "Taxi 12 con tarjeta de crédito"
+        val second = DraftAccount("qore", "Qore", Currency.PEN, isCredit = true)
+        val context = textDraftTestContext.copy(accounts = textDraftTestContext.accounts + second)
+        coEvery { store.loadContext("owner") } returns context
+        coEvery { interpretation.interpret("owner", phrase, context, any()) } returns
+            MovementInterpretationResult(LocalRuleParser().parse(phrase, context))
+        interpret(phrase)
+        advanceTimeBy(1_000)
+        runCurrent()
+        val before = viewModel.state.value.drafts.single()
+        assertEquals(listOf("visa", "qore"), before.accountAlternatives)
+        assertFalse(viewModel.state.value.canSave)
+        viewModel.selectAccount(0, "nonexistent")
+        assertEquals(before, viewModel.state.value.drafts.single())
+        viewModel.selectAccount(0, "qore")
+        assertEquals(before.copy(accountId = "qore", currency = Currency.PEN, accountAlternatives = emptyList()),
+            viewModel.state.value.drafts.single())
+        assertTrue(viewModel.state.value.canSave)
+    }
+
+    @Test
     fun duplicateRequiresExplicitConfirmation() = runTest {
         interpret("Taxi 12 con efectivo")
+        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         coEvery { store.save("owner", any(), false, MovementSource.TEXT) } throws TextMovementWriteException(TextMovementWriteIssue.DUPLICATE)
         coEvery { store.save("owner", any(), true, MovementSource.TEXT) } returns listOf("id")
@@ -131,6 +160,7 @@ class TextMovementViewModelTest {
     @Test
     fun undoReversesAllMovementsInTheBatchOnce() = runTest {
         interpret("Taxi 12 con efectivo y almuerzo 28 en BCP")
+        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         val drafts = viewModel.state.value.drafts
         val ids = listOf("taxi", "almuerzo")
@@ -149,6 +179,7 @@ class TextMovementViewModelTest {
     @Test
     fun undoExpiresAfterSixSeconds() = runTest {
         interpret("Taxi 12 con efectivo")
+        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         coEvery { store.save("owner", any(), false, MovementSource.TEXT) } returns listOf("id")
         viewModel.save()
@@ -166,6 +197,7 @@ class TextMovementViewModelTest {
     @Test
     fun voiceUsesTheSameDraftAndStoresItsOriginAfterConfirmation() = runTest {
         viewModel.interpretVoice("Taxi 12 con efectivo")
+        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         val draft = viewModel.state.value.drafts.single()
         assertEquals(1200L, draft.amountMinor)

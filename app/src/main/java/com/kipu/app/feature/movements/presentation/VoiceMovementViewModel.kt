@@ -83,11 +83,13 @@ class VoiceMovementViewModel @Inject constructor(private val speech: SpeechToTex
                 _state.update { it.copy(transcript = event.text) }
             }
             is SpeechEvent.Final -> {
-                val text = event.text.trim()
+                val text = event.text.trim().ifBlank { heard() }
                 if (text.isBlank()) settle(VoiceStage.NO_SPEECH) else settle(VoiceStage.COMPLETE, text)
             }
             SpeechEvent.EndOfSpeech -> processing()
-            SpeechEvent.NoMatch, SpeechEvent.Error -> settle(VoiceStage.NO_SPEECH)
+            // On-device recognizers often close with an empty final or NO_MATCH after streaming partials;
+            // what was already shown on screen is what the person said, so keep it instead of discarding it.
+            SpeechEvent.NoMatch, SpeechEvent.Error -> settleWithHeard()
             SpeechEvent.PermissionDenied -> settle(VoiceStage.DENIED)
             SpeechEvent.SystemProviderRequired -> settle(VoiceStage.SYSTEM_CONFIRMATION)
             SpeechEvent.Unavailable -> settle(VoiceStage.UNAVAILABLE)
@@ -111,8 +113,15 @@ class VoiceMovementViewModel @Inject constructor(private val speech: SpeechToTex
         timeout?.cancel()
         timeout = viewModelScope.launch {
             delay(millis)
-            settle(VoiceStage.NO_SPEECH)
+            settleWithHeard()
         }
+    }
+
+    private fun heard(): String = state.value.transcript.trim()
+
+    private fun settleWithHeard() {
+        val text = heard()
+        if (text.isBlank()) settle(VoiceStage.NO_SPEECH) else settle(VoiceStage.COMPLETE, text)
     }
 
     private fun settle(stage: VoiceStage, text: String = "") {

@@ -23,6 +23,8 @@
     <string name="text_movement_quota_exhausted">Alcanzaste tu cuota de IA de este mes. Puedes completar lo que falta a mano.</string>
     <string name="text_movement_daily_limit">La IA alcanzó el límite de hoy. Puedes completar lo que falta a mano.</string>
     <string name="text_movement_ai_unavailable">La IA no pudo ayudar. Puedes completar el movimiento a mano.</string>
+    <string name="text_movement_ai_consent_off">Puedes completar el borrador a mano o activar la ayuda de IA en Ajustes → Datos y privacidad.</string>
+    <string name="text_movement_ai_disabled">La IA aún no está disponible para esta cuenta. Puedes completar el borrador a mano.</string>
     <string name="text_movement_ai_consent_title">Interpretar movimientos con IA</string>
     <string name="text_movement_ai_consent_description">Si faltan datos, Kipu puede enviar tu frase escrita o dictada a Google Gemini, junto con la fecha, moneda y nombres de cuentas y categorías. Evita incluir datos personales en la frase.</string>
     <string name="text_movement_discard">Descartar</string>
@@ -40,6 +42,9 @@
     <string name="text_movement_block_category">Elige la categoría</string>
     <string name="text_movement_block_account">Elige la cuenta</string>
     <string name="text_movement_choose_category">¿Cuál es?</string>
+    <string name="text_movement_choose_account">¿Qué cuenta o tarjeta usaste?</string>
+    <string name="text_movement_card_option">%1$s · terminada en %2$s</string>
+    <string name="text_movement_account_option">%1$s · %2$s</string>
     <string name="text_movement_pick">Elegir</string>
     <string name="text_movement_add_note">Agregar</string>
     <string name="text_movement_check">Revisa</string>
@@ -76,4 +81,20 @@
         <item>Taxi 12 y almuerzo 28</item>
         <item>Supermercado 86.40 hoy</item>
     </string-array>
+    <string name="text_movement_interpreting">Interpretando…</string>
+    <string name="text_movement_you_wrote">Escribiste</string>
+    <string name="text_movement_you_said">Dijiste</string>
+    <string name="text_movement_step_voice">Voz a texto</string>
+    <string name="text_movement_step_voice_hint">en tu teléfono</string>
+    <string name="text_movement_step_rules">Reglas básicas</string>
+    <string name="text_movement_step_rules_hint">gratis, sin red</string>
+    <string name="text_movement_step_ai">IA</string>
+    <string name="text_movement_step_ai_hint">solo si falta algo</string>
+    <string name="text_movement_merchant">Comercio</string>
+    <string name="text_movement_optional">Opcional</string>
+    <string name="text_movement_note_placeholder">Agregar una nota</string>
+    <string name="text_movement_edit">Editar</string>
+    <string name="text_movement_selected">Elegida</string>
+    <string name="text_movement_number">Movimiento %1$d de %2$d</string>
+    <string name="text_movement_merchant_picker_subtitle">Elige el comercio; si tiene una categoría habitual, se completa sola.</string>
 </resources>

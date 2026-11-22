@@ -1,5 +1,6 @@
 package com.kipu.app.feature.movements.domain
 
+import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.movements.domain.model.MovementType
 import java.time.LocalDate
@@ -7,13 +8,25 @@ import java.time.LocalDate
 enum class DraftField { TYPE, AMOUNT, CATEGORY, ACCOUNT, DATE, NOTE }
 enum class DraftStatus { OK, REVIEW, MISSING }
 
-data class DraftCategory(val id: String, val name: String, val type: MovementType? = null)
+data class DraftCategory(
+    val id: String,
+    val name: String,
+    val type: MovementType? = null,
+    val icon: String = "",
+    val color: String? = null,
+    val parentId: String? = null,
+    val parentName: String? = null,
+)
 data class DraftAccount(
     val id: String,
     val name: String,
     val currency: Currency,
     val aliases: List<String> = emptyList(),
     val isCredit: Boolean = false,
+    val accountType: AccountType? = null,
+    val issuer: String? = null,
+    val network: String? = null,
+    val lastFour: String? = null,
 )
 
 data class DraftMerchant(val id: String?, val name: String, val categoryId: String?)
@@ -28,7 +41,7 @@ data class MovementDraft(
     val note: String = "",
     val merchantId: String? = null,
     val categoryAlternatives: List<String> = emptyList(),
-    val accountNeedsReview: Boolean = false,
+    val accountAlternatives: List<String> = emptyList(),
 ) {
     fun status(field: DraftField): DraftStatus = when (field) {
         DraftField.AMOUNT -> if (amountMinor == null) DraftStatus.MISSING else DraftStatus.OK
@@ -38,7 +51,7 @@ data class MovementDraft(
             else -> DraftStatus.OK
         }
         DraftField.ACCOUNT -> when {
-            accountNeedsReview -> DraftStatus.REVIEW
+            accountAlternatives.isNotEmpty() -> DraftStatus.REVIEW
             accountId == null -> DraftStatus.MISSING
             else -> DraftStatus.OK
         }

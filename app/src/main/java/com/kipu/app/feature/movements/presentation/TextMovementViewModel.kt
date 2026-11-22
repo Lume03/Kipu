@@ -15,6 +15,7 @@ import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.MovementDraft
 import com.kipu.app.feature.movements.domain.MovementDraftContext
 import com.kipu.app.feature.movements.domain.model.MovementSource
+import com.kipu.app.feature.movements.domain.model.MovementType
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -112,10 +113,13 @@ class TextMovementViewModel @Inject constructor(
         if (current.busy || current.phrase.isBlank()) return
         _state.update { it.copy(busy = true, error = null, interpretationStatus = InterpretationStatus.LOCAL, aiQuota = null) }
         interpreting = viewModelScope.launch {
+            val startedAt = System.currentTimeMillis()
             try {
                 val context = store.loadContext(user)
                 if (user != owner) return@launch
                 val result = interpretation.interpret(user, current.phrase, context) { user == owner }
+                // Keep "Interpretando" on screen briefly so the step list reads as feedback, not a flicker.
+                delay((MIN_INTERPRETING_MILLIS - (System.currentTimeMillis() - startedAt)).coerceAtLeast(0))
                 if (user != owner) return@launch
                 _state.update {
                     it.copy(context = context, drafts = result.drafts, possibleDuplicate = false,
@@ -155,6 +159,34 @@ class TextMovementViewModel @Inject constructor(
         _state.update { current ->
             if (current.busy || current.drafts.size <= 1) return@update current
             current.copy(drafts = current.drafts.filterIndexed { i, _ -> i != index }, possibleDuplicate = false, error = null)
+        }
+    }
+
+    /**
+     * Sets or clears the merchant. Picking one also fills its usual category when the draft has none
+     * yet (or was undecided between alternatives), the same as a merchant read from the phrase.
+     */
+    fun selectMerchant(index: Int, merchantId: String?, merchantName: String?) {
+        val context = _state.value.context ?: return
+        updateDraft(index) { draft ->
+            if (merchantId == null) return@updateDraft draft.copy(merchantId = null)
+            val suggested = merchantName?.let { context.resolveMerchant(it, draft.type) }?.categoryId
+                ?.takeIf { id -> context.categories.any { it.id == id && (it.type == null || it.type == draft.type) } }
+            val fillCategory = draft.categoryId == null && suggested != null
+            draft.copy(
+                merchantId = merchantId,
+                categoryId = if (fillCategory) suggested else draft.categoryId,
+                categoryAlternatives = if (fillCategory) emptyList() else draft.categoryAlternatives,
+                note = draft.note.ifBlank { merchantName.orEmpty() },
+            )
+        }
+    }
+
+    fun selectAccount(index: Int, accountId: String) {
+        val account = _state.value.context?.accounts?.firstOrNull { it.id == accountId } ?: return
+        updateDraft(index) { draft ->
+            if (account.isCredit && draft.type != MovementType.EXPENSE) return@updateDraft draft
+            draft.copy(accountId = account.id, currency = account.currency, accountAlternatives = emptyList())
         }
     }
 
@@ -215,4 +247,8 @@ class TextMovementViewModel @Inject constructor(
     }
 
     fun clearUndoError() { _undoFailed.value = false }
+
+    private companion object {
+        const val MIN_INTERPRETING_MILLIS = 900L
+    }
 }

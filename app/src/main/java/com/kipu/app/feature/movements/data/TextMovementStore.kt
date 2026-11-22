@@ -8,10 +8,12 @@ import com.kipu.app.core.finance.domain.model.OperationId
 import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.feature.accounts.domain.model.AccountPreset
 import com.kipu.app.feature.accounts.domain.model.AccountType
+import com.kipu.app.feature.accounts.domain.model.CardPreset
 import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.feature.accounts.domain.model.MovementAccountSource
 import com.kipu.app.feature.accounts.domain.usecase.ConfirmCreditPurchase
 import com.kipu.app.feature.accounts.domain.usecase.ObserveInstruments
+import com.kipu.app.feature.accounts.presentation.components.CardStylePresets
 import com.kipu.app.feature.categories.domain.CategoriesRepository
 import com.kipu.app.feature.categories.domain.CategoryRules
 import com.kipu.app.feature.categories.domain.MerchantAliasEvaluation
@@ -59,34 +61,45 @@ class TextMovementStore @Inject constructor(
 ) {
     suspend fun loadContext(owner: String): MovementDraftContext {
         val user = UserId(owner)
-        val availableCategories = observeCategories(user).first().flatMap { root ->
+        val eligible = observeCategories(user).first().flatMap { root ->
             (listOf(root) + root.subcategories).filter { item ->
                 !root.category.isPlanLocked && !item.category.isPlanLocked &&
                     CategoryRules.isEligibleForAssignment(item.category, root.category)
-            }
+            }.map { item -> item to root.takeIf { it !== item } }
         }
-        val assignments = availableCategories.map { item ->
-            DraftCategory(item.category.id.value, item.displayName, when (item.category.categoryType) {
-                CategoryType.EXPENSE -> MovementType.EXPENSE
-                CategoryType.INCOME -> MovementType.INCOME
-                CategoryType.GENERAL -> null
-            })
+        val availableCategories = eligible.map { it.first }
+        val assignments = eligible.map { (item, parent) ->
+            DraftCategory(
+                item.category.id.value, item.displayName,
+                when (item.category.categoryType) {
+                    CategoryType.EXPENSE -> MovementType.EXPENSE
+                    CategoryType.INCOME -> MovementType.INCOME
+                    CategoryType.GENERAL -> null
+                },
+                icon = item.icon,
+                color = item.color,
+                parentId = parent?.category?.id?.value,
+                parentName = parent?.displayName,
+            )
         }
         val accounts = instruments.observeAccounts(activeOnly = true).first()
             .filter { it.userId == user && !it.isPlanLocked && !it.isArchived && it.type != AccountType.CREDIT_LIABILITY }
             .map { account ->
-                val aliases = when (account.type) {
-                    AccountType.CASH -> listOf("efectivo", "cash")
-                    else -> listOfNotNull(account.preset?.name?.takeUnless { it == "GENERIC" }?.replace('_', ' '))
-                }
-                DraftAccount(account.id.value, account.alias, account.currency, aliases)
+                val preset = account.preset?.takeUnless { it == AccountPreset.GENERIC }
+                val aliases = if (account.type == AccountType.CASH) listOf("efectivo", "cash", "sencillo")
+                    else listOfNotNull(preset?.defaultName, preset?.name?.replace('_', ' '))
+                DraftAccount(account.id.value, account.alias, account.currency, aliases, accountType = account.type)
             }
         val cards = instruments.observeCards(activeOnly = true).first().filterIsInstance<CreditCard>()
             .filter { it.userId == user && !it.isPlanLocked && !it.isArchived }
             .map { card ->
+                val product = CardStylePresets.byId(card.stylePresetId)?.takeUnless { it.institutionCode == "KIPU" }
+                val preset = card.preset?.takeUnless { it == CardPreset.GENERIC }
                 DraftAccount(
                     card.id.value, card.alias ?: listOf(card.issuer, card.network.name).joinToString(" "), card.currency,
-                    listOf(card.issuer, card.network.name, "tarjeta " + card.lastFourDigits), isCredit = true,
+                    listOfNotNull(product?.productName, product?.familyLabel, preset?.defaultName) +
+                        product?.aliases.orEmpty(),
+                    isCredit = true, issuer = card.issuer, network = card.network.name, lastFour = card.lastFourDigits,
                 )
             }
         val catalog = categories.observeMerchantCatalog().first()
@@ -95,8 +108,12 @@ class TextMovementStore @Inject constructor(
         val merchantsById = catalog.filter { it.isActive }.associateBy { it.id }
         val classificationCategories = availableCategories.map { it.category }
         return MovementDraftContext(LocalDate.now(), assignments, accounts + cards) { text, type ->
-            val aliasText = merchantPhrase.find(text)?.groupValues?.get(1)?.trim() ?: text
-            val alias = MerchantAliasRules.evaluate(user, aliasText, aliasRules, merchantsById.keys)
+            val aliasText = (merchantPhrase.find(text) ?: merchantPaymentPhrase.find(text))
+                ?.groupValues?.get(1)?.trim() ?: text
+            val alias = listOf(aliasText, aliasText.replace(merchantArticle, ""), text).asSequence()
+                .distinct()
+                .map { MerchantAliasRules.evaluate(user, it, aliasRules, merchantsById.keys) }
+                .firstOrNull { it != MerchantAliasEvaluation.NoMatch } ?: MerchantAliasEvaluation.NoMatch
             val merchant = when (alias) {
                 is MerchantAliasEvaluation.Match -> merchantsById[alias.merchantId]
                 is MerchantAliasEvaluation.NeedsReview -> null
@@ -112,7 +129,8 @@ class TextMovementStore @Inject constructor(
                         .takeUnless { MerchantAliasRules.normalize(merchant.name) in ambiguousMerchants }
                     else -> null
                 }
-                DraftMerchant(it.id.value.takeIf { alias is MerchantAliasEvaluation.Match || classification is MerchantPreferenceResolution.Preferred }, it.name, category?.value)
+                // The merchant is always proposed (with its logo) because the review shows it and it can be changed there.
+                DraftMerchant(it.id.value, it.name, category?.value)
             }
         }
     }
@@ -221,7 +239,9 @@ class TextMovementStore @Inject constructor(
     }
 
     private companion object {
-        val merchantPhrase = Regex("""\ben (.+?)(?=\s+(?:con|desde|hoy|ayer|anteayer)\b|$)""", RegexOption.IGNORE_CASE)
+        val merchantPhrase = Regex("""\ben (?![\d$])(.+?)(?=\s+(?:con|desde|hoy|ayer|anteayer|anoche)\b|$)""", RegexOption.IGNORE_CASE)
+        val merchantPaymentPhrase = Regex("""\b(?:a|por) (?![\d$])(.+?)(?=\s+(?:con|desde|hoy|ayer|anteayer|anoche)\b|$)""", RegexOption.IGNORE_CASE)
+        val merchantArticle = Regex("""^(?:el|la|los|las|un|una) """, RegexOption.IGNORE_CASE)
         val ambiguousMerchants = setOf("tambo", "tambo+", "wong")
     }
 }

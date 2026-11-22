@@ -85,9 +85,28 @@ class VoiceMovementViewModelTest {
         assertEquals(2, speech.starts)
     }
 
-    @Test fun errorClearsPartialTextAndReleasesTheMicrophone() = runTest {
+    @Test fun errorAfterPartialKeepsWhatWasHeardAndReleasesTheMicrophone() = runTest {
         viewModel.open(VoicePermission.GRANTED)
-        speech.emit(SpeechEvent.Partial("cafe"))
+        speech.emit(SpeechEvent.Partial("taxi 12"))
+        speech.emit(SpeechEvent.Error)
+        assertEquals(VoiceState(VoiceStage.COMPLETE, transcript = "taxi 12"), viewModel.state.value)
+        assertFalse(speech.active)
+    }
+
+    @Test fun emptyFinalOrNoMatchAfterPartialKeepsWhatWasHeard() = runTest {
+        viewModel.open(VoicePermission.GRANTED)
+        speech.emit(SpeechEvent.Partial("gasté 35 en almuerzo"))
+        speech.emit(SpeechEvent.Final(""))
+        assertEquals(VoiceState(VoiceStage.COMPLETE, transcript = "gasté 35 en almuerzo"), viewModel.state.value)
+
+        viewModel.open(VoicePermission.GRANTED)
+        speech.emit(SpeechEvent.Partial("50 en Tambo"))
+        speech.emit(SpeechEvent.NoMatch)
+        assertEquals(VoiceState(VoiceStage.COMPLETE, transcript = "50 en Tambo"), viewModel.state.value)
+    }
+
+    @Test fun errorWithoutAnyPartialStillReportsNoSpeech() = runTest {
+        viewModel.open(VoicePermission.GRANTED)
         speech.emit(SpeechEvent.Error)
         assertEquals(VoiceState(VoiceStage.NO_SPEECH), viewModel.state.value)
         assertFalse(speech.active)

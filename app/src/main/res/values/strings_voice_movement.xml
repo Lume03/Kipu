@@ -12,6 +12,7 @@
     <string name="voice_movement_denied_body">Puedes activarlo en los ajustes de Android. Mientras tanto, escribir funciona igual.</string>
     <string name="voice_movement_settings">Abrir ajustes</string>
     <string name="voice_movement_write_instead">Escribir en su lugar</string>
+    <string name="voice_movement_prefer_write">Prefiero escribir</string>
     <string name="voice_movement_listening">Escuchando</string>
     <string name="voice_movement_prompt">Di el monto y qué fue. Por ejemplo “gasté 20 en taxi”.</string>
     <string name="voice_movement_processing">Preparando tu transcripción…</string>

@@ -20,6 +20,18 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.text.font.FontWeight
+import com.kipu.app.ui.component.KipuChipTone
+import com.kipu.app.ui.component.KipuIconTile
+import com.kipu.app.ui.component.KipuStatusChip
+import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
@@ -127,6 +139,7 @@ internal fun TextMovementScreen(
     var voiceEntry by rememberSaveable { mutableStateOf(startWithVoice) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val reviewing = state.drafts.isNotEmpty()
+    val interpreting = !reviewing && state.busy
     val focus = LocalFocusManager.current
     val close = {
         if (!state.busy) {
@@ -155,15 +168,15 @@ internal fun TextMovementScreen(
                 }
                 Text(title, style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f).semantics { heading() })
-                if (reviewing) Text(
+                if (reviewing) KipuStatusChip(
                     movementSourceLabel(state.captureSource),
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelLarge,
+                    KipuChipTone.POSITIVE,
                     modifier = Modifier.padding(horizontal = 8.dp),
                 )
             }
         },
         bottomBar = {
+            if (interpreting) return@Scaffold
             Surface {
                 Column(Modifier.fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
@@ -198,27 +211,29 @@ internal fun TextMovementScreen(
                 Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (!reviewing) {
+                if (interpreting) {
+                    InterpretingView(state)
+                } else if (!reviewing) {
                     TextMovementInput(state, viewModel::changePhrase) { viewModel.discard(); onForm() }
+                    if (!state.busy && state.interpretationStatus != InterpretationStatus.LOCAL) InterpretationDetails(state)
                 } else {
-                    KipuCard {
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Text(stringResource(R.string.text_movement_understood), style = MaterialTheme.typography.labelLarge)
-                            Text(state.phrase, style = MaterialTheme.typography.bodyLarge)
-                            TextButton(onClick = viewModel::editPhrase, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text(stringResource(R.string.text_movement_edit_phrase))
-                            }
-                        }
-                    }
+                    UnderstoodCard(state.phrase, state.captureSource, !state.busy, viewModel::editPhrase)
+                    if (!state.busy) InterpretationDetails(state)
                     state.drafts.forEachIndexed { index, draft ->
+                        if (state.drafts.size > 1) {
+                            Text(
+                                stringResource(R.string.text_movement_number, index + 1, state.drafts.size).uppercase(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = rememberCalmEmeraldColors().secondaryMuted,
+                                modifier = Modifier.padding(top = 8.dp, start = 4.dp).semantics { heading() },
+                            )
+                        }
                         TextMovementDraftCard(index, draft, requireNotNull(state.context), state.busy, state.drafts.size > 1, viewModel)
                     }
                     if (state.error == TextMovementError.SAVE_FAILED) {
                         Text(stringResource(R.string.text_movement_save_error), color = MaterialTheme.colorScheme.error)
                     }
-                }
-                if (!state.busy && (reviewing || state.interpretationStatus != InterpretationStatus.LOCAL)) {
-                    InterpretationDetails(state)
                 }
             }
         }
@@ -250,6 +265,108 @@ internal fun TextMovementScreen(
     }
 }
 
+/** What the person said or wrote, full width, with a quick way back to edit it. */
+@Composable
+private fun UnderstoodCard(phrase: String, source: MovementSource, enabled: Boolean, onEdit: () -> Unit) {
+    val colors = rememberCalmEmeraldColors()
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = colors.surfaceCard,
+        border = BorderStroke(1.dp, colors.borderSubtle),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            KipuIconTile(
+                if (source == MovementSource.VOICE) Icons.Rounded.Mic else Icons.Rounded.FormatQuote,
+                colors.incomeBg, colors.primaryDeep,
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.text_movement_understood).uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.secondaryMuted,
+                )
+                Text("“$phrase”", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = colors.primaryText)
+            }
+            TextButton(onClick = onEdit, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.text_movement_edit), color = colors.primaryDeep, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+/** Shown while the phrase is read: the text itself plus the three layers, cheapest first. */
+@Composable
+private fun InterpretingView(state: TextMovementState) {
+    val colors = rememberCalmEmeraldColors()
+    val voice = state.captureSource == MovementSource.VOICE
+    Column(
+        Modifier.fillMaxWidth().padding(top = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        CircularProgressIndicator(Modifier.size(48.dp), color = colors.primaryDeep, trackColor = colors.pillTrack, strokeWidth = 4.dp)
+        Text(
+            stringResource(R.string.text_movement_interpreting),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = colors.primaryText,
+            modifier = Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
+        )
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = colors.surfaceCard,
+            border = BorderStroke(1.dp, colors.borderSubtle),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Text(
+                    stringResource(if (voice) R.string.text_movement_you_said else R.string.text_movement_you_wrote).uppercase(),
+                    style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = colors.secondaryMuted,
+                )
+                Text(state.phrase, style = MaterialTheme.typography.titleMedium, color = colors.primaryText)
+            }
+        }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (voice) InterpretStep(R.string.text_movement_step_voice, R.string.text_movement_step_voice_hint, done = true)
+            InterpretStep(R.string.text_movement_step_rules, R.string.text_movement_step_rules_hint, done = true)
+            InterpretStep(R.string.text_movement_step_ai, R.string.text_movement_step_ai_hint, done = false)
+        }
+    }
+}
+
+@Composable
+private fun InterpretStep(@StringRes title: Int, @StringRes hint: Int, done: Boolean) {
+    val colors = rememberCalmEmeraldColors()
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surfaceCard,
+        border = BorderStroke(1.dp, colors.borderSubtle),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                if (done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                contentDescription = null,
+                tint = if (done) colors.incomeText else colors.secondaryMuted,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(stringResource(title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                color = colors.primaryText, modifier = Modifier.weight(1f))
+            Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
+        }
+    }
+}
+
 @Composable
 private fun InterpretationDetails(state: TextMovementState) {
     val status = state.interpretationStatus
@@ -258,6 +375,8 @@ private fun InterpretationDetails(state: TextMovementState) {
         InterpretationStatus.OFFLINE -> R.string.text_movement_offline
         InterpretationStatus.QUOTA -> R.string.text_movement_quota_exhausted
         InterpretationStatus.DAILY_LIMIT -> R.string.text_movement_daily_limit
+        InterpretationStatus.CONSENT_OFF -> R.string.text_movement_ai_consent_off
+        InterpretationStatus.DISABLED -> R.string.text_movement_ai_disabled
         InterpretationStatus.UNAVAILABLE -> R.string.text_movement_ai_unavailable
     }
     Column(

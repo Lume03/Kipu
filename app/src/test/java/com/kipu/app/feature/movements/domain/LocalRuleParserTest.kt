@@ -1,6 +1,7 @@
 package com.kipu.app.feature.movements.domain
 
 import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.movements.domain.model.MovementType
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -25,15 +26,23 @@ internal val textDraftTestContext = MovementDraftContext(
         DraftCategory("classes", "Clases de cajón", MovementType.EXPENSE),
     ),
     accounts = listOf(
-        DraftAccount("cash", "Efectivo", Currency.PEN, listOf("cash")),
-        DraftAccount("bcp", "Ahorros BCP", Currency.PEN, listOf("BCP")),
-        DraftAccount("visa", "Visa BBVA", Currency.PEN, listOf("Visa", "tarjeta 1234"), isCredit = true),
-        DraftAccount("usd", "Dólares Interbank", Currency.USD, listOf("Interbank")),
+        DraftAccount("cash", "Efectivo", Currency.PEN, accountType = AccountType.CASH),
+        DraftAccount("bcp", "Ahorros BCP", Currency.PEN, listOf("BCP"), accountType = AccountType.SAVINGS),
+        DraftAccount("visa", "Visa BBVA", Currency.PEN, isCredit = true, issuer = "BBVA", network = "Visa", lastFour = "1234"),
+        DraftAccount("usd", "Dólares Interbank", Currency.USD, listOf("Interbank"), accountType = AccountType.BANK),
     ),
     resolveMerchant = { text, _ ->
         if (text.contains("Pollito Azul")) DraftMerchant("merchant", "Pollito Azul", "food") else null
     },
 )
+
+private val qore = DraftAccount(
+    "qore", "Tarjeta viajera", Currency.PEN, listOf("Visa Qore", "Visa Oro Qore"), isCredit = true,
+    issuer = "BCP", network = "Visa", lastFour = "0771",
+)
+private val yape = DraftAccount("yape", "Mi Yape BCP", Currency.PEN, listOf("Yape"), accountType = AccountType.DIGITAL_WALLET)
+private val plin = DraftAccount("plin", "Billetera familiar", Currency.PEN, listOf("Plin"), accountType = AccountType.DIGITAL_WALLET)
+private val multipleAccounts = textDraftTestContext.accounts + listOf(qore, yape, plin)
 
 @RunWith(Parameterized::class)
 class LocalRuleParserTest(private val phrase: String, private val expected: Expected) {
@@ -43,14 +52,18 @@ class LocalRuleParserTest(private val phrase: String, private val expected: Expe
         val account: String? = null,
         val daysAgo: Long = 0,
         val type: MovementType = MovementType.EXPENSE,
+        val accounts: List<DraftAccount>? = null,
+        val alternatives: List<String> = emptyList(),
     )
 
     @Test
     fun recognizesPhrase() {
-        val draft = parser.parse(phrase, textDraftTestContext).single()
+        val context = expected.accounts?.let { textDraftTestContext.copy(accounts = it) } ?: textDraftTestContext
+        val draft = parser.parse(phrase, context).single()
         assertEquals(expected.amount, draft.amountMinor)
         assertEquals(expected.category, draft.categoryId)
         assertEquals(expected.account, draft.accountId)
+        assertEquals(expected.alternatives, draft.accountAlternatives)
         assertEquals(today.minusDays(expected.daysAgo), draft.date)
         assertEquals(expected.type, draft.type)
     }
@@ -105,21 +118,100 @@ class LocalRuleParserTest(private val phrase: String, private val expected: Expe
             case("Compré el almuerzo", null, "food"),
             case("Farmacia 1,234", null, "health"),
             case("Taxi -12", null, "transport"),
+            // Dictation writes "treinta y cinco" as "30 y 5": one amount, not two movements.
+            case("gasté 30 y 5 soles en almuerzo con efectivo", 3500, "food", "cash"),
+            case("Taxi 20 y 5 ayer", 2500, "transport", daysAgo = 1),
+            case("fueron 90 y 9 en el mercado", 9900, "home"),
+            case("Taxi 12 con tarjeta de crédito", 1200, "transport", "visa"),
+            case("Taxi 12 con la tarjeta", 1200, "transport", "visa"),
+            case("Con la tarjeta pagué 12 en taxi", 1200, "transport", "visa"),
+            case("Taxi 12 con crédito ayer.", 1200, "transport", "visa", 1),
+            case("Taxi 12 con crédito ayer", 1200, "transport", "visa", 1),
+            accountCase("Taxi 12 con crédito", alternatives = listOf("visa", "qore")),
+            accountCase("Taxi 12 con la tarjeta", alternatives = listOf("visa", "qore")),
+            accountCase("Taxi 12 con Visa", alternatives = listOf("visa", "qore")),
+            accountCase("Taxi 12 con tarjeta de crédito BCP", "qore"),
+            accountCase("Taxi 12 con mi Visa BCP", "qore"),
+            accountCase("Taxi 12 con la Qore", "qore"),
+            accountCase("Taxi 12 con Visa Oro Qore", "qore"),
+            accountCase("Taxi 12 con mi tarjeta viajera", "qore"),
+            accountCase("Taxi 12 con la 0771", "qore"),
+            accountCase("Taxi 12 con la 0771.", "qore"),
+            case("Taxi con la 9999", null, "transport", accounts = multipleAccounts),
+            accountCase("Taxi 12 con tarjeta terminada en 0771", "qore"),
+            case("Taxi por 771 soles con la 0771", 77100, "transport", "qore", accounts = multipleAccounts),
+            case("Taxi 0771", 77100, "transport", accounts = multipleAccounts),
+            accountCase("Taxi 12 con BCP", "bcp"),
+            accountCase("Taxi 12 con Ahorros BCP", "bcp"),
+            accountCase("Taxi 12 con Yape", "yape"),
+            accountCase("Yapeé 12 para taxi", "yape"),
+            accountCase("Taxi 12 con mi billetera familiar", "plin"),
+            accountCase("Taxi 12 con Plin", "plin"),
+            accountCase("Taxi 12 con sencillo", "cash"),
+            accountCase("Taxi 12 con cash", "cash"),
+            case("Taxi 12 soles con débito", 1200, "transport", "bcp", accounts = multipleAccounts),
+            case("Taxi 12 soles con mi cuenta", 1200, "transport", "bcp", accounts = multipleAccounts),
+            accountCase("Taxi 12 con débito", alternatives = listOf("bcp", "usd")),
+            accountCase("Taxi 12 con Interbank", "usd"),
+            accountCase("Taxi 12 con BCP", alternatives = listOf("bcp", "bcp-extra"),
+                accounts = multipleAccounts + DraftAccount("bcp-extra", "Cuenta de viajes", Currency.PEN,
+                    listOf("BCP"), accountType = AccountType.BANK)),
+            case("Taxi 12 con tarjeta de crédito Interbank", 1200, "transport", accounts = multipleAccounts),
+            case("Me pagaron 120 de freelance con crédito", 12000, "freelance", type = MovementType.INCOME,
+                accounts = multipleAccounts),
+            case("Taxi 12 con Presupuesto 2", 1200, "transport", "custom", accounts = multipleAccounts +
+                DraftAccount("custom", "Presupuesto 2", Currency.PEN, accountType = AccountType.SAVINGS)),
         )
 
         private fun case(
             text: String, amount: Long?, category: String?, account: String? = null, daysAgo: Long = 0,
             type: MovementType = MovementType.EXPENSE,
-        ) = arrayOf(text, Expected(amount, category, account, daysAgo, type))
+            accounts: List<DraftAccount>? = null,
+            alternatives: List<String> = emptyList(),
+        ) = arrayOf(text, Expected(amount, category, account, daysAgo, type, accounts, alternatives))
+
+        private fun accountCase(
+            text: String,
+            account: String? = null,
+            alternatives: List<String> = emptyList(),
+            accounts: List<DraftAccount> = multipleAccounts,
+        ) = case(text, 1200, "transport", account, accounts = accounts, alternatives = alternatives)
     }
 }
 
 class LocalRuleParserDraftTest {
     @Test
+    fun respectsPersonalSubcategoriesAndOffersAmbiguousLabels() {
+        val context = textDraftTestContext.copy(categories = textDraftTestContext.categories + listOf(
+            DraftCategory("food-coffee", "Cafeterías", MovementType.EXPENSE, parentId = "food", parentName = "Alimentación"),
+            DraftCategory("leisure-coffee", "Cafeterías", MovementType.EXPENSE, parentId = "leisure", parentName = "Ocio y entretenimiento"),
+        ))
+        assertEquals("food-coffee", parser.parse("Alimentación 17 en cafeterías con efectivo", context).single().categoryId)
+        assertEquals(listOf("food-coffee", "leisure-coffee"),
+            parser.parse("Cafeterías 17 con efectivo", context).single().categoryAlternatives)
+    }
+
+    @Test
+    fun accountCorrectionReplacesAlternativesAndPreservesAmount() {
+        val context = textDraftTestContext.copy(accounts = multipleAccounts)
+        val original = parser.parse("Taxi 12 con crédito", context).single()
+        assertEquals(DraftStatus.REVIEW, original.status(DraftField.ACCOUNT))
+        val corrected = parser.correct("con la 0771", original, context)
+        assertEquals(original.copy(accountId = "qore", currency = Currency.PEN, accountAlternatives = emptyList()), corrected)
+    }
+
+    @Test
     fun separatesTwoMovementsWithoutSplittingDecimalCommas() {
         val drafts = parser.parse("Taxi 12,50 y almuerzo 28", textDraftTestContext)
         assertEquals(listOf(1250L, 2800L), drafts.map { it.amountMinor })
         assertEquals(listOf("transport", "food"), drafts.map { it.categoryId })
+    }
+
+    @Test
+    fun spokenTensAndUnitsDoNotSplitButRealPairsStillDo() {
+        assertEquals(listOf(1200L, 2800L), parser.parse("taxi 12 y almuerzo 28", textDraftTestContext).map { it.amountMinor })
+        val corrected = parser.correct("fueron 40 y 5", parser.parse("Gasté 35 en almuerzo", textDraftTestContext).single(), textDraftTestContext)
+        assertEquals(4500L, corrected.amountMinor)
     }
 
     @Test

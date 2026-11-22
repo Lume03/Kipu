@@ -3,6 +3,8 @@ package com.kipu.app.feature.movements.data
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.auth.data.AuthSessionVerifier
 import com.kipu.app.feature.movements.domain.LocalRuleParser
+import com.kipu.app.feature.movements.domain.DraftField
+import com.kipu.app.feature.movements.domain.DraftStatus
 import com.kipu.app.feature.movements.domain.MovementDraft
 import com.kipu.app.feature.movements.domain.MovementDraftContext
 import com.kipu.app.feature.movements.domain.model.MovementType
@@ -11,7 +13,7 @@ import javax.inject.Inject
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 
-internal enum class InterpretationStatus { LOCAL, AI, OFFLINE, QUOTA, DAILY_LIMIT, UNAVAILABLE }
+internal enum class InterpretationStatus { LOCAL, AI, OFFLINE, QUOTA, DAILY_LIMIT, CONSENT_OFF, DISABLED, UNAVAILABLE }
 
 internal data class MovementInterpretationResult(
     val drafts: List<MovementDraft>,
@@ -33,10 +35,14 @@ class MovementInterpretation @Inject constructor(
     ): MovementInterpretationResult {
         val local = parser.parse(phrase, context)
         val result = MovementInterpretationResult(local)
-        if (local.isNotEmpty() && local.all { it.blockingField == null }) return result
+        if (local.isNotEmpty() && local.none { draft ->
+            listOf(DraftField.AMOUNT, DraftField.CATEGORY, DraftField.ACCOUNT)
+                .any { draft.status(it) == DraftStatus.MISSING }
+        }) return result
         if (!parser.supports(phrase) || !isCurrentOwner()) return result
         if (!network.isOnline()) return result.copy(status = InterpretationStatus.OFFLINE)
-        if (!consent.enabled(owner) || phrase.codePointCount(0, phrase.length) > 300) return result
+        if (!consent.enabled(owner)) return result.copy(status = InterpretationStatus.CONSENT_OFF)
+        if (phrase.codePointCount(0, phrase.length) > 300) return result
         val currency = parser.explicitCurrency(phrase)
             ?: local.mapNotNull { it.currency }.distinct().singleOrNull()
             ?: context.accounts.map { it.currency }.distinct().singleOrNull()
@@ -76,13 +82,14 @@ class MovementInterpretation @Inject constructor(
                     base.copy(
                         amountMinor = base.amountMinor ?: suggestedAmount,
                         categoryId = base.categoryId ?: category?.id.takeIf { base.categoryAlternatives.isEmpty() },
-                        accountId = base.accountId ?: account?.id.takeUnless { base.accountNeedsReview },
+                        accountId = base.accountId ?: account?.id.takeIf { base.accountAlternatives.isEmpty() },
                         currency = base.currency ?: currency,
                         date = if (known != null && (local.size > 1 || parser.explicitDate(phrase, context.today) != null)) known.date
                             else suggestion.fecha?.let(LocalDate::parse) ?: base.date,
                         note = base.note.ifBlank { suggestion.nota.orEmpty() },
                     )
-                }.filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() }
+                }.filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() ||
+                    it.accountId != null || it.accountAlternatives.isNotEmpty() }
             } else local
             return MovementInterpretationResult(drafts.ifEmpty { local }, InterpretationStatus.AI, response.quota)
         } catch (error: CancellationException) {
@@ -95,7 +102,7 @@ class MovementInterpretation @Inject constructor(
     private fun MovementAiResponse.blockedStatus(): InterpretationStatus? = when (code) {
         "QUOTA_EXHAUSTED" -> InterpretationStatus.QUOTA
         "DAILY_LIMIT" -> InterpretationStatus.DAILY_LIMIT
-        "AI_DISABLED" -> InterpretationStatus.LOCAL
+        "AI_DISABLED" -> InterpretationStatus.DISABLED
         null -> null
         else -> InterpretationStatus.UNAVAILABLE
     }

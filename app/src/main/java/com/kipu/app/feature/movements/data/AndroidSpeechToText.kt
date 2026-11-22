@@ -139,6 +139,10 @@ private class AndroidSpeechRecognitionEngine(private val context: Context) : Spe
         language?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        // Leave room for a natural pause ("gasté 35… en almuerzo"); recognizers that ignore these keep their defaults.
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2_500L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2_000L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2_000L)
     }
 
     private fun Bundle?.bestText(): String =
