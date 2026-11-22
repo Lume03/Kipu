@@ -2,11 +2,19 @@ package com.kipu.app.feature.movements.domain
 
 import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.feature.categories.domain.MerchantSearchCandidate
 import com.kipu.app.feature.movements.domain.model.MovementType
 import java.time.LocalDate
 
 enum class DraftField { TYPE, AMOUNT, CATEGORY, ACCOUNT, DATE, NOTE }
 enum class DraftStatus { OK, REVIEW, MISSING }
+
+sealed interface DraftMerchantDiscovery {
+    data object Searching : DraftMerchantDiscovery
+    data class Choices(val candidates: List<MerchantSearchCandidate>) : DraftMerchantDiscovery
+    data class Selected(val candidate: MerchantSearchCandidate) : DraftMerchantDiscovery
+    data object Private : DraftMerchantDiscovery
+}
 
 data class DraftCategory(
     val id: String,
@@ -47,6 +55,7 @@ data class MovementDraft(
     val typeIdentified: Boolean = true,
     val merchantProvisionalText: String? = null,
     val rememberCategory: Boolean = false,
+    val merchantDiscovery: DraftMerchantDiscovery? = null,
 ) {
     fun status(field: DraftField): DraftStatus = when (field) {
         DraftField.TYPE -> if (typeIdentified) DraftStatus.OK else DraftStatus.MISSING

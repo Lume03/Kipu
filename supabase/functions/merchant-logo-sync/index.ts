@@ -2,6 +2,7 @@ import {
   downloadVariant,
   type LogoDevDependencies,
   lookupLogo,
+  lookupSearchImage,
 } from "./logo-dev.ts";
 import {
   createLogoStore,
@@ -183,26 +184,32 @@ export function createMerchantLogoSyncHandler(
         config.logoDevSecretKey,
         dependencies,
       );
-      if (lookup.kind === "not_found") {
-        await markStatus("NOT_FOUND");
-        return item("notFound");
-      }
-      if (lookup.kind === "not_indexed") {
-        await markStatus("NOT_INDEXED");
-        return item("notIndexed");
-      }
       if (lookup.kind === "error") {
         await markStatus("FAILED");
         return item("failed", { error: lookup.code });
       }
-
-      const slug = etagSlug(lookup.etag);
-      if (!slug) {
+      const missedStatus = lookup.kind === "not_indexed"
+        ? "NOT_INDEXED"
+        : "NOT_FOUND";
+      const missedResult = lookup.kind === "not_indexed"
+        ? "notIndexed"
+        : "notFound";
+      const url = lookup.kind === "ok" ? lookup.url : await lookupSearchImage(
+        domain,
+        names[0] ?? domain,
+        config.logoDevSecretKey,
+        dependencies.fetchImpl,
+      );
+      if (!url) {
+        await markStatus(missedStatus);
+        return item(missedResult);
+      }
+      if (lookup.kind === "ok" && !etagSlug(lookup.etag)) {
         await markStatus("FAILED");
         return item("failed", { error: "LOGO_DEV_INVALID_ETAG" });
       }
 
-      const unchanged = merchants.length > 0 &&
+      const unchanged = lookup.kind === "ok" && merchants.length > 0 &&
         merchants.every((merchant) =>
           merchant.logo_etag === lookup.etag &&
           merchant.logo_status === "READY" && merchant.logo_path !== null
@@ -218,24 +225,38 @@ export function createMerchantLogoSyncHandler(
         return item("unchanged");
       }
 
-      const light = await downloadVariant(
-        lookup.url,
-        "light",
-        dependencies.fetchImpl,
-      );
-      if (!light.ok) {
+      const [light, dark] = await Promise.all([
+        downloadVariant(url, "light", dependencies.fetchImpl),
+        downloadVariant(url, "dark", dependencies.fetchImpl),
+      ]);
+      if (!light.ok || !dark.ok) {
+        if (lookup.kind !== "ok") {
+          await markStatus(missedStatus);
+          return item(missedResult);
+        }
         await markStatus("FAILED");
-        return item("failed", { error: light.code });
+        return item("failed", {
+          error: !light.ok ? light.code : !dark.ok ? dark.code : undefined,
+        });
       }
-      const dark = await downloadVariant(
-        lookup.url,
-        "dark",
-        dependencies.fetchImpl,
-      );
-      if (!dark.ok) {
-        await markStatus("FAILED");
-        return item("failed", { error: dark.code });
+
+      let etag: string;
+      if (lookup.kind === "ok") {
+        etag = lookup.etag;
+      } else {
+        const images = new Uint8Array(
+          4 + light.bytes.length + dark.bytes.length,
+        );
+        new DataView(images.buffer).setUint32(0, light.bytes.length);
+        images.set(light.bytes, 4);
+        images.set(dark.bytes, 4 + light.bytes.length);
+        const digest = await crypto.subtle.digest("SHA-256", images);
+        etag = Array.from(
+          new Uint8Array(digest),
+          (byte) => byte.toString(16).padStart(2, "0"),
+        ).join("");
       }
+      const slug = etagSlug(etag);
 
       // dryRun writes to preview/ (overwritable) and leaves merchant_services untouched.
       const prefix = request.dryRun ? "preview" : "logo-dev";
@@ -258,7 +279,7 @@ export function createMerchantLogoSyncHandler(
         await store.updateMerchants(ids, {
           logo_path: lightPath,
           logo_dark_path: darkPath,
-          logo_etag: lookup.etag,
+          logo_etag: etag,
           logo_source: "LOGO_DEV",
           logo_status: "READY",
           logo_checked_at: checkedAt,

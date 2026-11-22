@@ -35,7 +35,10 @@ export function parseCandidates(payload: unknown): Candidate[] {
       if (
         url.protocol === "https:" && url.hostname === "img.logo.dev" &&
         !url.username && !url.password && !url.port
-      ) logo_url = url.href;
+      ) {
+        url.searchParams.set("fallback", "404");
+        logo_url = url.href;
+      }
     } catch { /* preview optional */ }
     domains.add(domain);
     return [{ name, domain, logo_url }];
@@ -158,7 +161,15 @@ export function createMerchantSearchHandler(d: Dependencies) {
         catalog,
         candidates: candidates.map((c) => {
           const m = visible.find((m) => m.domain === c.domain);
-          return { ...c, query, alreadyInCatalog: !!m, merchantId: m?.id };
+          const logo = c.logo_url ? new URL(c.logo_url) : null;
+          logo?.searchParams.set("fallback", "404");
+          return {
+            ...c,
+            logo_url: logo?.href ?? null,
+            query,
+            alreadyInCatalog: !!m,
+            merchantId: m?.id,
+          };
         }),
       });
     } catch (e) {

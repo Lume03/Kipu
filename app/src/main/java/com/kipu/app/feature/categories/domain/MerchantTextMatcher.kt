@@ -20,6 +20,13 @@ object MerchantTextMatcher {
             if (candidates.map { words(it.normalizedName) }.distinct().size != 1) return null
             return preferred(candidates)
         }
+        val domainName = words(namedMerchant ?: rawText).replace(" ", "")
+        if (domainName.length >= 4) {
+            val domains = catalog.filter { entry ->
+                entry.isActive && entry.domain?.substringBefore('.')?.replace("-", "") == domainName
+            }
+            if (domains.isNotEmpty()) return domains.singleOrNull()
+        }
         val name = words(namedMerchant.orEmpty())
         if (name.length < 5 || name.any(Char::isDigit) || name in ambiguousTypos) return null
         val byName = catalog.filter {

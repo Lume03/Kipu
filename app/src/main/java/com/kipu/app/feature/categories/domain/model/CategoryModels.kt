@@ -140,6 +140,7 @@ data class MerchantCatalogEntry(
     val brandColor: String? = null,
     val logoUrl: String? = null,
     val logoDarkUrl: String? = null,
+    val domain: String? = null,
 )
 
 data class MerchantCategoryFilter(

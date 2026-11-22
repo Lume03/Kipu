@@ -6,10 +6,13 @@ import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.feature.categories.domain.CategoriesRepository
+import com.kipu.app.feature.categories.domain.MerchantDiscoveryRepository
+import com.kipu.app.feature.categories.domain.MerchantSearchCandidate
 import com.kipu.app.feature.categories.domain.model.Category
 import com.kipu.app.feature.categories.domain.model.CategoryId
 import com.kipu.app.feature.categories.domain.model.CategoryOrigin
 import com.kipu.app.feature.categories.domain.model.MerchantId
+import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
 import com.kipu.app.feature.categories.domain.usecase.SetMerchantCategoryPreference
 import com.kipu.app.feature.movements.data.InterpretationStatus
 import com.kipu.app.feature.movements.data.MovementAiQuota
@@ -19,6 +22,7 @@ import com.kipu.app.feature.movements.data.TextMovementStore
 import com.kipu.app.feature.movements.data.TextMovementWriteException
 import com.kipu.app.feature.movements.data.TextMovementWriteIssue
 import com.kipu.app.feature.movements.domain.DraftField
+import com.kipu.app.feature.movements.domain.DraftMerchantDiscovery
 import com.kipu.app.feature.movements.domain.DraftAccount
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.textDraftTestContext
@@ -56,22 +60,59 @@ class TextMovementViewModelTest {
     private val store = mockk<TextMovementStore>()
     private val interpretation = mockk<MovementInterpretation>()
     private val categories = mockk<CategoriesRepository>()
+    private val discovery = mockk<MerchantDiscoveryRepository>()
     private lateinit var viewModel: TextMovementViewModel
 
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
+        coEvery { discovery.searchInternet(any()) } returns emptyList()
         coEvery { store.loadContext(ownerId) } returns textDraftTestContext
         val parser = LocalRuleParser()
         coEvery { interpretation.interpret(ownerId, any(), textDraftTestContext, any(), any()) } answers {
             MovementInterpretationResult(parser.parse(secondArg(), thirdArg()))
         }
         viewModel = TextMovementViewModel(session, store, parser, interpretation,
-            categories, SetMerchantCategoryPreference(categories))
+            categories, SetMerchantCategoryPreference(categories), discovery)
     }
 
     @After
     fun tearDown() = Dispatchers.resetMain()
+
+    @Test
+    fun discoversLogoBeforeReviewAndPublishesOnlyOnSave() = runTest {
+        val logo = MerchantSearchCandidate("Crepier", "crepier.pe", "https://img.logo.dev/crepier.pe", query = "crepier")
+        coEvery { discovery.searchInternet("Crepier") } returns listOf(logo)
+        coEvery { discovery.add(logo) } returns MerchantCatalogEntry(MerchantId("crepier-id"), "Crepier", "crepier")
+        coEvery { store.save(ownerId, any(), false, MovementSource.TEXT) } returns listOf("movement")
+        interpret("Gasté 189 en una mochila crepier con efectivo")
+        runCurrent()
+        assertEquals(DraftMerchantDiscovery.Selected(logo), viewModel.state.value.drafts.single().merchantDiscovery)
+        coVerify(exactly = 0) { discovery.add(any()) }
+        viewModel.updateDraft(0) { it.copy(categoryId = "food") }
+        viewModel.save()
+        runCurrent()
+        coVerify(exactly = 1) { discovery.add(logo) }
+        coVerify(exactly = 1) { store.save(ownerId, match { it.single().merchantId == "crepier-id" &&
+            it.single().merchantProvisionalText == null }, false, MovementSource.TEXT) }
+    }
+
+    @Test
+    fun ambiguousLogoRequiresAChoiceAndPrivateChoiceIsSavedWithItsId() = runTest {
+        val options = listOf("first.test", "second.test").map { MerchantSearchCandidate("Yopo", it, query = "yopo") }
+        coEvery { discovery.searchInternet("Yopo") } returns options
+        coEvery { discovery.createPrivate("Yopo") } returns MerchantCatalogEntry(MerchantId("private-id"), "Yopo", "yopo")
+        coEvery { store.save(ownerId, any(), false, MovementSource.TEXT) } returns listOf("movement")
+        interpret("Gasté 25 en Yopo con efectivo")
+        runCurrent()
+        viewModel.updateDraft(0) { it.copy(categoryId = "food") }
+        assertFalse(viewModel.state.value.canSave)
+        viewModel.choosePrivateMerchant(0, "Yopo")
+        viewModel.save()
+        runCurrent()
+        coVerify(exactly = 1) { store.save(ownerId, match { it.single().merchantId == "private-id" }, false, MovementSource.TEXT) }
+        coVerify(exactly = 0) { discovery.add(any()) }
+    }
 
     @Test
     fun missingAmountAndUnknownAccountBlockSave() = runTest {

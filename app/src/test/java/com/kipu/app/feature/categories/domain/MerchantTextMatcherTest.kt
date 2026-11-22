@@ -41,4 +41,12 @@ class MerchantTextMatcherTest {
         val another = classified.first().copy(id = MerchantId("other"), name = "Starbuxs", normalizedName = "starbuxs")
         assertNull(MerchantTextMatcher.suggestForMovement("25 en Starbuks", "Starbuks", classified + another))
     }
+
+    @Test fun movementMatchesTheNameToAUniqueConfirmedDomain() {
+        val merchant = MerchantCatalogEntry(MerchantId("tai-loy"), "Tai Loy SA", "tai loy sa", domain = "tailoy.com.pe")
+        assertEquals(merchant, MerchantTextMatcher.suggestForMovement("123 en Tai Loy", "Tai Loy", listOf(merchant)))
+        assertEquals(merchant, MerchantTextMatcher.suggestForMovement("Tai Loy", null, listOf(merchant)))
+        val other = merchant.copy(id = MerchantId("other"), domain = "tai-loy.test")
+        assertNull(MerchantTextMatcher.suggestForMovement("Tai Loy", null, listOf(merchant, other)))
+    }
 }

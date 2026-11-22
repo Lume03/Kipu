@@ -40,6 +40,43 @@ function unwrap(payload: unknown): Record<string, unknown> | null {
 
 export const ALLOWED_LOGO_CDN_HOSTS = new Set(["img.logo.dev"]);
 
+export async function lookupSearchImage(
+  domain: string,
+  name: string,
+  secret: string,
+  fetchImpl: typeof fetch,
+): Promise<string | null> {
+  const query = new URLSearchParams({ q: name, method: "match", limit: "5" });
+  try {
+    const response = await fetchImpl(
+      `https://api.logo.dev/v2/search?${query}`,
+      {
+        headers: { authorization: `Bearer ${secret}` },
+        redirect: "error",
+        signal: AbortSignal.timeout(8_000),
+      },
+    );
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+    const payload = await response.json();
+    if (!Array.isArray(payload?.data)) return null;
+    const candidate = payload.data.find((row: { domain?: unknown }) =>
+      typeof row?.domain === "string" && row.domain.toLowerCase() === domain
+    );
+    const image = new URL(candidate?.logo_url);
+    if (
+      image.origin !== "https://img.logo.dev" || image.username ||
+      image.password || image.pathname !== `/${domain}`
+    ) return null;
+    image.searchParams.set("fallback", "404");
+    return image.toString();
+  } catch {
+    return null;
+  }
+}
+
 export function parseLogoPayload(
   payload: unknown,
 ): { url: string; etag: string } | null {
@@ -55,7 +92,9 @@ export function parseLogoPayload(
     return null;
   }
   if (parsedUrl.protocol !== "https:") return null;
-  if (!ALLOWED_LOGO_CDN_HOSTS.has(parsedUrl.hostname.toLowerCase())) return null;
+  if (!ALLOWED_LOGO_CDN_HOSTS.has(parsedUrl.hostname.toLowerCase())) {
+    return null;
+  }
   if (typeof etag !== "string" || etag.length === 0) return null;
   return { url, etag };
 }

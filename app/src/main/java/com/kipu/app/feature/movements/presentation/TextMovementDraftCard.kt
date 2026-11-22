@@ -77,6 +77,7 @@ import com.kipu.app.feature.categories.presentation.components.MerchantPickerVie
 import com.kipu.app.feature.categories.presentation.components.getMerchantVisualProfile
 import com.kipu.app.feature.categories.presentation.components.rememberMerchantDiscovery
 import com.kipu.app.feature.movements.domain.DraftField
+import com.kipu.app.feature.movements.domain.DraftMerchantDiscovery
 import com.kipu.app.feature.movements.domain.DraftStatus
 import com.kipu.app.feature.movements.domain.MovementDraft
 import com.kipu.app.feature.movements.domain.MovementDraftContext
@@ -117,11 +118,12 @@ internal fun TextMovementDraftCard(
     val merchantPicker: MerchantPickerViewModel = hiltViewModel()
     val merchantState by merchantPicker.uiState.collectAsStateWithLifecycle()
     val merchant = merchantState.catalogEntries.firstOrNull { it.id.value == draft.merchantId }
-    val merchantLabel = merchant?.name ?: draft.merchantProvisionalText
+    val candidate = (draft.merchantDiscovery as? DraftMerchantDiscovery.Selected)?.candidate
+    val merchantLabel = merchant?.name ?: candidate?.name ?: draft.merchantProvisionalText
     val category = categories.firstOrNull { it.id == draft.categoryId }
-    val canRemember by produceState(false, draft.merchantId, draft.categoryId, draft.type, merchant?.name) {
+    val canRemember by produceState(false, draft.merchantId, draft.categoryId, draft.type, merchantLabel, draft.merchantDiscovery) {
         value = false
-        value = viewModel.canRemember(draft, merchant?.name, category?.name)
+        value = viewModel.canRemember(draft, merchantLabel, category?.name)
     }
     val expense = draft.type == MovementType.EXPENSE
     val expenseLabel = stringResource(R.string.text_movement_expense)
@@ -172,23 +174,32 @@ internal fun TextMovementDraftCard(
                 value = merchantLabel ?: stringResource(R.string.text_movement_pick),
                 valueMuted = merchantLabel == null,
                 onClick = {
-                    merchantPicker.onQueryChanged(draft.merchantProvisionalText.orEmpty())
+                    merchantPicker.onQueryChanged(merchantLabel.orEmpty())
                     picker = DraftPicker.MERCHANT
                 }, enabled = !busy,
                 tag = "text_movement_merchant_$index",
-                leading = merchant?.let { entry ->
+                leading = merchantLabel?.let { name ->
                     {
                         MerchantAvatar(
-                            drawableId = MerchantLogoDrawables.resolve(entry.logoKey),
-                            remoteLogoUrl = entry.logoUrl,
-                            remoteDarkLogoUrl = entry.logoDarkUrl,
-                            profile = getMerchantVisualProfile(entry.name, entry.brandColor),
+                            drawableId = MerchantLogoDrawables.resolve(merchant?.logoKey),
+                            remoteLogoUrl = merchant?.logoUrl ?: candidate?.logoUrl,
+                            remoteDarkLogoUrl = merchant?.logoDarkUrl,
+                            profile = getMerchantVisualProfile(name, merchant?.brandColor),
                             size = 40.dp,
                         )
                     }
                 },
                 badge = when {
-                    draft.merchantProvisionalText != null -> ({
+                    draft.merchantDiscovery == DraftMerchantDiscovery.Searching -> ({
+                        KipuStatusChip(stringResource(R.string.text_movement_searching_logo), KipuChipTone.NEUTRAL)
+                    })
+                    draft.merchantDiscovery is DraftMerchantDiscovery.Choices -> ({
+                        KipuStatusChip(stringResource(R.string.text_movement_confirm_merchant), KipuChipTone.NEUTRAL)
+                    })
+                    draft.merchantDiscovery == DraftMerchantDiscovery.Private -> ({
+                        KipuStatusChip(stringResource(R.string.text_movement_private_merchant), KipuChipTone.NEUTRAL)
+                    })
+                    draft.merchantProvisionalText != null && candidate == null -> ({
                         KipuStatusChip(stringResource(R.string.text_movement_search_logo), KipuChipTone.NEUTRAL)
                     })
                     merchantLabel == null -> ({
@@ -197,7 +208,7 @@ internal fun TextMovementDraftCard(
                     else -> null
                 },
             )
-            if (canRemember && category != null && merchant != null) {
+            if (canRemember && category != null && merchantLabel != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .toggleable(draft.rememberCategory, enabled = !busy, role = Role.Checkbox) { checked ->
@@ -208,7 +219,7 @@ internal fun TextMovementDraftCard(
                 ) {
                     Checkbox(checked = draft.rememberCategory, onCheckedChange = null, enabled = !busy)
                     Text(
-                        stringResource(R.string.text_movement_remember_category, category.name, merchant.name),
+                        stringResource(R.string.text_movement_remember_category, category.name, merchantLabel),
                         style = MaterialTheme.typography.bodySmall, color = colors.primaryText,
                     )
                 }
@@ -273,30 +284,41 @@ internal fun TextMovementDraftCard(
             directSelectionMode = true,
             allowCreate = false,
         )
-        DraftPicker.MERCHANT -> MerchantPickerBottomSheet(
-            state = merchantState.copy(selectedMerchant = merchant),
-            onQueryChange = merchantPicker::onQueryChanged,
-            onSelectMerchant = { entry ->
-                viewModel.selectMerchant(index, entry.id.value, entry.name)
-                merchantPicker.onQueryChanged("")
-                picker = null
-            },
-            onSetProvisionalText = { name ->
-                viewModel.selectMerchant(index, null, name)
-                merchantPicker.onQueryChanged("")
-                picker = null
-            },
-            onClearSelection = {
-                viewModel.selectMerchant(index, null, null)
-                merchantPicker.onQueryChanged("")
-                picker = null
-            },
-            onDismiss = { merchantPicker.onQueryChanged(""); picker = null },
-            title = stringResource(R.string.text_movement_merchant),
-            subtitle = stringResource(R.string.text_movement_merchant_picker_subtitle),
-            selectedMerchantIds = setOfNotNull(draft.merchantId),
-            discovery = rememberMerchantDiscovery(),
-        )
+        DraftPicker.MERCHANT -> {
+            val discovery = rememberMerchantDiscovery()
+            val choices = (draft.merchantDiscovery as? DraftMerchantDiscovery.Choices)?.candidates.orEmpty()
+            val showInitialChoices = merchantState.query.equals(merchantLabel, ignoreCase = true) &&
+                discovery.state.candidates.isEmpty() && !discovery.state.isSearching
+            MerchantPickerBottomSheet(
+                state = merchantState.copy(selectedMerchant = merchant),
+                onQueryChange = merchantPicker::onQueryChanged,
+                onSelectMerchant = { entry ->
+                    viewModel.selectMerchant(index, entry.id.value, entry.name)
+                    merchantPicker.onQueryChanged("")
+                    picker = null
+                },
+                onSetProvisionalText = { name ->
+                    viewModel.selectMerchant(index, null, name)
+                    merchantPicker.onQueryChanged("")
+                    picker = null
+                },
+                onClearSelection = {
+                    viewModel.selectMerchant(index, null, null)
+                    merchantPicker.onQueryChanged("")
+                    picker = null
+                },
+                onDismiss = { merchantPicker.onQueryChanged(""); picker = null },
+                title = stringResource(R.string.text_movement_merchant),
+                subtitle = stringResource(R.string.text_movement_merchant_picker_subtitle),
+                selectedMerchantIds = setOfNotNull(draft.merchantId),
+                discovery = discovery.copy(
+                    state = if (showInitialChoices) discovery.state.copy(candidates = choices) else discovery.state,
+                    onAddCandidate = { selected -> viewModel.chooseMerchantLogo(index, selected); picker = null },
+                    onCreatePrivate = { viewModel.choosePrivateMerchant(index, merchantState.query); picker = null },
+                    preferCatalogSelection = false,
+                ),
+            )
+        }
         DraftPicker.ACCOUNT -> AccountPicker(draft, context, close = { picker = null }) { option ->
             viewModel.selectAccount(index, option.id)
             picker = null

@@ -34,6 +34,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kipu.app.R
+import com.kipu.app.feature.categories.presentation.components.MerchantAvatar
+import com.kipu.app.feature.categories.presentation.components.MerchantLogoDrawables
+import com.kipu.app.feature.categories.presentation.components.getMerchantVisualProfile
 import com.kipu.app.feature.movements.domain.model.*
 import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.LocalBalanceMasked
@@ -116,6 +119,36 @@ fun MovementDetailSheet(
     val merchantDisplay = item.merchantName?.takeIf { it.isNotBlank() }
         ?: item.categoryName?.takeIf { it.isNotBlank() }
         ?: if (tx.type == MovementType.TRANSFER) "Entre cuentas propias" else typeLabel
+
+    val headerAvatar: @Composable () -> Unit = {
+        val merchantName = item.merchantName
+        if (!voided && tx.type != MovementType.TRANSFER && tx.merchantId != null && !merchantName.isNullOrBlank()) {
+            MerchantAvatar(
+                drawableId = MerchantLogoDrawables.resolve(item.merchantLogoKey),
+                remoteLogoUrl = item.merchantLogoUrl,
+                remoteDarkLogoUrl = item.merchantLogoDarkUrl,
+                profile = getMerchantVisualProfile(merchantName, item.merchantBrandColor),
+                size = 44.dp,
+            )
+        } else {
+            Box(
+                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(
+                    when (tx.type) {
+                        MovementType.EXPENSE -> emeraldColors.expenseBg
+                        MovementType.INCOME -> emeraldColors.incomeBg
+                        MovementType.TRANSFER -> emeraldColors.transferBg
+                    }
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(typeIcon, contentDescription = null, tint = when (tx.type) {
+                    MovementType.EXPENSE -> emeraldColors.expenseText
+                    MovementType.INCOME -> emeraldColors.incomeText
+                    MovementType.TRANSFER -> emeraldColors.primaryDeep
+                }, modifier = Modifier.size(24.dp))
+            }
+        }
+    }
 
     KipuBottomSheet(
         onDismissRequest = onDismiss,
@@ -279,30 +312,7 @@ fun MovementDetailSheet(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(
-                                            when (tx.type) {
-                                                MovementType.EXPENSE -> emeraldColors.expenseBg
-                                                MovementType.INCOME -> emeraldColors.incomeBg
-                                                MovementType.TRANSFER -> emeraldColors.transferBg
-                                            }
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = typeIcon,
-                                        contentDescription = null,
-                                        tint = when (tx.type) {
-                                            MovementType.EXPENSE -> emeraldColors.expenseText
-                                            MovementType.INCOME -> emeraldColors.incomeText
-                                            MovementType.TRANSFER -> emeraldColors.primaryDeep
-                                        },
-                                        modifier = Modifier.size(24.dp),
-                                    )
-                                }
+                                headerAvatar()
                                 Column(modifier = Modifier.weight(1f)) {
                                     if (debtSettlement || !item.merchantName.isNullOrBlank() || tx.type == MovementType.TRANSFER) Text(
                                         text = if (debtSettlement) "OPERACIÓN DE DEUDA" else if (tx.type == MovementType.EXPENSE) "COMERCIO" else if (tx.type == MovementType.INCOME) "ORIGEN" else "OPERACIÓN",
@@ -336,30 +346,7 @@ fun MovementDetailSheet(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(
-                                            when (tx.type) {
-                                                MovementType.EXPENSE -> emeraldColors.expenseBg
-                                                MovementType.INCOME -> emeraldColors.incomeBg
-                                                MovementType.TRANSFER -> emeraldColors.transferBg
-                                            }
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = typeIcon,
-                                        contentDescription = null,
-                                        tint = when (tx.type) {
-                                            MovementType.EXPENSE -> emeraldColors.expenseText
-                                            MovementType.INCOME -> emeraldColors.incomeText
-                                            MovementType.TRANSFER -> emeraldColors.primaryDeep
-                                        },
-                                        modifier = Modifier.size(24.dp),
-                                    )
-                                }
+                                headerAvatar()
                                 Column {
                                     if (debtSettlement || !item.merchantName.isNullOrBlank() || tx.type == MovementType.TRANSFER) Text(
                                         text = if (debtSettlement) "OPERACIÓN DE DEUDA" else if (tx.type == MovementType.EXPENSE) "COMERCIO" else if (tx.type == MovementType.INCOME) "ORIGEN" else "OPERACIÓN",

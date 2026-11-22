@@ -41,6 +41,7 @@ type Recorded = {
 type Scenario = {
   rows: MerchantRow[];
   logoDev?: (domain: string, call: number) => Response;
+  search?: () => Response;
   download?: (url: URL) => Response;
 };
 
@@ -76,6 +77,11 @@ function setup(scenario: Scenario) {
         : input.url,
     );
     const auth = new Headers(init?.headers).get("authorization");
+    if (url.pathname === "/v2/search") {
+      return Promise.resolve(
+        scenario.search?.() ?? Response.json({ data: [] }),
+      );
+    }
     if (url.hostname === "api.logo.dev") {
       const domain = url.searchParams.get("domain")!;
       recorded.logoDevCalls.push(domain);
@@ -277,6 +283,35 @@ Deno.test("not_indexed marks NOT_INDEXED", async () => {
   const { body } = await call(handler);
   assert(body.notIndexed === 1, "notIndexed");
   assert(recorded.updates[0].update.logo_status === "NOT_INDEXED", "status");
+});
+
+Deno.test("not indexed uses the exact domain search image without a monogram", async () => {
+  const { handler, recorded } = setup({
+    rows: [merchant(1, "Yopo", "yopo.pe")],
+    logoDev: () => new Response(null, { status: 202 }),
+    search: () =>
+      Response.json({
+        data: [
+          { domain: "other.test", logo_url: "https://img.logo.dev/other.test" },
+          {
+            domain: "yopo.pe",
+            logo_url: "https://img.logo.dev/yopo.pe?token=pk_test",
+          },
+        ],
+      }),
+    download: (url) => {
+      assert(url.pathname === "/yopo.pe", "download verified domain");
+      assert(url.searchParams.get("fallback") === "404", "no synthetic image");
+      return imageResponse();
+    },
+  });
+  const { body } = await call(handler);
+  assert(body.updated === 1, "saved provider image");
+  assert(recorded.uploads.length === 2, "saved both variants");
+  assert(
+    recorded.updates[0].update.logo_status === "READY",
+    "published in catalog",
+  );
 });
 
 Deno.test("429 honors Retry-After and retries", async () => {
@@ -501,7 +536,10 @@ Deno.test("M-24: parseLogoPayload restricts hostname to Logo.dev CDN allowlist",
     "evil.com rejected",
   );
   assert(
-    parseLogoPayload({ url: "https://img.logo.dev.evil.com/test.webp", etag: "e1" }) ===
+    parseLogoPayload({
+      url: "https://img.logo.dev.evil.com/test.webp",
+      etag: "e1",
+    }) ===
       null,
     "subdomain spoofing rejected",
   );
@@ -517,7 +555,10 @@ Deno.test("M-24: downloadVariant rejects non-allowlisted CDN host", async () => 
     "light",
     (() => Promise.reject(new Error("should not be called"))) as typeof fetch,
   );
-  assert(!result.ok && result.code === "LOGO_DOWNLOAD_FORBIDDEN_HOST", "forbidden host rejected");
+  assert(
+    !result.ok && result.code === "LOGO_DOWNLOAD_FORBIDDEN_HOST",
+    "forbidden host rejected",
+  );
 });
 
 Deno.test("M-24: downloadVariant rejects redirects to untrusted host", async () => {
@@ -529,8 +570,15 @@ Deno.test("M-24: downloadVariant rejects redirects to untrusted host", async () 
       }),
     );
   };
-  const result = await downloadVariant("https://img.logo.dev/test.webp", "light", fakeFetch);
-  assert(!result.ok && result.code === "LOGO_DOWNLOAD_FORBIDDEN_HOST", "redirect to untrusted host rejected");
+  const result = await downloadVariant(
+    "https://img.logo.dev/test.webp",
+    "light",
+    fakeFetch,
+  );
+  assert(
+    !result.ok && result.code === "LOGO_DOWNLOAD_FORBIDDEN_HOST",
+    "redirect to untrusted host rejected",
+  );
 });
 
 Deno.test("M-24: downloadVariant follows redirect within allowlist", async () => {
@@ -553,8 +601,15 @@ Deno.test("M-24: downloadVariant follows redirect within allowlist", async () =>
       }),
     );
   };
-  const result = await downloadVariant("https://img.logo.dev/original.webp", "light", fakeFetch);
-  assert(result.ok === true && result.bytes.byteLength === 3, "redirect followed");
+  const result = await downloadVariant(
+    "https://img.logo.dev/original.webp",
+    "light",
+    fakeFetch,
+  );
+  assert(
+    result.ok === true && result.bytes.byteLength === 3,
+    "redirect followed",
+  );
   assert(callCount === 2, "two hops made");
 });
 
@@ -578,7 +633,14 @@ Deno.test("M-24: downloadVariant cancels stream early when exceeding limit witho
     return Promise.resolve(res);
   };
 
-  const result = await downloadVariant("https://img.logo.dev/huge.webp", "light", fakeFetch);
-  assert(!result.ok && result.code === "LOGO_DOWNLOAD_TOO_LARGE", "cancelled early due to size");
+  const result = await downloadVariant(
+    "https://img.logo.dev/huge.webp",
+    "light",
+    fakeFetch,
+  );
+  assert(
+    !result.ok && result.code === "LOGO_DOWNLOAD_TOO_LARGE",
+    "cancelled early due to size",
+  );
   assert(Boolean(cancelled), "underlying stream cancelled");
 });

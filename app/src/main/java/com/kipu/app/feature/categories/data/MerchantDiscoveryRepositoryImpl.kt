@@ -84,6 +84,6 @@ class MerchantDiscoveryRepositoryImpl @Inject constructor(
         return MerchantCatalogEntry(MerchantId(dto.id), dto.name, CategoryRules.normalizeText(dto.normalizedName),
             dto.isActive, dto.defaultCategoryId?.let(::CategoryId), dto.priority, dto.logoKey, dto.brandColor,
             MerchantLogoUrlResolver.resolve(BuildConfig.SUPABASE_URL, dto.logoPath),
-            MerchantLogoUrlResolver.resolve(BuildConfig.SUPABASE_URL, dto.logoDarkPath))
+            MerchantLogoUrlResolver.resolve(BuildConfig.SUPABASE_URL, dto.logoDarkPath), dto.domain)
     }
 }

@@ -56,3 +56,15 @@ La primera repetición detectó que la regla local omitía «celular» en singul
 Gradle aprobó la suite completa y compiló debug y release. Pasaron 1.932 de 1.933 casos, con una omisión preexistente de PDFs privados y cero fallos. Deno aprobó 11 de 11 casos, formato y lint.
 
 Se descartaron todos los borradores. Supabase confirmó cero altas de movimientos en la cuenta QA durante la fase.
+
+## Comercios nuevos con logo
+
+La consulta de metadatos de Logo.dev había dejado a Yopo en `NOT_INDEXED`, con las dos rutas de Storage vacías. Brand Search sí devolvía una imagen para `yopo.pe`, pero la sincronización terminaba antes de descargarla. La revisión mostraba las iniciales y el detalle usaba el ícono del tipo de movimiento.
+
+`merchant-search` v4 y `merchant-logo-sync` v13 están activas. Si faltan los metadatos, la sincronización usa la imagen de Brand Search cuando coincide con el dominio confirmado. Pide ambas variantes con una respuesta 404 si falta el logo, guarda los archivos en Storage y recupera la entrada por ID con las rutas actualizadas. En Android la búsqueda comienza al revisar la interpretación. Un resultado claro muestra el logo en la fila y los casos ambiguos piden confirmar el comercio. Al guardar, el movimiento queda asociado a la entrada global o al comercio privado con iniciales.
+
+En el A16 se guardaron nueve gastos en Efectivo. Crepier, LEGO®, IKEA, Patagonia, Samsonite y Tai Loy SA ingresaron al catálogo global. Se recuperó el logo de Yopo. Amazunia Bruma y Taller Nimbo Sauce quedaron como comercios privados. Los siete logos y las dos iniciales aparecieron en revisión, Movimientos y detalle. Se comprobaron los 14 archivos WebP de Storage y los nueve gastos quedaron activos como `CONFIRMED` en Supabase. [Batería con montos, categorías y capturas](bateria-comercios-logo.md)
+
+Los nueve comercios y sus categorías se reconocieron por texto en el teléfono antes y después de reiniciar. El dictado sintético de Yopo también se resolvió en el teléfono. En la otra prueba de voz, Android transcribió Crepier como «Cretiere». La casilla «Recordar» sigue desmarcada por defecto. Se confirmó la preferencia de los siete comercios globales en Supabase. Las dos preferencias privadas persistieron en el A16 tras reiniciar, ya que el RPC de preferencias admite comercios globales.
+
+Gradle completó `:app:testDebugUnitTest`, `:app:assembleDebug` y `:app:assembleRelease`. Pasaron 1.935 casos y quedó una omisión preexistente de PDFs privados. Deno aprobó 53 casos de `merchant-search`, `merchant-logo-sync` y `parse-movement`. Se actualizó la APK release con R8 y firma debug mediante `adb install -r`, con la sesión QA existente.

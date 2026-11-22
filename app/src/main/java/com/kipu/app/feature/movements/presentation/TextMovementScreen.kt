@@ -221,8 +221,12 @@ internal fun TextMovementScreen(
                             DraftField.AMOUNT -> stringResource(R.string.text_movement_block_amount)
                             DraftField.CATEGORY -> stringResource(R.string.text_movement_block_category)
                             DraftField.ACCOUNT -> stringResource(R.string.text_movement_block_account)
-                            else -> if (state.drafts.size == 1) stringResource(R.string.text_movement_save)
-                                else stringResource(R.string.text_movement_save_multiple, state.drafts.size)
+                            else -> when {
+                                state.searchingMerchant -> stringResource(R.string.text_movement_searching_logo)
+                                state.choosingMerchant -> stringResource(R.string.text_movement_confirm_merchant)
+                                state.drafts.size == 1 -> stringResource(R.string.text_movement_save)
+                                else -> stringResource(R.string.text_movement_save_multiple, state.drafts.size)
+                            }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = close, enabled = !state.busy, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {

@@ -52,6 +52,7 @@ data class MerchantDiscoveryUi(
     val onCreatePrivate: () -> Unit,
     val onClearError: () -> Unit,
     val onAddedMerchantConsumed: () -> Unit,
+    val preferCatalogSelection: Boolean = true,
 )
 
 /** Binds [MerchantDiscoveryViewModel] for the screen that hosts the merchant picker. */
@@ -114,7 +115,9 @@ internal fun MerchantDiscoverySection(
                     MerchantCandidateItem(
                         candidate = candidate,
                         enabled = !busy,
-                        onClick = { if (!onPickExisting(candidate)) discovery.onAddCandidate(candidate) },
+                        onClick = {
+                            if (!discovery.preferCatalogSelection || !onPickExisting(candidate)) discovery.onAddCandidate(candidate)
+                        },
                     )
                 }
             }

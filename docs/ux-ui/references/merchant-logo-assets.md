@@ -166,6 +166,22 @@ Tras `addedMerchant`, seleccionar su ID en el flujo de movimiento y consumir el 
 Mostrar crear privado tanto sin resultados como opcion explicita del usuario.
 La UI final se integra por separado; no hay typeahead remoto ni pruebas en telefono en M3.
 
+### Logos en la revisión por texto y voz (fase 3f)
+
+Interpretar permite buscar el nombre del comercio en Logo.dev al abrir la revisión. Los demás
+selectores conservan la búsqueda bajo demanda. La consulta contiene el nombre y omite la frase
+completa, la nota, la categoría, el monto y la cuenta. Un resultado único y de nombre exacto se
+puede previsualizar en la fila. Las coincidencias múltiples o inciertas se eligen en el selector.
+Al guardar, se registra el candidato por dominio o el nombre como comercio privado si corresponde.
+«Recordar» sigue desmarcado inicialmente en este flujo.
+
+Si el endpoint de Logo.dev para el dominio devuelve `NOT_INDEXED` o `NOT_FOUND`, el servidor
+comprueba si la búsqueda devuelve una imagen del mismo dominio. Solicita ambas variantes con
+`fallback=404` para descartar monogramas del proveedor, identifica el contenido con SHA-256 y
+publica ambas rutas en Storage. Un comercio confirmado que aún carece de logo puede volver a
+intentar la recuperación desde la revisión. La misma ruta se consume en el borrador, la lista y
+el detalle.
+
 ### Despliegue (coordinador)
 
 1. Revisar y aplicar `supabase/migrations/20261102222216_merchant_discovery.sql` despues de

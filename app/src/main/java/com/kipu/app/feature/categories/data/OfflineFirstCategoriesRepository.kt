@@ -547,6 +547,7 @@ class OfflineFirstCategoriesRepository @Inject constructor(
             com.kipu.app.BuildConfig.SUPABASE_URL,
             entity.logoDarkPath,
         ),
+        domain = entity.domain,
     )
 
     override fun observeMerchantAliasRules(userId: UserId): Flow<List<MerchantAliasRule>> {
