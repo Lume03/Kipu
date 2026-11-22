@@ -48,7 +48,7 @@ class MovementAiApi @Inject constructor(
     private val http: HttpClient,
     private val sessions: AuthenticatedSessionProvider,
 ) {
-    internal suspend fun quota(owner: String): MovementAiResponse? = withTimeoutOrNull(8_000) {
+    internal suspend fun quota(owner: String): MovementAiResponse? = withTimeoutOrNull(2_500) {
         val session = sessions.currentSession()?.takeIf { it.userId.toString() == owner }
             ?: return@withTimeoutOrNull null
         http.get("functions/v1/parse-movement") {
@@ -56,7 +56,7 @@ class MovementAiApi @Inject constructor(
         }.body<MovementAiResponse>()
     }
 
-    internal suspend fun parse(owner: String, request: MovementAiRequest): MovementAiResponse? = withTimeoutOrNull(18_000) {
+    internal suspend fun parse(owner: String, request: MovementAiRequest): MovementAiResponse? = withTimeoutOrNull(9_000) {
         val session = sessions.currentSession()?.takeIf { it.userId.toString() == owner }
             ?: return@withTimeoutOrNull null
         http.post("functions/v1/parse-movement") {

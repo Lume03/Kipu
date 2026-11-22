@@ -69,6 +69,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val replacingAccount = value.account != null || value.accountAlternatives.isNotEmpty()
         return draft.copy(
             type = type,
+            typeIdentified = draft.typeIdentified || value.typeIdentified,
             amountMinor = value.amount ?: draft.amountMinor,
             categoryId = if (replacingCategory) value.categoryId else draft.categoryId.takeIf { categoryCompatible },
             categoryAlternatives = if (replacingCategory || type != draft.type) value.alternatives else draft.categoryAlternatives,
@@ -112,10 +113,17 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             rule != null -> listOfNotNull(findCategory(categories, rule.first))
             else -> emptyList()
         }
+        val categoryId = category ?: alternatives.singleOrNull()
+        val categoryChoices = listOfNotNull(categoryId).ifEmpty { alternatives }
+        val creditOnly = payment.options.isNotEmpty() && payment.options.all { it.isCredit }
         return Fields(
             type = type,
+            typeIdentified = type != null || merchant != null || creditOnly ||
+                (categoryChoices.isNotEmpty() && categoryChoices.all { id ->
+                    categories.any { it.id == id && it.type == effectiveType }
+                }),
             amount = amount(payment.amountText),
-            categoryId = category ?: alternatives.singleOrNull(),
+            categoryId = categoryId,
             alternatives = alternatives.takeIf { it.size > 1 }.orEmpty(),
             account = payment.selected,
             currency = currency,
@@ -132,6 +140,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
 
     private data class Fields(
         val type: MovementType?,
+        val typeIdentified: Boolean,
         val amount: Long?,
         val categoryId: String?,
         val alternatives: List<String>,
@@ -144,6 +153,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
     ) {
         fun toDraft(today: LocalDate) = MovementDraft(
             type = type ?: MovementType.EXPENSE,
+            typeIdentified = typeIdentified,
             amountMinor = amount,
             categoryId = categoryId,
             accountId = account?.id,

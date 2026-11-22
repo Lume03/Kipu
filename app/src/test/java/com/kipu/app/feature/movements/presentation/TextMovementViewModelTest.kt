@@ -20,6 +20,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,7 +53,7 @@ class TextMovementViewModelTest {
         Dispatchers.setMain(dispatcher)
         coEvery { store.loadContext("owner") } returns textDraftTestContext
         val parser = LocalRuleParser()
-        coEvery { interpretation.interpret("owner", any(), textDraftTestContext, any()) } answers {
+        coEvery { interpretation.interpret("owner", any(), textDraftTestContext, any(), any()) } answers {
             MovementInterpretationResult(parser.parse(secondArg(), thirdArg()))
         }
         viewModel = TextMovementViewModel(session, store, parser, interpretation)
@@ -64,7 +65,6 @@ class TextMovementViewModelTest {
     @Test
     fun missingAmountAndUnknownAccountBlockSave() = runTest {
         interpret("Pagué el taxi")
-        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         assertEquals(DraftField.AMOUNT, viewModel.state.value.blockingField)
         assertFalse(viewModel.state.value.canSave)
@@ -81,7 +81,6 @@ class TextMovementViewModelTest {
     @Test
     fun partialCorrectionOnlyChangesAmount() = runTest {
         interpret("Gasté 35 en almuerzo con BCP ayer")
-        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         val before = viewModel.state.value.drafts.single()
         assertTrue(viewModel.correct(0, "fueron 45"))
@@ -93,10 +92,9 @@ class TextMovementViewModelTest {
         val text = "Pagué treinta por almuerzo con efectivo"
         val drafts = LocalRuleParser().parse("Gasté 30 en almuerzo con efectivo", textDraftTestContext)
         val quota = MovementAiQuota(1, 100)
-        coEvery { interpretation.interpret("owner", text, textDraftTestContext, any()) } returns
+        coEvery { interpretation.interpret("owner", text, textDraftTestContext, any(), any()) } returns
             MovementInterpretationResult(drafts, InterpretationStatus.AI, quota)
         viewModel.interpretVoice(text)
-        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         val state = viewModel.state.value
         assertEquals(MovementSource.VOICE, state.captureSource)
@@ -107,9 +105,33 @@ class TextMovementViewModelTest {
     }
 
     @Test
+    fun waitingForAiShowsTheActiveStepAndHidesQuotaOnFailure() = runTest {
+        val phrase = "Pagué treinta por almuerzo con efectivo"
+        val response = CompletableDeferred<MovementInterpretationResult>()
+        coEvery { interpretation.interpret("owner", phrase, textDraftTestContext, any(), any()) } coAnswers {
+            arg<() -> Unit>(3).invoke()
+            response.await()
+        }
+        interpret(phrase)
+        runCurrent()
+        assertTrue(viewModel.state.value.busy)
+        assertTrue(viewModel.state.value.requestingAi)
+        assertNull(viewModel.state.value.aiQuota)
+        response.complete(MovementInterpretationResult(
+            LocalRuleParser().parse(phrase, textDraftTestContext),
+            InterpretationStatus.UNAVAILABLE,
+            MovementAiQuota(5, 100),
+        ))
+        runCurrent()
+        assertFalse(viewModel.state.value.busy)
+        assertFalse(viewModel.state.value.requestingAi)
+        assertEquals(InterpretationStatus.UNAVAILABLE, viewModel.state.value.interpretationStatus)
+        assertNull(viewModel.state.value.aiQuota)
+    }
+
+    @Test
     fun pickingCategoryAlternativeResolvesReview() = runTest {
         interpret("50 en Tambo con efectivo")
-        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         val draft = viewModel.state.value.drafts.single()
         assertEquals(listOf("food", "home"), draft.categoryAlternatives)
@@ -124,10 +146,9 @@ class TextMovementViewModelTest {
         val second = DraftAccount("qore", "Qore", Currency.PEN, isCredit = true)
         val context = textDraftTestContext.copy(accounts = textDraftTestContext.accounts + second)
         coEvery { store.loadContext("owner") } returns context
-        coEvery { interpretation.interpret("owner", phrase, context, any()) } returns
+        coEvery { interpretation.interpret("owner", phrase, context, any(), any()) } returns
             MovementInterpretationResult(LocalRuleParser().parse(phrase, context))
         interpret(phrase)
-        advanceTimeBy(1_000)
         runCurrent()
         val before = viewModel.state.value.drafts.single()
         assertEquals(listOf("visa", "qore"), before.accountAlternatives)
@@ -143,7 +164,6 @@ class TextMovementViewModelTest {
     @Test
     fun duplicateRequiresExplicitConfirmation() = runTest {
         interpret("Taxi 12 con efectivo")
-        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         coEvery { store.save("owner", any(), false, MovementSource.TEXT) } throws TextMovementWriteException(TextMovementWriteIssue.DUPLICATE)
         coEvery { store.save("owner", any(), true, MovementSource.TEXT) } returns listOf("id")
@@ -160,7 +180,6 @@ class TextMovementViewModelTest {
     @Test
     fun undoReversesAllMovementsInTheBatchOnce() = runTest {
         interpret("Taxi 12 con efectivo y almuerzo 28 en BCP")
-        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         val drafts = viewModel.state.value.drafts
         val ids = listOf("taxi", "almuerzo")
@@ -179,7 +198,6 @@ class TextMovementViewModelTest {
     @Test
     fun undoExpiresAfterSixSeconds() = runTest {
         interpret("Taxi 12 con efectivo")
-        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         coEvery { store.save("owner", any(), false, MovementSource.TEXT) } returns listOf("id")
         viewModel.save()
@@ -197,7 +215,6 @@ class TextMovementViewModelTest {
     @Test
     fun voiceUsesTheSameDraftAndStoresItsOriginAfterConfirmation() = runTest {
         viewModel.interpretVoice("Taxi 12 con efectivo")
-        advanceTimeBy(1_000) // "Interpretando" stays up for a minimum time
         runCurrent()
         val draft = viewModel.state.value.drafts.single()
         assertEquals(1200L, draft.amountMinor)

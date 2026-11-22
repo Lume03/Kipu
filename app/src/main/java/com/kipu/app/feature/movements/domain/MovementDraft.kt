@@ -42,8 +42,10 @@ data class MovementDraft(
     val merchantId: String? = null,
     val categoryAlternatives: List<String> = emptyList(),
     val accountAlternatives: List<String> = emptyList(),
+    val typeIdentified: Boolean = true,
 ) {
     fun status(field: DraftField): DraftStatus = when (field) {
+        DraftField.TYPE -> if (typeIdentified) DraftStatus.OK else DraftStatus.MISSING
         DraftField.AMOUNT -> if (amountMinor == null) DraftStatus.MISSING else DraftStatus.OK
         DraftField.CATEGORY -> when {
             categoryAlternatives.size > 1 -> DraftStatus.REVIEW

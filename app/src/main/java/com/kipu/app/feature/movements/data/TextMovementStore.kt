@@ -42,7 +42,10 @@ import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 enum class TextMovementWriteIssue { DUPLICATE, SAVE_FAILED, UNDO_FAILED }
 class TextMovementWriteException(val issue: TextMovementWriteIssue) : IllegalStateException()
@@ -59,9 +62,16 @@ class TextMovementStore @Inject constructor(
     private val syncScheduler: MovementSyncScheduler,
     private val displayPreferences: MovementDisplayPreferences,
 ) {
-    suspend fun loadContext(owner: String): MovementDraftContext {
+    suspend fun loadContext(owner: String): MovementDraftContext = withContext(Dispatchers.Default) {
         val user = UserId(owner)
-        val eligible = observeCategories(user).first().flatMap { root ->
+        val categoryItems = async { observeCategories(user).first() }
+        val activeAccounts = async { instruments.observeAccounts(activeOnly = true).first() }
+        val activeCards = async { instruments.observeCards(activeOnly = true).first() }
+        val catalogItems = async { categories.observeMerchantCatalog().first() }
+        val merchantAliases = async { categories.observeMerchantAliasRules(user).first() }
+        val merchantPreferences = async { categories.observeMerchantCategoryPreferences(user).first() }
+
+        val eligible = categoryItems.await().flatMap { root ->
             (listOf(root) + root.subcategories).filter { item ->
                 !root.category.isPlanLocked && !item.category.isPlanLocked &&
                     CategoryRules.isEligibleForAssignment(item.category, root.category)
@@ -82,7 +92,7 @@ class TextMovementStore @Inject constructor(
                 parentName = parent?.displayName,
             )
         }
-        val accounts = instruments.observeAccounts(activeOnly = true).first()
+        val accounts = activeAccounts.await()
             .filter { it.userId == user && !it.isPlanLocked && !it.isArchived && it.type != AccountType.CREDIT_LIABILITY }
             .map { account ->
                 val preset = account.preset?.takeUnless { it == AccountPreset.GENERIC }
@@ -90,7 +100,7 @@ class TextMovementStore @Inject constructor(
                     else listOfNotNull(preset?.defaultName, preset?.name?.replace('_', ' '))
                 DraftAccount(account.id.value, account.alias, account.currency, aliases, accountType = account.type)
             }
-        val cards = instruments.observeCards(activeOnly = true).first().filterIsInstance<CreditCard>()
+        val cards = activeCards.await().filterIsInstance<CreditCard>()
             .filter { it.userId == user && !it.isPlanLocked && !it.isArchived }
             .map { card ->
                 val product = CardStylePresets.byId(card.stylePresetId)?.takeUnless { it.institutionCode == "KIPU" }
@@ -102,12 +112,12 @@ class TextMovementStore @Inject constructor(
                     isCredit = true, issuer = card.issuer, network = card.network.name, lastFour = card.lastFourDigits,
                 )
             }
-        val catalog = categories.observeMerchantCatalog().first()
-        val aliasRules = categories.observeMerchantAliasRules(user).first()
-        val preferences = categories.observeMerchantCategoryPreferences(user).first()
+        val catalog = catalogItems.await()
+        val aliasRules = merchantAliases.await()
+        val preferences = merchantPreferences.await()
         val merchantsById = catalog.filter { it.isActive }.associateBy { it.id }
         val classificationCategories = availableCategories.map { it.category }
-        return MovementDraftContext(LocalDate.now(), assignments, accounts + cards) { text, type ->
+        MovementDraftContext(LocalDate.now(), assignments, accounts + cards) { text, type ->
             val aliasText = (merchantPhrase.find(text) ?: merchantPaymentPhrase.find(text))
                 ?.groupValues?.get(1)?.trim() ?: text
             val alias = listOf(aliasText, aliasText.replace(merchantArticle, ""), text).asSequence()

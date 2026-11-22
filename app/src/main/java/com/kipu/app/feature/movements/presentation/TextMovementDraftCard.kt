@@ -126,7 +126,7 @@ internal fun TextMovementDraftCard(
                 if (draft.type != type) edit {
                     val valid = context.categories.any { cat -> cat.id == it.categoryId && (cat.type == null || cat.type == type) }
                     val credit = context.accounts.any { acc -> acc.id == it.accountId && acc.isCredit }
-                    it.copy(type = type, categoryId = it.categoryId.takeIf { valid }, categoryAlternatives = emptyList(),
+                    it.copy(type = type, typeIdentified = true, categoryId = it.categoryId.takeIf { valid }, categoryAlternatives = emptyList(),
                         accountId = it.accountId.takeUnless { type == MovementType.INCOME && credit },
                         accountAlternatives = it.accountAlternatives.filter { id ->
                             context.accounts.any { account -> account.id == id &&

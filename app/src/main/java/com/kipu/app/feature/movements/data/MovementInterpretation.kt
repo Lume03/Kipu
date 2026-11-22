@@ -12,6 +12,8 @@ import java.time.LocalDate
 import javax.inject.Inject
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal enum class InterpretationStatus { LOCAL, AI, OFFLINE, QUOTA, DAILY_LIMIT, CONSENT_OFF, DISABLED, UNAVAILABLE }
 
@@ -20,6 +22,8 @@ internal data class MovementInterpretationResult(
     val status: InterpretationStatus = InterpretationStatus.LOCAL,
     val quota: MovementAiQuota? = null,
 )
+
+private val aiFields = listOf(DraftField.AMOUNT, DraftField.TYPE, DraftField.CATEGORY)
 
 class MovementInterpretation @Inject constructor(
     private val parser: LocalRuleParser,
@@ -31,13 +35,13 @@ class MovementInterpretation @Inject constructor(
         owner: String,
         phrase: String,
         context: MovementDraftContext,
+        onRequestingAi: () -> Unit = {},
         isCurrentOwner: () -> Boolean,
     ): MovementInterpretationResult {
-        val local = parser.parse(phrase, context)
+        val local = withContext(Dispatchers.Default) { parser.parse(phrase, context) }
         val result = MovementInterpretationResult(local)
         if (local.isNotEmpty() && local.none { draft ->
-            listOf(DraftField.AMOUNT, DraftField.CATEGORY, DraftField.ACCOUNT)
-                .any { draft.status(it) == DraftStatus.MISSING }
+            aiFields.any { draft.status(it) == DraftStatus.MISSING }
         }) return result
         if (!parser.supports(phrase) || !isCurrentOwner()) return result
         if (!network.isOnline()) return result.copy(status = InterpretationStatus.OFFLINE)
@@ -56,14 +60,15 @@ class MovementInterpretation @Inject constructor(
             moneda = currency.name,
         )
         try {
+            onRequestingAi()
             val status = api.quota(owner)
-            status?.blockedStatus()?.let { return result.copy(status = it, quota = status.quota) }
+            status?.blockedStatus()?.let { return result.copy(status = it) }
             val quota = status?.quota ?: return result.copy(status = InterpretationStatus.UNAVAILABLE)
-            if (quota.used >= quota.limit) return result.copy(status = InterpretationStatus.QUOTA, quota = quota)
+            if (quota.used >= quota.limit) return result.copy(status = InterpretationStatus.QUOTA)
             if (!isCurrentOwner() || !consent.enabled(owner)) return result
             if (!network.isOnline()) return result.copy(status = InterpretationStatus.OFFLINE)
             val response = api.parse(owner, request) ?: return result.copy(status = InterpretationStatus.UNAVAILABLE)
-            response.blockedStatus()?.let { return result.copy(status = it, quota = response.quota) }
+            response.blockedStatus()?.let { return result.copy(status = it) }
             if (response.quota == null) return result.copy(status = InterpretationStatus.UNAVAILABLE)
             val drafts = if (local.isEmpty() || local.size == response.movimientos.size) {
                 response.movimientos.mapIndexed { index, suggestion ->
@@ -71,19 +76,27 @@ class MovementInterpretation @Inject constructor(
                     val suggestedAmount = suggestion.monto?.let { (it * 100).roundToLong() }
                     if (local.size > 1 && (known?.amountMinor == null || known.amountMinor != suggestedAmount ||
                         local.count { it.amountMinor == suggestedAmount } != 1)) return@mapIndexed requireNotNull(known)
-                    val type = known?.type ?: if (suggestion.tipo == "ingreso") MovementType.INCOME else MovementType.EXPENSE
+                    val suggestedType = when (suggestion.tipo) {
+                        "ingreso" -> MovementType.INCOME
+                        "gasto" -> MovementType.EXPENSE
+                        else -> null
+                    }
+                    val type = known?.type?.takeIf { known.typeIdentified }
+                        ?: suggestedType ?: known?.type ?: MovementType.EXPENSE
                     val category = context.categories.singleOrNull {
                         it.name.trim() == suggestion.categoria && (it.type == null || it.type == type)
                     }
                     val account = accounts.singleOrNull {
                         it.name.trim() == suggestion.cuenta && (!it.isCredit || type == MovementType.EXPENSE)
                     }
-                    val base = known ?: MovementDraft(type = type, date = context.today)
+                    val base = known ?: MovementDraft(type = type, date = context.today, typeIdentified = false)
                     base.copy(
+                        type = type,
+                        typeIdentified = base.typeIdentified || suggestedType != null,
                         amountMinor = base.amountMinor ?: suggestedAmount,
                         categoryId = base.categoryId ?: category?.id.takeIf { base.categoryAlternatives.isEmpty() },
                         accountId = base.accountId ?: account?.id.takeIf { base.accountAlternatives.isEmpty() },
-                        currency = base.currency ?: currency,
+                        currency = base.currency ?: account?.currency ?: currency.takeIf { known == null },
                         date = if (known != null && (local.size > 1 || parser.explicitDate(phrase, context.today) != null)) known.date
                             else suggestion.fecha?.let(LocalDate::parse) ?: base.date,
                         note = base.note.ifBlank { suggestion.nota.orEmpty() },
@@ -91,7 +104,9 @@ class MovementInterpretation @Inject constructor(
                 }.filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() ||
                     it.accountId != null || it.accountAlternatives.isNotEmpty() }
             } else local
-            return MovementInterpretationResult(drafts.ifEmpty { local }, InterpretationStatus.AI, response.quota)
+            val completed = drafts.ifEmpty { local }
+            if (completed == local) return result.copy(status = InterpretationStatus.UNAVAILABLE)
+            return MovementInterpretationResult(completed, InterpretationStatus.AI, response.quota)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {

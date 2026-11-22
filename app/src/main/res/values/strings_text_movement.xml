@@ -8,22 +8,32 @@
     <string name="text_movement_form_description">Los campos de siempre, uno por uno.</string>
     <string name="text_movement_title">Escribe tu movimiento</string>
     <string name="text_movement_phrase">Frase del movimiento</string>
-    <string name="text_movement_placeholder">Ej. pagué 28 de almuerzo con Visa ayer</string>
-    <string name="text_movement_help">Toca un ejemplo o escribe el tuyo. Si falta algo, te lo pido en la revisión.</string>
+    <string name="text_movement_placeholder">Ej. Taxi 12 ayer con efectivo</string>
+    <string name="text_movement_dictate">Dictar el movimiento</string>
+    <string name="text_movement_examples_title">Prueba un ejemplo</string>
+    <string name="text_movement_example_taxi">Taxi</string>
+    <string name="text_movement_example_lunch">Almuerzo</string>
+    <string name="text_movement_example_market">Supermercado</string>
+    <string name="text_movement_suggestion_taxi">Taxi 12 ayer con efectivo</string>
+    <string name="text_movement_suggestion_lunch">Gasté 30 en almuerzo con efectivo</string>
+    <string name="text_movement_suggestion_market">Gasté 86.40 en el supermercado hoy</string>
     <string name="text_movement_interpret">Interpretar</string>
+    <string name="text_movement_interpret_empty">Escribe una frase para interpretar</string>
     <string name="text_movement_review">Revisa antes de guardar</string>
     <string name="text_movement_review_multiple">Revisa los %1$d movimientos</string>
     <string name="text_movement_source">Texto</string>
     <string name="text_movement_understood">Entendí</string>
     <string name="text_movement_edit_phrase">Editar la frase</string>
-    <string name="text_movement_local">Interpretado en tu teléfono.</string>
-    <string name="text_movement_ai">Parte con IA. Se envió solo el texto, con los nombres de cuentas y categorías.</string>
-    <string name="text_movement_ai_count">%1$d de %2$d interpretaciones con IA este mes.</string>
-    <string name="text_movement_offline">Sin conexión. Puedes completar lo que falta y guardar sin internet.</string>
-    <string name="text_movement_quota_exhausted">Alcanzaste tu cuota de IA de este mes. Puedes completar lo que falta a mano.</string>
-    <string name="text_movement_daily_limit">La IA alcanzó el límite de hoy. Puedes completar lo que falta a mano.</string>
-    <string name="text_movement_ai_unavailable">La IA no pudo ayudar. Puedes completar el movimiento a mano.</string>
-    <string name="text_movement_ai_consent_off">Puedes completar el borrador a mano o activar la ayuda de IA en Ajustes → Datos y privacidad.</string>
+    <string name="text_movement_phrase_quote">“%1$s”</string>
+    <string name="text_movement_local">En tu teléfono</string>
+    <string name="text_movement_ai">Con IA</string>
+    <string name="text_movement_ai_count">Con IA · %1$d/%2$d</string>
+    <string name="text_movement_ai_count_accessible">Con IA, %1$d de %2$d interpretaciones este mes.</string>
+    <string name="text_movement_offline">Sin conexión. Puedes completar el borrador en tu teléfono.</string>
+    <string name="text_movement_quota_exhausted">Alcanzaste la cuota de IA del mes. Puedes completar el borrador a mano.</string>
+    <string name="text_movement_daily_limit">La IA alcanzó su límite de hoy. Puedes completar el borrador a mano.</string>
+    <string name="text_movement_ai_unavailable">La IA no completó el borrador. Puedes editarlo a mano.</string>
+    <string name="text_movement_ai_consent_off">Puedes activar la ayuda de IA en Ajustes → Datos y privacidad.</string>
     <string name="text_movement_ai_disabled">La IA aún no está disponible para esta cuenta. Puedes completar el borrador a mano.</string>
     <string name="text_movement_ai_consent_title">Interpretar movimientos con IA</string>
     <string name="text_movement_ai_consent_description">Si faltan datos, Kipu puede enviar tu frase escrita o dictada a Google Gemini, junto con la fecha, moneda y nombres de cuentas y categorías. Evita incluir datos personales en la frase.</string>
@@ -74,13 +84,6 @@
     <string name="text_movement_unset_amount">Sin monto</string>
     <string name="text_movement_account_with_currency">%1$s · %2$s</string>
     <string name="text_movement_undo_reason">Deshacer registro por texto</string>
-    <string-array name="text_movement_examples">
-        <item>Gasté 35 soles en almuerzo con la tarjeta BCP ayer</item>
-        <item>Pagué el taxi</item>
-        <item>50 en Tambo</item>
-        <item>Taxi 12 y almuerzo 28</item>
-        <item>Supermercado 86.40 hoy</item>
-    </string-array>
     <string name="text_movement_interpreting">Interpretando…</string>
     <string name="text_movement_you_wrote">Escribiste</string>
     <string name="text_movement_you_said">Dijiste</string>
@@ -88,8 +91,8 @@
     <string name="text_movement_step_voice_hint">en tu teléfono</string>
     <string name="text_movement_step_rules">Reglas básicas</string>
     <string name="text_movement_step_rules_hint">gratis, sin red</string>
-    <string name="text_movement_step_ai">IA</string>
-    <string name="text_movement_step_ai_hint">solo si falta algo</string>
+    <string name="text_movement_step_ai">Consulta con IA</string>
+    <string name="text_movement_step_ai_hint">En curso…</string>
     <string name="text_movement_merchant">Comercio</string>
     <string name="text_movement_optional">Opcional</string>
     <string name="text_movement_note_placeholder">Agregar una nota</string>

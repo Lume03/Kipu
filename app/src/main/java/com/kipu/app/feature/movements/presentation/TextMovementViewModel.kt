@@ -39,6 +39,7 @@ internal data class TextMovementState(
     val error: TextMovementError? = null,
     val interpretationStatus: InterpretationStatus = InterpretationStatus.LOCAL,
     val aiQuota: MovementAiQuota? = null,
+    val requestingAi: Boolean = false,
 ) {
     val blockingField: DraftField?
         get() = drafts.firstNotNullOfOrNull { it.blockingField }
@@ -111,27 +112,28 @@ class TextMovementViewModel @Inject constructor(
         val current = _state.value
         val user = owner ?: return
         if (current.busy || current.phrase.isBlank()) return
-        _state.update { it.copy(busy = true, error = null, interpretationStatus = InterpretationStatus.LOCAL, aiQuota = null) }
+        _state.update { it.copy(busy = true, error = null, interpretationStatus = InterpretationStatus.LOCAL,
+            aiQuota = null, requestingAi = false) }
         interpreting = viewModelScope.launch {
-            val startedAt = System.currentTimeMillis()
             try {
                 val context = store.loadContext(user)
                 if (user != owner) return@launch
-                val result = interpretation.interpret(user, current.phrase, context) { user == owner }
-                // Keep "Interpretando" on screen briefly so the step list reads as feedback, not a flicker.
-                delay((MIN_INTERPRETING_MILLIS - (System.currentTimeMillis() - startedAt)).coerceAtLeast(0))
+                val result = interpretation.interpret(user, current.phrase, context, onRequestingAi = {
+                    if (user == owner) _state.update { it.copy(requestingAi = true) }
+                }) { user == owner }
                 if (user != owner) return@launch
                 _state.update {
                     it.copy(context = context, drafts = result.drafts, possibleDuplicate = false,
                         error = TextMovementError.UNRECOGNIZED.takeIf { result.drafts.isEmpty() },
-                        interpretationStatus = result.status, aiQuota = result.quota)
+                        interpretationStatus = result.status,
+                        aiQuota = result.quota.takeIf { result.status == InterpretationStatus.AI })
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 if (user == owner) _state.update { it.copy(error = TextMovementError.LOAD_FAILED) }
             } finally {
-                if (user == owner) _state.update { it.copy(busy = false) }
+                if (user == owner) _state.update { it.copy(busy = false, requestingAi = false) }
             }
         }
     }
@@ -248,7 +250,4 @@ class TextMovementViewModel @Inject constructor(
 
     fun clearUndoError() { _undoFailed.value = false }
 
-    private companion object {
-        const val MIN_INTERPRETING_MILLIS = 900L
-    }
 }

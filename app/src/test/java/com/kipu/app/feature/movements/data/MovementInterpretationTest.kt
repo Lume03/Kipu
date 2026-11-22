@@ -1,7 +1,12 @@
 package com.kipu.app.feature.movements.data
 
 import com.kipu.app.feature.auth.data.AuthSessionVerifier
+import com.kipu.app.feature.movements.domain.DraftCategory
+import com.kipu.app.feature.movements.domain.DraftMerchant
+import com.kipu.app.feature.movements.domain.DraftField
+import com.kipu.app.feature.movements.domain.MovementDraftContext
 import com.kipu.app.feature.movements.domain.LocalRuleParser
+import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.textDraftTestContext
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -10,6 +15,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MovementInterpretationTest {
@@ -45,6 +51,62 @@ class MovementInterpretationTest {
     }
 
     @Test
+    fun onlyAccountOrOptionalDateAndNoteNeverCallAi() = runTest {
+        val storeContext = context.copy(
+            categories = context.categories + DraftCategory("convenience", "Tiendas de conveniencia"),
+            resolveMerchant = { _, _ -> DraftMerchant("tambo", "", "convenience") },
+        )
+        val accountMissing = interpret("50 en Tambo", storeContext)
+        assertEquals(DraftField.ACCOUNT, accountMissing.drafts.single().blockingField)
+        assertEquals("convenience", accountMissing.drafts.single().categoryId)
+        assertEquals(InterpretationStatus.LOCAL, accountMissing.status)
+        val optionsReady = interpret("50 en Tambo con efectivo", storeContext)
+        assertEquals(context.today, optionsReady.drafts.single().date)
+        assertEquals("", optionsReady.drafts.single().note)
+        assertEquals(InterpretationStatus.LOCAL, optionsReady.status)
+        assertNoRequests()
+    }
+
+    @Test
+    fun missingCategoryStartsAiAndKeepsKnownAmountAndAccount() = runTest {
+        coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.parse("owner", any()) } returns MovementAiResponse(
+            listOf(MovementAiSuggestion("gasto", 30.0, "Alimentación", null, confianza = 0.9)),
+            quota.copy(used = 1),
+        )
+        var started = false
+        val result = interpret("Gasté 30 en empanadas con efectivo", onRequestingAi = { started = true })
+        assertTrue(started)
+        assertEquals(InterpretationStatus.AI, result.status)
+        assertEquals("food", result.drafts.single().categoryId)
+        assertEquals("cash", result.drafts.single().accountId)
+    }
+
+    @Test
+    fun missingTypeCanBeFilledWhenAmountAndGeneralCategoryAreKnown() = runTest {
+        val neutralContext = context.copy(categories = context.categories + DraftCategory("other", "Varios"))
+        coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.parse("owner", any()) } returns MovementAiResponse(
+            listOf(MovementAiSuggestion("ingreso", 30.0, "Varios", null, confianza = 0.9)),
+            quota.copy(used = 1),
+        )
+        val result = interpret("30 en Varios con efectivo", neutralContext)
+        assertEquals(InterpretationStatus.AI, result.status)
+        assertEquals(MovementType.INCOME, result.drafts.single().type)
+        assertTrue(result.drafts.single().typeIdentified)
+    }
+
+    @Test
+    fun unusableProviderResponseLeavesLocalDraftWithoutQuotaBadge() = runTest {
+        coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.parse("owner", any()) } returns MovementAiResponse(quota = quota.copy(used = 1))
+        val result = interpret()
+        assertEquals(InterpretationStatus.UNAVAILABLE, result.status)
+        assertEquals(parser.parse(incomplete, context), result.drafts)
+        assertNull(result.quota)
+    }
+
+    @Test
     fun rolloutDenialShowsTheReasonWithoutSendingPhrase() = runTest {
         coEvery { api.quota("owner") } returns MovementAiResponse(code = "AI_DISABLED")
         assertEquals(InterpretationStatus.DISABLED, interpret().status)
@@ -66,7 +128,7 @@ class MovementInterpretationTest {
         coEvery { api.quota("owner") } returns MovementAiResponse(quota = exhausted, code = "QUOTA_EXHAUSTED")
         val result = interpret()
         assertEquals(InterpretationStatus.QUOTA, result.status)
-        assertEquals(exhausted, result.quota)
+        assertNull(result.quota)
         assertEquals(parser.parse(incomplete, context), result.drafts)
         coVerify(exactly = 0) { api.parse(any(), any()) }
     }
@@ -98,19 +160,22 @@ class MovementInterpretationTest {
     }
 
     @Test
-    fun quotaRaceFallsBackAndUsesUpdatedCount() = runTest {
+    fun quotaRaceFallsBackWithoutExposingCounter() = runTest {
         coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota.copy(used = 19))
         coEvery { api.parse("owner", any()) } returns MovementAiResponse(
             quota = quota.copy(used = 20), code = "QUOTA_EXHAUSTED",
         )
         val result = interpret()
         assertEquals(InterpretationStatus.QUOTA, result.status)
-        assertEquals(20, result.quota?.used)
+        assertNull(result.quota)
         assertEquals(parser.parse(incomplete, context), result.drafts)
     }
 
-    private suspend fun interpret(phrase: String = incomplete) =
-        interpreter.interpret("owner", phrase, context) { true }
+    private suspend fun interpret(
+        phrase: String = incomplete,
+        draftContext: MovementDraftContext = context,
+        onRequestingAi: () -> Unit = {},
+    ) = interpreter.interpret("owner", phrase, draftContext, onRequestingAi) { true }
 
     private fun assertNoRequests() {
         coVerify(exactly = 0) { api.quota(any()) }
