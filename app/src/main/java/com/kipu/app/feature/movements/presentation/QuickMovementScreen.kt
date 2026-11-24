@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.DirectionsTransit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Link
@@ -766,6 +767,7 @@ fun QuickMovementContent(
                         com.kipu.app.feature.accounts.domain.model.AccountType.DIGITAL_WALLET -> Icons.Default.AccountBalanceWallet
                         com.kipu.app.feature.accounts.domain.model.AccountType.SAVINGS,
                         com.kipu.app.feature.accounts.domain.model.AccountType.BANK -> Icons.Default.AccountBalance
+                        com.kipu.app.feature.accounts.domain.model.AccountType.TRANSPORT_CARD -> Icons.Default.DirectionsTransit
                         com.kipu.app.feature.accounts.domain.model.AccountType.CREDIT_LIABILITY -> Icons.Default.CreditCard
                     }
                     else -> Icons.Default.AccountBalanceWallet
@@ -788,8 +790,11 @@ fun QuickMovementContent(
                 "Crédito · •••• ${card.lastFourDigits}$debt"
             } ?: "Elige dónde registrar este movimiento"
 
-            val sourceBrandName = if (selectedSourceAccount?.type == com.kipu.app.feature.accounts.domain.model.AccountType.CASH) null
-                else selectedSourceAccount?.preset?.name ?: selectedSourceCard?.issuer ?: sourceTitle
+            val sourceBrandName = when (selectedSourceAccount?.type) {
+                com.kipu.app.feature.accounts.domain.model.AccountType.CASH,
+                com.kipu.app.feature.accounts.domain.model.AccountType.TRANSPORT_CARD -> null
+                else -> selectedSourceAccount?.preset?.name ?: selectedSourceCard?.issuer
+            }
             // Account selection row (or transfer grouped card)
             if (uiState.type == MovementType.TRANSFER) {
                 // Grouped Transfer Source & Destination
@@ -849,14 +854,15 @@ fun QuickMovementContent(
                             it.id.value == uiState.selectedDestinationAccountId
                         }
 
+                        val transportDestination = selectedDestination?.type == com.kipu.app.feature.accounts.domain.model.AccountType.TRANSPORT_CARD
                         TransferAccountRow(
                             label = "Cuenta destino / Hacia",
-                            brandName = destinationCard?.issuer ?: selectedDestination?.preset?.name ?: selectedDestination?.alias,
+                            brandName = if (transportDestination) null else destinationCard?.issuer ?: selectedDestination?.preset?.name ?: selectedDestination?.alias,
                             value = destinationCard?.alias ?: destinationCard?.let { "${it.issuer} •••• ${it.lastFourDigits}" } ?: selectedDestination?.alias
                                 ?: if (!hasDestinations) "Sin cuenta destino disponible" else "Seleccionar cuenta destino",
                             supportingText = destinationCard?.let { "Pago de tarjeta · Reduce la deuda" } ?: selectedDestination?.let { "${accountTypeLabel(it.type)} · ${it.currency.name}" }
                                 ?: if (!hasDestinations) "Se requiere otra cuenta distinta en ${uiState.currency}" else "Elige la cuenta que recibirá el monto",
-                            icon = Icons.Default.AccountBalanceWallet,
+                            icon = if (transportDestination) Icons.Default.DirectionsTransit else Icons.Default.AccountBalanceWallet,
                             iconBg = emeraldColors.transferBg,
                             iconTint = emeraldColors.transferBlue,
                             onClick = { showDestinationAccountPicker = true },
@@ -1674,6 +1680,7 @@ private fun accountTypeLabel(type: com.kipu.app.feature.accounts.domain.model.Ac
     com.kipu.app.feature.accounts.domain.model.AccountType.BANK -> "Cuenta bancaria"
     com.kipu.app.feature.accounts.domain.model.AccountType.DIGITAL_WALLET -> "Billetera"
     com.kipu.app.feature.accounts.domain.model.AccountType.CASH -> "Efectivo"
+    com.kipu.app.feature.accounts.domain.model.AccountType.TRANSPORT_CARD -> "Tarjeta de transporte"
     com.kipu.app.feature.accounts.domain.model.AccountType.CREDIT_LIABILITY -> "Pasivo de tarjeta"
 }
 

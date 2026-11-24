@@ -422,6 +422,7 @@
     <string name="analytics_account_savings">Cuenta de ahorros</string>
     <string name="analytics_account_cash">Efectivo</string>
     <string name="analytics_account_wallet">Billetera digital</string>
+    <string name="analytics_account_transport">Tarjeta de transporte</string>
     <string name="analytics_account_income">Ingresos</string>
     <string name="analytics_account_expenses">Gastos</string>
     <string name="analytics_account_movements">Movimientos</string>

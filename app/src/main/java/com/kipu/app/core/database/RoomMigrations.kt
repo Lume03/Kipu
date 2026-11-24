@@ -1626,3 +1626,9 @@ val MIGRATION_40_41 = object : Migration(40, 41) {
             .replace("WHERE user_id = :userId AND", "WHERE 1 = 1 AND"))
     }
 }
+
+val MIGRATION_41_42 = object : Migration(41, 42) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE accounts ADD COLUMN card_last_four TEXT")
+    }
+}

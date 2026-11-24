@@ -81,7 +81,8 @@ open class FakeFinancialInstrumentsRepository : FinancialInstrumentsRepository {
         preset: AccountPreset?,
         colorToken: String?,
         iconToken: String?,
-        operationId: OperationId
+        operationId: OperationId,
+        cardLastFour: String?,
     ): Result<Unit> {
         appearanceUpdates += AppearanceUpdate(accountId, alias, preset, colorToken, iconToken)
         return Result.success(Unit)
@@ -310,7 +311,7 @@ class CreateLiquidAccountTest {
             ),
             AccountPreset.selectableFor(AccountType.SAVINGS),
         )
-        assertEquals(listOf(AccountPreset.YAPE, AccountPreset.PLIN), AccountPreset.selectableFor(AccountType.DIGITAL_WALLET))
+        assertEquals(listOf(AccountPreset.YAPE, AccountPreset.PLIN, AccountPreset.ASTROPAY, AccountPreset.ASTROPAY_GLOBAL, AccountPreset.LEMON), AccountPreset.selectableFor(AccountType.DIGITAL_WALLET))
         assertTrue(AccountPreset.selectableFor(AccountType.CASH).isEmpty())
     }
 

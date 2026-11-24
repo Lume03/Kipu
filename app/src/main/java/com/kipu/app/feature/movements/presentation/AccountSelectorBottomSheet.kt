@@ -152,12 +152,14 @@ private enum class InstrumentFilter {
     ACCOUNTS,
     CARDS,
     CASH,
+    WALLETS,
 }
 
 private sealed interface SelectorItem {
     data class AccountItem(val account: Account) : SelectorItem
     data class CardItem(val card: CreditCard) : SelectorItem
     data class DebitCardItem(val card: DebitCard) : SelectorItem
+    data class FilterReference(val id: String, val label: String, val group: InstrumentFilter) : SelectorItem
 }
 
 /**
@@ -211,6 +213,9 @@ fun AccountSelectorBottomSheet(
     confirmLabel: String = "Listo",
     debitCards: List<DebitCard> = emptyList(),
     onDebitCardSelected: (DebitCard) -> Unit = {},
+    historyAccountOptions: List<MovementReferenceOption> = emptyList(),
+    historyCardOptions: List<MovementReferenceOption> = emptyList(),
+    historyWalletOptions: List<MovementReferenceOption> = emptyList(),
 ) {
     var tempSelectedAccountId by remember(selectedAccountId) { mutableStateOf(selectedAccountId) }
     var tempSelectedCardId by remember(selectedCardId) { mutableStateOf(selectedCardId) }
@@ -218,11 +223,15 @@ fun AccountSelectorBottomSheet(
     var tempCardIds by remember(selectedCardIds) { mutableStateOf(selectedCardIds) }
     var activeFilter by remember { mutableStateOf(InstrumentFilter.ALL) }
     val cardsAllowed = AccountSelectorDefaults.allowsCreditCards(purpose, allowCreditCards)
+    val forHistory = purpose == AccountSelectorPurpose.FILTER
     val cardsArePaymentTargets = purpose == AccountSelectorPurpose.TRANSFER_DESTINATION
 
     // Derive counts directly from live data
-    val validAccounts = remember(accounts) {
-        accounts.filter { it.type != AccountType.CREDIT_LIABILITY }
+    val validAccounts = remember(accounts, purpose) {
+        accounts.filter {
+            it.type != AccountType.CREDIT_LIABILITY &&
+                (purpose != AccountSelectorPurpose.INCOME_DESTINATION || it.type != AccountType.TRANSPORT_CARD)
+        }
     }
     val accountsById = remember(accounts) { accounts.associateBy { it.id.value } }
     val accountsOnly = remember(validAccounts) {
@@ -235,29 +244,26 @@ fun AccountSelectorBottomSheet(
         if (cardsAllowed) creditCards else emptyList()
     }
 
-    val accountsCount = accountsOnly.size
-    val cashCount = cashAccounts.size
-    val cardsCount = cards.size + debitCards.size
-    val totalCount = accountsCount + cashCount + cardsCount
+    val wallets = if (forHistory) accountsOnly.filter { it.type == AccountType.DIGITAL_WALLET } else emptyList()
+    val accountItems = (accountsOnly - wallets.toSet()).map { SelectorItem.AccountItem(it) } +
+        historyAccountOptions.map { SelectorItem.FilterReference(it.id, it.label, InstrumentFilter.ACCOUNTS) }
+    val walletItems = wallets.map { SelectorItem.AccountItem(it) } +
+        historyWalletOptions.map { SelectorItem.FilterReference(it.id, it.label, InstrumentFilter.WALLETS) }
+    val cardItems = cards.map { SelectorItem.CardItem(it) } + debitCards.map { SelectorItem.DebitCardItem(it) } +
+        historyCardOptions.map { SelectorItem.FilterReference(it.id, it.label, InstrumentFilter.CARDS) }
+    val selectableCardIds = (cards + debitCards).map { it.id.value }.toSet() + historyCardOptions.map { it.id }
+    val cashItems = cashAccounts.map { SelectorItem.AccountItem(it) }
+    val accountsCount = accountItems.size
+    val cashCount = cashItems.size
+    val cardsCount = cardItems.size
+    val totalCount = accountsCount + cashCount + cardsCount + walletItems.size
 
-    val displayedItems: List<SelectorItem> = remember(activeFilter, accountsOnly, cashAccounts, cards, debitCards) {
-        when (activeFilter) {
-            InstrumentFilter.ALL -> {
-                accountsOnly.map { SelectorItem.AccountItem(it) } +
-                    cards.map { SelectorItem.CardItem(it) } +
-                    debitCards.map { SelectorItem.DebitCardItem(it) } +
-                    cashAccounts.map { SelectorItem.AccountItem(it) }
-            }
-            InstrumentFilter.ACCOUNTS -> {
-                accountsOnly.map { SelectorItem.AccountItem(it) }
-            }
-            InstrumentFilter.CARDS -> {
-                cards.map { SelectorItem.CardItem(it) } + debitCards.map { SelectorItem.DebitCardItem(it) }
-            }
-            InstrumentFilter.CASH -> {
-                cashAccounts.map { SelectorItem.AccountItem(it) }
-            }
-        }
+    val displayedItems: List<SelectorItem> = when (activeFilter) {
+        InstrumentFilter.ALL -> accountItems + walletItems + cardItems + cashItems
+        InstrumentFilter.ACCOUNTS -> accountItems
+        InstrumentFilter.WALLETS -> walletItems
+        InstrumentFilter.CARDS -> cardItems
+        InstrumentFilter.CASH -> cashItems
     }
 
     ModalBottomSheet(
@@ -352,6 +358,16 @@ fun AccountSelectorBottomSheet(
                     testTag = "chip_filter_accounts",
                 )
 
+                if (forHistory && walletItems.isNotEmpty()) {
+                    FilterPill(
+                        label = "Billeteras",
+                        count = walletItems.size,
+                        selected = activeFilter == InstrumentFilter.WALLETS,
+                        onClick = { activeFilter = InstrumentFilter.WALLETS },
+                        testTag = "chip_filter_wallets",
+                    )
+                }
+
                 if (cardsAllowed) {
                     FilterPill(
                         label = "Tarjetas",
@@ -406,6 +422,7 @@ fun AccountSelectorBottomSheet(
                                 is SelectorItem.AccountItem -> "account_${item.account.id.value}"
                                 is SelectorItem.CardItem -> "card_${item.card.id.value}"
                                 is SelectorItem.DebitCardItem -> "card_${item.card.id.value}"
+                                is SelectorItem.FilterReference -> "${item.group}_${item.id}"
                             }
                         },
                     ) { item ->
@@ -428,6 +445,7 @@ fun AccountSelectorBottomSheet(
                                     linkedAccount = linkedAccount,
                                     balance = balance,
                                     balancesLoaded = balancesLoaded,
+                                    showBalance = !forHistory,
                                     isSelected = isSelected,
                                     isMostUsed = isMostUsed,
                                     multiSelect = multiSelect,
@@ -458,6 +476,7 @@ fun AccountSelectorBottomSheet(
                                     isSelected = isSelected,
                                     multiSelect = multiSelect,
                                     asPaymentTarget = cardsArePaymentTargets,
+                                    showBalance = !forHistory,
                                     onSelect = {
                                         if (multiSelect) {
                                             tempCardIds = tempCardIds.toggle(card.id.value)
@@ -467,6 +486,24 @@ fun AccountSelectorBottomSheet(
                                         }
                                     },
                                 )
+                            }
+                            is SelectorItem.FilterReference -> {
+                                val isCard = item.group == InstrumentFilter.CARDS
+                                SelectableInstrumentSurface(
+                                    isSelected = item.id in (if (isCard) tempCardIds else tempAccountIds),
+                                    multiSelect = true,
+                                    onSelect = {
+                                        if (isCard) tempCardIds = tempCardIds.toggle(item.id)
+                                        else tempAccountIds = tempAccountIds.toggle(item.id)
+                                    },
+                                    contentDesc = item.label,
+                                    testTag = "reference_option_${item.id}",
+                                    modifier = Modifier,
+                                ) {
+                                    val brand = KipuBrand.from(item.label.substringAfterLast(' '))
+                                    BrandLogo(brand = brand, fallbackName = item.label, contentDescription = null, size = 44.dp)
+                                    Text(item.label, Modifier.weight(1f).padding(start = 12.dp))
+                                }
                             }
                             is SelectorItem.DebitCardItem -> {
                                 val card = item.card
@@ -529,8 +566,7 @@ fun AccountSelectorBottomSheet(
                     onClick = {
                         if (multiSelect) {
                             // Drop ids that the current rules hide (e.g. cards when not allowed).
-                            val visibleCardIds = (cards + debitCards).map { it.id.value }.toSet()
-                            onSelectionConfirmed?.invoke(tempAccountIds, tempCardIds.filter { it in visibleCardIds }.toSet())
+                            onSelectionConfirmed?.invoke(tempAccountIds, tempCardIds intersect selectableCardIds)
                             onDismissRequest()
                             return@Button
                         }
@@ -571,7 +607,7 @@ fun AccountSelectorBottomSheet(
                 ) {
                     Text(
                         text = if (multiSelect && (tempAccountIds.size + tempCardIds.size) > 0) {
-                            "$confirmLabel (${tempAccountIds.size + tempCardIds.count { id -> (cards + debitCards).any { it.id.value == id } }})"
+                            "$confirmLabel (${tempAccountIds.size + (tempCardIds intersect selectableCardIds).size})"
                         } else {
                             confirmLabel
                         },
@@ -632,6 +668,7 @@ private fun AccountItemRow(
     linkedAccount: Account?,
     balance: Money?,
     balancesLoaded: Boolean,
+    showBalance: Boolean = true,
     isSelected: Boolean,
     isMostUsed: Boolean,
     multiSelect: Boolean,
@@ -648,7 +685,8 @@ private fun AccountItemRow(
         append(account.alias)
         append(". ")
         append(subtitle)
-        if (balance != null) {
+        if (!showBalance) Unit
+        else if (balance != null) {
             append(if (isAffiliated) ". Saldo compartido con la cuenta afiliada: " else ". Saldo disponible: ")
             if (masked) {
                 append("Monto oculto")
@@ -675,7 +713,7 @@ private fun AccountItemRow(
         modifier = modifier,
         statusText = statusText,
         statusColor = if (isAffiliated) TextSecondarySlate else MintBadgeContent,
-        missingBalanceText = missingBalanceText,
+        missingBalanceText = missingBalanceText.takeIf { showBalance },
         multiSelect = multiSelect,
         testTag = "account_item_${account.id.value}",
         contentDescription = contentDesc,
@@ -690,6 +728,7 @@ private fun CreditCardItemRow(
     isSelected: Boolean,
     multiSelect: Boolean,
     asPaymentTarget: Boolean,
+    showBalance: Boolean = true,
     onSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -706,10 +745,12 @@ private fun CreditCardItemRow(
         append(cardTitle)
         append(". ")
         append(cardSubtitle)
-        append(". Crédito disponible, no es dinero propio: ")
-        append(spoken(availableCredit, "no cargado"))
-        append(". Deuda: ")
-        append(spoken(debt, "no cargada"))
+        if (showBalance) {
+            append(". Crédito disponible, no es dinero propio: ")
+            append(spoken(availableCredit, "no cargado"))
+            append(". Deuda: ")
+            append(spoken(debt, "no cargada"))
+        }
         append(if (isSelected) ". Seleccionada" else ". No seleccionada")
     }
 
@@ -757,7 +798,7 @@ private fun CreditCardItemRow(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            if (isLargeFont) {
+            if (isLargeFont && showBalance) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -800,7 +841,7 @@ private fun CreditCardItemRow(
             }
         }
 
-        if (!isLargeFont) {
+        if (!isLargeFont && showBalance) {
             Spacer(modifier = Modifier.width(8.dp))
 
             Column(
@@ -934,6 +975,7 @@ private fun accountTypeLabel(type: AccountType): String = when (type) {
     AccountType.BANK -> "Cuenta bancaria"
     AccountType.DIGITAL_WALLET -> "Billetera digital"
     AccountType.CASH -> "Efectivo"
+    AccountType.TRANSPORT_CARD -> "Tarjeta de transporte"
     AccountType.CREDIT_LIABILITY -> "Pasivo de tarjeta"
 }
 
@@ -948,7 +990,8 @@ internal fun formatAccountSubtitle(account: Account, linkedAccount: Account? = n
         return linkedAccount?.let { "${prefix}Comparte saldo con ${it.alias}" }
             ?: "${prefix}Saldo compartido · ${account.currency.name}"
     }
-    return formatAccountSubtitle(account.type, account.currency.name, account.preset)
+    val subtitle = formatAccountSubtitle(account.type, account.currency.name, account.preset)
+    return account.cardLastFour?.let { "$subtitle · •••• $it" } ?: subtitle
 }
 
 internal fun formatAccountSubtitle(type: AccountType, currency: String, preset: AccountPreset?): String {

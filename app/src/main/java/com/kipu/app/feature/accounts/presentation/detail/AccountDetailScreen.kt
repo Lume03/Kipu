@@ -1,5 +1,11 @@
 package com.kipu.app.feature.accounts.presentation.detail
 
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
+import com.kipu.app.ui.component.BrandLogo
+import com.kipu.app.ui.component.KipuBrand
+import com.kipu.app.feature.movements.domain.model.MovementType
+import com.kipu.app.feature.accounts.presentation.components.AccountIdentityIcon
 import com.kipu.app.feature.accounts.presentation.components.CardInstallmentsSection
 import com.kipu.app.feature.accounts.presentation.components.CardInstallmentsUiState
 import kotlinx.coroutines.flow.catch
@@ -87,6 +93,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -133,6 +141,9 @@ import com.kipu.app.feature.accounts.domain.model.PurchaseCandidate
 import com.kipu.app.feature.accounts.presentation.AccountUiEvent
 import com.kipu.app.feature.accounts.presentation.AccountsViewModel
 import com.kipu.app.feature.accounts.presentation.components.CardArtCatalog
+import com.kipu.app.feature.accounts.presentation.instruments.CalmEmeraldLastFourDigitsCard
+import com.kipu.app.feature.movements.presentation.QuickMovementBottomSheet
+import com.kipu.app.feature.movements.presentation.QuickMovementViewModel
 import com.kipu.app.feature.accounts.presentation.components.CardArtFace
 import com.kipu.app.feature.accounts.presentation.components.CardStylePresets
 import com.kipu.app.feature.accounts.presentation.components.CardStyleType
@@ -175,6 +186,7 @@ fun AccountDetailScreen(
     startPurchaseOnOpen: Boolean = false,
     focusInstallments: Boolean = false,
     onNavigateToLinkedAccount: (String) -> Unit = {},
+    onNavigateToNewAccount: () -> Unit = {},
 ) {
     val instruments by viewModel.instrumentsUiState.collectAsStateWithLifecycle()
     val dashboard by viewModel.dashboardUiState.collectAsStateWithLifecycle()
@@ -285,6 +297,10 @@ fun AccountDetailScreen(
         }
     }
 
+    val transportAccount = account?.takeIf { it.type == AccountType.TRANSPORT_CARD && !it.isArchived && !it.isPlanLocked }
+    val transferSource = (account ?: debitAccount)?.takeUnless { it.isArchived }
+    val movementViewModel = if (transferSource != null) hiltViewModel<QuickMovementViewModel>() else null
+    var showQuickMovement by rememberSaveable(instrumentId) { mutableStateOf(false) }
     AccountDetailContent(
         account = account,
         card = card,
@@ -327,6 +343,7 @@ fun AccountDetailScreen(
                     preset = preset,
                     colorToken = colorToken,
                     iconToken = iconToken,
+                    cardLastFour = target.cardLastFour,
                 )
             }
         },
@@ -606,6 +623,8 @@ fun AccountDetailContent(
         mutableStateOf(linkedDebitCard?.network)
     }
     var debitDigits by remember(instrumentKey, linkedDebitCard?.id, linkedDebitCard?.lastFourDigits) { mutableStateOf(linkedDebitCard?.lastFourDigits.orEmpty()) }
+    var walletDigits by remember(instrumentKey, account?.cardLastFour) { mutableStateOf(account?.cardLastFour.orEmpty()) }
+    var walletDigitsError by remember(instrumentKey) { mutableStateOf<String?>(null) }
     var debitDigitsError by remember(instrumentKey) { mutableStateOf<String?>(null) }
     var aliasError by remember(instrumentKey) { mutableStateOf<String?>(null) }
     val archived = account?.isArchived ?: card?.isArchived ?: false
@@ -895,7 +914,9 @@ fun AccountDetailContent(
                         }
 
                         val canOpenMovementHistory = when (target.type) {
-                            AccountType.DIGITAL_WALLET -> target.preset == AccountPreset.YAPE || target.preset == AccountPreset.PLIN
+                            AccountType.DIGITAL_WALLET -> target.preset?.let {
+                                it == AccountPreset.YAPE || it == AccountPreset.PLIN || it.requiresCardLastFour
+                            } == true
                             AccountType.CREDIT_LIABILITY -> false
                             else -> true
                         }
@@ -966,7 +987,13 @@ fun AccountDetailContent(
         ) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 AccountSummaryCard(
-                    account = account.copy(alias = alias.ifBlank { account.alias }, preset = selectedPreset),
+                    account = account.copy(
+                        alias = alias.ifBlank { account.alias },
+                        preset = selectedPreset,
+                        cardLastFour = walletDigits.takeIf {
+                            selectedPreset?.requiresCardLastFour == true && FinancialCard.isValidLastFourDigits(it)
+                        } ?: account.cardLastFour,
+                    ),
                     currentBalance = null,
                     linkedAccount = null,
                     affiliatedWallets = emptyList(),
@@ -977,10 +1004,15 @@ fun AccountDetailContent(
                     aliasError = aliasError,
                     onAliasChange = { value ->
                         alias = value.take(80)
-                        aliasError = if (value.isBlank()) "Escribe un alias para identificar la cuenta." else null
+                        aliasError = if (value.isBlank() && account.type != AccountType.TRANSPORT_CARD) {
+                            "Escribe un alias para identificar la cuenta."
+                        } else null
                     },
                     selectedPreset = selectedPreset,
                     onPresetSelected = { preset ->
+                        if (account.type == AccountType.TRANSPORT_CARD && alias == selectedPreset?.defaultName) {
+                            alias = preset.defaultName
+                        }
                         selectedPreset = preset
                         isInstitutionMenuExpanded = false
                     },
@@ -988,38 +1020,56 @@ fun AccountDetailContent(
                     onInstitutionMenuExpandedChange = { isInstitutionMenuExpanded = it },
                     isSubmitting = isSubmitting,
                     debitDigitsValid = debitDigitsError == null,
-                    debitDigitsField = account.takeIf { it.type == AccountType.SAVINGS || it.type == AccountType.BANK }?.let {
-                        {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AddFormLabel("Últimos 4 dígitos", isError = debitDigitsError != null)
-                                AddFormTextField(value = debitDigits, modifier = Modifier.testTag("edit_debit_digits"), onValueChange = { value ->
-                                    debitDigits = value.filter { c -> FinancialCard.isAsciiDigit(c) }.take(4)
-                                    debitDigitsError = if (debitDigits.isNotEmpty() && !FinancialCard.isValidLastFourDigits(debitDigits)) "Deben ser exactamente 4 números" else null
-                                }, placeholder = "Últimos 4 dígitos", keyboardType = KeyboardType.Number,
-                                    errorMessage = debitDigitsError, hint = "Solo se guardan los últimos 4 dígitos.")
-                                AddFormLabel("Red de la tarjeta")
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    val currentNet = selectedDebitNetwork ?: defaultDebitNetwork
-                                    FilterChip(
-                                        selected = currentNet == CardNetwork.VISA,
-                                        onClick = { selectedDebitNetwork = CardNetwork.VISA },
-                                        label = { Text("Visa") },
+                    unavailableWalletProviders = unavailableWalletProviders,
+                    debitDigitsField = {
+                        when (account.type) {
+                            AccountType.DIGITAL_WALLET -> if (selectedPreset?.requiresCardLastFour == true) {
+                                    CalmEmeraldLastFourDigitsCard(
+                                        lastFourDigits = walletDigits,
+                                        onLastFourDigitsChange = { walletDigits = it; walletDigitsError = null },
+                                        isError = walletDigitsError != null,
+                                        errorMessage = walletDigitsError,
                                     )
-                                    FilterChip(
-                                        selected = currentNet == CardNetwork.MASTERCARD,
-                                        onClick = { selectedDebitNetwork = CardNetwork.MASTERCARD },
-                                        label = { Text("Mastercard") },
-                                    )
+                            }
+                            AccountType.SAVINGS, AccountType.BANK -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    AddFormLabel("Últimos 4 dígitos", isError = debitDigitsError != null)
+                                    AddFormTextField(value = debitDigits, modifier = Modifier.testTag("edit_debit_digits"), onValueChange = { value ->
+                                        debitDigits = value.filter { c -> FinancialCard.isAsciiDigit(c) }.take(4)
+                                        debitDigitsError = if (debitDigits.isNotEmpty() && !FinancialCard.isValidLastFourDigits(debitDigits)) "Deben ser exactamente 4 números" else null
+                                    }, placeholder = "Últimos 4 dígitos", keyboardType = KeyboardType.Number,
+                                        errorMessage = debitDigitsError, hint = "Solo se guardan los últimos 4 dígitos.")
+                                    AddFormLabel("Red de la tarjeta")
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        val currentNet = selectedDebitNetwork ?: defaultDebitNetwork
+                                        FilterChip(
+                                            selected = currentNet == CardNetwork.VISA,
+                                            onClick = { selectedDebitNetwork = CardNetwork.VISA },
+                                            label = { Text("Visa") },
+                                        )
+                                        FilterChip(
+                                            selected = currentNet == CardNetwork.MASTERCARD,
+                                            onClick = { selectedDebitNetwork = CardNetwork.MASTERCARD },
+                                            label = { Text("Mastercard") },
+                                        )
+                                    }
                                 }
                             }
+                            else -> Unit
                         }
                     },
                     onSave = {
-                        if (alias.isBlank()) {
+                        if (alias.isBlank() && account.type != AccountType.TRANSPORT_CARD) {
                             aliasError = "Escribe un alias para identificar la cuenta."
+                        } else if (selectedPreset?.requiresCardLastFour == true) {
+                            if (FinancialCard.isValidLastFourDigits(walletDigits)) {
+                                onSaveWalletAppearance(alias.trim(), selectedPreset, walletDigits)
+                            } else {
+                                walletDigitsError = "Deben ser exactamente 4 números"
+                            }
                         } else if ((linkedDebitCard != null || debitDigits.isNotEmpty()) && !FinancialCard.isValidLastFourDigits(debitDigits)) {
                             debitDigitsError = "Deben ser exactamente 4 números"
                         } else if ((account.type == AccountType.SAVINGS || account.type == AccountType.BANK) &&
@@ -1027,7 +1077,7 @@ fun AccountDetailContent(
                             // Only a new or changed card identity needs the combined command; plain edits keep the appearance path.
                             onSaveDebitIdentity(alias.trim(), selectedPreset, linkedDebitCard, debitDigits, selectedDebitNetwork ?: defaultDebitNetwork)
                         } else {
-                            onSaveAppearance(alias.trim(), selectedPreset)
+                            onSaveAppearance(alias.trim().ifBlank { selectedPreset?.defaultName ?: account.alias }, selectedPreset)
                         }
                     },
                 )
@@ -2821,6 +2871,7 @@ private fun AccountType.toDetailLabel(): String = when (this) {
     AccountType.SAVINGS -> "Cuenta de ahorros"
     AccountType.BANK -> "Cuenta corriente"
     AccountType.DIGITAL_WALLET -> "Billetera digital"
+    AccountType.TRANSPORT_CARD -> "Tarjeta de transporte"
     AccountType.CREDIT_LIABILITY -> "Pasivo de tarjeta"
 }
 

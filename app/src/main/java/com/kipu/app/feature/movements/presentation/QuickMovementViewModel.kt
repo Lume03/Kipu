@@ -36,6 +36,7 @@ import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.accounts.domain.model.Account
+import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.accounts.domain.usecase.ObserveFinancialDashboard
 import com.kipu.app.feature.accounts.domain.usecase.ObserveInstruments
 import com.kipu.app.feature.accounts.domain.usecase.ConfirmCreditPurchase
@@ -76,6 +77,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -401,7 +403,8 @@ class QuickMovementViewModel @Inject constructor(
                 _uiState.update { current ->
                     val selectedCard = creditCards.find { it.id.value == current.selectedSourceCardId }
                     val selectedAccount = if (selectedCard == null) {
-                        accounts.find { it.id.value == current.selectedSourceAccountId } ?: accounts.firstOrNull()
+                        val eligible = accounts.filter { current.type != MovementType.INCOME || it.type != AccountType.TRANSPORT_CARD }
+                        eligible.find { it.id.value == current.selectedSourceAccountId } ?: eligible.firstOrNull()
                     } else null
                     current.copy(
                         availableAccounts = accounts,
@@ -451,6 +454,9 @@ class QuickMovementViewModel @Inject constructor(
             } else {
                 null
             }
+            val eligibleAccounts = current.availableAccounts.filter { type != MovementType.INCOME || it.type != AccountType.TRANSPORT_CARD }
+            val source = eligibleAccounts.firstOrNull { it.id.value == current.selectedSourceAccountId }
+                ?: eligibleAccounts.firstOrNull()
             current.copy(
                 selectedApplicationId = if (typeChanged) null else current.selectedApplicationId,
                 registerRecurrenceAfterSave = current.registerRecurrenceAfterSave && type == MovementType.EXPENSE,
@@ -471,14 +477,12 @@ class QuickMovementViewModel @Inject constructor(
                 selectedSourceAccountId = if (type == MovementType.EXPENSE && current.selectedSourceCardId != null) {
                     null
                 } else {
-                    current.selectedSourceAccountId ?: current.availableAccounts.firstOrNull()?.id?.value
+                    source?.id?.value
                 },
                 currency = if (type == MovementType.EXPENSE && current.selectedSourceCardId != null) {
                     current.availableCreditCards.find { it.id.value == current.selectedSourceCardId }?.currency?.name ?: current.currency
                 } else if (type != MovementType.EXPENSE) {
-                    current.availableAccounts.find { it.id.value == current.selectedSourceAccountId }?.currency?.name
-                        ?: current.availableAccounts.firstOrNull()?.currency?.name
-                        ?: current.currency
+                    source?.currency?.name ?: current.currency
                 } else current.currency,
             )
         }
@@ -508,6 +512,7 @@ class QuickMovementViewModel @Inject constructor(
     fun onSourceAccountSelected(accountId: String) {
         _uiState.update { current ->
             val account = current.availableAccounts.find { it.id.value == accountId } ?: return@update current
+            if (current.type == MovementType.INCOME && account.type == AccountType.TRANSPORT_CARD) return@update current
             current.copy(
                 selectedSourceAccountId = accountId,
                 selectedSourceCardId = null,
@@ -1290,6 +1295,33 @@ class QuickMovementViewModel @Inject constructor(
     }
 
     private var draftIdempotencyKey = UUID.randomUUID().toString()
+
+    internal suspend fun prepareTransportMovement(accountId: String, recharge: Boolean) {
+        val loaded = uiState.first { state ->
+            state.availableAccounts.any { it.id.value == accountId } &&
+                (recharge || !state.isLoadingCategories)
+        }
+        resetForm()
+        if (recharge) {
+            onTypeSelected(MovementType.TRANSFER)
+            val source = loaded.availableAccounts.firstOrNull {
+                it.type != AccountType.TRANSPORT_CARD && it.type != AccountType.CREDIT_LIABILITY &&
+                    !it.isPlanLocked && it.currency == Currency.PEN
+            }
+            if (source != null) {
+                onSourceAccountSelected(source.id.value)
+            } else {
+                _uiState.update { it.copy(selectedSourceAccountId = null, currency = Currency.PEN.name) }
+            }
+            onDestinationAccountSelected(accountId)
+        } else {
+            onSourceAccountSelected(accountId)
+            val categories = uiState.value.availableCategories
+            val transportCategory = categories.firstOrNull { it.name.equals("Transporte público urbano", ignoreCase = true) }
+                ?: categories.firstOrNull { it.name.equals("Transporte", ignoreCase = true) }
+            transportCategory?.let(::onCategorySelected)
+        }
+    }
 
     fun resetForm() {
         draftIdempotencyKey = UUID.randomUUID().toString()

@@ -35,8 +35,7 @@ internal object DraftAccountMatcher {
         val identifiers = digitCue.findAll(scope).mapNotNull { it.groups[1]?.range }.toList() +
             listOfNotNull(leadingDigits?.range)
         val digits = identifiers.map { scope.substring(it) }.toSet()
-        val options = accounts.filter { (!it.isCredit || type == MovementType.EXPENSE) &&
-            (currency == null || currency == it.currency) }
+        val options = accounts.filter { it.accepts(type) && (currency == null || currency == it.currency) }
         val cards = options.filter { it.isCredit }
         val cashOptions = options.filter { it.accountType == AccountType.CASH }
         val banks = options.filter { it.accountType == AccountType.BANK || it.accountType == AccountType.SAVINGS }

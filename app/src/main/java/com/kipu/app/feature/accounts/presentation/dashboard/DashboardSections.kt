@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +72,7 @@ import com.kipu.app.core.finance.domain.CreditCalculations
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.accounts.domain.model.AccountPreset
+import com.kipu.app.feature.accounts.presentation.components.AccountCardThumbnail
 import com.kipu.app.feature.accounts.presentation.components.AccountIdentityIcon
 import com.kipu.app.feature.accounts.presentation.components.accountSurfaceColor
 import com.kipu.app.feature.accounts.domain.model.AccountType
@@ -400,7 +402,11 @@ private fun AccountRow(item: AccountWithBalance, isMasked: Boolean, onClick: () 
     val issuer = preset?.takeIf { it != AccountPreset.CASH && it != AccountPreset.GENERIC }?.defaultName
         ?.takeUnless { account.alias.contains(it, ignoreCase = true) }
     val typeLabel = if (account.linkedAccountId != null) "Saldo compartido" else account.type.dashboardLabel()
-    val subtitle = listOfNotNull(issuer, typeLabel, account.currency.name.takeIf { account.currency != Currency.PEN })
+    val subtitle = listOfNotNull(
+        issuer,
+        account.cardLastFour?.let { "•••• $it" } ?: typeLabel,
+        account.currency.name.takeIf { account.currency != Currency.PEN },
+    )
         .joinToString(" · ")
 
     @Composable
@@ -439,7 +445,11 @@ private fun AccountRow(item: AccountWithBalance, isMasked: Boolean, onClick: () 
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            AccountIdentityIcon(account, size = 48.dp)
+            if (account.cardLastFour != null || account.type == AccountType.TRANSPORT_CARD) {
+                AccountCardThumbnail(preset)
+            } else {
+                AccountIdentityIcon(account, size = 48.dp)
+            }
             AccountDetails(Modifier.weight(1f))
         }
         Box(Modifier.weight(0.55f), contentAlignment = Alignment.CenterEnd) {
@@ -490,9 +500,10 @@ private fun WalletRow(wallet: AccountWithBalance, parentName: String, onClick: (
                 )
             }
             Box(
-                Modifier.clip(RoundedCornerShape(8.dp)).background(chipBg).padding(horizontal = 8.dp, vertical = 2.dp),
+                Modifier.clip(RoundedCornerShape(8.dp)).background(chipBg).padding(horizontal = 8.dp, vertical = 2.dp)
+                    .clearAndSetSemantics { contentDescription = "Afiliado a $parentName" },
             ) {
-                Text("Saldo de $parentName", style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), fontWeight = FontWeight.Bold, color = chipText)
+                Text("Afiliado", style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), fontWeight = FontWeight.Bold, color = chipText)
             }
         }
     }
@@ -861,5 +872,6 @@ internal fun AccountType.dashboardLabel(): String = when (this) {
     AccountType.SAVINGS -> "Ahorros"
     AccountType.BANK -> "Corriente"
     AccountType.DIGITAL_WALLET -> "Billetera"
+    AccountType.TRANSPORT_CARD -> "Tarjeta de transporte"
     AccountType.CREDIT_LIABILITY -> "Pasivo de tarjeta"
 }

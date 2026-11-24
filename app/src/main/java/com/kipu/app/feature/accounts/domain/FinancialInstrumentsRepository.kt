@@ -37,7 +37,7 @@ interface FinancialInstrumentsRepository {
     // Account operations
     suspend fun createLiquidAccount(account: Account, operationId: OperationId): Result<Account>
     suspend fun recordOpeningAdjustment(accountId: AccountId, correctedAmount: Money, correctedDate: Instant, operationId: OperationId): Result<Unit>
-    suspend fun updateAccountAppearance(accountId: AccountId, alias: String, preset: AccountPreset?, colorToken: String?, iconToken: String?, operationId: OperationId): Result<Unit>
+    suspend fun updateAccountAppearance(accountId: AccountId, alias: String, preset: AccountPreset?, colorToken: String?, iconToken: String?, operationId: OperationId, cardLastFour: String? = null): Result<Unit>
     
     // Card operations
     suspend fun updateDebitCardIdentity(cardId: CardId, lastFourDigits: String, operationId: OperationId): Result<Unit> =

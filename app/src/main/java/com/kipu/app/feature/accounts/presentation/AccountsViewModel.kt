@@ -308,6 +308,7 @@ class AccountsViewModel @Inject constructor(
         colorToken: String?,
         iconToken: String?,
         linkedAccountId: String? = null,
+        cardLastFour: String? = null,
         onSuccess: (Account) -> Unit = {},
     ) {
         viewModelScope.launch {
@@ -326,6 +327,7 @@ class AccountsViewModel @Inject constructor(
                     initialBalance = Money(initialBalanceMinorUnits, currency),
                     openedAt = Instant.now(),
                     linkedAccountId = linkedAccountId?.let(::AccountId),
+                    cardLastFour = cardLastFour,
                 )
             }
             val account = accountResult.getOrElse { error ->
@@ -402,10 +404,11 @@ class AccountsViewModel @Inject constructor(
         preset: AccountPreset?,
         colorToken: String?,
         iconToken: String?,
+        cardLastFour: String? = null,
         onSuccess: () -> Unit = {},
     ) {
         viewModelScope.launch {
-            updateInstrumentAppearanceUseCase(accountId, alias, preset, colorToken, iconToken).fold(
+            updateInstrumentAppearanceUseCase(accountId, alias, preset, colorToken, iconToken, cardLastFour = cardLastFour).fold(
                 onSuccess = {
                     _eventChannel.send(
                         AccountUiEvent.ShowMessage("Presentación actualizada · Pendiente de sincronización"),

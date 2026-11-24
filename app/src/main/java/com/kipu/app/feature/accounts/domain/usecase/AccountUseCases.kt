@@ -70,6 +70,7 @@ class UpdateInstrumentAppearance @Inject constructor(
         colorToken: String?,
         iconToken: String?,
         operationId: OperationId = OperationId.generate(),
+        cardLastFour: String? = null,
     ): Result<Unit> {
         if (alias.isBlank() || alias.trim().length > 80) {
             return Result.failure(IllegalArgumentException("El alias debe tener entre 1 y 80 caracteres"))
@@ -89,6 +90,7 @@ class UpdateInstrumentAppearance @Inject constructor(
             normalizedColor,
             normalizedIcon,
             operationId,
+            cardLastFour,
         )
     }
 }

@@ -9,6 +9,10 @@ import com.kipu.app.feature.accounts.data.local.CardDao
 import com.kipu.app.feature.accounts.data.local.CardEntity
 import com.kipu.app.feature.accounts.data.local.CreditPaymentAllocationEntity
 import com.kipu.app.feature.accounts.domain.model.CreditLiabilityAccountIds
+import com.kipu.app.feature.accounts.domain.model.AccountPreset
+import com.kipu.app.feature.accounts.domain.model.AccountType
+import com.kipu.app.feature.accounts.domain.model.requireValidAccountMetadata
+import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.accounts.domain.model.Card
 import com.kipu.app.feature.accounts.data.remote.FinancialApiResponse
 import com.kipu.app.feature.accounts.data.remote.FinancialInstrumentsApi
@@ -200,10 +204,18 @@ class MovementHydration @javax.inject.Inject constructor(
             if (remote.type == "CREDIT_LIABILITY" && remote.initialBalanceMinorUnits != 0L) {
                 return@ownerTransaction false
             }
-            if (remote.linkedAccountId != null && remote.type != "WALLET") return@ownerTransaction false
             val existing = accountDao.getById(userId, remote.id)
             if (existing != null && (revision < existing.remoteRevision || hasUnsentInstrument(userId, remote.id))) return@ownerTransaction true
             val localType = if (remote.type == "WALLET") "DIGITAL_WALLET" else remote.type
+            if (localType == "GOALS_VIRTUAL" && (remote.cardLastFour != null || remote.linkedAccountId != null)) {
+                return@ownerTransaction false
+            }
+            if (localType != "GOALS_VIRTUAL" && runCatching {
+                requireValidAccountMetadata(
+                    AccountType.valueOf(localType), AccountPreset.fromId(remote.presetId), Currency.fromCode(remote.currency),
+                    remote.linkedAccountId != null, remote.cardLastFour,
+                )
+            }.isFailure) return@ownerTransaction false
             if (existing != null && (existing.type != localType || existing.currency != remote.currency)) {
                 return@ownerTransaction false
             }
@@ -212,12 +224,13 @@ class MovementHydration @javax.inject.Inject constructor(
                 accountDao.insertIfAbsent(AccountEntity(
                     id = remote.id, userId = userId,
                     creationOperationId = remote.creationOperationId ?: "remote:${remote.id}",
-                    alias = remote.alias, type = if (remote.type == "WALLET") "DIGITAL_WALLET" else remote.type, currency = remote.currency,
+                    alias = remote.alias, type = localType, currency = remote.currency,
                     presetId = remote.presetId, color = remote.color, icon = remote.icon,
                     initialBalanceMinorUnits = remote.initialBalanceMinorUnits,
                     openedAt = openedAt, remoteRevision = revision,
                     createdAt = openedAt, updatedAt = System.currentTimeMillis(),
                     linkedAccountId = remote.linkedAccountId,
+                    cardLastFour = remote.cardLastFour,
                 ))
                 if (remote.openingMovements == null && remote.initialBalanceMinorUnits != 0L) {
                     movementDao.insertPulledLedgerEntries(listOf(LedgerEntryEntity(
@@ -234,9 +247,12 @@ class MovementHydration @javax.inject.Inject constructor(
                     initialBalanceMinorUnits = requireNotNull(remote.effectiveOpeningBalanceMinorUnits),
                 ))
             }
-            accountDao.updateAppearance(userId, remote.id, remote.alias, remote.presetId, remote.color, remote.icon, System.currentTimeMillis() * 1_000L)
+            accountDao.updateAppearance(
+                userId, remote.id, remote.alias, remote.presetId, remote.color, remote.icon,
+                System.currentTimeMillis() * 1_000L, remote.cardLastFour,
+            )
             accountDao.setArchived(userId, remote.id, remote.isArchived, System.currentTimeMillis() * 1_000L)
-            if (existing != null && remote.linkedAccountId != null) {
+            if (existing != null && existing.linkedAccountId != remote.linkedAccountId) {
                 accountDao.applyRemoteAffiliation(
                     userId, remote.id, remote.linkedAccountId, remote.presetId, revision,
                     System.currentTimeMillis() * 1_000L,
@@ -304,7 +320,7 @@ class MovementHydration @javax.inject.Inject constructor(
             val accountId = remote.accountId
             if (remote.type == "DEBIT") {
                 val linkedAccount = accountId?.let { accountDao.getById(userId, it) } ?: return@ownerTransaction false
-                if (linkedAccount.type == "CREDIT_LIABILITY" || linkedAccount.currency != remote.currency) return@ownerTransaction false
+                if (linkedAccount.type in setOf("CREDIT_LIABILITY", "TRANSPORT_CARD") || linkedAccount.currency != remote.currency) return@ownerTransaction false
             }
             if (remote.type == "CREDIT") {
                 if (accountId == null || remote.creditLimitMinorUnits == null || remote.creditLimitMinorUnits < 0L ||

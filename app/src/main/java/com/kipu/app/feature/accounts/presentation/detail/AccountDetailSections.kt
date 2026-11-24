@@ -51,6 +51,9 @@ import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.accounts.domain.model.Account
 import com.kipu.app.feature.accounts.domain.model.AccountPreset
 import com.kipu.app.feature.accounts.domain.model.AccountType
+import com.kipu.app.feature.accounts.presentation.components.AccountCardThumbnail
+import com.kipu.app.feature.accounts.presentation.components.CardArtCatalog
+import com.kipu.app.feature.accounts.presentation.components.InstrumentCardPreview
 import com.kipu.app.feature.accounts.presentation.components.AccountIdentityIcon
 import com.kipu.app.feature.accounts.presentation.components.accountSurfaceColor
 import com.kipu.app.ui.component.BrandLogo
@@ -74,6 +77,7 @@ private fun Account.subtitle(): String {
         AccountType.DIGITAL_WALLET -> "${institution ?: "Billetera digital"} · ${currency.name}"
         AccountType.SAVINGS -> listOfNotNull(institution, "Ahorros", currency.name).joinToString(" · ")
         AccountType.BANK -> listOfNotNull(institution, "Corriente", currency.name).joinToString(" · ")
+        AccountType.TRANSPORT_CARD -> "${institution ?: "Tarjeta de transporte"} · ${currency.name}"
         AccountType.CREDIT_LIABILITY -> "Pasivo de tarjeta · ${currency.name}"
     }
 }
@@ -117,6 +121,16 @@ internal fun AccountSummaryCard(
                     )
                 }
             }
+            CardArtCatalog.forAccountPreset(account.preset)?.let { art ->
+                InstrumentCardPreview(
+                    title = account.alias,
+                    instrumentType = if (account.type == AccountType.TRANSPORT_CARD) "Tarjeta de transporte" else "Billetera digital",
+                    subtitle = account.preset?.defaultName.orEmpty(),
+                    lastFourDigits = account.cardLastFour,
+                    cardArt = art,
+                    showCardHardware = false,
+                )
+            }
             if (currentBalance != null) {
                 Text(
                     text = if (account.isArchived) "Saldo actual · Cuenta archivada" else "Saldo disponible",
@@ -140,7 +154,7 @@ internal fun AccountSummaryCard(
                 )
             }
             if (linkedAccount != null) {
-                SharedBalanceTag("Mismo saldo que ${linkedAccount.alias}")
+                SharedBalanceTag("Comparte el saldo de ${linkedAccount.alias}")
             }
             affiliatedWallets.forEach { wallet ->
                 SharedBalanceTag("${wallet.alias} comparte este saldo")
@@ -238,7 +252,11 @@ internal fun AccountPresentationCard(
     debitDigitsValid: Boolean = true,
 ) {
     val colors = rememberCalmEmeraldColors()
-    val selectablePresets = AccountPreset.selectableFor(account.type)
+    val selectablePresets = AccountPreset.selectableFor(account.type).filter { preset ->
+        account.type != AccountType.DIGITAL_WALLET ||
+            (preset.requiresCardLastFour == (account.preset?.requiresCardLastFour == true) &&
+                (preset != AccountPreset.LEMON || account.currency == com.kipu.app.core.finance.domain.model.Currency.PEN))
+    }
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -249,7 +267,7 @@ internal fun AccountPresentationCard(
             OutlinedTextField(
                 value = alias,
                 onValueChange = onAliasChange,
-                label = { Text("Nombre de la cuenta") },
+                label = { Text(if (account.type == AccountType.TRANSPORT_CARD) "Nombre / alias (opcional)" else "Nombre de la cuenta") },
                 singleLine = true,
                 isError = aliasError != null,
                 supportingText = aliasError?.let { { Text(it) } },
@@ -272,9 +290,14 @@ internal fun AccountPresentationCard(
                         value = selectablePresets.firstOrNull { it == selectedPreset }?.defaultName.orEmpty(),
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Institución") },
+                        label = { Text(when (account.type) {
+                            AccountType.TRANSPORT_CARD -> "Tarjeta"
+                            else -> "Institución"
+                        }) },
                         leadingIcon = {
-                            BrandLogo(
+                            if (account.type == AccountType.TRANSPORT_CARD) {
+                                AccountCardThumbnail(selectedPreset, width = 36.dp)
+                            } else BrandLogo(
                                 brand = selectedPreset?.let { KipuBrand.from(it.name) },
                                 fallbackName = selectedPreset?.defaultName ?: account.alias,
                                 contentDescription = null,
@@ -296,7 +319,8 @@ internal fun AccountPresentationCard(
                             DropdownMenuItem(
                                 text = { Text(preset.defaultName) },
                                 leadingIcon = {
-                                    BrandLogo(
+                                    if (account.type == AccountType.TRANSPORT_CARD) AccountCardThumbnail(preset, width = 44.dp)
+                                    else BrandLogo(
                                         brand = KipuBrand.from(preset.name),
                                         fallbackName = preset.defaultName,
                                         contentDescription = null,
@@ -313,7 +337,7 @@ internal fun AccountPresentationCard(
             debitDigitsField?.invoke()
             Button(
                 onClick = onSave,
-                enabled = !isSubmitting && alias.isNotBlank() && debitDigitsValid,
+                enabled = !isSubmitting && (alias.isNotBlank() || account.type == AccountType.TRANSPORT_CARD) && debitDigitsValid && selectedPreset !in unavailableWalletProviders,
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = colors.primaryDeep, contentColor = colors.onPrimaryDeep),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("save_account_presentation"),

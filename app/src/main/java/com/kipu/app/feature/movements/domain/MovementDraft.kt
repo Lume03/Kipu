@@ -35,7 +35,11 @@ data class DraftAccount(
     val issuer: String? = null,
     val network: String? = null,
     val lastFour: String? = null,
-)
+) {
+    internal fun accepts(type: MovementType): Boolean =
+        (type == MovementType.EXPENSE || !isCredit) &&
+            (type != MovementType.INCOME || accountType != AccountType.TRANSPORT_CARD)
+}
 
 data class DraftMerchant(
     val id: String?, val name: String, val categoryId: String?, val categoryPreferred: Boolean = false,

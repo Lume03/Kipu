@@ -1,6 +1,7 @@
 package com.kipu.app.feature.movements.data.local
 
 import com.kipu.app.feature.accounts.data.local.instrumentQuotaGroups
+import com.kipu.app.feature.accounts.domain.model.AccountType
 
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteQuery
@@ -390,6 +391,11 @@ class MovementLocalDataSource @Inject constructor(
                 ?: return@withTransaction RegisterTransactionResult.ValidationError(
                     "source_account", "La cuenta no existe para este usuario"
                 )
+            if (command.type == MovementType.INCOME && sourceAccount.type == AccountType.TRANSPORT_CARD.name) {
+                return@withTransaction RegisterTransactionResult.ValidationError(
+                    "destination_account", "Una tarjeta de transporte no admite ingresos directos",
+                )
+            }
             if (sourceAccount.isArchived || sourceAccount.currency != command.currency) {
                 return@withTransaction RegisterTransactionResult.ValidationError(
                     "source_account", "La cuenta está archivada o su moneda no coincide"
@@ -729,7 +735,14 @@ class MovementLocalDataSource @Inject constructor(
             val acc = database.accountDao().getById(userId, accId)
             if (acc != null) {
                 val isOld = (accId == oldSourceAccountId || accId == oldDestinationAccountId)
-                val eligible = if (isOld) true else (!acc.isArchived && !isPlanLockedInstrument(userId, accId))
+                val receivesOrdinaryIncome = newPayload.type == MovementType.INCOME &&
+                    (newPayload.operationKind == null || newPayload.operationKind == "STANDARD") &&
+                    accId == newPayload.sourceAccountId
+                val eligible = when {
+                    receivesOrdinaryIncome && acc.type == AccountType.TRANSPORT_CARD.name -> false
+                    isOld -> true
+                    else -> !acc.isArchived && !isPlanLockedInstrument(userId, accId)
+                }
                 accountMap[accId] = MovementAccountReference(
                     userId = acc.userId,
                     currency = acc.currency,
@@ -1625,7 +1638,7 @@ class MovementLocalDataSource @Inject constructor(
 
     private suspend fun isPlanLockedInstrument(userId: String, accountId: String): Boolean {
         val account = database.accountDao().getById(userId, accountId) ?: return false
-        if (account.type == "CASH") return false
+        if (account.type == "CASH" || account.type == AccountType.TRANSPORT_CARD.name) return false
         val groups = instrumentQuotaGroups(database.accountDao().getActiveComputable(userId), database.cardDao().getActive(userId))
         val activeIds = groups.values.toSet()
         val selected = database.planQuotaSelectionDao()

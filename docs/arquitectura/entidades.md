@@ -160,6 +160,8 @@ El sistema distribuye sus entidades en tres capas de persistencia y visibilidad:
 | Campo | Tipo Postgres | Tipo Room | Nulo | Default | Restricciones / Claves | Descripción |
 | :--- | :--- | :--- | :---: | :--- | :--- | :--- |
 | `id` | `UUID` | `TEXT` | No | `gen_random_uuid()` | PK | Identificador del producto financiero. |
+| `preset_id` | `TEXT` | `TEXT` | Sí | | Validado según el tipo | `WALLET`: YAPE, PLIN, ASTROPAY, ASTROPAY_GLOBAL y LEMON. `TRANSPORT_CARD`: LINEA_1, METROPOLITANO, LIMA_PASS o TIT (obligatorio). |
+| `card_last_four` | `TEXT` | `TEXT` | Sí | | Cuatro dígitos ASCII | Obligatorio para AstroPay, AstroPay Global y Lemon Cash. Nulo en las demás cuentas. |
 | `institution_code` | `TEXT` | `TEXT` | No | | | Código de la entidad (ej. 'BCP', 'INTERBANK'). |
 | `product_name` | `TEXT` | `TEXT` | No | | | Nombre comercial (ej. 'Visa Signature Latam'). |
 | `card_network` | `TEXT` | `TEXT` | Sí | | CHECK `card_network IN ('VISA','MASTERCARD','AMEX','DINERS','OTHER')` | Red de pago. |
@@ -174,7 +176,7 @@ El sistema distribuye sus entidades en tres capas de persistencia y visibilidad:
 
 ### 4.1 `accounts`
 * **Esquema:** `public` | **Réplica Room:** Sí | **Sincronización:** Bidireccional | **Tipo:** Mutable (sin saldo almacenado).
-* **Propósito:** Contenedores de dinero del usuario (efectivo, bancos, billeteras Yape/Plin, cuenta virtual de metas `GOALS_VIRTUAL` y pasivos `CREDIT_LIABILITY`).  
+* **Propósito:** Contenedores de dinero del usuario (efectivo, bancos, billeteras digitales, tarjetas de transporte, cuenta virtual de metas `GOALS_VIRTUAL` y pasivos `CREDIT_LIABILITY`).
 * **Regla Contable:** **Nunca almacena un saldo mutable**. El saldo se calcula en tiempo de consulta mediante `v_account_balances` desde `internal.ledger_entries`.
 
 | Campo | Tipo Postgres | Tipo Room | Nulo | Default | Restricciones / Claves | Descripción |
@@ -182,7 +184,7 @@ El sistema distribuye sus entidades en tres capas de persistencia y visibilidad:
 | `id` | `UUID` | `TEXT` | No | `gen_random_uuid()` | PK | Identificador de la cuenta. |
 | `user_id` | `UUID` | `TEXT` | No | | FK `auth.users(id)` ON DELETE CASCADE | Propietario de la cuenta. |
 | `name` | `TEXT` | `TEXT` | No | | | Nombre asignado (ej. 'Cuenta Sueldo BCP'). |
-| `account_type` | `TEXT` | `TEXT` | No | | CHECK `account_type IN ('CASH','BANK','WALLET','SAVINGS','GOALS_VIRTUAL','CREDIT_LIABILITY')` | Naturaleza contable de la cuenta. |
+| `account_type` | `public.account_type` | `TEXT` | No | | Enum `CASH`, `BANK`, `WALLET`, `SAVINGS`, `GOALS_VIRTUAL`, `CREDIT_LIABILITY`, `TRANSPORT_CARD` | Naturaleza contable de la cuenta. |
 | `currency_code` | `CHAR(3)` | `TEXT` | No | | FK `currencies(code)` | Moneda de la cuenta. |
 | `institution_code` | `TEXT` | `TEXT` | Sí | | | Código de banco emisor si aplica. |
 | `color_argb` | `INTEGER` | `INTEGER` | Sí | | | Color visual. |
@@ -192,6 +194,8 @@ El sistema distribuye sus entidades en tres capas de persistencia y visibilidad:
 | `created_at` | `TIMESTAMPTZ` | `INTEGER` | No | `now()` | | Timestamp de alta. |
 | `updated_at` | `TIMESTAMPTZ` | `INTEGER` | No | `now()` | | Timestamp de modificación. |
 | `deleted_at` | `TIMESTAMPTZ` | `INTEGER` | Sí | | | Eliminación lógica. |
+
+AstroPay y AstroPay Global admiten PEN o USD. Lemon Cash y las tarjetas de transporte solo admiten PEN. Solo Yape y Plin pueden afiliarse a una cuenta bancaria. Las billeteras con saldo propio cuentan para el cupo Free y las tarjetas de transporte están exentas. La recarga de transporte es una transferencia y el pasaje es un gasto.
 
 ---
 

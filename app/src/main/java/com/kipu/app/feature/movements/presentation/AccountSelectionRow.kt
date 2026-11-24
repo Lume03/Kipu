@@ -46,6 +46,7 @@ import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.accounts.domain.model.Account
 import com.kipu.app.feature.accounts.domain.model.AccountPreset
 import com.kipu.app.feature.accounts.domain.model.AccountType
+import com.kipu.app.feature.accounts.presentation.components.AccountCardThumbnail
 import com.kipu.app.ui.component.BrandLogo
 import com.kipu.app.ui.component.KipuBrand
 import com.kipu.app.ui.component.LocalBalanceMasked
@@ -79,7 +80,7 @@ internal fun AccountSelectionRow(
     statusText: String = "Disponible",
     amountColor: Color = rememberKipuColors().inkPrimary,
     statusColor: Color = rememberKipuColors().positive,
-    missingBalanceText: String = "Saldo no disponible",
+    missingBalanceText: String? = "Saldo no disponible",
     multiSelect: Boolean = false,
     testTag: String = "",
     contentDescription: String? = null,
@@ -87,7 +88,7 @@ internal fun AccountSelectionRow(
     val masked = LocalBalanceMasked.current
     val contentDesc = contentDescription ?: buildString {
         append("$alias. $subtitle. $statusText: ")
-        append(if (masked) "Monto oculto" else balance?.let { "${it.currency.symbol()} ${formatMinorUnits(it.minorUnits)}" } ?: missingBalanceText)
+        append(if (masked) "Monto oculto" else balance?.let { "${it.currency.symbol()} ${formatMinorUnits(it.minorUnits)}" } ?: missingBalanceText.orEmpty())
         append(if (isSelected) ". Seleccionada" else ". No seleccionada")
     }
     SelectableInstrumentSurface(
@@ -129,7 +130,7 @@ internal fun AccountSelectionRow(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            if (isLargeFont) {
+            if (isLargeFont && (balance != null || missingBalanceText != null)) {
                 Spacer(modifier = Modifier.height(4.dp))
                 if (balance != null) {
                     MoneyText(
@@ -148,7 +149,7 @@ internal fun AccountSelectionRow(
                     )
                 } else {
                     Text(
-                        text = missingBalanceText,
+                        text = missingBalanceText.orEmpty(),
                         color = TextSecondarySlate,
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -156,7 +157,7 @@ internal fun AccountSelectionRow(
             }
         }
 
-        if (!isLargeFont) {
+        if (!isLargeFont && (balance != null || missingBalanceText != null)) {
             Spacer(modifier = Modifier.width(8.dp))
 
             Column(
@@ -180,7 +181,7 @@ internal fun AccountSelectionRow(
                     )
                 } else {
                     Text(
-                        text = missingBalanceText,
+                        text = missingBalanceText.orEmpty(),
                         color = TextSecondarySlate,
                         style = MaterialTheme.typography.labelSmall,
                         textAlign = TextAlign.End,
@@ -247,6 +248,10 @@ internal fun AccountBadge(
 
 @Composable
 internal fun AccountBadge(alias: String, type: AccountType, preset: AccountPreset?, modifier: Modifier = Modifier) {
+    if (type == AccountType.TRANSPORT_CARD) {
+        AccountCardThumbnail(preset, modifier = modifier, width = 44.dp)
+        return
+    }
     if (type == AccountType.CASH) {
         val container = rememberKipuColors().positiveContainer
         Box(

@@ -41,6 +41,7 @@ import com.kipu.app.ui.component.rememberNetworkOffline
 
 const val ACCOUNTS_DASHBOARD_ROUTE = "accounts/dashboard"
 const val ACCOUNT_FORM_ROUTE = "accounts/create"
+private const val TRANSPORT_FORM_ROUTE = "accounts/create/transport"
 const val CARD_FORM_ROUTE = "cards/register"
 const val RATE_CATALOG_ROUTE = "cards/{cardId}/rates"
 const val ACCOUNT_DETAIL_ROUTE = "accounts/instrument/{instrumentId}?isCard={isCard}&startPurchase={startPurchase}&section={section}"
@@ -55,6 +56,8 @@ internal fun Account.toMovementHistoryTarget(): AccountMovementHistoryTarget? = 
     AccountType.DIGITAL_WALLET -> when (preset) {
         AccountPreset.YAPE -> AccountMovementHistoryTarget(paymentChannel = WalletPaymentChannel.YAPE)
         AccountPreset.PLIN -> AccountMovementHistoryTarget(paymentChannel = WalletPaymentChannel.PLIN)
+        AccountPreset.ASTROPAY, AccountPreset.ASTROPAY_GLOBAL, AccountPreset.LEMON ->
+            AccountMovementHistoryTarget(accountId = id.value)
         else -> null
     }
     AccountType.CREDIT_LIABILITY -> null
@@ -182,6 +185,7 @@ fun NavGraphBuilder.accountsDestinations(navController: NavController) {
             startPurchaseOnOpen = startPurchaseOnOpen,
             focusInstallments = backStackEntry.arguments?.getString("section") == "installments",
             onNavigateToLinkedAccount = navController::navigateToAccountDetail,
+            onNavigateToNewAccount = navController::navigateToAccountForm,
         )
     }
 
@@ -196,6 +200,16 @@ fun NavGraphBuilder.accountsDestinations(navController: NavController) {
                 navController.navigateToCardDetail(card.id.value)
             },
             onNavigateToPlans = { navController.navigate(PLAN_PURCHASE_ROUTE) },
+            onNavigateToNewTransport = { navController.navigate(TRANSPORT_FORM_ROUTE) },
+        )
+    }
+
+    composable(TRANSPORT_FORM_ROUTE) {
+        UnifiedInstrumentFormScreen(
+            viewModel = hiltViewModel(),
+            onNavigateBack = { navController.popBackStack() },
+            onSaveSuccess = { message -> navController.returnToAccountsDashboard(message) },
+            initialTransportCard = true,
         )
     }
 
@@ -281,6 +295,7 @@ private fun AccountsRootContent(navController: NavController, backStackEntry: Na
             viewModel = viewModel,
             onToggleMasked = { settingsViewModel.toggleHideBalances() },
             onNavigateToNewAccount = { navController.navigateToAccountForm() },
+            onNavigateToNewTransport = { navController.navigate(TRANSPORT_FORM_ROUTE) },
             onNavigateToNewCard = { navController.navigateToCardForm() },
             onAccountClick = { accountId -> navController.navigateToAccountDetail(accountId) },
             onCardClick = { cardId -> navController.navigateToCardDetail(cardId) },

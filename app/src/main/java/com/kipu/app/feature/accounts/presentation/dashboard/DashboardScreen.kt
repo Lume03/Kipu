@@ -413,8 +413,11 @@ private fun DashboardContent(
     val maxQuota = data?.maxFreeQuota ?: instruments.maxFreeQuota
 
     val liquidAccounts = data?.liquidAccounts.orEmpty()
+    val (transportCards, accounts) = remember(liquidAccounts) {
+        liquidAccounts.partition { it.account.type == AccountType.TRANSPORT_CARD }
+    }
     val activeCreditCards = data?.creditCards.orEmpty().filter { !it.card.isArchived }
-    val groups = remember(liquidAccounts) { groupAccountsWithWallets(liquidAccounts) }
+    val groups = remember(accounts) { groupAccountsWithWallets(accounts) }
 
     // The plan quota is shown before any add flow starts, never as a permanent banner.
     var showQuotaLimit by remember { mutableStateOf(false) }
@@ -434,8 +437,8 @@ private fun DashboardContent(
     }
 
     // Affiliated wallets share their account's balance, so they never add to these figures.
-    val bankByCurrency = remember(liquidAccounts) {
-        sumByCurrency(liquidAccounts) { it.account.type != AccountType.CASH && it.account.linkedAccountId == null }
+    val bankByCurrency = remember(accounts) {
+        sumByCurrency(accounts) { it.account.type != AccountType.CASH && it.account.linkedAccountId == null }
     }
     val cashByCurrency = remember(liquidAccounts) {
         sumByCurrency(liquidAccounts) { it.account.type == AccountType.CASH }
@@ -543,6 +546,26 @@ private fun DashboardContent(
         } else {
             items(groups, key = { it.account.account.id.value }) { group ->
                 DashboardAccountGroupCard(group = group, isMasked = isMasked, onAccountClick = onAccountClick)
+            }
+        }
+
+        if (transportCards.isNotEmpty()) {
+            item(key = "transport_section_header") {
+                DashboardSectionHeader(
+                    title = "Transporte",
+                    addLabel = "Agregar",
+                    onAdd = onNavigateToNewTransport,
+                    manageLabel = "",
+                    onManage = {},
+                    showManage = false,
+                )
+            }
+            items(transportCards, key = { it.account.id.value }) { transportCard ->
+                DashboardAccountGroupCard(
+                    group = DashboardAccountGroup(transportCard),
+                    isMasked = isMasked,
+                    onAccountClick = onAccountClick,
+                )
             }
         }
 

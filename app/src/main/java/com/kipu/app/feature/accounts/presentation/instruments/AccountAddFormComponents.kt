@@ -333,9 +333,15 @@ internal fun AddFormBalanceModeCard(
     }
 }
 
-/** Candidate bank account for an affiliated wallet. */
 @Composable
-internal fun AddFormLinkedAccountRow(bank: BankChoice?, title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) {
+internal fun AddFormLinkedAccountRow(
+    bank: BankChoice?,
+    title: String,
+    subtitle: String?,
+    selected: Boolean,
+    onClick: () -> Unit,
+    leading: (@Composable () -> Unit)? = null,
+) {
     val calmColors = rememberCalmEmeraldColors()
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -348,10 +354,10 @@ internal fun AddFormLinkedAccountRow(bank: BankChoice?, title: String, subtitle:
             .semantics(mergeDescendants = true) { this.selected = selected },
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (bank != null) BankLogoTile(bank, 48.dp)
+            if (leading != null) leading() else if (bank != null) BankLogoTile(bank, 48.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = calmColors.primaryText)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = calmColors.secondaryMuted)
+                subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = calmColors.secondaryMuted) }
             }
             RadioDot(selected)
         }

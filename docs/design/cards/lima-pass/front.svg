@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1213 766" width="1213" height="766" role="img" aria-labelledby="t d">
+  <title id="t">Lima Pass · anverso</title>
+  <desc id="d">Edición general. Referencia de la Autoridad de Transporte Urbano.</desc>
+  <defs>
+    <linearGradient id="fondo" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1213" y2="766">
+      <stop offset="0" stop-color="#004A9C"/>
+      <stop offset="0.5" stop-color="#096BC6"/>
+      <stop offset="1" stop-color="#004AAC"/>
+    </linearGradient>
+    <clipPath id="plastico"><path d="M46 0 L1167 0 C1192.4 0 1213 20.6 1213 46 L1213 720 C1213 745.4 1192.4 766 1167 766 L46 766 C20.6 766 0 745.4 0 720 L0 46 C0 20.6 20.6 0 46 0 Z"/></clipPath>
+  </defs>
+  <g id="tarjeta" clip-path="url(#plastico)">
+    <path id="Fondo" d="M46 0 L1167 0 C1192.4 0 1213 20.6 1213 46 L1213 720 C1213 745.4 1192.4 766 1167 766 L46 766 C20.6 766 0 745.4 0 720 L0 46 C0 20.6 20.6 0 46 0 Z" fill="url(#fondo)"/>
+    <path id="Lima-Pass" d="M327 136.9 C342.3 99.1 386.5 85.7 395 100.3 C401.8 114.9 362.7 140.5 347.4 158.8 C316.8 189.3 344 205.1 378 194.2 C403.5 188.1 418.8 174.6 437.5 161.2 C417.1 196.6 430.7 199 451.1 185.6 L483.4 157.6 C473.2 174.6 466.4 188.1 468.1 190.5 C485.1 174.6 500.4 156.4 515.7 160 C525.9 166.1 512.3 180.7 505.5 189.3 C534.4 169.8 544.6 157.6 559.9 162.5 C578.6 168.6 532.7 199 566.7 194.2 L590.5 182 M624.5 160 C595.6 157.6 571.8 172.2 580.3 186.8 C588.8 202.7 612.6 192.9 627.9 164.9 C619.4 183.2 619.4 199 638.1 194.2 C651.7 190.5 661.9 179.5 668.7 173.4 M444.3 141.7 L449.4 139.3 M728.2 206.3 C741.8 168.6 763.9 132 787.7 112.5 M735 140.5 C767.3 90.5 845.5 97.8 840.4 127.1 C835.3 150.3 799.6 162.5 748.6 161.2 M872.7 161.2 C845.5 161.2 821.7 175.9 830.2 189.3 C838.7 202.7 865.9 192.9 879.5 166.1 C876.1 188.1 864.2 202.7 893.1 191.7 L930.5 166.1 C952.6 152.7 962.8 160 932.2 173.4 C954.3 180.7 954.3 192.9 930.5 200.2 C906.7 205.1 906.7 194.2 918.6 191.7 C944.1 190.5 966.2 183.2 993.4 167.3 C1015.5 153.9 1029.1 160 996.8 175.9 C1017.2 183.2 1013.8 196.6 988.3 202.7 C966.2 203.9 969.6 194.2 979.8 191.7 C1010.4 191.7 1030.8 184.4 1051.2 171" fill="none" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Andén" d="M140 625 C335 565 710 574 960 633 C838 690 304 706 140 625 Z" fill="#07387B"/>
+    <path id="Asiento" d="M638 506 L914 506 C923.4 506 931 513.6 931 523 L931 549 C931 558.4 923.4 566 914 566 L638 566 C628.6 566 621 558.4 621 549 L621 523 C621 513.6 628.6 506 638 506 Z" fill="#7586AE"/>
+    <path id="Patas-del-asiento" d="M643 562 L643 632 L905 632 L905 560" fill="none" stroke="#46669D" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-0-pelo" d="M262.3 382.8 C262.3 397.9 250.1 410.1 235 410.1 C219.9 410.1 207.7 397.9 207.7 382.8 C207.7 367.7 219.9 355.5 235 355.5 C250.1 355.5 262.3 367.7 262.3 382.8 Z" fill="#372F52"/>
+    <path id="Persona-0-cara" d="M254.5 389.8 C254.5 399.7 246.5 407.8 236.6 407.8 C226.7 407.8 218.6 399.7 218.6 389.8 C218.6 379.9 226.7 371.9 236.6 371.9 C246.5 371.9 254.5 379.9 254.5 389.8 Z" fill="#9C4A3D"/>
+    <path id="Persona-0-ropa" d="M227.2 414.8 L242.8 414.8 C251.8 414.8 259.2 422.1 259.2 431.2 L259.2 488.1 C259.2 497.1 251.8 504.5 242.8 504.5 L227.2 504.5 C218.2 504.5 210.8 497.1 210.8 488.1 L210.8 431.2 C210.8 422.1 218.2 414.8 227.2 414.8 Z" fill="#EB4B75"/>
+    <path id="Persona-0-brazos" d="M213.9 431.2 L200.7 483.4 M257.6 431.9 L272.4 474.1" fill="none" stroke="#9C4A3D" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-0-piernas" d="M222.5 493.6 L216.3 567.7 M245.1 496.7 L253.7 566.1" fill="none" stroke="#5AA4CE" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-0-calzado" d="M206.1 568.4 L223.3 568.4 M246.7 568.4 L265.4 568.4" fill="none" stroke="#243059" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-1-pelo" d="M340.2 345 C340.2 363.4 325.4 378.2 307 378.2 C288.6 378.2 273.8 363.4 273.8 345 C273.8 326.6 288.6 311.8 307 311.8 C325.4 311.8 340.2 326.6 340.2 345 Z" fill="#372F52"/>
+    <path id="Persona-1-cara" d="M330.8 353.6 C330.8 365.6 321 375.4 308.9 375.4 C296.8 375.4 287.1 365.6 287.1 353.6 C287.1 341.5 296.8 331.7 308.9 331.7 C321 331.7 330.8 341.5 330.8 353.6 Z" fill="#B97551"/>
+    <path id="Persona-1-ropa" d="M297.5 383.9 L316.5 383.9 C327.5 383.9 336.4 392.9 336.4 403.9 L336.4 473.2 C336.4 484.3 327.5 493.2 316.5 493.2 L297.5 493.2 C286.5 493.2 277.6 484.3 277.6 473.2 L277.6 403.9 C277.6 392.9 286.5 383.9 297.5 383.9 Z" fill="#4AB3E9"/>
+    <path id="Persona-1-brazos" d="M281.4 403.9 L265.2 467.6 M334.6 404.9 L352.6 456.1" fill="none" stroke="#B97551" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-1-piernas" d="M291.8 479.9 L284.2 570.1 M319.4 483.7 L329.8 568.2" fill="none" stroke="#304F8D" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-1-calzado" d="M271.9 571.1 L292.8 571.1 M321.2 571.1 L344.1 571.1" fill="none" stroke="#243059" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-2-pelo" d="M418.7 380.2 C418.7 396.1 405.9 408.9 390 408.9 C374.1 408.9 361.3 396.1 361.3 380.2 C361.3 364.3 374.1 351.5 390 351.5 C405.9 351.5 418.7 364.3 418.7 380.2 Z" fill="#372F52"/>
+    <path id="Persona-2-cara" d="M410.5 387.6 C410.5 398 402.1 406.4 391.6 406.4 C381.2 406.4 372.8 398 372.8 387.6 C372.8 377.2 381.2 368.7 391.6 368.7 C402.1 368.7 410.5 377.2 410.5 387.6 Z" fill="#DBA171"/>
+    <path id="Persona-2-ropa" d="M381.8 413.8 L398.2 413.8 C407.7 413.8 415.4 421.5 415.4 431 L415.4 490.9 C415.4 500.4 407.7 508.1 398.2 508.1 L381.8 508.1 C372.3 508.1 364.6 500.4 364.6 490.9 L364.6 431 C364.6 421.5 372.3 413.8 381.8 413.8 Z" fill="#EFBE38"/>
+    <path id="Persona-2-brazos" d="M367.9 431 L353.9 486 M413.8 431.9 L429.4 476.1" fill="none" stroke="#DBA171" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-2-piernas" d="M376.9 496.6 L370.3 574.5 M400.7 499.9 L409.7 572.9" fill="none" stroke="#48408B" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-2-calzado" d="M359.7 575.4 L377.7 575.4 M402.3 575.4 L422 575.4" fill="none" stroke="#243059" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-3-pelo" d="M512.4 336.4 C512.4 356.5 496.1 372.8 476 372.8 C455.9 372.8 439.6 356.5 439.6 336.4 C439.6 316.3 455.9 300 476 300 C496.1 300 512.4 316.3 512.4 336.4 Z" fill="#372F52"/>
+    <path id="Persona-3-cara" d="M502 345.8 C502 359 491.3 369.7 478.1 369.7 C464.9 369.7 454.2 359 454.2 345.8 C454.2 332.5 464.9 321.8 478.1 321.8 C491.3 321.8 502 332.5 502 345.8 Z" fill="#F3BF9A"/>
+    <path id="Persona-3-ropa" d="M465.6 379 L486.4 379 C498.5 379 508.2 388.8 508.2 400.9 L508.2 476.8 C508.2 488.9 498.5 498.6 486.4 498.6 L465.6 498.6 C453.5 498.6 443.8 488.9 443.8 476.8 L443.8 400.9 C443.8 388.8 453.5 379 465.6 379 Z" fill="#965CCC"/>
+    <path id="Persona-3-brazos" d="M447.9 400.9 L430.2 470.6 M506.2 401.9 L525.9 458.1" fill="none" stroke="#F3BF9A" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-3-piernas" d="M459.4 484.1 L451 582.9 M489.5 488.2 L501 580.8" fill="none" stroke="#3479B7" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-3-calzado" d="M437.5 583.9 L460.4 583.9 M491.6 583.9 L516.6 583.9" fill="none" stroke="#243059" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-4-pelo" d="M596 394.8 C596 410.8 583 423.9 567 423.9 C551 423.9 538 410.8 538 394.8 C538 378.8 551 365.8 567 365.8 C583 365.8 596 378.8 596 394.8 Z" fill="#372F52"/>
+    <path id="Persona-4-cara" d="M587.8 402.3 C587.8 412.8 579.2 421.4 568.7 421.4 C558.1 421.4 549.6 412.8 549.6 402.3 C549.6 391.7 558.1 383.2 568.7 383.2 C579.2 383.2 587.8 391.7 587.8 402.3 Z" fill="#D89168"/>
+    <path id="Persona-4-ropa" d="M558.7 428.8 L575.3 428.8 C584.9 428.8 592.7 436.6 592.7 446.3 L592.7 506.9 C592.7 516.5 584.9 524.3 575.3 524.3 L558.7 524.3 C549.1 524.3 541.3 516.5 541.3 506.9 L541.3 446.3 C541.3 436.6 549.1 428.8 558.7 428.8 Z" fill="#50C9CC"/>
+    <path id="Persona-4-brazos" d="M544.6 446.3 L530.5 501.9 M591.1 447.1 L606.8 491.9" fill="none" stroke="#D89168" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-4-piernas" d="M553.7 512.7 L547.1 591.5 M577.8 516 L586.9 589.9" fill="none" stroke="#234F79" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-4-calzado" d="M536.3 592.3 L554.5 592.3 M579.5 592.3 L599.4 592.3" fill="none" stroke="#243059" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-5-pelo" d="M675.9 380.4 C675.9 398.6 661.2 413.3 643 413.3 C624.8 413.3 610.1 398.6 610.1 380.4 C610.1 362.2 624.8 347.5 643 347.5 C661.2 347.5 675.9 362.2 675.9 380.4 Z" fill="#372F52"/>
+    <path id="Persona-5-cara" d="M666.5 388.9 C666.5 400.8 656.8 410.5 644.9 410.5 C632.9 410.5 623.3 400.8 623.3 388.9 C623.3 376.9 632.9 367.2 644.9 367.2 C656.8 367.2 666.5 376.9 666.5 388.9 Z" fill="#B06744"/>
+    <path id="Persona-5-ropa" d="M633.6 418.9 L652.4 418.9 C663.3 418.9 672.1 427.8 672.1 438.7 L672.1 507.3 C672.1 518.2 663.3 527 652.4 527 L633.6 527 C622.7 527 613.9 518.2 613.9 507.3 L613.9 438.7 C613.9 427.8 622.7 418.9 633.6 418.9 Z" fill="#7DBA50"/>
+    <path id="Persona-5-brazos" d="M617.6 438.7 L601.6 501.7 M670.3 439.6 L688.1 490.4" fill="none" stroke="#B06744" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-5-piernas" d="M628 513.9 L620.4 603.2 M655.2 517.6 L665.6 601.3" fill="none" stroke="#5C6282" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-5-calzado" d="M608.2 604.1 L628.9 604.1 M657.1 604.1 L679.7 604.1" fill="none" stroke="#243059" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-6-pelo" d="M751.6 420.4 C751.6 435.7 739.3 448.1 724 448.1 C708.7 448.1 696.4 435.7 696.4 420.4 C696.4 405.1 708.7 392.8 724 392.8 C739.3 392.8 751.6 405.1 751.6 420.4 Z" fill="#372F52"/>
+    <path id="Persona-6-cara" d="M743.8 427.5 C743.8 437.5 735.6 445.7 725.6 445.7 C715.5 445.7 707.4 437.5 707.4 427.5 C707.4 417.5 715.5 409.3 725.6 409.3 C735.6 409.3 743.8 417.5 743.8 427.5 Z" fill="#E5A982"/>
+    <path id="Persona-6-ropa" d="M716.1 452.8 L731.9 452.8 C741.1 452.8 748.5 460.2 748.5 469.4 L748.5 527 C748.5 536.2 741.1 543.6 731.9 543.6 L716.1 543.6 C706.9 543.6 699.5 536.2 699.5 527 L699.5 469.4 C699.5 460.2 706.9 452.8 716.1 452.8 Z" fill="#C89ACB"/>
+    <path id="Persona-6-brazos" d="M702.7 469.4 L689.2 522.3 M746.9 470.2 L761.9 512.8" fill="none" stroke="#E5A982" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-6-piernas" d="M711.4 532.6 L705 607.6 M734.3 535.7 L743 606" fill="none" stroke="#66618F" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-6-calzado" d="M694.8 608.4 L712.1 608.4 M735.9 608.4 L754.8 608.4" fill="none" stroke="#243059" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-7-pelo" d="M822.3 410.8 C822.3 425.9 810.1 438.1 795 438.1 C779.9 438.1 767.7 425.9 767.7 410.8 C767.7 395.7 779.9 383.5 795 383.5 C810.1 383.5 822.3 395.7 822.3 410.8 Z" fill="#372F52"/>
+    <path id="Persona-7-cara" d="M814.5 417.8 C814.5 427.7 806.5 435.8 796.6 435.8 C786.7 435.8 778.6 427.7 778.6 417.8 C778.6 407.9 786.7 399.9 796.6 399.9 C806.5 399.9 814.5 407.9 814.5 417.8 Z" fill="#F1BA95"/>
+    <path id="Persona-7-ropa" d="M787.2 442.8 L802.8 442.8 C811.8 442.8 819.2 450.1 819.2 459.2 L819.2 516.1 C819.2 525.1 811.8 532.5 802.8 532.5 L787.2 532.5 C778.2 532.5 770.8 525.1 770.8 516.1 L770.8 459.2 C770.8 450.1 778.2 442.8 787.2 442.8 Z" fill="#EE79A4"/>
+    <path id="Persona-7-brazos" d="M773.9 459.2 L760.7 511.4 M817.6 459.9 L832.4 502.1" fill="none" stroke="#F1BA95" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-7-piernas" d="M782.5 521.6 L776.3 595.7 M805.1 524.7 L813.7 594.1" fill="none" stroke="#894879" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-7-calzado" d="M766.1 596.4 L783.3 596.4 M806.7 596.4 L825.4 596.4" fill="none" stroke="#243059" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-8-pelo" d="M888.1 444.4 C888.1 457.7 877.3 468.6 864 468.6 C850.7 468.6 839.9 457.7 839.9 444.4 C839.9 431.1 850.7 420.2 864 420.2 C877.3 420.2 888.1 431.1 888.1 444.4 Z" fill="#372F52"/>
+    <path id="Persona-8-cara" d="M881.2 450.6 C881.2 459.4 874.1 466.5 865.4 466.5 C856.6 466.5 849.5 459.4 849.5 450.6 C849.5 441.8 856.6 434.7 865.4 434.7 C874.1 434.7 881.2 441.8 881.2 450.6 Z" fill="#BE785A"/>
+    <path id="Persona-8-ropa" d="M857.1 472.7 L870.9 472.7 C878.9 472.7 885.4 479.2 885.4 487.2 L885.4 537.5 C885.4 545.6 878.9 552 870.9 552 L857.1 552 C849.1 552 842.6 545.6 842.6 537.5 L842.6 487.2 C842.6 479.2 849.1 472.7 857.1 472.7 Z" fill="#AC527D"/>
+    <path id="Persona-8-brazos" d="M845.4 487.2 L833.6 533.4 M884 487.9 L897.1 525.1" fill="none" stroke="#BE785A" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-8-piernas" d="M853 542.4 L847.4 607.9 M873 545.1 L880.6 606.5" fill="none" stroke="#473966" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Persona-8-calzado" d="M838.5 608.6 L853.6 608.6 M874.4 608.6 L890.9 608.6" fill="none" stroke="#243059" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Emoticono-0" d="M1037 413 C1037 429 1024 442 1008 442 C992 442 979 429 979 413 C979 397 992 384 1008 384 C1024 384 1037 397 1037 413 Z" fill="#F9D846" stroke="#B59128" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Ojo-0--0.33" d="M1002.2 407.2 C1002.2 409.3 1000.5 411 998.4 411 C996.3 411 994.6 409.3 994.6 407.2 C994.6 405.1 996.3 403.4 998.4 403.4 C1000.5 403.4 1002.2 405.1 1002.2 407.2 Z" fill="#745618"/>
+    <path id="Ojo-0-0.33" d="M1021.4 407.2 C1021.4 409.3 1019.7 411 1017.6 411 C1015.5 411 1013.8 409.3 1013.8 407.2 C1013.8 405.1 1015.5 403.4 1017.6 403.4 C1019.7 403.4 1021.4 405.1 1021.4 407.2 Z" fill="#745618"/>
+    <path id="Sonrisa-0" d="M1022.3 416.8 C1020.6 423.3 1014.7 427.8 1008 427.8 C1001.3 427.8 995.4 423.3 993.7 416.8" fill="none" stroke="#745618" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Emoticono-1" d="M1146 475 C1146 499.9 1125.9 520 1101 520 C1076.1 520 1056 499.9 1056 475 C1056 450.1 1076.1 430 1101 430 C1125.9 430 1146 450.1 1146 475 Z" fill="#F9D846" stroke="#B59128" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Ojo-1--0.33" d="M1090 466 C1090 468.1 1088.2 469.8 1086.2 469.8 C1084.1 469.8 1082.4 468.1 1082.4 466 C1082.4 463.9 1084.1 462.2 1086.2 462.2 C1088.2 462.2 1090 463.9 1090 466 Z" fill="#745618"/>
+    <path id="Ojo-1-0.33" d="M1119.6 466 C1119.6 468.1 1117.9 469.8 1115.8 469.8 C1113.8 469.8 1112 468.1 1112 466 C1112 463.9 1113.8 462.2 1115.8 462.2 C1117.9 462.2 1119.6 463.9 1119.6 466 Z" fill="#745618"/>
+    <path id="Sonrisa-1" d="M1123.2 480.9 C1120.5 491 1111.4 497.9 1101 497.9 C1090.6 497.9 1081.5 491 1078.8 480.9" fill="none" stroke="#745618" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Emoticono-2" d="M1004 494 C1004 512.2 989.2 527 971 527 C952.8 527 938 512.2 938 494 C938 475.8 952.8 461 971 461 C989.2 461 1004 475.8 1004 494 Z" fill="#F9D846" stroke="#B59128" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Ojo-2--0.33" d="M963.9 487.4 C963.9 489.5 962.2 491.2 960.1 491.2 C958 491.2 956.3 489.5 956.3 487.4 C956.3 485.3 958 483.6 960.1 483.6 C962.2 483.6 963.9 485.3 963.9 487.4 Z" fill="#745618"/>
+    <path id="Ojo-2-0.33" d="M985.7 487.4 C985.7 489.5 984 491.2 981.9 491.2 C979.8 491.2 978.1 489.5 978.1 487.4 C978.1 485.3 979.8 483.6 981.9 483.6 C984 483.6 985.7 485.3 985.7 487.4 Z" fill="#745618"/>
+    <path id="Sonrisa-2" d="M987.3 498.4 C985.3 505.7 978.6 510.8 971 510.8 C963.4 510.8 956.7 505.7 954.7 498.4" fill="none" stroke="#745618" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Emoticono-3" d="M1083 565 C1083 587.1 1065.1 605 1043 605 C1020.9 605 1003 587.1 1003 565 C1003 542.9 1020.9 525 1043 525 C1065.1 525 1083 542.9 1083 565 Z" fill="#F9D846" stroke="#B59128" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Ojo-3--0.33" d="M1033.6 557 C1033.6 559.1 1031.9 560.8 1029.8 560.8 C1027.7 560.8 1026 559.1 1026 557 C1026 554.9 1027.7 553.2 1029.8 553.2 C1031.9 553.2 1033.6 554.9 1033.6 557 Z" fill="#745618"/>
+    <path id="Ojo-3-0.33" d="M1060 557 C1060 559.1 1058.3 560.8 1056.2 560.8 C1054.1 560.8 1052.4 559.1 1052.4 557 C1052.4 554.9 1054.1 553.2 1056.2 553.2 C1058.3 553.2 1060 554.9 1060 557 Z" fill="#745618"/>
+    <path id="Sonrisa-3" d="M1062.7 570.3 C1060.3 579.2 1052.2 585.4 1043 585.4 C1033.8 585.4 1025.7 579.2 1023.3 570.3" fill="none" stroke="#745618" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Emoticono-4" d="M1173 607 C1173 625.8 1157.8 641 1139 641 C1120.2 641 1105 625.8 1105 607 C1105 588.2 1120.2 573 1139 573 C1157.8 573 1173 588.2 1173 607 Z" fill="#F9D846" stroke="#B59128" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Ojo-4--0.33" d="M1131.6 600.2 C1131.6 602.3 1129.9 604 1127.8 604 C1125.7 604 1124 602.3 1124 600.2 C1124 598.1 1125.7 596.4 1127.8 596.4 C1129.9 596.4 1131.6 598.1 1131.6 600.2 Z" fill="#745618"/>
+    <path id="Ojo-4-0.33" d="M1154 600.2 C1154 602.3 1152.3 604 1150.2 604 C1148.1 604 1146.4 602.3 1146.4 600.2 C1146.4 598.1 1148.1 596.4 1150.2 596.4 C1152.3 596.4 1154 598.1 1154 600.2 Z" fill="#745618"/>
+    <path id="Sonrisa-4" d="M1155.7 611.5 C1153.7 619.1 1146.8 624.3 1139 624.3 C1131.2 624.3 1124.3 619.1 1122.3 611.5" fill="none" stroke="#745618" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Emoticono-5" d="M996 647 C996 665.8 980.8 681 962 681 C943.2 681 928 665.8 928 647 C928 628.2 943.2 613 962 613 C980.8 613 996 628.2 996 647 Z" fill="#F9D846" stroke="#B59128" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Ojo-5--0.33" d="M954.6 640.2 C954.6 642.3 952.9 644 950.8 644 C948.7 644 947 642.3 947 640.2 C947 638.1 948.7 636.4 950.8 636.4 C952.9 636.4 954.6 638.1 954.6 640.2 Z" fill="#745618"/>
+    <path id="Ojo-5-0.33" d="M977 640.2 C977 642.3 975.3 644 973.2 644 C971.1 644 969.4 642.3 969.4 640.2 C969.4 638.1 971.1 636.4 973.2 636.4 C975.3 636.4 977 638.1 977 640.2 Z" fill="#745618"/>
+    <path id="Sonrisa-5" d="M978.7 651.5 C976.7 659.1 969.8 664.3 962 664.3 C954.2 664.3 947.3 659.1 945.3 651.5" fill="none" stroke="#745618" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

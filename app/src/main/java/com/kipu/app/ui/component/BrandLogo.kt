@@ -58,7 +58,9 @@ enum class KipuBrand(
     CENCOSUD("Cencosud", "CS", Color(0xFF0060A9), R.drawable.ic_brand_cencosud, setOf("cencosud", "cencosud scotia", "metro")),
     RIPLEY("Banco Ripley", "BR", Color(0xFF5B2D86), R.drawable.ic_brand_ripley, setOf("ripley", "banco ripley")),
     YAPE("Yape", "Y", Color(0xFF742284), R.drawable.ic_brand_yape, setOf("yape")),
-    PLIN("Plin", "P", Color(0xFF00A19B), R.drawable.ic_brand_plin, setOf("plin"), fullBleed = false);
+    PLIN("Plin", "P", Color(0xFF00A19B), R.drawable.ic_brand_plin, setOf("plin"), fullBleed = false),
+    ASTROPAY("AstroPay", "A", Color(0xFF093535), R.drawable.ic_brand_astropay, setOf("astropay", "astropay global")),
+    LEMON("Lemon Cash", "L", Color(0xFF00DF1A), R.drawable.ic_brand_lemon, setOf("lemon", "lemon cash"));
 
     companion object {
         /** Resolves presets ("BANCO_NACION"), catalog codes ("BANCO_FALABELLA") and display names. */

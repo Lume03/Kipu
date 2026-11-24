@@ -22,6 +22,7 @@ internal data class SyncAccountPayload(
     @SerialName("opened_at") val openedAt: String,
     @SerialName("is_archived") val isArchived: Boolean = false,
     @SerialName("linked_account_id") val linkedAccountId: String? = null,
+    @SerialName("card_last_four") val cardLastFour: String? = null,
     val color: String? = null,
     val icon: String? = null,
     @SerialName("effective_opening_balance_minor_units") val effectiveOpeningBalanceMinorUnits: Long? = null,

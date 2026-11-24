@@ -36,6 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DirectionsTransit
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
@@ -1223,6 +1224,7 @@ fun CalmEmeraldIntroView(
     onSelectCreditCard: () -> Unit,
     onSelectWallet: () -> Unit,
     onSelectCash: () -> Unit,
+    onSelectTransport: (() -> Unit)? = null,
     onCancel: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -1265,7 +1267,7 @@ fun CalmEmeraldIntroView(
             CalmEmeraldIntroCard(
                 icon = Icons.Default.Wallet,
                 title = "Billetera digital",
-                description = "Yape o Plin, con saldo propio o afiliada",
+                description = "Yape, Plin, AstroPay o Lemon Cash",
                 onClick = onSelectWallet,
                 tileColor = Color(0xFFEBDDF5),
                 iconColor = Color(0xFF6B2FA0),
@@ -1286,6 +1288,16 @@ fun CalmEmeraldIntroView(
                 tileColor = Color(0xFF0F172A),
                 iconColor = Color(0xFFFBBF24),
             )
+            if (onSelectTransport != null) {
+                CalmEmeraldIntroCard(
+                    icon = Icons.Default.DirectionsTransit,
+                    title = "Tarjeta de transporte",
+                    description = "Línea 1, Metropolitano, Lima Pass o Interoperable",
+                    onClick = onSelectTransport,
+                    tileColor = Color(0xFFDCE8F7),
+                    iconColor = Color(0xFF1E4FA8),
+                )
+            }
         }
 
         TextButton(

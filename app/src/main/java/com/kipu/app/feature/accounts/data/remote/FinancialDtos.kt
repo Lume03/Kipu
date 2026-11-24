@@ -58,6 +58,7 @@ data class CreateAccountRequestDto(
     @SerialName("opened_at") val openedAt: String,
     @SerialName("payload_hash") val payloadHash: String,
     @SerialName("linked_account_id") val linkedAccountId: String? = null,
+    @SerialName("card_last_four") val cardLastFour: String? = null,
 )
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -86,6 +87,7 @@ data class RegisterCardRequestDto(
     @SerialName("cycle_date_basis") val cycleDateBasis: String? = null,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class UpdateAppearanceRequestDto(
     @SerialName("operation_id") val operationId: String,
@@ -96,6 +98,8 @@ data class UpdateAppearanceRequestDto(
     @SerialName("color") val color: String? = null,
     @SerialName("icon") val icon: String? = null,
     @SerialName("expected_revision") val expectedRevision: Long? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    @SerialName("card_last_four") val cardLastFour: String? = null,
 )
 
 @Serializable

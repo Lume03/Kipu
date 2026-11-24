@@ -426,6 +426,7 @@ internal fun accountTypeLabel(type: AccountType): String = stringResource(
         AccountType.CASH -> R.string.analytics_account_cash
         AccountType.SAVINGS -> R.string.analytics_account_savings
         AccountType.DIGITAL_WALLET -> R.string.analytics_account_wallet
+        AccountType.TRANSPORT_CARD -> R.string.analytics_account_transport
         else -> R.string.analytics_account_bank
     },
 )

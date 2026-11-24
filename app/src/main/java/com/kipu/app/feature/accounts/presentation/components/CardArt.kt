@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.kipu.app.R
+import com.kipu.app.feature.accounts.domain.model.AccountPreset
 
 /**
  * Illustrated (vector) plastic for a specific card product.
@@ -37,8 +38,8 @@ data class CardArt(
     /** Corner radius as a fraction of the card width, to clip the vector like the physical card. */
     val cornerFraction: Float,
     /** Where the dynamic masked digits go on each side, as fractions of width/height. */
-    val frontDigits: DigitsSlot,
-    val backDigits: DigitsSlot,
+    val frontDigits: DigitsSlot?,
+    val backDigits: DigitsSlot?,
     val frontDigitsColor: Color = Color.White,
     val backDigitsColor: Color = Color(0xFF1C2430),
     /** Top of the (optional) informative panel drawn over the reverse, as a fraction of height. */
@@ -243,8 +244,44 @@ object CardArtCatalog {
         BanbifVisaInfinite,
     )
 
+    private fun accountPlastic(
+        preset: AccountPreset,
+        front: Int,
+        back: Int,
+        frontDigits: DigitsSlot? = null,
+        frontDigitsColor: Color = Color.White,
+    ) = CardArt(
+        presetId = preset.name,
+        front = front,
+        back = back,
+        aspectRatio = VIEW_W / VIEW_H,
+        cornerFraction = 0.046f,
+        frontDigits = frontDigits,
+        backDigits = frontDigits?.let { DigitsSlot(0.06f, 0.65f, 0.043f, fromStart = true) },
+        frontDigitsColor = frontDigitsColor,
+        backDigitsColor = Color.White,
+        productName = preset.defaultName,
+    )
+
+    private val accountArt = listOf(
+        accountPlastic(AccountPreset.ASTROPAY, R.drawable.card_astropay_front, R.drawable.card_astropay_back,
+            DigitsSlot(0.06f, 0.52f, 0.044f, fromStart = true), Color(0xFF093535)),
+        accountPlastic(AccountPreset.ASTROPAY_GLOBAL, R.drawable.card_astropay_global_front, R.drawable.card_astropay_global_back,
+            DigitsSlot(0.06f, 0.64f, 0.044f, fromStart = true)),
+        accountPlastic(AccountPreset.LEMON, R.drawable.card_lemon_front, R.drawable.card_lemon_back,
+            DigitsSlot(0.07f, 0.68f, 0.044f)),
+        accountPlastic(AccountPreset.LINEA_1, R.drawable.card_linea1_front, R.drawable.card_linea1_back),
+        accountPlastic(AccountPreset.METROPOLITANO, R.drawable.card_metropolitano_front, R.drawable.card_metropolitano_back),
+        accountPlastic(AccountPreset.LIMA_PASS, R.drawable.card_lima_pass_front, R.drawable.card_lima_pass_back),
+        accountPlastic(AccountPreset.TIT, R.drawable.card_tit_front, R.drawable.card_tit_back),
+    ).associateBy { it.presetId }
+
+    fun forAccountPreset(preset: AccountPreset?): CardArt? = accountArt[preset?.name]
+
     /** Resolved by the persisted `style_preset_id`; other products keep the generic native style. */
     fun forPreset(presetId: String?): CardArt? = presetId?.let { id -> all.firstOrNull { it.presetId == id } }
+
+    val accountPresetIds: Set<String> get() = accountArt.keys
 
     val presetIds: Set<String> get() = all.mapTo(linkedSetOf()) { it.presetId }
 }
@@ -254,7 +291,7 @@ object CardArtCatalog {
 fun CardArtFace(
     art: CardArt,
     back: Boolean,
-    lastFourDigits: String?,
+    lastFourDigits: String? = null,
     modifier: Modifier = Modifier,
     backInfo: (@Composable () -> Unit)? = null,
 ) {
@@ -275,7 +312,7 @@ fun CardArtFace(
             )
             val slot = if (back) art.backDigits else art.frontDigits
             val digitsColor = if (back) art.backDigitsColor else art.frontDigitsColor
-            if (!lastFourDigits.isNullOrBlank()) {
+            if (slot != null && !lastFourDigits.isNullOrBlank()) {
                 Text(
                     text = "•••• $lastFourDigits",
                     color = digitsColor,

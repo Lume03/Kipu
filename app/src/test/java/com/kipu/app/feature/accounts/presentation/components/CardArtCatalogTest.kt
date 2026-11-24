@@ -35,7 +35,7 @@ class CardArtCatalogTest {
         CardArtCatalog.presetIds.forEach { id ->
             val art = CardArtCatalog.forPreset(id)!!
             assertEquals(1.586f, art.aspectRatio, 0.01f)
-            listOf(art.frontDigits, art.backDigits).forEach { slot ->
+            listOf(requireNotNull(art.frontDigits), requireNotNull(art.backDigits)).forEach { slot ->
                 assertTrue(slot.endInset in 0f..0.4f)
                 assertTrue(slot.top in 0f..0.95f)
                 assertTrue(slot.fontFraction in 0.02f..0.06f)
@@ -60,7 +60,7 @@ class CardArtCatalogTest {
         val base = listOf("../docs/design/cards", "docs/design/cards").map(::File).firstOrNull { it.isDirectory }
         assertNotNull("SVG source folder not found from ${File(".").absolutePath}", base)
         val svgs = base!!.walkTopDown().filter { it.isFile && it.extension == "svg" }.toList()
-        assertEquals("Expected a front and a back SVG per product", CardArtCatalog.presetIds.size * 2, svgs.size)
+        assertEquals("Expected a front and a back SVG per product", (CardArtCatalog.presetIds.size + CardArtCatalog.accountPresetIds.size) * 2, svgs.size)
         svgs.forEach { file ->
             val svg = file.readText()
             val name = file.name

@@ -47,6 +47,7 @@ import com.kipu.app.feature.accounts.data.remote.UpdateAppearanceRequestDto
 import com.kipu.app.feature.accounts.data.sync.InstrumentSyncScheduler
 import com.kipu.app.feature.accounts.domain.FinancialInstrumentsRepository
 import com.kipu.app.feature.accounts.domain.model.Account
+import com.kipu.app.feature.accounts.domain.model.requireValidAccountMetadata
 import com.kipu.app.feature.accounts.domain.model.AccountPreset
 import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.accounts.domain.model.Card
@@ -197,32 +198,42 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         }
     }
 
+    private suspend fun requireCompatibleWalletParent(
+        userId: String,
+        parentId: String,
+        preset: AccountPreset?,
+        currency: String,
+    ) {
+        val requiredPreset = when (preset) {
+            AccountPreset.YAPE -> AccountPreset.BCP
+            AccountPreset.PLIN -> AccountPreset.BBVA
+            else -> throw IllegalArgumentException("Only Yape and Plin can be affiliated")
+        }
+        val parent = accountDao.getById(userId, parentId)
+        require(parent != null && parent.type in setOf(AccountType.SAVINGS.name, AccountType.BANK.name) &&
+            AccountPreset.fromId(parent.presetId) == requiredPreset && parent.currency == currency && !parent.isArchived && parent.deletedAt == null
+        ) { "Wallet can only link to an active compatible bank account in the same currency" }
+    }
+
     override suspend fun createLiquidAccount(account: Account, operationId: OperationId): Result<Account> {
         if (account.type == AccountType.CREDIT_LIABILITY) {
             return Result.failure(IllegalArgumentException("Credit liability accounts are managed by their card"))
         }
         val userId = currentUserId() ?: return Result.failure(IllegalStateException("No active owner session"))
-        if (account.linkedAccountId != null) {
-            if (account.type != AccountType.DIGITAL_WALLET) {
-                return Result.failure(IllegalArgumentException("Only digital wallets can be affiliated"))
-            }
-            val parent = accountDao.getById(userId, account.linkedAccountId.value)
-                ?: return Result.failure(IllegalArgumentException("Linked bank account not found"))
-            val requiredPreset = when (account.preset) {
-                AccountPreset.YAPE -> AccountPreset.BCP
-                AccountPreset.PLIN -> AccountPreset.BBVA
-                else -> return Result.failure(IllegalArgumentException("Only Yape or Plin can be affiliated"))
-            }
-            if (parent.isArchived || parent.type !in setOf(AccountType.SAVINGS.name, AccountType.BANK.name) ||
-                AccountPreset.fromId(parent.presetId) != requiredPreset || parent.currency != account.currency.name) {
-                return Result.failure(IllegalArgumentException("Wallet can only link to an active compatible debit account in the same currency"))
-            }
+        if (account.linkedAccountId != null && account.initialBalance.minorUnits != 0L) {
+            return Result.failure(IllegalArgumentException("An affiliated wallet cannot have its own opening balance"))
         }
         val nowMicros = System.currentTimeMillis() * 1000L
         val movementId = MovementId.generate().value
 
         val linkedAccountId = account.linkedAccountId?.value
-        val payloadHash = sha256("${operationId.value}:${account.id.value}:${account.initialBalance.minorUnits}:${linkedAccountId.orEmpty()}")
+        val legacyIdentity = "${operationId.value}:${account.id.value}:${account.initialBalance.minorUnits}:${linkedAccountId.orEmpty()}"
+        val accountIdentity = if (account.type == AccountType.TRANSPORT_CARD || account.cardLastFour != null) {
+            "$legacyIdentity:${account.type}:${account.preset}:${account.currency}:${account.cardLastFour.orEmpty()}"
+        } else {
+            legacyIdentity
+        }
+        val payloadHash = sha256(accountIdentity)
         val payload = CreateAccountRequestDto(
             operationId = operationId.value,
             accountId = account.id.value,
@@ -237,11 +248,15 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
             openedAt = account.openedAt.toString(),
             payloadHash = payloadHash,
             linkedAccountId = linkedAccountId,
+            cardLastFour = account.cardLastFour,
         )
         val payloadJson = json.encodeToString(payload)
 
         val commitResult = runCatching {
             database.withTransaction {
+                if (linkedAccountId != null) {
+                    requireCompatibleWalletParent(userId, linkedAccountId, account.preset, account.currency.name)
+                }
                 if (account.type == AccountType.DIGITAL_WALLET) {
                     requireWalletChannelAvailable(userId, account.preset?.name)
                 }
@@ -264,6 +279,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                         createdAt = nowMicros,
                         updatedAt = nowMicros,
                         linkedAccountId = linkedAccountId,
+                        cardLastFour = account.cardLastFour,
                     )
                 )
 
@@ -484,6 +500,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         colorToken: String?,
         iconToken: String?,
         operationId: OperationId,
+        cardLastFour: String?,
     ): Result<Unit> {
         val userId = currentUserId() ?: return Result.failure(IllegalStateException("No active owner session"))
         val nowMicros = System.currentTimeMillis() * 1000L
@@ -492,6 +509,13 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
             database.withTransaction {
                 val account = accountDao.getById(userId, accountId.value)
                     ?: throw IllegalArgumentException("Account not found: ${accountId.value}")
+                val accountType = AccountType.valueOf(account.type)
+                require(AccountPreset.isCompatibleWith(accountType, preset)) { "Account type does not support this preset" }
+                val updatedCardLastFour = cardLastFour ?: account.cardLastFour.takeIf { preset == AccountPreset.fromId(account.presetId) }
+                requireValidAccountMetadata(accountType, preset, Currency.fromCode(account.currency), account.linkedAccountId != null, updatedCardLastFour)
+                if (account.linkedAccountId != null && preset?.name != account.presetId) {
+                    requireCompatibleWalletParent(userId, account.linkedAccountId, preset, account.currency)
+                }
 
                 if (!account.isArchived && account.type == AccountType.DIGITAL_WALLET.name) {
                     requireWalletChannelAvailable(userId, preset?.name, accountId.value)
@@ -505,6 +529,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                     color = colorToken,
                     icon = iconToken,
                     nowMicros = nowMicros,
+                    cardLastFour = updatedCardLastFour,
                 )
 
                 val payload = UpdateAppearanceRequestDto(
@@ -516,6 +541,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                     color = colorToken,
                     icon = iconToken,
                     expectedRevision = account.remoteRevision.coerceAtLeast(1),
+                    cardLastFour = updatedCardLastFour,
                 )
                 val payloadJson = json.encodeToString(payload)
                 val payloadHash = sha256(payloadJson)
@@ -1690,6 +1716,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
             updatedAt = Instant.ofEpochMilli(updatedAt / 1000L),
             isPlanLocked = isPlanLocked,
             linkedAccountId = linkedAccountId?.let(::AccountId),
+            cardLastFour = cardLastFour,
         )
     }
 

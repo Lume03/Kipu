@@ -7,7 +7,7 @@ object PortableJson {
     const val SCHEMA_VERSION = 1
     val columns = linkedMapOf(
         "user_profiles" to "user_id,display_name,currency_code,time_zone,month_start,hide_balances,theme_mode,remote_revision,remote_updated_at",
-        "accounts" to "id,user_id,alias,type,currency,preset_id,color,icon,initial_balance_minor_units,opened_at,is_archived,remote_revision,created_at,updated_at,linked_account_id",
+        "accounts" to "id,user_id,alias,type,currency,preset_id,color,icon,initial_balance_minor_units,opened_at,is_archived,remote_revision,created_at,updated_at,linked_account_id,card_last_four",
         "cards" to "id,user_id,account_id,alias,type,currency,network,issuer,last_four_digits,credit_limit_minor_units,billing_day,due_day,preset_id,style_preset_id,color,icon,is_archived,remote_revision,created_at,updated_at,personal_tea_bps,closing_day_inclusive,cycle_date_basis",
         "financial_movements" to "id,operation_sequence,user_id,kind,amount_minor_units,currency,account_id,card_id,opening_account_id,effective_at,status,reverses_movement_id,adjusts_movement_id,category_id,merchant_id,merchant_provisional_text,created_at",
         "categories" to "id,user_id,parent_id,origin,is_active,remote_revision,created_at,updated_at,category_type",

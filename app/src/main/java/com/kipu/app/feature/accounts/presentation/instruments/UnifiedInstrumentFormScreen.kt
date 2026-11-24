@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.kipu.app.feature.accounts.presentation.components.AccountCardThumbnail
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -66,6 +67,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -121,6 +123,7 @@ private enum class InstrumentKind(val label: String) {
     CREDIT_CARD("Tarjeta de crédito"),
     WALLET("Billetera"),
     CASH("Efectivo"),
+    TRANSPORT("Tarjeta de transporte"),
 }
 
 enum class InstrumentFlowStep {
@@ -207,6 +210,8 @@ fun UnifiedInstrumentFormScreen(
     initialBankAccount: Boolean = false,
     onNavigateToPlans: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    initialTransportCard: Boolean = false,
+    onNavigateToNewTransport: (() -> Unit)? = null,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -214,6 +219,7 @@ fun UnifiedInstrumentFormScreen(
     val reducedMotion = rememberReducedMotionEnabled()
     val stepOffset = with(LocalDensity.current) { 20.dp.roundToPx() }
     val creditProducts by viewModel.creditProductCatalog.collectAsStateWithLifecycle()
+    val directAccountForm = initialBankAccount || initialTransportCard
     val initialDebitPreset = remember {
         CardStylePresets.forInstitution(bankChoices.first().code, CardStyleType.DEBIT).firstOrNull()
     }
@@ -222,15 +228,24 @@ fun UnifiedInstrumentFormScreen(
     val calmColors = rememberCalmEmeraldColors()
 
     var currentStep by rememberSaveable {
-        mutableStateOf(if (initialCreditCard) InstrumentFlowStep.CREDIT_SELECT_BANK else if (initialBankAccount) InstrumentFlowStep.FORM_OTHER else InstrumentFlowStep.INTRO)
+        mutableStateOf(when {
+            initialCreditCard -> InstrumentFlowStep.CREDIT_SELECT_BANK
+            initialBankAccount || initialTransportCard -> InstrumentFlowStep.FORM_OTHER
+            else -> InstrumentFlowStep.INTRO
+        })
     }
 
     var kind by rememberSaveable {
-        mutableStateOf(if (initialCreditCard) InstrumentKind.CREDIT_CARD else InstrumentKind.SAVINGS_DEBIT)
+        mutableStateOf(when {
+            initialCreditCard -> InstrumentKind.CREDIT_CARD
+            initialTransportCard -> InstrumentKind.TRANSPORT
+            else -> InstrumentKind.SAVINGS_DEBIT
+        })
     }
     var bankCode by rememberSaveable { mutableStateOf(bankChoices.first().code) }
     val bank = bankChoices.firstOrNull { it.code == bankCode } ?: bankChoices.first()
     var walletProvider by rememberSaveable { mutableStateOf(AccountPreset.YAPE) }
+    var transportProvider by rememberSaveable { mutableStateOf(AccountPreset.LINEA_1) }
     var walletAffiliated by rememberSaveable { mutableStateOf(false) }
     var selectedWalletAccountId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedProductName by rememberSaveable {
@@ -240,7 +255,11 @@ fun UnifiedInstrumentFormScreen(
         mutableStateOf(if (initialCreditCard) null else initialDebitPreset?.id)
     }
     var alias by rememberSaveable {
-        mutableStateOf(if (initialCreditCard) "" else "Cuenta ${bankChoices.first().name}")
+        mutableStateOf(when {
+            initialCreditCard -> ""
+            initialTransportCard -> AccountPreset.LINEA_1.defaultName
+            else -> "Cuenta ${bankChoices.first().name}"
+        })
     }
     var lastFourDigits by rememberSaveable { mutableStateOf("") }
     var network by rememberSaveable { mutableStateOf(CardNetwork.VISA) }
@@ -277,7 +296,7 @@ fun UnifiedInstrumentFormScreen(
                 if (initialCreditCard) onNavigateBack() else currentStep = InstrumentFlowStep.INTRO
             }
             InstrumentFlowStep.FORM_OTHER -> {
-                if (initialBankAccount) onNavigateBack() else currentStep = InstrumentFlowStep.INTRO
+                if (directAccountForm) onNavigateBack() else currentStep = InstrumentFlowStep.INTRO
             }
             InstrumentFlowStep.INTRO -> {
                 onNavigateBack()
@@ -325,7 +344,59 @@ fun UnifiedInstrumentFormScreen(
         }
     }
 
+    val walletHasCard = kind == InstrumentKind.WALLET && walletProvider.requiresCardLastFour
+    val isAffiliatedWallet = kind == InstrumentKind.WALLET && !walletHasCard && walletAffiliated
+    val fixedPen = kind == InstrumentKind.TRANSPORT ||
+        (kind == InstrumentKind.WALLET && walletProvider == AccountPreset.LEMON)
+    val instrumentCurrency = if (fixedPen) Currency.PEN else currency
+
+    val walletProviders = AccountPreset.selectableFor(AccountType.DIGITAL_WALLET)
+    val unavailableWalletProviders = instrumentsUiState.activeAccounts
+        .filter { it.type == AccountType.DIGITAL_WALLET }
+        .mapNotNull { it.preset }
+        .toSet()
+    val quotaFull = instrumentsUiState.maxFreeQuota > 0 &&
+        instrumentsUiState.activeComputableCount >= instrumentsUiState.maxFreeQuota
+    var showQuotaLimit by remember { mutableStateOf(false) }
+
+    fun selectWalletProvider(provider: AccountPreset) {
+        if (walletProvider == provider) return
+        walletProvider = provider
+        if (!hasAliasBeenEdited) alias = provider.walletAlias()
+        if (provider.requiresCardLastFour) walletAffiliated = false
+        selectedWalletAccountId = null
+        lastFourDigits = ""
+        cardError = null
+    }
+
+    LaunchedEffect(kind, unavailableWalletProviders) {
+        if (kind == InstrumentKind.WALLET && walletProvider in unavailableWalletProviders) {
+            walletProviders.firstOrNull { it !in unavailableWalletProviders }?.let(::selectWalletProvider)
+        }
+    }
+
+    if (showQuotaLimit) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showQuotaLimit = false },
+            title = { Text("Llegaste al límite del Plan Free") },
+            text = { Text("Archiva una cuenta o tarjeta, o revisa los planes para agregar otra.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showQuotaLimit = false
+                    onNavigateToPlans?.invoke()
+                }) { Text(if (onNavigateToPlans == null) "Entendido" else "Ver planes") }
+            },
+            dismissButton = if (onNavigateToPlans != null) {
+                { TextButton(onClick = { showQuotaLimit = false }) { Text("Entendido") } }
+            } else null,
+        )
+    }
+
     fun setKind(next: InstrumentKind) {
+        if (next != kind && (next == InstrumentKind.TRANSPORT || kind == InstrumentKind.TRANSPORT)) {
+            hasAliasBeenEdited = false
+            balanceInput = ""
+        }
         kind = next
         selectedProductName = null
         selectedStylePresetId = null
@@ -340,6 +411,8 @@ fun UnifiedInstrumentFormScreen(
         } else if (next == InstrumentKind.WALLET) {
             selectedIcon = "wallet"
             lastFourDigits = ""
+        } else if (next == InstrumentKind.TRANSPORT) {
+            selectedIcon = transportProvider.defaultIconToken
         } else if (next == InstrumentKind.CREDIT_CARD) {
             selectedIcon = "credit_card"
         } else {
@@ -349,7 +422,8 @@ fun UnifiedInstrumentFormScreen(
             alias = when (next) {
                 InstrumentKind.SAVINGS_DEBIT -> "Cuenta ${accountBankLabel(bank)}"
                 InstrumentKind.CREDIT_CARD -> "Tarjeta ${bank.name}"
-                InstrumentKind.WALLET -> if (walletProvider == AccountPreset.PLIN) "Billetera Plin" else "Billetera Yape"
+                InstrumentKind.WALLET -> walletProvider.walletAlias()
+                InstrumentKind.TRANSPORT -> transportProvider.defaultName
                 InstrumentKind.CASH -> "Efectivo"
             }
         }
@@ -425,7 +499,7 @@ fun UnifiedInstrumentFormScreen(
             dueError = null
         }
 
-        if (lastFourDigits.length != 4) {
+        if (!Card.isValidLastFourDigits(lastFourDigits)) {
             cardError = "Deben ser exactamente 4 números"
             hasError = true
         } else {
@@ -488,7 +562,7 @@ fun UnifiedInstrumentFormScreen(
         var valid = true
         var firstInvalidRequester: BringIntoViewRequester? = null
 
-        if (alias.isBlank()) {
+        if (alias.isBlank() && kind != InstrumentKind.TRANSPORT) {
             aliasError = "Escribe un nombre para reconocerla"
             valid = false
             if (firstInvalidRequester == null) firstInvalidRequester = aliasBringIntoViewRequester
@@ -503,7 +577,7 @@ fun UnifiedInstrumentFormScreen(
         }
 
         val parsedBalance = MoneyInputParser.parseMinorUnits(
-            if (kind == InstrumentKind.WALLET && walletAffiliated) "0" else balanceInput.ifBlank { "0" }
+            if (isAffiliatedWallet) "0" else balanceInput.ifBlank { "0" }
         )
         if (parsedBalance == null || parsedBalance < 0L) {
             balanceError = "Ingresa un monto válido (0 o más)"
@@ -511,14 +585,14 @@ fun UnifiedInstrumentFormScreen(
             if (firstInvalidRequester == null) firstInvalidRequester = amountBringIntoViewRequester
         }
 
-        if (kind == InstrumentKind.SAVINGS_DEBIT && lastFourDigits.isNotEmpty() &&
+        if ((walletHasCard || (kind == InstrumentKind.SAVINGS_DEBIT && lastFourDigits.isNotEmpty())) &&
             !Card.isValidLastFourDigits(lastFourDigits)) {
             cardError = "Deben ser exactamente 4 números"
             valid = false
             if (firstInvalidRequester == null) firstInvalidRequester = lastFourBringIntoViewRequester
         }
 
-        if (kind == InstrumentKind.WALLET && walletAffiliated &&
+        if (isAffiliatedWallet &&
             (selectedWalletAccountId == null || eligibleWalletAccounts.none { it.id.value == selectedWalletAccountId })) {
             cardError = "Selecciona una cuenta bancaria compatible para afiliar la billetera."
             valid = false
@@ -537,7 +611,7 @@ fun UnifiedInstrumentFormScreen(
         isSubmitting = true
         val colorToken = if (selectedColor == "kipu") "custom_kipu_teal" else bank.accountPreset.defaultColorToken
         val iconToken = selectedIcon
-        val trimmedAlias = alias.trim()
+        val trimmedAlias = alias.trim().ifBlank { transportProvider.defaultName }
         when (kind) {
             InstrumentKind.SAVINGS_DEBIT -> {
                 viewModel.createAccount(
@@ -574,26 +648,37 @@ fun UnifiedInstrumentFormScreen(
                     }
                 }
             }
-            InstrumentKind.WALLET, InstrumentKind.CASH -> {
+            InstrumentKind.WALLET, InstrumentKind.CASH, InstrumentKind.TRANSPORT -> {
                 val preset = when (kind) {
                     InstrumentKind.WALLET -> walletProvider
                     InstrumentKind.CASH -> AccountPreset.CASH
+                    InstrumentKind.TRANSPORT -> transportProvider
                     else -> error("Unreachable instrument kind")
                 }
-                val type = if (kind == InstrumentKind.WALLET) AccountType.DIGITAL_WALLET else AccountType.CASH
+                val type = when (kind) {
+                    InstrumentKind.WALLET -> AccountType.DIGITAL_WALLET
+                    InstrumentKind.TRANSPORT -> AccountType.TRANSPORT_CARD
+                    else -> AccountType.CASH
+                }
                 viewModel.createAccount(
                     alias = trimmedAlias,
                     type = type,
-                    currency = currency,
+                    currency = instrumentCurrency,
                     preset = preset,
-                    initialBalanceMinorUnits = if (walletAffiliated) 0L else requireNotNull(parsedBalance),
+                    initialBalanceMinorUnits = requireNotNull(parsedBalance),
                     colorToken = if (selectedColor == "kipu") "custom_kipu_teal" else preset.defaultColorToken,
-                    iconToken = iconToken,
-                    linkedAccountId = if (walletAffiliated) selectedWalletAccountId else null,
+                    iconToken = preset.defaultIconToken,
+                    linkedAccountId = selectedWalletAccountId.takeIf { isAffiliatedWallet },
+                    cardLastFour = lastFourDigits.takeIf { walletHasCard },
                 ) {
                     isSubmitting = false
                     finishInstrumentSave(
-                        if (type == AccountType.CASH) "Cuenta de efectivo creada." else if (walletAffiliated) "Billetera afiliada a la cuenta bancaria." else "Billetera registrada como saldo independiente.",
+                        when {
+                            type == AccountType.TRANSPORT_CARD -> "Tarjeta de transporte registrada."
+                            type == AccountType.CASH -> "Cuenta de efectivo creada."
+                            isAffiliatedWallet -> "Billetera afiliada a la cuenta bancaria."
+                            else -> "Billetera registrada como saldo independiente."
+                        },
                         onSaveSuccess,
                         onNavigateBack,
                         snackbarHostState,
@@ -991,16 +1076,19 @@ fun UnifiedInstrumentFormScreen(
             val formTitle = when (kind) {
                 InstrumentKind.WALLET -> "Agregar billetera digital"
                 InstrumentKind.CASH -> "Agregar efectivo"
+                InstrumentKind.TRANSPORT -> "Agregar tarjeta de transporte"
                 else -> "Agregar cuenta bancaria"
             }
             val compactFormTitle = when (kind) {
                 InstrumentKind.WALLET -> "Billetera digital"
                 InstrumentKind.CASH -> "Efectivo"
+                InstrumentKind.TRANSPORT -> "Tarjeta de transporte"
                 else -> "Cuenta bancaria"
             }
             val saveTitle = when (kind) {
                 InstrumentKind.WALLET -> "Guardar billetera"
                 InstrumentKind.CASH -> "Guardar efectivo"
+                InstrumentKind.TRANSPORT -> "Guardar tarjeta"
                 else -> "Guardar cuenta"
             }
             val hasFormErrors = aliasError != null || balanceError != null || cardError != null
@@ -1008,7 +1096,7 @@ fun UnifiedInstrumentFormScreen(
                 containerColor = calmColors.background,
                 topBar = {
                     AddFormTopBar(formTitle, compactFormTitle) {
-                        if (initialBankAccount) onNavigateBack() else currentStep = InstrumentFlowStep.INTRO
+                        if (directAccountForm) onNavigateBack() else currentStep = InstrumentFlowStep.INTRO
                     }
                 },
                 snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -1056,6 +1144,8 @@ fun UnifiedInstrumentFormScreen(
                                 }
                             }
                         }
+                    }
+                    if (kind == InstrumentKind.WALLET && !walletHasCard) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             AddFormLabel("¿Cómo maneja el saldo?")
                             AddFormBalanceModeCard(
@@ -1073,7 +1163,7 @@ fun UnifiedInstrumentFormScreen(
                                 onClick = { walletAffiliated = true },
                             )
                         }
-                        if (walletAffiliated) {
+                        if (isAffiliatedWallet) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 AddFormLabel("¿A qué cuenta está afiliada?", isError = cardError != null)
                                 cardError?.let {
@@ -1098,28 +1188,60 @@ fun UnifiedInstrumentFormScreen(
                             }
                         }
                     }
+                    if (kind == InstrumentKind.TRANSPORT) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AddFormLabel("¿Qué tarjeta usas?")
+                            AccountPreset.selectableFor(AccountType.TRANSPORT_CARD).forEach { provider ->
+                                AddFormLinkedAccountRow(
+                                    bank = null,
+                                    title = provider.defaultName,
+                                    subtitle = null,
+                                    selected = transportProvider == provider,
+                                    onClick = {
+                                        transportProvider = provider
+                                        if (!hasAliasBeenEdited) alias = provider.defaultName
+                                    },
+                                    leading = { AccountCardThumbnail(provider) },
+                                )
+                            }
+                        }
+                    }
                     Column(Modifier.bringIntoViewRequester(aliasBringIntoViewRequester), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AddFormLabel("Nombre / alias", "Obligatorio", isError = aliasError != null)
+                        AddFormLabel("Nombre / alias", if (kind == InstrumentKind.TRANSPORT) "Opcional" else "Obligatorio", isError = aliasError != null)
                         AddFormTextField(
                             value = alias,
                             onValueChange = { alias = it; hasAliasBeenEdited = true; aliasError = null },
-                            placeholder = "Ej. ${if (kind == InstrumentKind.SAVINGS_DEBIT) "Cuenta ${accountBankLabel(bank)}" else if (kind == InstrumentKind.WALLET) "Billetera ${walletProvider.defaultName}" else "Efectivo"}",
+                            placeholder = when (kind) {
+                                InstrumentKind.TRANSPORT -> transportProvider.defaultName
+                                InstrumentKind.WALLET -> walletProvider.walletAlias()
+                                InstrumentKind.SAVINGS_DEBIT -> "Ej. Cuenta ${accountBankLabel(bank)}"
+                                else -> "Ej. Efectivo"
+                            },
                             errorMessage = aliasError,
                         )
                     }
-                    if (kind != InstrumentKind.WALLET || !walletAffiliated) {
+                    if (!isAffiliatedWallet) {
                         Column(Modifier.bringIntoViewRequester(amountBringIntoViewRequester), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             AddFormLabel("Saldo actual", "Opcional · por defecto 0", isError = balanceError != null)
                             AddFormTextField(
                                 value = balanceInput,
                                 onValueChange = { balanceInput = it; balanceError = null },
                                 placeholder = "0.00",
-                                prefix = currencySymbol(currency),
+                                prefix = currencySymbol(instrumentCurrency),
                                 keyboardType = KeyboardType.Decimal,
                                 errorMessage = balanceError,
                                 hint = "Lo que tienes hoy en esta cuenta. Podrás ajustarlo cuando quieras.",
                             )
                         }
+                    }
+                    if (walletHasCard) {
+                        CalmEmeraldLastFourDigitsCard(
+                            lastFourDigits = lastFourDigits,
+                            onLastFourDigitsChange = { lastFourDigits = it; cardError = null },
+                            isError = cardError != null,
+                            errorMessage = cardError,
+                            modifier = Modifier.bringIntoViewRequester(lastFourBringIntoViewRequester),
+                        )
                     }
                     if (kind == InstrumentKind.SAVINGS_DEBIT) {
                         Column(Modifier.bringIntoViewRequester(lastFourBringIntoViewRequester), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1152,7 +1274,7 @@ fun UnifiedInstrumentFormScreen(
                             }
                         }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!fixedPen) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         AddFormLabel("Moneda")
                         AddFormChoiceRow {
                             Currency.entries.forEach { option ->
@@ -1254,5 +1376,7 @@ private fun networkLabel(network: CardNetwork): String = when (network) {
 }
 
 
+
+private fun AccountPreset.walletAlias(): String = if (requiresCardLastFour) defaultName else "Billetera $defaultName"
 
 private fun currencySymbol(currency: Currency): String = if (currency == Currency.PEN) "S/" else "\$"

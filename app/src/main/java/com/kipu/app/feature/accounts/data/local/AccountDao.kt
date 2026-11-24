@@ -47,8 +47,8 @@ interface AccountDao {
     @Query("SELECT COUNT(*) FROM accounts WHERE user_id = :userId AND creation_operation_id = :creationOperationId")
     suspend fun countByCreationOperationId(userId: String, creationOperationId: String): Int
 
-    @Query("UPDATE accounts SET alias = :alias, preset_id = :presetId, color = :color, icon = :icon, updated_at = :nowMicros WHERE user_id = :userId AND id = :id")
-    suspend fun updateAppearance(userId: String, id: String, alias: String, presetId: String?, color: String?, icon: String?, nowMicros: Long)
+    @Query("UPDATE accounts SET alias = :alias, preset_id = :presetId, card_last_four = :cardLastFour, color = :color, icon = :icon, updated_at = :nowMicros WHERE user_id = :userId AND id = :id")
+    suspend fun updateAppearance(userId: String, id: String, alias: String, presetId: String?, color: String?, icon: String?, nowMicros: Long, cardLastFour: String? = null)
 
     @Query("UPDATE accounts SET is_archived = :isArchived, updated_at = :nowMicros WHERE user_id = :userId AND id = :id")
     suspend fun setArchived(userId: String, id: String, isArchived: Boolean, nowMicros: Long)
