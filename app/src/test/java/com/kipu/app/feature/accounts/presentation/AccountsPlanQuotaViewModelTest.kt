@@ -26,7 +26,12 @@ class AccountsPlanQuotaViewModelTest {
         try {
             val repo = FakeFinancialInstrumentsRepository().apply { activeComputableCount = 4 }
             val access = MutableVerifiedPlanAccess(false)
-            val session = mockk<SessionCoordinator> { every { currentOwner } returns null }
+            val session = mockk<SessionCoordinator> {
+                every { currentOwner } returns null
+                every { localAccess } returns kotlinx.coroutines.flow.MutableStateFlow(
+                    com.kipu.app.core.session.LocalAccess.Available("owner", com.kipu.app.core.session.RemoteSession.Absent),
+                )
+            }
             val vm = AccountsViewModel(
                 observeFinancialDashboard = ObserveFinancialDashboard(repo, access),
                 observeInstruments = ObserveInstruments(repo, access),

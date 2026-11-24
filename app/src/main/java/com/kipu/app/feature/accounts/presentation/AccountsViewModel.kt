@@ -42,6 +42,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -123,12 +128,41 @@ class AccountsViewModel @Inject constructor(
     private val _creditNotificationsSettled = MutableStateFlow(false)
     val creditNotificationsSettled: StateFlow<Boolean> = _creditNotificationsSettled.asStateFlow()
 
+    init {
+        // Each time an owner becomes usable (sign-in, unlock, restored session) ask again, so an attempt
+        // made before the session token existed never leaves a stale banner on the home screen.
+        viewModelScope.launch {
+            sessionCoordinator.localAccess
+                .map { access ->
+                    (access as? LocalAccess.Available)
+                        ?.takeIf { it.remoteState is com.kipu.app.core.session.RemoteSession.Valid }
+                        ?.userId
+                }
+                .distinctUntilChanged()
+                .collect { owner -> if (owner != null) refreshCreditUtilizationNotifications() }
+        }
+    }
+
     fun refreshCreditUtilizationNotifications(cardId: String? = null) {
         viewModelScope.launch {
             _creditNotificationsSettled.value = false
             try {
-                val result = withTimeoutOrNull(10_000L) {
+                // The dashboard composes under the lock screen and before the remote session is restored;
+                // asking then always fails, so wait for an unlocked owner with a valid session first.
+                withTimeoutOrNull(15_000L) {
+                    sessionCoordinator.localAccess.first {
+                        it is LocalAccess.Available && it.remoteState is com.kipu.app.core.session.RemoteSession.Valid
+                    }
+                }
+                // One quiet retry: a transient failure is not worth a banner on the home screen.
+                var result = withTimeoutOrNull(10_000L) {
                     financialInstrumentsRepository.getCreditUtilizationNotifications(cardId)
+                }
+                if (result?.isSuccess != true) {
+                    delay(2_000L)
+                    result = withTimeoutOrNull(10_000L) {
+                        financialInstrumentsRepository.getCreditUtilizationNotifications(cardId)
+                    }
                 }
                 if (result?.isSuccess == true) {
                     _creditNotifications.value = result.getOrThrow()
@@ -230,13 +264,24 @@ class AccountsViewModel @Inject constructor(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val dashboardUiState: StateFlow<DashboardUiState> = dashboardRetry.flatMapLatest { attempt ->
-        dashboardEntryStates(observeFinancialDashboard(), _isMasked) { entryPreloader?.awaitInitialData() }
+        dashboardEntryStates(unlockedDashboard(), _isMasked) { entryPreloader?.awaitInitialData() }
             .catch { error -> emit(DashboardUiState(isLoading = false, errorMessage = error.message ?: "Error al cargar el dashboard")) }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Lazily,
         initialValue = DashboardUiState(isLoading = true),
     )
+
+    /**
+     * While locked the repositories report an empty owner; subscribing only once access is available
+     * keeps that placeholder from flashing as "Aún no tienes cuentas" right after unlocking.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun unlockedDashboard(): Flow<com.kipu.app.feature.accounts.domain.model.FinancialDashboardData> =
+        sessionCoordinator.localAccess
+            .map { (it as? LocalAccess.Available)?.userId }
+            .distinctUntilChanged()
+            .flatMapLatest { owner -> if (owner == null) emptyFlow() else observeFinancialDashboard() }
 
     fun retryDashboard() {
         refreshCreditUtilizationNotifications()

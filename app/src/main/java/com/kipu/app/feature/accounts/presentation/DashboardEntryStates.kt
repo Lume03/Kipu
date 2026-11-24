@@ -36,7 +36,8 @@ internal fun dashboardEntryStates(
             isLoading = !available && !finished,
             dashboardData = data.takeIf { available || (finished && error == null) },
             isMasked = hide,
-            errorMessage = error,
+            // Local data is the source of truth: a sync that has not finished yet is not an error to show.
+            errorMessage = error.takeUnless { available },
         )
     }.collect { send(it) }
 }

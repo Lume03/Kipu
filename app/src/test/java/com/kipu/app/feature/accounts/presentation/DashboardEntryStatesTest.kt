@@ -29,7 +29,8 @@ class DashboardEntryStatesTest {
         assertEquals(0L, currentTime)
         sync.completeExceptionally(java.io.IOException("offline"))
         runCurrent()
-        assertEquals("offline", states.last().errorMessage)
+        // Cached data stays on screen without a sync error banner; the sync keeps retrying in background.
+        assertEquals(null, states.last().errorMessage)
         assertEquals(12345L, states.last().dashboardData!!.totalPen.minorUnits)
         assertFalse(states.last().isLoading)
         job.cancel()
