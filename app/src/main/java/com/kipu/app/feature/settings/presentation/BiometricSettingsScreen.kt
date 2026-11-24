@@ -75,9 +75,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.kipu.app.core.security.KipuPinDots
+import com.kipu.app.core.security.KipuPinHero
 import com.kipu.app.core.security.KipuPinKeypad
-import com.kipu.app.core.security.KipuPinMessage
+import com.kipu.app.core.security.KipuPinTone
 import com.kipu.app.ui.theme.KipuModalSystemBars
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import kotlinx.coroutines.delay
@@ -103,6 +103,16 @@ fun BiometricSettingsScreen(
             confirmButton = { TextButton(onClick = { confirmDisable = false; viewModel.disableWithoutAuthenticator() }) { Text("Desactivar") } },
             dismissButton = { TextButton(onClick = { confirmDisable = false }) { Text("Cancelar") } },
         )
+    }
+
+    // Fingerprints are enrolled in Android's settings; re-read the capability when the user comes back.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) viewModel.loadSettings()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(state.errorMessage) {
@@ -147,6 +157,7 @@ fun BiometricSettingsScreen(
                     else viewModel.toggleLocalUnlock(activity)
                 },
                 onCreatePin = { viewModel.startPinFlow(PinFlowKind.CREATE) },
+                onEnrollFingerprint = { context.openFingerprintEnrollment() },
                 onChangePin = { viewModel.startPinFlow(PinFlowKind.CHANGE) },
                 onRemovePin = { viewModel.startPinFlow(PinFlowKind.REMOVE) },
                 onContinue = onContinue,
@@ -175,6 +186,7 @@ internal fun BiometricSettingsContent(
     onCreatePin: () -> Unit = {},
     onChangePin: () -> Unit = {},
     onRemovePin: () -> Unit = {},
+    onEnrollFingerprint: () -> Unit = {},
 ) {
     val colors = rememberCalmEmeraldColors()
     val canEnable = state.canAuthenticate || state.hasKipuPin || !state.isLocalUnlockEnabled
@@ -248,6 +260,9 @@ internal fun BiometricSettingsContent(
                 },
                 active = state.canAuthenticate,
             )
+            if (!state.hasBiometrics) {
+                ActionRow(Icons.Outlined.Fingerprint, "Configurar huella en el teléfono", onEnrollFingerprint)
+            }
             HorizontalDivider(Modifier.padding(start = 72.dp), color = colors.borderSubtle)
             MethodRow(
                 icon = Icons.Outlined.Dialpad,
@@ -352,61 +367,29 @@ private fun PinFlowDialog(
             Modifier
                 .fillMaxSize()
                 .background(colors.background)
-                .statusBarsPadding()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.Close, contentDescription = "Cancelar", tint = colors.primaryText)
-                }
-                Spacer(Modifier.weight(1f))
-                stepIndex?.let {
-                    Text("Paso $it de 2", style = MaterialTheme.typography.labelLarge, color = colors.secondaryMuted, modifier = Modifier.padding(end = 16.dp))
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-            Box(Modifier.size(72.dp).background(colors.incomeBg, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
-                Icon(
-                    if (lockedOut) Icons.Outlined.Timer else Icons.Outlined.Dialpad,
-                    contentDescription = null,
-                    tint = colors.primaryDeep,
-                    modifier = Modifier.size(36.dp),
-                )
-            }
-            Spacer(Modifier.height(16.dp))
-            Text(
-                title,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.ExtraBold,
-                color = colors.primaryText,
-                modifier = Modifier.semantics { heading() },
+            KipuPinHero(
+                title = title,
+                message = if (lockedOut) "Demasiados intentos. Espera ${formatWait(flow.lockoutMillis)}." else flow.message ?: hint,
+                filled = flow.entered.length,
+                tone = if (flow.isError || lockedOut) KipuPinTone.Error else KipuPinTone.Idle,
+                errorTick = flow.errorTick,
+                trailingLabel = stepIndex?.let { "Paso $it de 2" },
             )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                hint,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.secondaryMuted,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 40.dp),
-            )
-            Spacer(Modifier.height(28.dp))
-            KipuPinDots(filled = flow.entered.length, isError = flow.isError, errorTick = flow.errorTick)
-            Spacer(Modifier.height(12.dp))
-            KipuPinMessage(
-                text = if (lockedOut) "Demasiados intentos. Espera ${formatWait(flow.lockoutMillis)}." else flow.message,
-                isError = flow.isError || lockedOut,
-                modifier = Modifier.padding(horizontal = 32.dp),
-            )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(20.dp))
             KipuPinKeypad(
                 enabled = !lockedOut,
                 onDigit = onDigit,
                 onDelete = onDelete,
-                modifier = Modifier.padding(horizontal = 32.dp),
+                modifier = Modifier.padding(horizontal = 24.dp),
             )
-            Spacer(Modifier.height(24.dp))
+            TextButton(onClick = onDismiss, modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp)) {
+                Text("Cancelar", color = colors.secondaryMuted, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -485,6 +468,28 @@ private fun ActionRow(icon: ImageVector, title: String, onClick: () -> Unit, des
 private fun formatWait(ms: Long): String {
     val total = (ms + 999) / 1000
     return "%d:%02d".format(total / 60, total % 60)
+}
+
+/**
+ * Opens Android's fingerprint enrollment. Android asks for a screen lock first when there is none;
+ * older versions and OEMs without the enrollment screen fall back to security settings.
+ */
+private fun Context.openFingerprintEnrollment() {
+    val enroll = when {
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R ->
+            android.content.Intent(android.provider.Settings.ACTION_BIOMETRIC_ENROLL).putExtra(
+                android.provider.Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED,
+                androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG,
+            )
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P ->
+            @Suppress("DEPRECATION") android.content.Intent(android.provider.Settings.ACTION_FINGERPRINT_ENROLL)
+        else -> android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)
+    }
+    try {
+        startActivity(enroll)
+    } catch (_: android.content.ActivityNotFoundException) {
+        startActivity(android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS))
+    }
 }
 
 private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {

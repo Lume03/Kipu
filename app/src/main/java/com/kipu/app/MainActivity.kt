@@ -230,12 +230,16 @@ class MainActivity : FragmentActivity() {
             val accessState by sessionCoordinator.localAccess.collectAsStateWithLifecycle()
             val lockState by localLockCoordinator.lockState.collectAsStateWithLifecycle()
             LaunchedEffect(lockState, accessState) {
-                val secure = !BuildConfig.DEBUG && (lockState == LocalLockState.LOCKED ||
+                val protectionOn = !BuildConfig.DEBUG && (lockState == LocalLockState.LOCKED ||
                     lockState == LocalLockState.UNLOCKING || lockState == LocalLockState.UNLOCKED ||
                     (lockState == LocalLockState.UNKNOWN && accessState is LocalAccess.Protected))
+                // Android 13+ can hide the recents thumbnail on its own, so the window only needs FLAG_SECURE
+                // while the lock screen is up; once unlocked, screen mirroring and screenshots work again.
+                val hideRecentsOnly = android.os.Build.VERSION.SDK_INT >= 33 && lockState == LocalLockState.UNLOCKED
+                val secure = protectionOn && !hideRecentsOnly
                 if (secure) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
                 else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-                if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!secure)
+                if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!protectionOn)
             }
 
             LaunchedEffect(accessState) {

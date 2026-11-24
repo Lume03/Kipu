@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @HiltViewModel
@@ -248,8 +249,19 @@ class BiometricSettingsViewModel @Inject constructor(
         }
     }
 
-    private fun rejectPin(message: String?) =
-        updateFlow { it.copy(entered = "", isError = true, errorTick = it.errorTick + 1, message = message) }
+    /** Keeps the rejected digits visible (red knots) for a moment, then clears them. */
+    private fun rejectPin(message: String?) {
+        updateFlow { it.copy(isError = true, errorTick = it.errorTick + 1, message = message) }
+        val tick = _uiState.value.pinFlow?.errorTick ?: return
+        viewModelScope.launch {
+            delay(REJECT_FEEDBACK_MILLIS)
+            updateFlow { if (it.errorTick == tick) it.copy(entered = "") else it }
+        }
+    }
+
+    private companion object {
+        const val REJECT_FEEDBACK_MILLIS = 900L
+    }
 
     private fun updateFlow(transform: (PinFlowState) -> PinFlowState) =
         _uiState.update { state -> state.pinFlow?.let { state.copy(pinFlow = transform(it)) } ?: state }

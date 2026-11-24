@@ -27,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhonelinkLock
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -113,12 +112,22 @@ fun LockScreenOverlay(
             modifier = modifier,
         )
     } else {
+        var confirmSignOut by remember { mutableStateOf(false) }
         LockScreenContent(
             errorMessage = errorMessage,
             onUnlockClick = ::triggerPrompt,
-            onSignOutRequested = onSignOutRequested,
+            onSignOutRequested = { confirmSignOut = true },
             modifier = modifier,
         )
+        if (confirmSignOut) {
+            KipuConfirmSheet(
+                title = "¿Cerrar sesión?",
+                body = "Saldrás de tu cuenta en este teléfono. Para volver a entrar necesitarás tu correo y contraseña.",
+                confirmLabel = "Cerrar sesión",
+                onConfirm = { confirmSignOut = false; onSignOutRequested() },
+                onDismiss = { confirmSignOut = false },
+            )
+        }
     }
 }
 
@@ -138,6 +147,25 @@ private fun PinLockContent(
     var errorTick by remember { mutableIntStateOf(0) }
     var lockoutMs by remember { mutableLongStateOf(pinCredentials.lockoutRemainingMillis(ownerId)) }
     var confirmForgot by remember { mutableStateOf(false) }
+    var confirmSignOut by remember { mutableStateOf(false) }
+    var unlocked by remember { mutableStateOf(false) }
+    val reducedMotion = com.kipu.app.ui.motion.rememberReducedMotionEnabled()
+
+    // Let the success animation play before handing control back to the app.
+    LaunchedEffect(unlocked) {
+        if (unlocked) {
+            delay(if (reducedMotion) 350 else 1_450)
+            onUnlockSuccess()
+        }
+    }
+
+    // Show the rejected knots in red for a moment, then untie them.
+    LaunchedEffect(errorTick) {
+        if (errorTick > 0) {
+            delay(900)
+            pin = ""
+        }
+    }
 
     LaunchedEffect(lockoutMs > 0) {
         while (lockoutMs > 0) {
@@ -152,19 +180,17 @@ private fun PinLockContent(
 
     fun submit(value: String) {
         when (val result = pinCredentials.verify(ownerId, value)) {
-            PinVerification.Success -> onUnlockSuccess()
+            PinVerification.Success -> { isError = false; message = null; unlocked = true }
             is PinVerification.Wrong -> {
                 isError = true
                 errorTick++
                 message = if (result.attemptsBeforeLockout == 1) "PIN incorrecto. Te queda 1 intento antes de esperar."
                 else "PIN incorrecto. Te quedan ${result.attemptsBeforeLockout} intentos."
-                pin = ""
             }
             is PinVerification.LockedOut -> {
                 isError = true
                 errorTick++
                 lockoutMs = result.remainingMillis
-                pin = ""
             }
             PinVerification.NotSet -> {
                 isError = true
@@ -175,49 +201,86 @@ private fun PinLockContent(
     }
 
     val lockedOut = lockoutMs > 0
-    LockScaffold(modifier, subtitle = "Ingresa tu PIN de Kipu") {
-        Spacer(Modifier.height(28.dp))
-        KipuPinDots(filled = pin.length, isError = isError, errorTick = errorTick)
-        Spacer(Modifier.height(12.dp))
-        KipuPinMessage(
-            text = if (lockedOut) "Demasiados intentos. Espera ${formatWait(lockoutMs)}." else message,
-            isError = isError || lockedOut,
-            modifier = Modifier.padding(horizontal = 32.dp),
-        )
-        Spacer(Modifier.height(8.dp))
-        KipuPinKeypad(
-            enabled = !lockedOut,
-            onDigit = { digit ->
-                if (pin.length < KIPU_PIN_LENGTH) {
-                    if (isError) { isError = false; message = null }
-                    pin += digit
-                    if (pin.length == KIPU_PIN_LENGTH) submit(pin)
+    val tone = when {
+        unlocked -> KipuPinTone.Success
+        lockedOut -> KipuPinTone.Warning
+        isError -> KipuPinTone.Error
+        else -> KipuPinTone.Idle
+    }
+    val colors = rememberCalmEmeraldColors()
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
+    ) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            KipuPinHero(
+                title = when {
+                    unlocked -> "¡Hola de nuevo!"
+                    lockedOut -> "Demasiados intentos"
+                    else -> "Ingresa tu PIN"
+                },
+                message = when {
+                    unlocked -> "Tus finanzas están listas"
+                    lockedOut -> "Espera ${formatWait(lockoutMs)} para volver a intentar"
+                    else -> message ?: "Desbloquea Kipu"
+                },
+                filled = pin.length,
+                tone = tone,
+                errorTick = errorTick,
+            )
+            Spacer(Modifier.height(20.dp))
+            if (unlocked) {
+                Spacer(Modifier.height(48.dp))
+                Text("Abriendo Kipu", color = colors.secondaryMuted, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            } else {
+                KipuPinKeypad(
+                    enabled = !lockedOut,
+                    onDigit = { digit ->
+                        if (pin.length < KIPU_PIN_LENGTH) {
+                            if (isError) { isError = false; message = null }
+                            pin += digit
+                            if (pin.length == KIPU_PIN_LENGTH) submit(pin)
+                        }
+                    },
+                    onDelete = { pin = pin.dropLast(1) },
+                    leadingKey = leadingKey,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { confirmForgot = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("¿Olvidaste tu PIN?", color = colors.primaryDeep, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(onClick = { confirmSignOut = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Cerrar sesión", color = colors.secondaryMuted)
+                    }
                 }
-            },
-            onDelete = { pin = pin.dropLast(1) },
-            leadingKey = leadingKey,
-            modifier = Modifier.padding(horizontal = 32.dp),
-        )
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { confirmForgot = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("¿Olvidaste tu PIN?", color = rememberCalmEmeraldColors().primaryDeep, fontWeight = FontWeight.SemiBold)
             }
-            TextButton(onClick = onSignOutRequested, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Cerrar sesión", color = rememberCalmEmeraldColors().secondaryMuted)
-            }
+            Spacer(Modifier.height(16.dp))
         }
     }
 
     if (confirmForgot) {
-        AlertDialog(
-            onDismissRequest = { confirmForgot = false },
-            title = { Text("¿Olvidaste tu PIN?") },
-            text = {
-                Text("Cerraremos tu sesión en este teléfono y borraremos el PIN. Entra de nuevo con tu correo y contraseña y crea uno nuevo en Ajustes. Tus datos sincronizados no se pierden.")
-            },
-            confirmButton = { TextButton(onClick = { confirmForgot = false; onForgotPin() }) { Text("Cerrar sesión") } },
-            dismissButton = { TextButton(onClick = { confirmForgot = false }) { Text("Cancelar") } },
+        KipuConfirmSheet(
+            title = "¿Olvidaste tu PIN?",
+            body = "Cierra sesión y vuelve a entrar con tu correo y contraseña. Luego podrás crear un PIN nuevo. Tus datos sincronizados no se pierden.",
+            confirmLabel = "Cerrar sesión y restablecer",
+            onConfirm = { confirmForgot = false; onForgotPin() },
+            onDismiss = { confirmForgot = false },
+        )
+    }
+    if (confirmSignOut) {
+        KipuConfirmSheet(
+            title = "¿Cerrar sesión?",
+            body = "Saldrás de tu cuenta en este teléfono. Para volver a entrar necesitarás tu correo y contraseña.",
+            confirmLabel = "Cerrar sesión",
+            onConfirm = { confirmSignOut = false; onSignOutRequested() },
+            onDismiss = { confirmSignOut = false },
         )
     }
 }

@@ -187,12 +187,14 @@ class BiometricSettingsViewModelTest {
             vm.type("111111")
             assertTrue(vm.uiState.value.pinFlow?.isError == true)
             assertTrue(vm.uiState.value.pinFlow?.step == PinFlowStep.ENTER_NEW)
+            advanceUntilIdle() // rejected digits stay visible briefly, then clear
 
             vm.type("482915")
             assertTrue(vm.uiState.value.pinFlow?.step == PinFlowStep.CONFIRM_NEW)
             vm.type("482910")
             assertTrue(vm.uiState.value.pinFlow?.step == PinFlowStep.ENTER_NEW)
             assertTrue(pins.pins.isEmpty())
+            advanceUntilIdle()
 
             vm.type("482915")
             vm.type("482915")
@@ -222,6 +224,7 @@ class BiometricSettingsViewModelTest {
             vm.type("000001")
             assertTrue(vm.uiState.value.pinFlow?.isError == true)
             assertTrue(pins.hasPin(userId.toString()))
+            advanceUntilIdle()
 
             vm.type("482915")
             advanceUntilIdle()
