@@ -27,16 +27,21 @@ class ExpectedPaymentsTest {
     private fun payment(id: String) = ExpectedPayment(id, "owner-1", "rec-$id", LocalDate.parse("2026-10-28"), 1000, "PEN", ExpectedPaymentStatus.EXPECTED, null, null, clock.millis(), clock.millis())
     private fun rule() = RecurrenceRule("rec", "owner-1", buildJsonObject { put("amount_minor", 1000); put("currency_code", "PEN") }, "FIXED", "MONTHLY", 1, null, LocalDate.parse("2026-01-28"), null, LocalDate.parse("2026-09-28"), 2, RecurrenceStatus.ACTIVE, 1, RecurrenceSyncState.SYNCED, clock.instant(), clock.instant())
 
-    @Test fun `generation is idempotent and skips missed periods`() = runTest {
+    @Test fun `generation keeps a pending overdue payment and advances after a skip`() = runTest {
         val inserted = mutableSetOf<Triple<String, String, LocalDate>>()
         val rows = mutableListOf<ExpectedPayment>()
         coEvery { store.insertIfAbsent(any()) } answers { val row = firstArg<ExpectedPayment>(); if (inserted.add(Triple(row.ownerId, row.recurrenceId, row.dueDate))) { rows.add(row); true } else false }
+        every { store.observeByRecurrence("owner-1", "rec") } answers { flowOf(rows.toList()) }
         val generate = GenerateExpectedPayments(store, clock)
         generate(rule()); generate(rule())
         assertEquals(1, rows.size)
-        assertEquals(LocalDate.parse("2026-10-28"), rows.single().dueDate)
+        assertEquals(LocalDate.parse("2026-09-28"), rows.single().dueDate)
         assertEquals(ExpectedPaymentStatus.EXPECTED, rows.single().status)
-        coVerify(exactly = 2) { store.insertIfAbsent(any()) }
+        coVerify(exactly = 1) { store.insertIfAbsent(any()) }
+        rows[0] = rows[0].copy(status = ExpectedPaymentStatus.SKIPPED)
+        generate(rule())
+        assertEquals(LocalDate.parse("2026-10-28"), rows.last().dueDate)
+        assertEquals(ExpectedPaymentStatus.EXPECTED, rows.last().status)
     }
 
     @Test fun `one match is attended using existing transaction`() = runTest {

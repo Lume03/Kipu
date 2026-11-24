@@ -594,7 +594,7 @@ class QuickMovementViewModel @Inject constructor(
             isDateManuallySelected = savedStateHandle["movement.manualDate"] ?: false,
             note = savedStateHandle["movement.note"] ?: "",
             isMoreDetailsExpanded = savedStateHandle["movement.moreDetails"] ?: false,
-            registerRecurrenceAfterSave = savedStateHandle["movement.recurrence"] ?: false,
+            registerRecurrenceAfterSave = false,
             recurrenceConfig = QuickRecurrenceConfig(
                 frequency = savedStateHandle["movement.recurrence.frequency"] ?: "MONTHLY",
                 weekday = savedStateHandle["movement.recurrence.weekday"],

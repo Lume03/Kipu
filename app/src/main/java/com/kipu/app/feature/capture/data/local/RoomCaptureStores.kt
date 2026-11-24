@@ -146,7 +146,12 @@ class RoomCaptureSourceEventStore @Inject constructor(
 @Singleton
 class RoomExpectedPaymentStore @Inject constructor(
     private val dao: ExpectedPaymentDao,
+    private val recurrenceSync: com.kipu.app.feature.recurrences.data.sync.RecurrencesSyncScheduler? = null,
 ) : ExpectedPaymentStore {
+    override suspend fun discardScheduled(ownerId: String, recurrenceId: String) = dao.discardScheduled(ownerId, recurrenceId)
+
+    override suspend fun markSkipped(ownerId: String, id: String, now: Long) = dao.markSkipped(ownerId, id, now) == 1
+
     override suspend fun syncExpectedTemplate(ownerId: String, recurrenceId: String, amountMinor: Long?, currency: String, now: Long) {
         dao.syncExpectedTemplate(ownerId, recurrenceId, amountMinor, currency, now)
     }
@@ -176,5 +181,9 @@ class RoomExpectedPaymentStore @Inject constructor(
         transactionId: String,
         candidateId: String?,
         now: Long,
-    ): Boolean = dao.markAttended(ownerId, id, transactionId, candidateId, now) > 0
+    ): Boolean {
+        val linked = dao.markAttended(ownerId, id, transactionId, candidateId, now) > 0
+        if (linked && candidateId != null) recurrenceSync?.scheduleSync(ownerId)
+        return linked
+    }
 }

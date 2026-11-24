@@ -7,6 +7,9 @@ import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.capture.domain.ExpectedPayment
 import com.kipu.app.feature.capture.domain.ExpectedPaymentStore
 import com.kipu.app.feature.recurrences.domain.RecurrenceDraft
+import com.kipu.app.feature.recurrences.domain.RecurrenceUpdate
+import com.kipu.app.feature.recurrences.domain.ResolveExpectedPayment
+import java.time.LocalDate
 import com.kipu.app.feature.recurrences.domain.RecurrenceLifecycleUseCase
 import com.kipu.app.feature.recurrences.domain.RecurrenceRepository
 import com.kipu.app.feature.recurrences.domain.RecurrenceResumePreview
@@ -38,6 +41,7 @@ class RecurrencePresentationViewModel @Inject constructor(
     private val lifecycle: RecurrenceLifecycleUseCase,
     private val sessionCoordinator: SessionCoordinator,
     private val expectedPayments: ExpectedPaymentStore,
+    private val resolveExpectedPayment: ResolveExpectedPayment,
 ) : ViewModel() {
     private val _state = MutableStateFlow(RecurrencePresentationState())
     val state = _state.asStateFlow()
@@ -84,6 +88,41 @@ class RecurrencePresentationViewModel @Inject constructor(
         catch (error: Exception) { error.message ?: fallback }
         _state.update { it.copy(isSaving = false, errorMessage = error) }
         return error
+    }
+
+    fun edit(rule: RecurrenceRule, draft: RecurrenceDraft) {
+        if (_state.value.isSaving || activeUserId != rule.userId) return
+        _state.update { it.copy(isSaving = true, errorMessage = null, savedRule = null) }
+        viewModelScope.launch {
+            try {
+                val result = repository.update(rule.userId, rule.id, rule.revision, RecurrenceUpdate(
+                    draft.templateTransaction, draft.amountMode, draft.frequency, draft.intervalCount,
+                    draft.customIntervalUnit, rule.endDate, draft.nextDueDate, draft.reminderLeadDays,
+                    draft.startDate.takeIf { it != rule.startDate },
+                ))
+                val saved = when (result) {
+                    is RecurrenceCommandResult.Pending -> result.recurrence
+                    is RecurrenceCommandResult.Synced -> result.recurrence
+                    else -> null
+                }
+                _state.update { it.copy(isSaving = false, savedRule = saved, errorMessage = result.toError()) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { _state.update { it.copy(isSaving = false, errorMessage = error.message ?: "No se pudo editar la recurrencia") } }
+        }
+    }
+
+    fun resolve(payment: ExpectedPayment, amount: Long?, date: LocalDate, onSuccess: () -> Unit) {
+        val owner = activeUserId ?: return
+        if (_state.value.isSaving || owner != payment.ownerId) return
+        _state.update { it.copy(isSaving = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                resolveExpectedPayment(owner, payment, amount, date)
+                _state.update { it.copy(isSaving = false) }
+                onSuccess()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { _state.update { it.copy(isSaving = false, errorMessage = error.message ?: "No se pudo aplicar el pago") } }
+        }
     }
 
     fun pause(rule: RecurrenceRule) = runCommand("No se pudo pausar la recurrencia") { lifecycle.pause(rule) }

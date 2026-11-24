@@ -100,8 +100,8 @@ import com.kipu.app.feature.movements.domain.model.TransactionStatus
 import com.kipu.app.feature.movements.domain.model.WalletPaymentChannel
 import com.kipu.app.feature.movements.domain.isRefundEligible
 import com.kipu.app.feature.recurrences.presentation.RecurrenceLifecycleScreen
-import com.kipu.app.feature.recurrences.presentation.RecurrencePresentationViewModel
 import com.kipu.app.feature.recurrences.presentation.RecurrencePresentationState
+import com.kipu.app.feature.recurrences.presentation.RecurrencePresentationViewModel
 import com.kipu.app.feature.recurrences.presentation.RecurrenceRegistrationScreen
 import com.kipu.app.ui.component.KipuEmptyState
 import com.kipu.app.ui.component.KipuErrorState
@@ -138,6 +138,8 @@ fun MovementHistoryRoute(
     onConsumeRegisterMovement: () -> Unit = {},
     onDetailDismissed: (() -> Unit)? = null,
     onReauthenticate: () -> Unit = {},
+    onOpenRecurrence: ((String) -> Unit)? = null,
+    onOpenRecurrences: (() -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val remoteSession by viewModel.remoteSession.collectAsStateWithLifecycle()
@@ -646,14 +648,15 @@ fun MovementHistoryRoute(
                 RecurrenceRegistrationScreen(
                     source = source,
                     onDismiss = { recurrenceSource = null; recurrenceVm.clearSavedRule() },
-                    onCreate = recurrenceVm::create,
+                    onCreate = { recurrenceVm.create(it, source.transaction.userId) },
+                    formOptions = quickMovementViewModel ?: hiltViewModel<QuickMovementViewModel>(),
                     isSaving = recurrenceState.isSaving,
                     saveError = recurrenceState.errorMessage,
                     savedRule = recurrenceState.savedRule,
                     onManageRecurrences = {
                         recurrenceSource = null
                         recurrenceVm.clearSavedRule()
-                        showRecurrenceList = true
+                        if (onOpenRecurrences != null) onOpenRecurrences() else showRecurrenceList = true
                     },
                 )
             }

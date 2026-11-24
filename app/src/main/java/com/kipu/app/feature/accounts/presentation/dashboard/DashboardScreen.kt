@@ -103,6 +103,8 @@ fun DashboardScreen(
     openRegisterMovement: Boolean = false,
     onConsumeRegisterMovement: () -> Unit = {},
     onNavigateToCalendar: (() -> Unit)? = null,
+    pendingRecurringPayments: Int = 0,
+    onNavigateToRecurrences: () -> Unit = {},
     profileViewModel: DashboardProfileViewModel = hiltViewModel(),
 ) {
     val scope = rememberCoroutineScope()
@@ -189,6 +191,10 @@ fun DashboardScreen(
                                 Text(message, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                                 TextButton(onClick = viewModel::retryDashboard) { Text("Reintentar") }
                             }
+                        }
+                        if (pendingRecurringPayments > 0) TextButton(onClick = onNavigateToRecurrences,
+                            modifier = Modifier.padding(horizontal = 16.dp)) {
+                            Text(if (pendingRecurringPayments == 1) "1 pago recurrente pendiente" else "$pendingRecurringPayments pagos recurrentes pendientes")
                         }
                         DashboardContent(
                             data = state.dashboardData,

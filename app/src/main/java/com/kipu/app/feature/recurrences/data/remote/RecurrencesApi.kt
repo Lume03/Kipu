@@ -35,6 +35,16 @@ data class RecurrenceRemoteResult(
     val error: RecurrenceRemoteError? = null,
 )
 
+@Serializable
+data class RecurrencePaymentResolution(
+    @SerialName("recurrence_id") val recurrenceId: String,
+    @SerialName("due_date") val dueDate: String,
+    val status: String,
+    @SerialName("transaction_id") val transactionId: String? = null,
+    @SerialName("expected_amount_minor") val amountMinor: Long? = null,
+    val currency: String,
+)
+
 @Singleton
 class RecurrencesApi @Inject constructor(
     private val httpClient: HttpClient,
@@ -49,6 +59,9 @@ class RecurrencesApi @Inject constructor(
         }
         return callRpc(userId, rpc, mapOf("p_command" to command))
     }
+
+    suspend fun resolvePayment(userId: String, payment: RecurrencePaymentResolution): RecurrencesApiResponse<RecurrencePaymentResolution> =
+        callRpc(userId, "resolve_recurrence_payment_v1", mapOf("p_resolution" to payment))
 
     suspend fun pullChanges(userId: String, afterSequence: Long): RecurrencesApiResponse<PullChangesResponseDto> =
         callRpc(userId, "pull_financial_changes_v1", PullChangesRequestDto(afterSequence = afterSequence))

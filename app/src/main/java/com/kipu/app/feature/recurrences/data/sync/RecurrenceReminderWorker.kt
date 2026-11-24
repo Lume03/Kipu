@@ -60,6 +60,7 @@ class RecurrenceReminderWorker @AssistedInject constructor(
             leadDays !in 1..30 || recurrence.endDate?.let { dueDate > LocalDate.parse(it) } == true
         ) return Result.success()
 
+        if (dueDate < LocalDate.parse(recurrence.nextDueDate)) return Result.success()
         val anchor = LocalDate.parse(recurrence.startDate)
         val end = recurrence.endDate?.let(LocalDate::parse)
         if (RecurrenceScheduleCalculator.nextOccurrence(anchor, recurrence.frequency, recurrence.intervalCount,
@@ -71,7 +72,7 @@ class RecurrenceReminderWorker @AssistedInject constructor(
         if (next != null) scheduler.scheduleNext(RecurrenceReminderRequest(userId, recurrenceId, next, leadDays))
 
         if (expectedPayments.observeByRecurrence(userId, recurrenceId).first().any {
-                it.dueDate == dueDate && it.status == ExpectedPaymentStatus.ATTENDED
+                it.dueDate == dueDate && it.status != ExpectedPaymentStatus.EXPECTED
             }) return Result.success()
 
         if (recurrenceDao.get(userId, recurrenceId) != recurrence) return Result.success()

@@ -84,6 +84,7 @@ object RecurrenceScheduleCalculator {
             "MONTHLY" -> { require(intervalCount == 1L && unit == null); Cadence.Months(1L) }
             "ANNUALLY" -> { require(intervalCount == 1L && unit == null); Cadence.Years(1L) }
             "CUSTOM" -> when (unit) {
+                "DAY" -> { require(intervalCount in 1..36400); Cadence.Days(intervalCount) }
                 "WEEK" -> { require(intervalCount in 1..5200); Cadence.Days(Math.multiplyExact(intervalCount, 7L)) }
                 "MONTH" -> { require(intervalCount in 1..1200); Cadence.Months(intervalCount) }
                 else -> throw IllegalArgumentException("Custom recurrence requires WEEK or MONTH")

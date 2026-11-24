@@ -95,13 +95,16 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
             syncState = "PENDING", createdAt = now, updatedAt = now,
         )
         val command = outbox(userId, operationId, recurrenceId, "CREATE_RECURRENCE", null, envelope, now)
-        transactionRunner { recurrenceDao.insert(entity); outboxDao.insert(command) }
+        transactionRunner {
+            recurrenceDao.insert(entity)
+            outboxDao.insert(command)
+            generateExpected?.invoke(entity.toDomain())
+        }
         scheduleSync(userId)
         // The rule and its command are durable now. A reminder/expected-payment failure
         // must not report CREATE as failed and invite a second rule on retry.
         try {
             reconcileReminder(userId, recurrenceId)
-            generateExpected?.invoke(entity.toDomain())
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) {
             SecureLog.w("OfflineFirstRecurrenceRepository", "Recurrence saved; auxiliary reconciliation will be retried on sync")
@@ -120,9 +123,10 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
             ?: return RecurrenceCommandResult.Rejected("NOT_FOUND", "Recurrence was not found")
         if (current.revision != expectedRevision) return RecurrenceCommandResult.Conflict(recurrenceId, expectedRevision, current.revision)
         require(current.status != "CANCELLED") { "Cancelled recurrence is terminal" }
-        require(draft.endDate == null || draft.endDate >= LocalDate.parse(current.startDate)) { "End date precedes start date" }
+        val anchor = draft.startDate ?: LocalDate.parse(current.startDate)
+        require(draft.endDate == null || draft.endDate >= anchor) { "End date precedes start date" }
         require(draft.endDate == null || draft.nextDueDate <= draft.endDate) { "Next due date exceeds end date" }
-        require(RecurrenceScheduleCalculator.isOccurrence(LocalDate.parse(current.startDate), draft.frequency, draft.intervalCount, draft.customIntervalUnit, draft.nextDueDate)) { "Next due date is not on the schedule" }
+        require(RecurrenceScheduleCalculator.isOccurrence(anchor, draft.frequency, draft.intervalCount, draft.customIntervalUnit, draft.nextDueDate)) { "Next due date is not on the schedule" }
         val now = clock.millis()
         val nextRevision = Math.addExact(expectedRevision, 1L)
         val operationId = UUID.randomUUID().toString()
@@ -131,7 +135,7 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
             templateTransaction = draft.templateTransaction.toString(), amountMode = draft.amountMode,
             frequency = draft.frequency, intervalCount = draft.intervalCount, customIntervalUnit = draft.customIntervalUnit,
             endDate = draft.endDate?.toString(), nextDueDate = draft.nextDueDate.toString(),
-            reminderLeadDays = draft.reminderLeadDays, revision = nextRevision, syncState = "PENDING", updatedAt = now,
+            startDate = anchor.toString(), reminderLeadDays = draft.reminderLeadDays, revision = nextRevision, syncState = "PENDING", updatedAt = now,
         )
         val command = outbox(userId, operationId, recurrenceId, "UPDATE_RECURRENCE", expectedRevision, envelope, now)
         var changed = 0
@@ -139,15 +143,19 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
             changed = recurrenceDao.updateIfRevisionMatches(
                 userId, recurrenceId, expectedRevision, updated.templateTransaction, draft.amountMode, draft.frequency,
                 draft.intervalCount, draft.customIntervalUnit, draft.endDate?.toString(), draft.nextDueDate.toString(),
-                draft.reminderLeadDays, nextRevision, "PENDING", now,
+                draft.reminderLeadDays, nextRevision, "PENDING", now, draft.startDate?.toString(),
             )
-            if (changed == 1) outboxDao.insert(command)
+            if (changed == 1) {
+                outboxDao.insert(command)
+                generateExpected?.invoke(updated.toDomain(), replaceScheduled = current.startDate != updated.startDate ||
+                    current.frequency != updated.frequency || current.intervalCount != updated.intervalCount ||
+                    current.customIntervalUnit != updated.customIntervalUnit || current.nextDueDate != updated.nextDueDate)
+            }
         }
         if (changed != 1) RecurrenceCommandResult.Conflict(recurrenceId, expectedRevision, recurrenceDao.get(userId, recurrenceId)?.revision)
         else {
             scheduleSync(userId)
             reconcileReminder(userId, recurrenceId)
-            generateExpected?.invoke(updated.toDomain())
             RecurrenceCommandResult.Pending(updated.toDomain(), operationId)
         }
     } catch (exception: IllegalArgumentException) {
@@ -196,7 +204,7 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
         else {
             scheduleSync(userId)
             reconcileReminder(userId, recurrenceId)
-            generateExpected?.invoke(current.toDomain().copy(status = RecurrenceStatus.valueOf(target), nextDueDate = nextDate))
+            generateExpected?.invoke(current.toDomain().copy(status = RecurrenceStatus.valueOf(target), nextDueDate = nextDate), replaceScheduled = target == "ACTIVE")
             RecurrenceCommandResult.Pending(current.toDomain().copy(
                 status = RecurrenceStatus.valueOf(target), revision = nextRevision, syncState = RecurrenceSyncState.PENDING,
                 nextDueDate = nextDate, updatedAt = Instant.ofEpochMilli(now),
@@ -263,13 +271,15 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
             if (checkpoint != null && sequence <= checkpoint.sequence) return@transactionRunner
             changes.forEach { remote ->
                 val current = recurrenceDao.get(userId, remote.id)
-                if (current == null) {
-                    recurrenceDao.upsert(remote.toEntity().copy(syncState = "SYNCED", syncError = null))
-                } else if (remote.revision >= current.revision && current.syncState !in setOf("CONFLICT", "FAILED")) {
-                    if (outboxDao.countPending(userId, remote.id) > 0) {
+                if (current == null || remote.revision > current.revision && current.syncState !in setOf("CONFLICT", "FAILED")) {
+                    if (current != null && outboxDao.countPending(userId, remote.id) > 0) {
                         recurrenceDao.setSyncState(userId, remote.id, current.revision, "CONFLICT", "REMOTE_REVISION_AHEAD", now)
                     } else {
                         recurrenceDao.upsert(remote.toEntity().copy(syncState = "SYNCED", syncError = null))
+                        generateExpected?.invoke(remote, replaceScheduled = current != null && (
+                            current.startDate != remote.startDate.toString() || current.nextDueDate != remote.nextDueDate.toString() ||
+                            current.frequency != remote.frequency || current.intervalCount != remote.intervalCount ||
+                            current.customIntervalUnit != remote.customIntervalUnit))
                     }
                 }
             }
@@ -323,6 +333,7 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
     }
 
     private fun updatePayload(draft: RecurrenceUpdate) = buildJsonObject {
+        draft.startDate?.let { put("start_date", it.toString()) }
         put("amount_mode", draft.amountMode); put("custom_interval_unit", draft.customIntervalUnit?.let(::JsonPrimitive) ?: JsonNull)
         put("end_date", draft.endDate?.let { JsonPrimitive(it.toString()) } ?: JsonNull)
         put("frequency", draft.frequency); put("interval_count", JsonPrimitive(draft.intervalCount))

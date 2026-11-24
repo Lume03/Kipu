@@ -26,16 +26,18 @@
 
 **Refined**: 2026-11-05 — Decisión del Owner: en HU-33.4 la próxima fecha se preselecciona con HOY (el escenario 'sin fecha' ya no aplica al inicializarse siempre con una fecha válida de Lima); incorporación formal del escenario 4 de HU-34 (recordatorio en Free).
 
+**Refined**: 2026-11-23 — Decisión del Owner: alta y edición de suscripciones y pagos recurrentes con un formulario común. Guardar una regla no registra un movimiento. Desde el aviso o vencimiento, la persona puede confirmar el cobro u omitirlo, y se programa la siguiente fecha. La confirmación usa los flujos financieros existentes. La resolución se conserva al sincronizar.
+
 **Architectural Review**: T003 (`t_a0fdee9b`) aprobó el contrato/modelo documental el 2026-10-18. La paridad ejecutada Kotlin/PostgreSQL y las suites de implementación siguen pendientes; esta aprobación no habilita migraciones hosted.
 
 **Input**: HU-33 Registro de recurrencias y HU-35 Estados de recurrencias, Sprint S6. Alcance confirmado para esta entrega: solo HU-33 y HU-35; HU-34 queda fuera por corresponder a S8 y depender de HU-46/HU-51.
 
 **Clarified**: 2026-11-01 — Decisión PO (auditoría técnica). D2: la sincronización app↔servidor del outbox de recurrencias se implementa ahora (cliente API + worker con reintentos, idempotencia y conflictos), conforme a FR-010; no cambia requisitos. D5: zona horaria de negocio única America/Lima para todos los cálculos de fechas de negocio.
 
-## Scope & Traceability
+## Scope & Traceability (incremento original S6)
 
 - **Incluido**: crear/configurar una regla recurrente y controlar sus estados Activa, Pausada y Cancelada, conforme a HU-33 y HU-35 del Product Backlog Kipu V4.2.
-- **Fuera de alcance**: HU-34 (generación de pagos esperados y asociación con capturas), HU-40 (calendario financiero), HU-44 (centro de notificaciones y deduplicación), generación automática de ocurrencias o transacciones, ejecución de pagos externos, fechas de corte y generación de cuotas.
+- **Fuera de alcance**: HU-34 (generación de pagos esperados y asociación con capturas), HU-40 (calendario financiero), HU-44 (centro de notificaciones y deduplicación), registro automático de transacciones, ejecución de pagos externos, fechas de corte y generación de cuotas.
 - HU-18 figura como dependencia de HU-33 en el backlog y HU-35 depende de HU-33. En T001 se aceptó formalmente una dependencia parcial de contrato para HU-18 que no bloquea el trabajo HU-33/HU-35; esto no afirma que HU-18 esté íntegramente completada ni amplía el alcance de EP-REC. La relación con HU-44 es de integración, no transfiere a EP-REC la propiedad de la entrega/deduplicación de notificaciones.
 - **Fuentes**: `KipuApp/Kipu md/02_Kipu_V4.2_Product_Backlog.md` (HU-33, HU-35 y HU-44, cuyo ejemplo expresa anticipación en días); `KipuApp/Kipu md/03_Kipu_V4.2_Arquitectura_y_Datos.md` (modelo `recurrences`); proceso P19 `19-gestionar-ciclo-de-recurrencias.md` solo para detalles operativos compatibles con esas HU. El backlog gobierna el alcance.
 
@@ -43,18 +45,18 @@
 
 ### User Story 1 — Registrar una regla recurrente (HU-33, Priority: P1)
 
-Como usuario de Kipu, quiero marcar un movimiento como pago recurrente y definir su periodicidad, importe esperado y próxima fecha, para planificar una obligación repetida sin confundir la expectativa con un pago ya realizado.
+Como usuario de Kipu, quiero programar una suscripción o pago recurrente desde cero o a partir de un movimiento existente, para tener a la vista el próximo cobro.
 
 **Why this priority**: HU-33 es la capacidad base y dependencia bloqueante de HU-35; el backlog la asigna a S6 con prioridad Alta.
 
-**Independent Test**: Desde los detalles de un movimiento, configurar y guardar una regla válida; comprobar frecuencia, modalidad de importe y próxima fecha, y confirmar que el movimiento histórico no cambia ni aparece un pago nuevo.
+**Independent Test**: Crear una suscripción mensual desde Planificación con próximo cobro el día 8. Verificar el esperado y los saldos. Editar la regla y verificar la actualización del esperado y la conservación de los movimientos históricos.
 
 **Acceptance Scenarios**:
 
-1. **Given** un movimiento que la persona desea repetir, **When** activa Pago recurrente en Detalles y guarda una regla válida, **Then** queda registrada con su próxima fecha y configuración.
+1. **Given** una suscripción con un cobro futuro, **When** se guarda una regla válida, **Then** aparecen la regla y su próximo esperado, y los saldos permanecen iguales. Si se inicia desde un movimiento, el mismo formulario se abre prellenado y conserva el movimiento histórico.
 2. **Given** una obligación cuyo importe puede variar, **When** la persona indica importe aproximado, **Then** Kipu lo identifica como estimado y no como pago real.
 3. **Given** una regla mensual o anual cuyo día no existe en el periodo siguiente, **When** Kipu calcula la fecha, **Then** propone una fecha válida de calendario y no duplica el periodo.
-4. **Given** el formulario de registro de recurrencia, **When** la persona lo abre, **Then** la próxima fecha se preselecciona automáticamente con HOY en zona horaria America/Lima (Decisión Owner 2026-11-05: la próxima fecha se preselecciona con HOY; el escenario previo 'sin fecha' ya no aplica al inicializarse siempre con una fecha válida).
+4. **Given** el formulario de una recurrencia, **When** se abre, **Then** la próxima fecha se preselecciona en America/Lima. La persona puede elegir la fecha del primer cobro, por ejemplo el próximo día 8 para una regla mensual.
 5. **Given** que la regla tiene importe fijo, **When** se guarda, **Then** la modalidad fija y el importe esperado quedan diferenciados de cualquier transacción real.
 
 ---
@@ -78,7 +80,7 @@ Como usuario de Kipu, quiero pausar, reanudar o cancelar una recurrencia, para c
 ### Edge Cases
 
 - Una fecha final opcional anterior a la fecha inicial se rechaza; una regla sin fecha final puede continuar según su periodicidad.
-- Los intervalos de frecuencia personalizada usan semanas o meses; el contrato técnico limita semanas a [1,5200] y meses a [1,1200]. El `interval_count` de frecuencias integradas es exactamente 1; estos límites son guardrails de implementación, no nuevas cadencias de producto.
+- Los intervalos de frecuencia personalizada usan días, semanas o meses; el contrato técnico limita días a [1,36400], semanas a [1,5200] y meses a [1,1200]. El `interval_count` de frecuencias integradas es exactamente 1; estos límites son guardrails de implementación, no nuevas cadencias de producto.
 - Recalcular una fecha no puede desplazar progresivamente el calendario por el retraso accidental de un temporizador.
 - La reanudación no crea registros financieros ni rellena periodos omitidos con pagos ficticios.
 - Un cambio de estado repetido no debe revertir ni duplicar historia; los conflictos de revisión deben informarse para recargar el estado vigente.
@@ -89,11 +91,11 @@ Como usuario de Kipu, quiero pausar, reanudar o cancelar una recurrencia, para c
 
 ### Functional Requirements
 
-- **FR-001 (HU-33)**: Kipu MUST permitir iniciar el registro recurrente desde los detalles de un movimiento y conservar ese movimiento como hecho histórico sin volverlo a registrar.
+- **FR-001 (HU-33)**: Kipu MUST permitir crear desde cero una suscripción o pago recurrente desde Planificación. El formulario recoge comercio o servicio, monto fijo o aproximado, moneda, cuenta líquida o tarjeta, categoría, frecuencia, próximo cobro y aviso. Guardar MUST crear solo la regla y su próximo pago esperado, sin movimiento, asiento, cambio de saldo ni consumo de presupuesto. La entrada desde un movimiento existente usa el formulario prellenado y conserva el movimiento histórico.
 - **FR-002 (HU-33)**: La persona MUST poder definir frecuencia semanal, quincenal, mensual, anual o personalizada, importe fijo o aproximado, próxima fecha y anticipación del aviso en días (default 2; entero requerido no nulo, rango inclusivo 0–30, DP-REC-05). El cliente MUST resolver el default 2 antes de calcular el hash del comando; un comando con el campo omitido o `null` MUST rechazarse. Este requisito configura la preferencia; no asigna a EP-REC la entrega del aviso.
 - **FR-003 (HU-33)**: Kipu MUST identificar visualmente el importe aproximado como estimado, y ninguna regla recurrente ni estimación MUST presentarse como pago realizado.
-- **FR-004 (HU-33)**: La próxima fecha se preselecciona automáticamente con HOY en el formulario (Decisión Owner 2026-11-05; el escenario 'sin fecha' ya no aplica). *(Sustituido el 2026-11-11 por Decisión de producto 2026-11-11; docs/qa/audit-2026-11-11/INFORME.md §8.6: la próxima fecha de una recurrencia se calcula dinámicamente en tiempo de ejecución a partir de la regla de periodicidad y su ancla, y no se guarda de forma persistente en `next_due_date`. Asimismo, la pantalla dedicada para editar recurrencias queda aplazada)*. Kipu MUST validar la configuración temporal y rechazar reglas con fechas gregorianas inválidas o fuera del rango `0001-01-01` a `9999-12-31`.
-- **FR-005 (HU-33)**: El cálculo de fechas MUST respetar el calendario para periodos mensuales/anuales, producir fechas válidas al llegar al fin de mes y evitar periodos duplicados. La secuencia MUST derivarse del `start_date` original para evitar deriva después del ajuste de fin de mes.
+- **FR-004 (HU-33)**: Kipu MUST permitir editar el monto, modalidad, cuenta o tarjeta, categoría, comercio, frecuencia, próximo cobro y aviso de una regla. Las expectativas pendientes reflejan los cambios y los movimientos confirmados conservan su historia. Kipu MUST validar fechas gregorianas entre `0001-01-01` y `9999-12-31`. La edición del movimiento vinculado usa el editor normal y su detalle enlaza a la recurrencia. Este requisito sustituye el aplazamiento del editor del 2026-11-11.
+- **FR-005 (HU-33)**: El cálculo de fechas MUST respetar el calendario para periodos mensuales/anuales, producir fechas válidas al llegar al fin de mes y evitar periodos duplicados. La secuencia MUST derivarse del `start_date` vigente para evitar deriva después del ajuste de fin de mes.
 - **FR-006 (HU-35)**: Una regla MUST distinguir los estados Activa, Pausada y Cancelada; pausar y cancelar conservan el historial.
 - **FR-007 (HU-35)**: Pausar o cancelar MUST detener avisos futuros de la regla; la entrega, deduplicación y centro de notificaciones son responsabilidad de HU-44 y quedan fuera de esta implementación.
 - **FR-008 (HU-35)**: Al solicitar reanudación de una regla Pausada, Kipu MUST mostrar la primera próxima fecha futura válida calculada conforme a la regla de calendario (DP-REC-02) y MUST mantener la regla Pausada hasta que la persona confirme explícitamente esa fecha. Solo tras esa confirmación se puede persistir `ACTIVE`; no se crean transacciones, gastos ni pagos ficticios para periodos omitidos.
@@ -106,7 +108,7 @@ Como usuario de Kipu, quiero pausar, reanudar o cancelar una recurrencia, para c
 - **Regla recurrente**: obligación repetida propiedad de una persona; contiene la plantilla, periodicidad, intervalo, inicio, fin opcional, próxima fecha, anticipación, estado y revisión.
 - **Plantilla recurrente**: datos que describen el movimiento que se espera (concepto, tipo, importe en unidad menor, moneda y referencias aplicables), junto con la modalidad fija/aproximada. No es una transacción ejecutada.
 - **Movimiento de origen**: movimiento histórico cuyos datos pueden iniciar la regla; permanece inalterado y no se duplica.
-- **Ocurrencia esperada**: entidad del modelo V4.2 que se reserva para HU-34. Su generación, conciliación y asociación con transacciones no forman parte de este alcance.
+- **Ocurrencia esperada**: próximo cobro de una regla. El incremento HU-34 define su aparición, confirmación y omisión.
 
 ## Success Criteria
 
@@ -183,7 +185,7 @@ Usar fechas gregorianas estrictas `YYYY-MM-DD` en el rango común `0001-01-01`..
 
 **Refined**: 2026-10-28. HU-34 se incorpora como incremento S8; la especificación aprobada de HU-33 se conserva intacta. Fuente: `docs/producto/backlog.md` HU-34 y decisiones del Owner registradas en el diseño técnico Sprint 8.
 
-**Alcance**: desde recurrencias vigentes generar pagos esperados locales, sin crear transacciones financieras ni rellenar periodos pasados; asociar movimientos capturados ya confirmados. La tabla local `recurrence_expected_payments` usa unicidad (`owner_id`, `recurrence_id`, `due_date`) y estados `EXPECTED`, `ATTENDED`, `SKIPPED`; «atendida» significa `ATTENDED`. Vincular un candidato confirmado reutiliza el movimiento, no registra gasto. Una elección entre varias coincidencias debe persistir hasta que la persona elija una opción o «Ninguno». Free conserva su recordatorio ordinario de recurrencia de HU-44.
+**Alcance**: Generar el próximo esperado de reglas vigentes y conservar los vencidos pendientes. Permitir confirmar el cobro, omitirlo o asociar movimientos capturados ya confirmados. La tabla local `recurrence_expected_payments` usa unicidad (`owner_id`, `recurrence_id`, `due_date`) y estados `EXPECTED`, `ATTENDED`, `SKIPPED`; «atendida» significa `ATTENDED`. Vincular un candidato confirmado reutiliza el movimiento, no registra gasto. Una elección entre varias coincidencias debe persistir hasta que la persona elija una opción o «Ninguno». Free conserva su recordatorio ordinario de recurrencia de HU-44.
 
 ### Escenarios de aceptación (HU-34)
 
@@ -192,12 +194,18 @@ Usar fechas gregorianas estrictas `YYYY-MM-DD` en el rango común `0001-01-01`..
 3. Si varias obligaciones coinciden, la elección queda persistida y se recupera después de salir/reabrir; elegir «Ninguno» la resuelve sin otro movimiento.
 4. Dado que existe una regla activa en plan Free, cuando llega su fecha, el recordatorio ordinario funciona con normalidad y permite el registro manual del gasto, sin suprimir alertas antes de ser atendido (FR-015; decisión Owner 2026-11-05).
 
+5. Dado que una suscripción con aviso aparece pendiente, al guardar la confirmación con el monto real y la fecha del pago queda un movimiento vinculado y un nuevo esperado. Un segundo intento no duplica el movimiento.
+6. Dado que no se concretó el cobro, al omitirlo aparece la siguiente fecha y el saldo se conserva. Tanto confirmar como omitir se reflejan en otro dispositivo al sincronizar.
+
 ### Requisitos funcionales
 
 - **FR-012 (HU-34, escenario 1)**: Para reglas `ACTIVE`, generar de manera idempotente un esperado por recurrencia/fecha, sin periodos perdidos y sin efecto en ledger, saldo o presupuesto.
 - **FR-013 (HU-34, escenario 2)**: Una coincidencia única por importe, moneda y ventana de fecha MUST vincular el movimiento existente, marcar `ATTENDED` y no crear otro movimiento.
 - **FR-014 (HU-34, escenario 3)**: Coincidencias múltiples MUST conservar una elección pendiente; actualizar expectativa y candidato de modo atómico. El mismo vínculo repetido es idempotente.
 - **FR-015 (HU-34/Free)**: Free conserva recordatorios ordinarios; el estado esperado no suprime recordatorios antes de ser atendido.
+- **FR-016 (HU-34)**: El esperado aparece en la lista y el calendario. Desde el día del aviso o el vencimiento aparece pendiente también en Inicio o Notificaciones y sigue pendiente tras vencer. Confirmar abre una revisión prellenada con fecha, monto editable, cuenta o tarjeta y categoría. Guardar MUST registrar un único movimiento normal o compra con tarjeta, enlazarlo como `ATTENDED` y generar el siguiente esperado. Omitir MUST marcar `SKIPPED`, generar el siguiente esperado y conservar los saldos.
+- **FR-017 (HU-34)**: La resolución persiste entre dispositivos y reinstalaciones. Confirmar repetidamente la misma ocurrencia MUST conservar la identidad de la operación. Los movimientos sincronizan por sus flujos normales y los candidatos de captura siguen siendo locales.
+
 
 ### Evidencia pendiente en dispositivo
 

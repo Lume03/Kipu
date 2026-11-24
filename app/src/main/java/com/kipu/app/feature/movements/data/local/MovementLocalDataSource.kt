@@ -343,6 +343,7 @@ class MovementLocalDataSource @Inject constructor(
     fun observeHistoryInvalidations(): Flow<Unit> {
         return database.invalidationTracker.createFlow(
             "transactions",
+            "financial_movements",
             "movement_outbox",
             "accounts",
             "cards",
@@ -483,7 +484,7 @@ class MovementLocalDataSource @Inject constructor(
 
             // 2. Insert transaction
             val now = System.currentTimeMillis()
-            val transactionId = UUID.randomUUID().toString()
+            val transactionId = command.stableTransactionId ?: UUID.randomUUID().toString()
             val transactionEntity = TransactionEntity(
                 id = transactionId,
                 userId = command.userId,

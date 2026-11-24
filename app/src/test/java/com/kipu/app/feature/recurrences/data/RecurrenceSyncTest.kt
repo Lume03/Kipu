@@ -259,7 +259,8 @@ class RecurrenceSyncTest {
     )
     private fun worker() = SyncRecurrenceCommandsWorker(
         context, mockk<WorkerParameters> { every { inputData } returns workDataOf(SyncRecurrenceCommandsWorker.KEY_USER_ID to OWNER) },
-        db.recurrenceOutboxDao(), db.recurrenceDao(), repository, api, session, clock, mockk(relaxed = true),
+        db.recurrenceOutboxDao(), db.recurrenceDao(), repository, api, session, clock,
+        mockk { coEvery { outgoing(any()) } returns emptyList() }, mockk(relaxed = true),
     )
     companion object {
         const val OWNER = "61000000-0000-4000-8000-000000000001"

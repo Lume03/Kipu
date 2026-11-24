@@ -65,6 +65,8 @@ interface CaptureSourceEventStore {
 }
 
 interface ExpectedPaymentStore {
+    suspend fun discardScheduled(ownerId: String, recurrenceId: String) {}
+    suspend fun markSkipped(ownerId: String, id: String, now: Long): Boolean = false
     /** Updates only EXPECTED occurrences; attended/skipped history is immutable. */
     suspend fun syncExpectedTemplate(ownerId: String, recurrenceId: String, amountMinor: Long?, currency: String, now: Long)
     /** Returns false when (owner, recurrence, due date) already has an expected payment. */

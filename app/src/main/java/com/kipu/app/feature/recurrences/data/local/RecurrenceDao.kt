@@ -23,7 +23,7 @@ interface RecurrenceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(recurrence: RecurrenceEntity)
 
-    @Query("UPDATE recurrences SET template_transaction=:templateTransaction, amount_mode=:amountMode, frequency=:frequency, interval_count=:intervalCount, custom_interval_unit=:customIntervalUnit, end_date=:endDate, next_due_date=:nextDueDate, reminder_lead_days=:reminderLeadDays, revision=:newRevision, sync_state=:syncState, sync_error=NULL, updated_at=:updatedAt WHERE user_id=:userId AND id=:recurrenceId AND revision=:expectedRevision AND status != 'CANCELLED'")
+    @Query("UPDATE recurrences SET template_transaction=:templateTransaction, amount_mode=:amountMode, frequency=:frequency, interval_count=:intervalCount, custom_interval_unit=:customIntervalUnit, end_date=:endDate, start_date=COALESCE(:startDate, start_date), next_due_date=:nextDueDate, reminder_lead_days=:reminderLeadDays, revision=:newRevision, sync_state=:syncState, sync_error=NULL, updated_at=:updatedAt WHERE user_id=:userId AND id=:recurrenceId AND revision=:expectedRevision AND status != 'CANCELLED'")
     suspend fun updateIfRevisionMatches(
         userId: String,
         recurrenceId: String,
@@ -39,6 +39,7 @@ interface RecurrenceDao {
         newRevision: Long,
         syncState: String,
         updatedAt: Long,
+        startDate: String? = null,
     ): Int
 
     @Query("UPDATE recurrences SET status=:status, is_active=:isActive, next_due_date=:nextDueDate, revision=:newRevision, sync_state=:syncState, sync_error=NULL, updated_at=:updatedAt WHERE user_id=:userId AND id=:recurrenceId AND revision=:expectedRevision AND status != 'CANCELLED'")

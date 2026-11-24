@@ -40,6 +40,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.fadeIn
@@ -428,6 +429,7 @@ class MainActivity : FragmentActivity() {
                             val shouldShowBottomBar = isRootDestination && isUserAuthenticated
 
                             var showMovementEntry by rememberSaveable { mutableStateOf(false) }
+                            var showPlanningCreate by rememberSaveable { mutableStateOf(false) }
                             val movementSnackbar = remember { SnackbarHostState() }
                             val undoTextMovement by textMovementViewModel.undo.collectAsStateWithLifecycle()
                             val undoTextMovementFailed by textMovementViewModel.undoFailed.collectAsStateWithLifecycle()
@@ -468,7 +470,15 @@ class MainActivity : FragmentActivity() {
                             LaunchedEffect(shouldShowBottomBar, accessState) {
                                 if (!shouldShowBottomBar || accessState !is LocalAccess.Available) showMovementEntry = false
                             }
+                            LaunchedEffect(shouldShowBottomBar, accessState, rootTabRoute) {
+                                if (!shouldShowBottomBar || accessState !is LocalAccess.Available || rootTabRoute != PLANNING_ROUTE) {
+                                    showPlanningCreate = false
+                                }
+                            }
 
+                            var barHeightPx by remember { mutableStateOf(0) }
+                            val barHeightDp = with(LocalDensity.current) { barHeightPx.toDp() }
+                            val menuOpen = showMovementEntry || showPlanningCreate
                             Scaffold(
                                 snackbarHost = { SnackbarHost(movementSnackbar) },
                                 modifier = Modifier.fillMaxSize(),
@@ -476,6 +486,8 @@ class MainActivity : FragmentActivity() {
                                 bottomBar = {
                                     if (shouldShowBottomBar) {
                                         KipuNavigationBar(
+                                            modifier = Modifier.onSizeChanged { barHeightPx = it.height },
+                                            registerExpanded = menuOpen,
                                             currentRoute = rootTabRoute,
                                             registerLocked = rootTabRoute == PLANNING_ROUTE && planningLimitReached,
                                             onNavigateToDinero = { navController.selectRootTab(RootTab.MONEY) },
@@ -483,18 +495,25 @@ class MainActivity : FragmentActivity() {
                                             onNavigateToPlanificacion = { navController.selectRootTab(RootTab.PLANNING) },
                                             onNavigateToAnalisis = { navController.selectRootTab(RootTab.ANALYSIS) },
                                             registerContentDescription = if (rootTabRoute == PLANNING_ROUTE) {
-                                                planningTab.createDescription + if (planningLimitReached) ". Límite del Plan Free alcanzado" else ""
+                                                if (planningLimitReached) planningTab.createDescription + ". Límite del Plan Free alcanzado" else "Crear"
                                             } else {
                                                 null
                                             },
                                             onRegisterLongClick = if (
-                                                rootTabRoute != PLANNING_ROUTE && accessState is LocalAccess.Available
+                                                !menuOpen && rootTabRoute != PLANNING_ROUTE && accessState is LocalAccess.Available
                                             ) ({ openMovementEntry(true) }) else null,
                                             onRegisterClick = {
-                                                if (accessState is LocalAccess.Available) {
+                                                if (menuOpen) {
+                                                    showMovementEntry = false
+                                                    showPlanningCreate = false
+                                                } else if (accessState is LocalAccess.Available) {
                                                     if (rootTabRoute == PLANNING_ROUTE) {
-                                                        navController.currentBackStackEntry?.savedStateHandle
-                                                            ?.set(PLANNING_CREATE_REQUEST_KEY, true)
+                                                        if (planningLimitReached) {
+                                                            navController.currentBackStackEntry?.savedStateHandle
+                                                                ?.set(PLANNING_CREATE_REQUEST_KEY, true)
+                                                        } else {
+                                                            showPlanningCreate = true
+                                                        }
                                                     } else {
                                                         showMovementEntry = true
                                                     }
@@ -633,12 +652,31 @@ class MainActivity : FragmentActivity() {
 
                             if (showMovementEntry && shouldShowBottomBar && accessState is LocalAccess.Available && lockState != LocalLockState.LOCKED) {
                                 MovementEntrySheet(
+                                    barHeight = barHeightDp,
                                     onDismiss = { showMovementEntry = false },
                                     onVoice = { openMovementEntry(true) },
                                     onWrite = { openMovementEntry(false) },
+                                    onRecurrence = {
+                                        showMovementEntry = false
+                                        navController.navigate("recurrences/new")
+                                    },
                                     onForm = {
                                         showMovementEntry = false
                                         openMovementForm()
+                                    },
+                                )
+                            }
+
+                            if (showPlanningCreate && shouldShowBottomBar && accessState is LocalAccess.Available && lockState != LocalLockState.LOCKED) {
+                                com.kipu.app.navigation.PlanningCreateSheet(
+                                    barHeight = barHeightDp,
+                                    onDismiss = { showPlanningCreate = false },
+                                    onSelect = { tab ->
+                                        showPlanningCreate = false
+                                        navController.currentBackStackEntry?.savedStateHandle?.let { handle ->
+                                            handle[PLANNING_TAB_KEY] = tab.ordinal
+                                            handle[PLANNING_CREATE_REQUEST_KEY] = true
+                                        }
                                     },
                                 )
                             }

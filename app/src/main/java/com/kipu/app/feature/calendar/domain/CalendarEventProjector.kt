@@ -137,15 +137,22 @@ object CalendarEventProjector {
     }
 
     /** Ocurrencias futuras (desde la próxima fecha) de recurrencias activas dentro del mes. */
-    fun fromRecurrences(rules: List<RecurrenceRule>, month: YearMonth): List<CalendarEvent> =
+    fun fromRecurrences(
+        rules: List<RecurrenceRule>,
+        month: YearMonth,
+        payments: List<com.kipu.app.feature.capture.domain.ExpectedPayment> = emptyList(),
+    ): List<CalendarEvent> =
         rules.filter { it.status == RecurrenceStatus.ACTIVE }.flatMap { rule ->
             val title = (rule.templateTransaction["concept"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
                 ?: "Obligación recurrente"
             val amountMinor = (rule.templateTransaction["amount_minor"] as? JsonPrimitive)?.content?.toLongOrNull()
             val currency = (rule.templateTransaction["currency_code"] as? JsonPrimitive)?.content?.let(::currencyOrNull)
             val amount = if (amountMinor != null && currency != null) Money(amountMinor, currency) else null
+            val byDate = payments.filter { it.recurrenceId == rule.id }.associateBy { it.dueDate }
+            val today = LocalDate.now(com.kipu.app.core.di.LIMA_BUSINESS_ZONE)
             (1..month.lengthOfMonth()).map { month.atDay(it) }
-                .filter { day -> RecurrenceScheduleCalculator.nextOccurrence(rule.startDate, rule.frequency, rule.intervalCount,
+                .filter { day -> byDate[day]?.status.let { it == null || it == com.kipu.app.feature.capture.domain.ExpectedPaymentStatus.EXPECTED } }
+                .filter { day -> day >= rule.nextDueDate && RecurrenceScheduleCalculator.nextOccurrence(rule.startDate, rule.frequency, rule.intervalCount,
                     rule.customIntervalUnit, rule.status == RecurrenceStatus.ACTIVE, rule.endDate, day) == day }
                 .map { day ->
                     CalendarEvent(
@@ -153,7 +160,8 @@ object CalendarEventProjector {
                         date = day,
                         kind = CalendarEventKind.RECURRENCE,
                         status = CalendarEventStatus.PLANNED,
-                        title = title,
+                        title = if (byDate[day] != null && !today.isBefore(day.minusDays(rule.reminderLeadDays.toLong())))
+                            "$title ? Pago pendiente" else title,
                         amount = amount,
                         source = CalendarEventSource.Recurrence(rule.id),
                     )

@@ -151,6 +151,10 @@ internal fun PlanningRootContent(navController: NavController, backStackEntry: N
                 onSettings = { navController.navigate(PROFILE_SETTINGS_ROUTE) },
             )
         }
+        androidx.compose.material3.TextButton(
+            onClick = { navController.navigate("recurrences") },
+            modifier = Modifier.padding(horizontal = 16.dp),
+        ) { Text("Suscripciones y pagos recurrentes") }
         PlanningSegmentedTabs(
             selected = selectedTab,
             onSelect = { tab -> handle[PLANNING_TAB_KEY] = tab.ordinal },

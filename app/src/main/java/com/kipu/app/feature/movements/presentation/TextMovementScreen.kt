@@ -102,27 +102,49 @@ import com.kipu.app.ui.theme.KipuModalSystemBars
 import com.kipu.app.ui.theme.kipuBottomSheetProperties
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MovementEntrySheet(onDismiss: () -> Unit, onVoice: () -> Unit, onWrite: () -> Unit, onForm: () -> Unit) {
+fun MovementEntrySheet(
+    onDismiss: () -> Unit,
+    onVoice: () -> Unit,
+    onWrite: () -> Unit,
+    onForm: () -> Unit,
+    barHeight: androidx.compose.ui.unit.Dp? = null,
+    onRecurrence: (() -> Unit)? = null,
+) {
+    if (barHeight != null) {
+        com.kipu.app.ui.component.KipuAnchoredMenu(onDismiss = onDismiss, barHeight = barHeight) {
+            MovementEntryContent(onVoice, onWrite, onForm, onRecurrence, Modifier.padding(16.dp))
+        }
+        return
+    }
+    @OptIn(ExperimentalMaterial3Api::class)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         properties = kipuBottomSheetProperties(),
     ) {
         KipuModalSystemBars()
-        Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(stringResource(R.string.text_movement_entry_title), style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.semantics { heading() })
-            EntryOption(Icons.Default.Mic, R.string.text_movement_voice, R.string.voice_movement_entry_description, primary = true, onClick = onVoice)
-            EntryOption(Icons.Default.Edit, R.string.text_movement_write, R.string.text_movement_write_description, onClick = onWrite)
-            EntryOption(Icons.AutoMirrored.Filled.List, R.string.text_movement_form, R.string.text_movement_form_description, onClick = onForm)
-            Text(stringResource(R.string.voice_movement_shortcut), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        MovementEntryContent(onVoice, onWrite, onForm, onRecurrence, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp))
+    }
+}
+
+@Composable
+private fun MovementEntryContent(onVoice: () -> Unit, onWrite: () -> Unit, onForm: () -> Unit, onRecurrence: (() -> Unit)?, padding: Modifier) {
+    Column(
+        Modifier.verticalScroll(rememberScrollState()).then(padding),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(stringResource(R.string.text_movement_entry_title), style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() })
+        EntryOption(Icons.Default.Mic, R.string.text_movement_voice, R.string.voice_movement_entry_description, onClick = onVoice)
+        EntryOption(Icons.Default.Edit, R.string.text_movement_write, R.string.text_movement_write_description, onClick = onWrite)
+        EntryOption(Icons.AutoMirrored.Filled.List, R.string.text_movement_form, R.string.text_movement_form_description, onClick = onForm)
+        onRecurrence?.let {
+            EntryOption(Icons.AutoMirrored.Filled.List, R.string.text_movement_recurrence,
+                R.string.text_movement_recurrence_description, onClick = it)
         }
+        Text(stringResource(R.string.voice_movement_shortcut), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -131,15 +153,14 @@ private fun EntryOption(
     icon: ImageVector,
     @StringRes title: Int,
     @StringRes description: Int,
-    primary: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = MaterialTheme.shapes.large,
-        border = BorderStroke(1.dp, if (primary) colors.primary else colors.outlineVariant),
-        color = if (primary) colors.primaryContainer else colors.surface,
-        contentColor = if (primary) colors.onPrimaryContainer else colors.onSurface,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        color = colors.surface,
+        contentColor = colors.onSurface,
     ) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp)

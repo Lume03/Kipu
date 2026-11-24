@@ -21,17 +21,24 @@ class GenerateExpectedPayments @Inject constructor(
     private val clock: Clock,
     @BusinessZone private val businessZone: ZoneId = LIMA_BUSINESS_ZONE,
 ) {
-    suspend operator fun invoke(rule: RecurrenceRule) {
+    suspend operator fun invoke(rule: RecurrenceRule, replaceScheduled: Boolean = false) {
         val amount = (rule.templateTransaction["amount_minor"] as? JsonPrimitive)?.content?.toBigDecimalOrNull()?.let { runCatching { it.longValueExact() }.getOrNull() }
         val currency = (rule.templateTransaction["currency_code"] as? JsonPrimitive)?.content ?: return
         val now = clock.millis()
+        if (replaceScheduled) store.discardScheduled(rule.userId, rule.id)
         store.syncExpectedTemplate(rule.userId, rule.id, amount, currency, now)
         if (rule.status != RecurrenceStatus.ACTIVE) return
-        val today = LocalDate.now(clock.withZone(businessZone))
-        val due = if (rule.nextDueDate >= today) rule.nextDueDate else
-            RecurrenceScheduleCalculator.firstOccurrenceAfter(rule.startDate, rule.frequency, rule.intervalCount, rule.customIntervalUnit, today.minusDays(1))
+        val existing = store.observeByRecurrence(rule.userId, rule.id).first()
+        if (existing.any { it.status == ExpectedPaymentStatus.EXPECTED && it.dueDate >= rule.nextDueDate }) return
+        val settled = existing.filter { it.status != ExpectedPaymentStatus.EXPECTED }.mapTo(hashSetOf()) { it.dueDate }
+        var due = rule.nextDueDate
+        while (due in settled) {
+            due = RecurrenceScheduleCalculator.nextOccurrence(rule.startDate, rule.frequency, rule.intervalCount,
+                rule.customIntervalUnit, true, rule.endDate, due.plusDays(1)) ?: return
+        }
         if (rule.endDate != null && due > rule.endDate) return
-        store.insertIfAbsent(ExpectedPayment(UUID.randomUUID().toString(), rule.userId, rule.id, due, amount, currency, ExpectedPaymentStatus.EXPECTED, null, null, now, now))
+        store.insertIfAbsent(ExpectedPayment(paymentOperationId(rule.id, due), rule.userId, rule.id, due, amount,
+            currency, ExpectedPaymentStatus.EXPECTED, null, null, now, now))
     }
 }
 
@@ -78,3 +85,7 @@ class MatchCapturedMovementToExpected @Inject constructor(
         return store.markAttended(candidate.ownerId, expectedId, transactionId, candidate.id, clock.millis())
     }
 }
+
+
+internal fun paymentOperationId(recurrenceId: String, date: LocalDate): String =
+    UUID.nameUUIDFromBytes("recurrence:$recurrenceId:$date".toByteArray(Charsets.UTF_8)).toString()

@@ -30,10 +30,11 @@ class RecurrenceLifecycleFlowTest {
         val rule = recurrence("active-1", RecurrenceStatus.ACTIVE, RecurrenceSyncState.SYNCED)
         compose.setContent { lifecycle(listOf(rule), onCancel = { cancelCalls++ }) }
 
+        compose.onNodeWithTag("recurrence_options_active-1").performClick()
         compose.onNodeWithText("Cancelar recurrencia").performClick()
         compose.onNodeWithTag("recurrence_cancel_back").performClick()
         compose.runOnIdle { assertEquals("backing out must not send SET_STATUS", 0, cancelCalls) }
-        compose.onNodeWithTag("recurrence_state_active-1").assertIsDisplayed()
+        compose.onNodeWithTag("recurrence_state_active-1", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -51,11 +52,12 @@ class RecurrenceLifecycleFlowTest {
             )
         }
 
+        compose.onNodeWithTag("recurrence_options_paused-1").performClick()
         compose.onNodeWithText("Reanudar").performClick()
         compose.onNodeWithText("La próxima fecha válida será $futureDate. No se crearán gastos de periodos omitidos.").assertIsDisplayed()
         compose.onNodeWithTag("recurrence_resume_back").performClick()
         compose.runOnIdle { assertEquals("dismissed resume preview must not send SET_STATUS", 0, resumeCalls) }
-        compose.onNodeWithTag("recurrence_state_paused-1").assertIsDisplayed()
+        compose.onNodeWithTag("recurrence_state_paused-1", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText(recurrenceStateLabel(rule.status, rule.nextDueDate)).assertIsDisplayed()
     }
 
@@ -63,7 +65,7 @@ class RecurrenceLifecycleFlowTest {
     fun staleOfflineConflictAndRevisionAreVisible() {
         val stale = recurrence("conflict-1", RecurrenceStatus.ACTIVE, RecurrenceSyncState.CONFLICT, revision = 4)
         compose.setContent { lifecycle(listOf(stale)) }
-        compose.onNodeWithTag("recurrence_state_conflict-1").assertIsDisplayed()
+        compose.onNodeWithTag("recurrence_state_conflict-1", useUnmergedTree = true).assertIsDisplayed()
         compose.onAllNodesWithText("No sincronizado")[0].assertIsDisplayed()
         compose.onNodeWithText(recurrenceStateLabel(stale.status, stale.nextDueDate)).assertIsDisplayed()
     }
@@ -87,9 +89,12 @@ class RecurrenceLifecycleFlowTest {
             )
         }
 
+        compose.onNodeWithTag("recurrence_options_active-actions").performClick()
         compose.onNodeWithTag("recurrence_pause_active-actions").performClick()
+        compose.onNodeWithTag("recurrence_options_paused-actions").performClick()
         compose.onNodeWithTag("recurrence_resume_paused-actions").performClick()
         compose.onNodeWithTag("recurrence_resume_confirm").performClick()
+        compose.onNodeWithTag("recurrence_options_active-actions").performClick()
         compose.onNodeWithTag("recurrence_cancel_active-actions").performClick()
         compose.onNodeWithTag("recurrence_cancel_confirm").performClick()
         compose.runOnIdle {

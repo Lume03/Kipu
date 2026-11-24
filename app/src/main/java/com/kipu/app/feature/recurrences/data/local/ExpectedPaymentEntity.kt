@@ -12,7 +12,7 @@ import androidx.room.Transaction
 import com.kipu.app.feature.capture.data.local.CaptureCandidateEntity
 import kotlinx.coroutines.flow.Flow
 
-/** Local-only expected occurrence of a recurrence; never synced and never a ledger movement. */
+/** Local projection of an expected occurrence, separate from the ledger. */
 @Entity(
     tableName = "recurrence_expected_payments",
     indices = [
@@ -34,10 +34,26 @@ data class ExpectedPaymentEntity(
     @ColumnInfo(name = "matched_candidate_id") val matchedCandidateId: String?,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    @ColumnInfo(name = "remote_synced", defaultValue = "0") val remoteSynced: Boolean = false,
 )
 
 @Dao
 interface ExpectedPaymentDao {
+    @Query("SELECT * FROM recurrence_expected_payments WHERE owner_id=:ownerId AND status!='EXPECTED' AND NOT remote_synced ORDER BY updated_at LIMIT 100")
+    suspend fun unsettledSync(ownerId: String): List<ExpectedPaymentEntity>
+
+    @Query("SELECT * FROM recurrence_expected_payments WHERE owner_id=:owner AND recurrence_id=:recurrence AND due_date=:due")
+    suspend fun findByDate(owner: String, recurrence: String, due: String): ExpectedPaymentEntity?
+
+    @androidx.room.Update
+    suspend fun update(entity: ExpectedPaymentEntity)
+
+    @Query("DELETE FROM recurrence_expected_payments WHERE owner_id=:ownerId AND recurrence_id=:recurrenceId AND status='EXPECTED'")
+    suspend fun discardScheduled(ownerId: String, recurrenceId: String)
+
+    @Query("UPDATE recurrence_expected_payments SET status='SKIPPED', updated_at=:now WHERE owner_id=:ownerId AND id=:id AND status='EXPECTED'")
+    suspend fun markSkipped(ownerId: String, id: String, now: Long): Int
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfAbsent(entity: ExpectedPaymentEntity): Long
 

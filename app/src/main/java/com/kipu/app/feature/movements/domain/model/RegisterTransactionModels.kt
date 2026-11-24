@@ -16,6 +16,7 @@ data class RegisterTransactionCommand(
     val ignoreSimilarityWarning: Boolean = false,
     val paymentChannel: String? = null,
     val captureSource: MovementSource = MovementSource.MANUAL,
+    val stableTransactionId: String? = null,
 )
 
 sealed interface RegisterTransactionResult {

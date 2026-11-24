@@ -1,7 +1,11 @@
 package com.kipu.app.navigation
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import com.kipu.app.ui.theme.KipuEasingTokens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -70,6 +74,7 @@ fun KipuNavigationBar(
     registerContentDescription: String? = null,
     registerLocked: Boolean = false,
     onRegisterLongClick: (() -> Unit)? = null,
+    registerExpanded: Boolean = false,
 ) {
     val isDineroSelected = currentRoute == ACCOUNTS_DASHBOARD_ROUTE
     val isMovimientosSelected = currentRoute == MOVEMENTS_HISTORY_PATTERN ||
@@ -127,8 +132,14 @@ fun KipuNavigationBar(
                 val interaction = remember { MutableInteractionSource() }
                 val pressed by interaction.collectIsPressedAsState()
                 val locked = registerLocked && isPlanificacionSelected
-                val description = registerContentDescription
-                    ?: if (isPlanificacionSelected) PlanningTab.GOALS.createDescription else registerMovementLabel
+                val description = if (registerExpanded) "Cerrar" else registerContentDescription
+                    ?: if (isPlanificacionSelected) "Crear" else registerMovementLabel
+                val reduced = rememberReducedMotionEnabled()
+                val iconRotation by animateFloatAsState(
+                    targetValue = if (registerExpanded) 45f else 0f,
+                    animationSpec = if (reduced) snap() else tween(220, easing = KipuEasingTokens.Standard),
+                    label = "register_rotation",
+                )
                 val longClickLabel = stringResource(R.string.voice_movement_shortcut_action)
                 Surface(
                     shape = CircleShape,
@@ -142,16 +153,16 @@ fun KipuNavigationBar(
                             interactionSource = interaction,
                             indication = androidx.compose.material3.ripple(),
                             role = Role.Button,
-                            onLongClickLabel = longClickLabel.takeIf { onRegisterLongClick != null },
-                            onLongClick = onRegisterLongClick,
+                            onLongClickLabel = longClickLabel.takeIf { onRegisterLongClick != null && !registerExpanded },
+                            onLongClick = if (registerExpanded) null else onRegisterLongClick,
                             onClick = onRegisterClick,
                         ).semantics { contentDescription = description },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = if (locked) Icons.Default.Lock else Icons.Default.Add,
+                            imageVector = if (locked && !registerExpanded) Icons.Default.Lock else Icons.Default.Add,
                             contentDescription = null,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(28.dp).graphicsLayer { rotationZ = iconRotation },
                         )
                     }
                 }

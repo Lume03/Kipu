@@ -291,6 +291,7 @@ private fun AccountsRootContent(navController: NavController, backStackEntry: Na
         val openRegisterMovement by backStackEntry.savedStateHandle
             .getStateFlow("open_register_movement", false)
             .collectAsStateWithLifecycle()
+        val recurrenceState by hiltViewModel<com.kipu.app.feature.recurrences.presentation.RecurrencePresentationViewModel>(backStackEntry).state.collectAsStateWithLifecycle()
         DashboardScreen(
             viewModel = viewModel,
             onToggleMasked = { settingsViewModel.toggleHideBalances() },
@@ -308,5 +309,12 @@ private fun AccountsRootContent(navController: NavController, backStackEntry: Na
             openRegisterMovement = openRegisterMovement && selected.value,
             onConsumeRegisterMovement = { backStackEntry.savedStateHandle["open_register_movement"] = false },
             onNavigateToCalendar = { navController.navigateToCalendar() },
+            pendingRecurringPayments = recurrenceState.expectedPayments.count { payment ->
+                payment.status == com.kipu.app.feature.capture.domain.ExpectedPaymentStatus.EXPECTED &&
+                    recurrenceState.recurrences.any { rule -> rule.id == payment.recurrenceId &&
+                        rule.status == com.kipu.app.feature.recurrences.domain.model.RecurrenceStatus.ACTIVE &&
+                        !java.time.LocalDate.now(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).isBefore(payment.dueDate.minusDays(rule.reminderLeadDays.toLong())) }
+            },
+            onNavigateToRecurrences = { navController.navigate("recurrences") },
         )
 }

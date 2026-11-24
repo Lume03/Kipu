@@ -37,8 +37,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -175,6 +173,7 @@ fun QuickMovementBottomSheet(
     var showMerchantPicker by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
     val emeraldColors = rememberCalmEmeraldColors()
+    var createRecurrence by rememberSaveable { mutableStateOf(false) }
     var recurrenceSource by remember { mutableStateOf<com.kipu.app.feature.movements.domain.model.TransactionItem?>(null) }
     val recurrenceState by recurrenceViewModel.state.collectAsStateWithLifecycle()
     var recurrenceFallbackDraft by remember { mutableStateOf<com.kipu.app.feature.recurrences.domain.RecurrenceDraft?>(null) }
@@ -222,8 +221,15 @@ fun QuickMovementBottomSheet(
         }
     }
 
-    ModalBottomSheet(
-        properties = kipuBottomSheetProperties(),
+    LaunchedEffect(recurrenceState.savedRule, createRecurrence) {
+        if (createRecurrence && recurrenceState.savedRule != null) {
+            onMessage("Recurrencia guardada")
+            recurrenceViewModel.clearSavedRule()
+            onDismissRequest()
+        }
+    }
+
+    KipuBottomSheet(
         onDismissRequest = closeSheet,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -240,13 +246,13 @@ fun QuickMovementBottomSheet(
         },
         modifier = modifier.testTag("quick_movement_sheet"),
     ) {
-        KipuModalSystemBars()
         val source = recurrenceSource
-        if (source != null) {
+        if (source != null || createRecurrence) {
             com.kipu.app.feature.recurrences.presentation.RecurrenceRegistrationScreen(
-                source = source, onDismiss = closeSheet,
-                onCreate = { draft -> recurrenceViewModel.create(draft, source.transaction.userId) },
-                initialDraft = recurrenceFallbackDraft,
+                source = source, onDismiss = { if (createRecurrence) createRecurrence = false else closeSheet() },
+                onCreate = { draft -> recurrenceViewModel.create(draft, source?.transaction?.userId) },
+                initialDraft = recurrenceFallbackDraft ?: if (createRecurrence) uiState.toSubscriptionDraft() else null,
+                formOptions = viewModel,
                 isSaving = recurrenceState.isSaving, saveError = recurrenceState.errorMessage,
                 savedRule = recurrenceState.savedRule,
             )
@@ -270,7 +276,7 @@ fun QuickMovementBottomSheet(
             onOpenDatePicker = { showDatePicker = true },
             onToggleMoreDetails = viewModel::onToggleMoreDetails,
             onRegisterRecurrenceChanged = viewModel::onRegisterRecurrenceChanged,
-            onRecurrenceConfigChanged = viewModel::onRecurrenceConfigChanged,
+            onOpenRecurrenceForm = { recurrenceViewModel.clearSavedRule(); createRecurrence = true },
             onSave = viewModel::onSave,
             onCreditPurchaseDraftChanged = viewModel::onCreditPurchaseDraftChanged,
             onClose = onDismissRequest,
@@ -392,6 +398,7 @@ fun QuickMovementContent(
     onRememberCategoryChanged: (Boolean) -> Unit = {},
     onRegisterRecurrenceChanged: (Boolean) -> Unit = {},
     onRecurrenceConfigChanged: (QuickRecurrenceConfig) -> Unit = {},
+    onOpenRecurrenceForm: (() -> Unit)? = null,
     onApplicationSelected: (String?) -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
@@ -445,8 +452,6 @@ fun QuickMovementContent(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(max = 720.dp)
-            .navigationBarsPadding()
-            .imePadding()
     ) {
         // Top Header
         Row(
@@ -1099,10 +1104,15 @@ fun QuickMovementContent(
                             contentDescription = "Vincular: ${applicationLabel.substringBefore(" (")}, ${applicationName ?: "sin vincular"}"
                         },
                     )
-                    if (showExpenseOptions && !showRecurrence) {
+                    if (showExpenseOptions && onOpenRecurrenceForm != null) {
+                        OutlinedButton(onClick = onOpenRecurrenceForm, modifier = Modifier.fillMaxWidth().testTag("quick_register_recurrence")) {
+                            Text("Programar suscripción / pago recurrente")
+                        }
+                    }
+                    if (onOpenRecurrenceForm == null && showExpenseOptions && !showRecurrence) {
                         Text("Repetir no está disponible con tarjeta de crédito", style = MaterialTheme.typography.bodySmall, color = emeraldColors.secondaryMuted)
                     }
-                    if (showRecurrence) {
+                    if (showRecurrence && onOpenRecurrenceForm == null) {
                         Row(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
                                 .toggleable(value = uiState.registerRecurrenceAfterSave, role = Role.Switch, onValueChange = onRegisterRecurrenceChanged)
@@ -1892,4 +1902,16 @@ private fun datePickerMillisToLocalInstant(selectedDateMillis: Long, occurredAt:
     val selectedDate = Instant.ofEpochMilli(selectedDateMillis).atZone(ZoneOffset.UTC).toLocalDate()
     val existingLocalTime = Instant.ofEpochMilli(occurredAt).atZone(zone).toLocalTime()
     return selectedDate.atTime(existingLocalTime).atZone(zone).toInstant().toEpochMilli()
+}
+
+private fun QuickMovementUiState.toSubscriptionDraft(): com.kipu.app.feature.recurrences.domain.RecurrenceDraft {
+    val today = java.time.LocalDate.now(com.kipu.app.core.di.LIMA_BUSINESS_ZONE)
+    return com.kipu.app.feature.recurrences.domain.buildRecurrenceDraft(
+        concept = merchantName, type = "EXPENSE",
+        amountMinor = com.kipu.app.core.finance.domain.MoneyInputParser.parseMinorUnits(amountText) ?: 0L,
+        currency = currency, sourceAccountId = selectedSourceCardId ?: selectedSourceAccountId,
+        destinationAccountId = null, categoryId = selectedCategoryId, merchantId = selectedMerchantId,
+        merchantProvisionalText = merchantProvisionalText, amountMode = "FIXED", frequency = "MONTHLY",
+        customInterval = 1, customUnit = "DAY", startDate = today, nextDueDate = today, reminderLeadDays = 2,
+    )
 }

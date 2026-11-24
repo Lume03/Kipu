@@ -65,28 +65,19 @@ fun NavGraphBuilder.calendarRecurrenceDestination(
     ) { entry ->
         val recurrenceId = entry.arguments?.getString("recurrenceId").orEmpty()
         val viewModel = viewModelProvider()
-        val state by viewModel.state.collectAsStateWithLifecycle()
-        val rule = state.recurrences.firstOrNull { it.id == recurrenceId }
-        if (!state.isLoading && rule == null) {
-            Column {
-                Text("Objeto no disponible: el registro de origen ya no existe.")
-                TextButton(onClick = { navController.popBackStack() }) { Text("Volver") }
-            }
-        } else {
-            RecurrenceLifecycleScreen(
-                recurrences = listOfNotNull(rule),
-                expectedPayments = state.expectedPayments,
-                isLoading = state.isLoading,
-                errorMessage = state.errorMessage,
-                onPause = viewModel::pause,
-                onRequestResume = viewModel::requestResume,
-                onCancel = viewModel::cancel,
-                onConfirmResume = viewModel::confirmResume,
-                onDismissConfirmation = viewModel::dismissConfirmation,
-                resumeDate = state.resumePreview?.firstFutureDueDate,
-                pendingOperation = state.isSaving,
-                onBack = { navController.popBackStack() },
-            )
-        }
+        com.kipu.app.feature.recurrences.presentation.RecurrenceManagementRoute(
+            viewModel = viewModel, recurrenceId = recurrenceId,
+            onBack = { navController.popBackStack() },
+        )
+    }
+    composable("recurrences") {
+        com.kipu.app.feature.recurrences.presentation.RecurrenceManagementRoute(
+            viewModel = viewModelProvider(), onBack = { navController.popBackStack() },
+        )
+    }
+    composable("recurrences/new") {
+        com.kipu.app.feature.recurrences.presentation.RecurrenceManagementRoute(
+            viewModel = viewModelProvider(), onBack = { navController.popBackStack() }, createInitially = true,
+        )
     }
 }

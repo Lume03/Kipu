@@ -32,6 +32,7 @@ class ObserveCalendarMonth @Inject constructor(
     private val instruments: FinancialInstrumentsRepository,
     private val debtRepository: DebtRepository,
     private val recurrenceRepository: RecurrenceRepository,
+    private val expectedPayments: com.kipu.app.feature.capture.domain.ExpectedPaymentStore? = null,
 ) {
     operator fun invoke(
         userId: String,
@@ -42,13 +43,14 @@ class ObserveCalendarMonth @Inject constructor(
         instruments.observeCards(activeOnly = false),
         debtsWithInstallments(userId),
         recurrenceRepository.observeAll(userId),
-    ) { movements, cards, (debts, installments), rules ->
+        expectedPayments?.observeByOwner(userId) ?: flowOf(emptyList()),
+    ) { movements, cards, (debts, installments), rules, payments ->
         CalendarEventProjector.buildMonth(
             month,
             CalendarEventProjector.fromMovements(movements.first, month, zone) +
                 CalendarEventProjector.fromCards(cards, month) +
                 CalendarEventProjector.fromDebts(debts, installments, month) +
-                CalendarEventProjector.fromRecurrences(rules, month),
+                CalendarEventProjector.fromRecurrences(rules, month, payments),
         ).copy(movementsTruncated = movements.second)
     }
 

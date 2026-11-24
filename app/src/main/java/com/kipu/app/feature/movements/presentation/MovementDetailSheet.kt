@@ -72,6 +72,8 @@ fun MovementDetailSheet(
     refundRejectionReason: String? = null,
     onRegisterRefund: () -> Unit = {},
     onVoidRejectedRefund: () -> Unit = {},
+    recurrenceName: String? = null,
+    onOpenRecurrence: () -> Unit = {},
 ) {
     val emeraldColors = rememberCalmEmeraldColors()
     val reducedMotion = rememberReducedMotionEnabled()
@@ -715,7 +717,12 @@ fun MovementDetailSheet(
                     }
                 }
             }
-            if (!voided && tx.type == MovementType.EXPENSE && !specialized) {
+            if (recurrenceName != null) {
+                TextButton(onClick = onOpenRecurrence, modifier = Modifier.fillMaxWidth()) {
+                    Text("Parte de: $recurrenceName")
+                }
+            }
+            if (!voided && tx.type == MovementType.EXPENSE && !specialized && recurrenceName == null) {
                 OutlinedButton(
                     onClick = onRegisterRecurrence,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("detail_register_recurrence"),

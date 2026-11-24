@@ -14,8 +14,9 @@ import com.kipu.app.feature.recurrences.domain.model.RecurrenceStatus
 import com.kipu.app.feature.recurrences.domain.model.RecurrenceSyncState
 import java.time.LocalDate
 import kotlinx.serialization.json.*
+import com.kipu.app.feature.recurrences.data.remote.RecurrencePaymentResolution
 
-class RecurrenceHydration @Inject constructor(private val recurrenceDao: RecurrenceDao, private val repository: RecurrenceRepository, private val api: RecurrencesApi, private val sessionCoordinator: SessionCoordinator) {
+class RecurrenceHydration @Inject constructor(private val recurrenceDao: RecurrenceDao, private val repository: RecurrenceRepository, private val api: RecurrencesApi, private val sessionCoordinator: SessionCoordinator, private val paymentSync: RecurrencePaymentSync? = null) {
     suspend fun hydrateFully(userId: String): Boolean {
     if (!isCurrentOwner(userId)) return false
         recurrenceDao.saveCheckpoint(com.kipu.app.feature.recurrences.data.local.RecurrenceSyncCheckpointEntity(userId, 0L, 0L))
@@ -43,7 +44,16 @@ class RecurrenceHydration @Inject constructor(private val recurrenceDao: Recurre
         if (!isCurrentOwner(userId)) return false
         val checkpoint = recurrenceDao.checkpoint(userId)?.sequence ?: 0L
         if (!com.kipu.app.feature.accounts.data.remote.SyncFeedCursor.isValidPage(checkpoint, page)) return false
-        val rules = page.changes.filter { it.entityType.equals("RECURRENCE", true) }.map { it.toRule(userId) }
+        val rules = page.changes.filter { it.entityType.equals("RECURRENCE", true) }.mapNotNull { item ->
+            val resolution = item.payload?.jsonObject?.get("resolution")
+            if (resolution == null) item.toRule(userId) else {
+                if (!isCurrentOwner(userId)) return false
+                val payment = Json.decodeFromJsonElement<RecurrencePaymentResolution>(resolution)
+                require(payment.recurrenceId == item.entityId)
+                paymentSync?.apply(userId, payment)
+                null
+            }
+        }
         repository.applyChangeFeed(userId, page.nextSequence, rules)
         return isCurrentOwner(userId)
     }

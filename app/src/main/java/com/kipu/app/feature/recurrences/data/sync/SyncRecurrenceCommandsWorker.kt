@@ -39,6 +39,7 @@ class SyncRecurrenceCommandsWorker @AssistedInject constructor(
     private val api: RecurrencesApi,
     private val sessionCoordinator: SessionCoordinator,
     private val clock: Clock,
+    private val paymentSync: RecurrencePaymentSync,
     private val movementSyncScheduler: com.kipu.app.feature.movements.data.sync.MovementSyncScheduler,
 ) : CoroutineWorker(appContext, workerParams) {
     override suspend fun doWork(): Result = try {
@@ -69,7 +70,19 @@ class SyncRecurrenceCommandsWorker @AssistedInject constructor(
         }
         if (!isCurrentOwner(userId)) return Result.retry()
         movementSyncScheduler.scheduleSync(userId)
-        return if (outboxDao.hasOutstanding(userId)) Result.retry() else Result.success()
+        var pendingPaymentSync = false
+        for (payment in paymentSync.outgoing(userId)) {
+            if (!isCurrentOwner(userId)) return Result.retry()
+            when (val response = api.resolvePayment(userId, payment)) {
+                is RecurrencesApiResponse.Success -> {
+                    if (!isCurrentOwner(userId)) return Result.retry()
+                    require(response.data.recurrenceId == payment.recurrenceId && response.data.dueDate == payment.dueDate)
+                    paymentSync.apply(userId, response.data)
+                }
+                else -> pendingPaymentSync = true
+            }
+        }
+        return if (pendingPaymentSync || paymentSync.outgoing(userId).isNotEmpty() || outboxDao.hasOutstanding(userId)) Result.retry() else Result.success()
     }
 
     private suspend fun send(command: RecurrenceCommandOutboxEntity) {

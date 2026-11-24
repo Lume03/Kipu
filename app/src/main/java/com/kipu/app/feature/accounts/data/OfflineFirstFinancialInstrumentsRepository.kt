@@ -1,5 +1,6 @@
 package com.kipu.app.feature.accounts.data
 
+import com.kipu.app.feature.accounts.domain.model.stableCreditTransactionId
 import androidx.room.withTransaction
 import com.kipu.app.core.logging.SecureLog
 import kotlinx.coroutines.CancellationException
@@ -169,8 +170,6 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         return hashBytes.joinToString("") { "%02x".format(it) }
     }
 
-    private fun stableCreditTransactionId(userId: String, operationId: String, suffix: String): String =
-        UUID.nameUUIDFromBytes("kipu:$userId:$operationId:$suffix".toByteArray(Charsets.UTF_8)).toString()
 
     private fun currentUserId(): String? {
         return (sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId

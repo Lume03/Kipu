@@ -117,5 +117,7 @@ internal fun MovementHistoryContent(navController: NavController, historyEntry: 
             openRegisterMovement = openRegisterMovement && (movementsSelected?.value != false),
             onConsumeRegisterMovement = { historyEntry.savedStateHandle["open_register_movement"] = false },
             prewarmQuickMovement = true,
+            onOpenRecurrence = { navController.navigate("calendar/recurrence/${android.net.Uri.encode(it)}") },
+            onOpenRecurrences = { navController.navigate("recurrences") },
         )
 }

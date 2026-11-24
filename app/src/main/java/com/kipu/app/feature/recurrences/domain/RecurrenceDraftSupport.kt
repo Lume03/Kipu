@@ -4,9 +4,14 @@ import java.time.LocalDate
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /** Allowed custom interval for the given unit ("WEEK" or "MONTH"). */
-fun customIntervalRange(unit: String?): LongRange = if (unit == "WEEK") 1L..5200L else 1L..1200L
+fun customIntervalRange(unit: String?): LongRange = when (unit) {
+    "DAY" -> 1L..36400L
+    "WEEK" -> 1L..5200L
+    else -> 1L..1200L
+}
 
 /** Single place that builds the draft shared by the manual registration screen and the quick expense form. */
 fun buildRecurrenceDraft(
@@ -52,3 +57,5 @@ fun buildRecurrenceDraft(
         recurrenceId = recurrenceId,
     )
 }
+
+internal fun JsonObject.paymentTemplateValue(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull

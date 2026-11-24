@@ -52,4 +52,5 @@ data class RecurrenceUpdate(
     val endDate: LocalDate?,
     val nextDueDate: LocalDate,
     val reminderLeadDays: Int,
+    val startDate: LocalDate? = null,
 )
