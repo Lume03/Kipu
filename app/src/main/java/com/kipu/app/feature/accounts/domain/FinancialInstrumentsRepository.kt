@@ -101,6 +101,9 @@ interface FinancialInstrumentsRepository {
     fun observeUpcomingCardInstallments(userId: String): Flow<List<CardInstallment>> = flowOf(emptyList())
 
     // Shared lifecycle
+    suspend fun instrumentDeletionPreview(instrumentId: String, isCard: Boolean): Result<DeleteOutcome>
+    suspend fun deleteInstrument(instrumentId: String, isCard: Boolean, operationId: OperationId): Result<DeleteOutcome>
+
     suspend fun archiveInstrument(instrumentId: String, isCard: Boolean, operationId: OperationId): Result<Unit>
     suspend fun reactivateInstrument(instrumentId: String, isCard: Boolean, operationId: OperationId): Result<Unit>
 
@@ -121,3 +124,6 @@ interface FinancialInstrumentsRepository {
     suspend fun saveSelectedFreeInstrumentIds(ids: Set<String>): Result<Unit> =
         Result.failure(UnsupportedOperationException("Instrument quota selection is unavailable"))
 }
+
+/** Expected deletion outcome from local history. Server sync checks remote history again. */
+enum class DeleteOutcome { PHYSICAL, HIDDEN }

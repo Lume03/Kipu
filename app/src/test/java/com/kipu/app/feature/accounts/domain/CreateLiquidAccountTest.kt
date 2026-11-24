@@ -126,6 +126,9 @@ open class FakeFinancialInstrumentsRepository : FinancialInstrumentsRepository {
         return Result.success(Unit)
     }
 
+    override suspend fun instrumentDeletionPreview(instrumentId: String, isCard: Boolean): Result<com.kipu.app.feature.accounts.domain.DeleteOutcome> = error("Unused")
+    override suspend fun deleteInstrument(instrumentId: String, isCard: Boolean, operationId: OperationId): Result<com.kipu.app.feature.accounts.domain.DeleteOutcome> = error("Unused")
+
     override suspend fun archiveInstrument(instrumentId: String, isCard: Boolean, operationId: OperationId): Result<Unit> {
         archivedInstruments.add(instrumentId)
         if (activeComputableCount > 0) activeComputableCount--

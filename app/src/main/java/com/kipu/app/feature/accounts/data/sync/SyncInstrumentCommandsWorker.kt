@@ -30,6 +30,8 @@ import com.kipu.app.feature.accounts.data.remote.CreditCommandRequestDto
 import com.kipu.app.feature.accounts.data.remote.UpdatePersonalTeaRequestDto
 import com.kipu.app.feature.accounts.data.remote.UpdateCreditCardTermsRequestDto
 import com.kipu.app.feature.accounts.data.remote.DeleteUnusedCardRequestDto
+import com.kipu.app.feature.accounts.data.remote.DeleteInstrumentRequestDto
+import com.kipu.app.feature.accounts.data.local.InstrumentDeletion
 import com.kipu.app.feature.accounts.data.remote.FinancialApiResponse
 import com.kipu.app.feature.accounts.data.remote.FinancialInstrumentsApi
 import com.kipu.app.feature.accounts.data.remote.RecordOpeningAdjustmentRequestDto
@@ -278,6 +280,10 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
                     val dto = json.decodeFromString<SetArchivedRequestDto>(cmd.payloadJson)
                     api.setArchived(dto, expectedOwner = cmd.userId)
                 }
+                "DELETE_INSTRUMENT" -> {
+                    val dto = json.decodeFromString<DeleteInstrumentRequestDto>(cmd.payloadJson)
+                    api.deleteInstrument(dto, expectedOwner = cmd.userId)
+                }
                 "DELETE_UNUSED_CARD" -> {
                     val dto = json.decodeFromString<DeleteUnusedCardRequestDto>(cmd.payloadJson)
                     api.deleteUnusedCard(dto, expectedOwner = cmd.userId)
@@ -313,12 +319,19 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
                     ownerTransaction(cmd.userId) { syncDao.updateState(cmd.userId, cmd.operationId, "ERROR", System.currentTimeMillis() * 1_000L + 10_000_000L, "INVALID_RESPONSE", System.currentTimeMillis() * 1_000L) }
                     return false
                 }
+                if (cmd.commandType == "DELETE_INSTRUMENT" &&
+                    (response.instrumentId != cmd.aggregateId || response.deleteOutcome !in setOf("PHYSICAL", "HIDDEN"))) {
+                    updateCreditCommandState(cmd, "ERROR", nowMicros + 30_000_000L, "INVALID_RESPONSE")
+                    return false
+                }
                 ownerTransaction(cmd.userId) {
-                    if (cmd.commandType == "DELETE_UNUSED_CARD") {
-                        val card = cardDao.getById(cmd.userId, cmd.aggregateId)
-                        cardDao.delete(cmd.userId, cmd.aggregateId)
-                        card?.accountId?.let { id ->
-                            if (accountDao.getById(cmd.userId, id)?.type == "CREDIT_LIABILITY") accountDao.delete(cmd.userId, id)
+                    if (cmd.commandType in setOf("DELETE_INSTRUMENT", "DELETE_UNUSED_CARD")) {
+                        val deletion = InstrumentDeletion(database)
+                        val isCard = cmd.aggregateType == "CARD"
+                        if (response.deleteOutcome == "HIDDEN") {
+                            deletion.setDeletion(cmd.userId, cmd.aggregateId, isCard, nowMicros)
+                        } else {
+                            deletion.applyPhysicalDeletion(cmd.userId, cmd.aggregateId, isCard)
                         }
                     }
                     when (cmd.aggregateType) {
@@ -601,6 +614,9 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
         ownerTransaction(cmd.userId) {
             val current = syncDao.getByOperationId(cmd.userId, cmd.operationId) ?: return@ownerTransaction
             if (current.state != "IN_FLIGHT" || current.attemptCount != cmd.attemptCount + 1) return@ownerTransaction
+            if (state in setOf("CONFLICT", "FAILED_PERMANENT") && cmd.commandType == "DELETE_INSTRUMENT") {
+                InstrumentDeletion(database).setDeletion(cmd.userId, cmd.aggregateId, cmd.aggregateType == "CARD", null)
+            }
             if (state in setOf("CONFLICT", "FAILED_PERMANENT") && cmd.commandType == "CREATE_ACCOUNT") {
                 val ids = mutableListOf<String>()
                 database.openHelper.writableDatabase.query(

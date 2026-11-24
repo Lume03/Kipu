@@ -1638,3 +1638,10 @@ val MIGRATION_42_43 = object : Migration(42, 43) {
         db.execSQL("ALTER TABLE recurrence_expected_payments ADD COLUMN remote_synced INTEGER NOT NULL DEFAULT 0")
     }
 }
+
+val MIGRATION_43_44 = object : Migration(43, 44) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE accounts ADD COLUMN deleted_at INTEGER")
+        db.execSQL("ALTER TABLE cards ADD COLUMN deleted_at INTEGER")
+    }
+}

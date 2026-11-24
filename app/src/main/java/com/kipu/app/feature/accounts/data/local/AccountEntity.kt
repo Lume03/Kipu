@@ -49,4 +49,6 @@ data class AccountEntity(
     val linkedAccountId: String? = null,
     @ColumnInfo(name = "card_last_four")
     val cardLastFour: String? = null,
+    @ColumnInfo(name = "deleted_at")
+    val deletedAt: Long? = null,
 )

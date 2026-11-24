@@ -1118,7 +1118,7 @@ class QuickMovementViewModelTest {
         override suspend fun hasCardWithIdentity(issuer: String, network: com.kipu.app.feature.accounts.domain.model.CardNetwork, lastFourDigits: String): Boolean = false
         override suspend fun createLiquidAccount(account: Account, operationId: com.kipu.app.core.finance.domain.model.OperationId): Result<Account> = Result.success(account)
         override suspend fun recordOpeningAdjustment(accountId: AccountId, correctedAmount: Money, correctedDate: java.time.Instant, operationId: com.kipu.app.core.finance.domain.model.OperationId): Result<Unit> = Result.success(Unit)
-        override suspend fun updateAccountAppearance(accountId: AccountId, alias: String, preset: com.kipu.app.feature.accounts.domain.model.AccountPreset?, colorToken: String?, iconToken: String?, operationId: com.kipu.app.core.finance.domain.model.OperationId): Result<Unit> = Result.success(Unit)
+        override suspend fun updateAccountAppearance(accountId: AccountId, alias: String, preset: com.kipu.app.feature.accounts.domain.model.AccountPreset?, colorToken: String?, iconToken: String?, operationId: com.kipu.app.core.finance.domain.model.OperationId, cardLastFour: String?): Result<Unit> = Result.success(Unit)
         override suspend fun registerDebitCard(card: com.kipu.app.feature.accounts.domain.model.DebitCard, operationId: com.kipu.app.core.finance.domain.model.OperationId): Result<com.kipu.app.feature.accounts.domain.model.DebitCard> = Result.success(card)
         override suspend fun registerCreditCard(card: com.kipu.app.feature.accounts.domain.model.CreditCard, operationId: com.kipu.app.core.finance.domain.model.OperationId): Result<com.kipu.app.feature.accounts.domain.model.CreditCard> = Result.success(card)
         override suspend fun updateCardAppearance(cardId: CardId, alias: String?, preset: com.kipu.app.feature.accounts.domain.model.CardPreset?, colorToken: String?, iconToken: String?, operationId: com.kipu.app.core.finance.domain.model.OperationId): Result<Unit> = Result.success(Unit)
@@ -1135,6 +1135,9 @@ class QuickMovementViewModelTest {
             confirmedPurchases += Purchase(cardId, amount, merchant, categoryId, terms)
             return Result.success(Unit)
         }
+        override suspend fun instrumentDeletionPreview(instrumentId: String, isCard: Boolean): Result<com.kipu.app.feature.accounts.domain.DeleteOutcome> = error("Unused")
+        override suspend fun deleteInstrument(instrumentId: String, isCard: Boolean, operationId: com.kipu.app.core.finance.domain.model.OperationId): Result<com.kipu.app.feature.accounts.domain.DeleteOutcome> = error("Unused")
+
         override suspend fun archiveInstrument(instrumentId: String, isCard: Boolean, operationId: com.kipu.app.core.finance.domain.model.OperationId): Result<Unit> = Result.success(Unit)
         override suspend fun reactivateInstrument(instrumentId: String, isCard: Boolean, operationId: com.kipu.app.core.finance.domain.model.OperationId): Result<Unit> = Result.success(Unit)
     }

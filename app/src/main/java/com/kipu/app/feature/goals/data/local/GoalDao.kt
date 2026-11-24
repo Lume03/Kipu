@@ -32,7 +32,7 @@ private const val BACKING_ACCOUNT_POSITION_QUERY = """
           AND NOT EXISTS (SELECT 1 FROM goal_command_outbox o WHERE o.user_id=e.user_id AND o.operation_id=e.operation_id AND o.state IN ('CONFLICT','REJECTED','FAILED_PERMANENT','BLOCKED','DISCARDED'))
         GROUP BY e.user_id, e.backing_account_id
     ) r ON r.user_id = a.user_id AND r.account_id = a.id
-    WHERE a.user_id = :userId
+    WHERE a.user_id = :userId AND a.deleted_at IS NULL
       AND a.is_archived = 0
       AND a.linked_account_id IS NULL
       AND a.type NOT IN ('GOALS_VIRTUAL', 'CREDIT_LIABILITY')

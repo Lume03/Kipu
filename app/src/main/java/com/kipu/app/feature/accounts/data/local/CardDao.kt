@@ -19,23 +19,23 @@ interface CardDao {
     @Query("SELECT * FROM cards WHERE user_id = :userId AND id = :id")
     suspend fun getById(userId: String, id: String): CardEntity?
 
-    @Query("SELECT * FROM cards WHERE user_id = :userId AND id = :id")
+    @Query("SELECT * FROM cards WHERE user_id = :userId AND deleted_at IS NULL AND id = :id")
     fun observeById(userId: String, id: String): Flow<CardEntity?>
 
-    @Query("SELECT * FROM cards WHERE user_id = :userId AND NOT EXISTS (SELECT 1 FROM instrument_sync_outbox o WHERE o.user_id=cards.user_id AND o.aggregate_id=cards.id AND o.command_type='REGISTER_CARD' AND o.state IN ('CONFLICT','FAILED_PERMANENT','BLOCKED','DISCARDED')) ORDER BY is_archived ASC, created_at DESC")
-    fun observeAll(userId: String): Flow<List<CardEntity>>
+    @Query("SELECT * FROM cards WHERE user_id = :userId AND (:includeDeleted OR deleted_at IS NULL) AND NOT EXISTS (SELECT 1 FROM instrument_sync_outbox o WHERE o.user_id=cards.user_id AND o.aggregate_id=cards.id AND o.command_type='REGISTER_CARD' AND o.state IN ('CONFLICT','FAILED_PERMANENT','BLOCKED','DISCARDED')) ORDER BY is_archived ASC, created_at DESC")
+    fun observeAll(userId: String, includeDeleted: Boolean = false): Flow<List<CardEntity>>
 
-    @Query("SELECT * FROM cards WHERE user_id = :userId AND is_archived = 0 ORDER BY created_at DESC")
+    @Query("SELECT * FROM cards WHERE user_id = :userId AND deleted_at IS NULL AND is_archived = 0 ORDER BY created_at DESC")
     fun observeActive(userId: String): Flow<List<CardEntity>>
 
-    @Query("SELECT * FROM cards WHERE user_id = :userId AND is_archived = 0")
+    @Query("SELECT * FROM cards WHERE user_id = :userId AND deleted_at IS NULL AND is_archived = 0")
     suspend fun getActive(userId: String): List<CardEntity>
 
-    @Query("SELECT * FROM cards WHERE user_id = :userId AND account_id = :accountId AND is_archived = 0")
+    @Query("SELECT * FROM cards WHERE user_id = :userId AND deleted_at IS NULL AND account_id = :accountId AND is_archived = 0")
     fun observeActiveDebitCardsForAccount(userId: String, accountId: String): Flow<List<CardEntity>>
 
 
-    @Query("SELECT * FROM cards WHERE user_id = :userId AND issuer = :issuer AND network = :network AND last_four_digits = :lastFourDigits")
+    @Query("SELECT * FROM cards WHERE user_id = :userId AND deleted_at IS NULL AND issuer = :issuer AND network = :network AND last_four_digits = :lastFourDigits")
     suspend fun findDuplicates(userId: String, issuer: String, network: String, lastFourDigits: String): List<CardEntity>
 
     @Query("SELECT COUNT(*) FROM cards WHERE user_id = :userId AND creation_operation_id = :creationOperationId")
@@ -70,8 +70,14 @@ interface CardDao {
     @Query("UPDATE cards SET remote_revision = :revision, updated_at = :nowMicros WHERE user_id = :userId AND id = :id")
     suspend fun updateRemoteRevision(userId: String, id: String, revision: Long, nowMicros: Long): Int
 
-    @Query("UPDATE cards SET is_archived = :isArchived, updated_at = :nowMicros WHERE user_id = :userId AND id = :id")
+    @Query("UPDATE cards SET is_archived = :isArchived, updated_at = :nowMicros WHERE user_id = :userId AND id = :id AND (deleted_at IS NULL OR :isArchived)")
     suspend fun setArchived(userId: String, id: String, isArchived: Boolean, nowMicros: Long)
+
+    @Query("""UPDATE cards SET deleted_at = :deletedAt,
+        is_archived = CASE WHEN :deletedAt > 0 THEN 1 ELSE is_archived END
+        WHERE user_id = :userId AND id = :id
+          AND (deleted_at IS NULL OR deleted_at < 0 OR :deletedAt > 0)""")
+    suspend fun setDeletion(userId: String, id: String, deletedAt: Long?)
 
     @Query("DELETE FROM cards WHERE user_id = :userId AND id = :id")
     suspend fun delete(userId: String, id: String)

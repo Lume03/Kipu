@@ -68,8 +68,8 @@ class OfflineFirstMovementRepository @Inject constructor(
             transactions,
             categoryDao.observePresentationsForUser(userId),
             merchantDao.observeMerchants(userId),
-            accountDao.observeAll(userId),
-            cardDao.observeAll(userId),
+            accountDao.observeAll(userId, includeDeleted = true),
+            cardDao.observeAll(userId, includeDeleted = true),
         ) { entities, presentations, merchants, accounts, cards ->
             val categoriesById = presentations.associateBy { it.categoryId }
             val merchantsById = merchants.associateBy { it.id }
@@ -273,8 +273,8 @@ class OfflineFirstMovementRepository @Inject constructor(
         if (entities.isEmpty()) return emptyList()
         val presentations = categoryDao.observePresentationsForUser(userId).first().associateBy { it.categoryId }
         val merchants = merchantDao.observeMerchants(userId).first().associateBy { it.id }
-        val accounts = accountDao.observeAll(userId).first().associateBy { it.id }
-        val cards = cardDao.observeAll(userId).first().associateBy { it.id }
+        val accounts = accountDao.observeAll(userId, includeDeleted = true).first().associateBy { it.id }
+        val cards = cardDao.observeAll(userId, includeDeleted = true).first().associateBy { it.id }
         val voidBlockCodes = localDataSource.getVoidBlockCodes(userId, entities)
         return entities.mapNotNull { entity ->
             buildTransactionItem(userId, entity, presentations, merchants, accounts, cards, voidBlockCodes[entity.id])

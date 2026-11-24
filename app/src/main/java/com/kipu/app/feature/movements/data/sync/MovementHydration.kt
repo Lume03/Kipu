@@ -1,5 +1,6 @@
 package com.kipu.app.feature.movements.data.sync
 
+import com.kipu.app.feature.accounts.data.local.InstrumentDeletion
 import com.kipu.app.core.logging.SecureLog
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.core.database.KipuDatabase
@@ -97,6 +98,7 @@ class MovementHydration @javax.inject.Inject constructor(
                                     }
                                     true
                                 } ?: false
+                                "DELETE" -> applyPulledInstrumentDeletion(userId, change.entityId, false)
                                 else -> false
                             }
                             "CARD" -> when (change.operation.uppercase()) {
@@ -110,7 +112,7 @@ class MovementHydration @javax.inject.Inject constructor(
                                     }
                                     true
                                 } ?: false
-                                "DELETE" -> applyPulledCardDeletion(userId, change.entityId)
+                                "DELETE" -> applyPulledInstrumentDeletion(userId, change.entityId, true)
                                 else -> false
                             }
                             "TRANSACTION", "MOVEMENT" -> if (change.operation.equals("UPSERT", true) && payload != null) {
@@ -205,7 +207,10 @@ class MovementHydration @javax.inject.Inject constructor(
                 return@ownerTransaction false
             }
             val existing = accountDao.getById(userId, remote.id)
-            if (existing != null && (revision < existing.remoteRevision || hasUnsentInstrument(userId, remote.id))) return@ownerTransaction true
+            if (existing != null && (revision < existing.remoteRevision ||
+                    (remote.deletedAt == null && (existing.deletedAt != null || hasUnsentInstrument(userId, remote.id))))) {
+                return@ownerTransaction true
+            }
             val localType = if (remote.type == "WALLET") "DIGITAL_WALLET" else remote.type
             if (localType == "GOALS_VIRTUAL" && (remote.cardLastFour != null || remote.linkedAccountId != null)) {
                 return@ownerTransaction false
@@ -259,6 +264,9 @@ class MovementHydration @javax.inject.Inject constructor(
                 )
             }
             accountDao.updateRemoteRevision(userId, remote.id, revision, System.currentTimeMillis() * 1_000L)
+            remote.deletedAt?.let {
+                accountDao.setDeletion(userId, remote.id, parseFeedInstant(it).toEpochMilli() * 1_000L)
+            }
             val account = accountDao.getById(userId, remote.id) ?: return@ownerTransaction false
             val balance = movementDao.calculateLedgerSumForAccount(userId, remote.id)
                 ?: remote.initialBalanceMinorUnits
@@ -358,7 +366,10 @@ class MovementHydration @javax.inject.Inject constructor(
             if (remote.type == "DEBIT" && (remote.creditLimitMinorUnits != null || remote.billingDay != null || remote.dueDay != null)) return@ownerTransaction false
 
             val existing = cardDao.getById(userId, remote.id)
-            if (existing != null && (revision < existing.remoteRevision || hasUnsentInstrument(userId, remote.id))) return@ownerTransaction true
+            if (existing != null && (revision < existing.remoteRevision ||
+                    (remote.deletedAt == null && (existing.deletedAt != null || hasUnsentInstrument(userId, remote.id))))) {
+                return@ownerTransaction true
+            }
             val nowMicros = System.currentTimeMillis() * 1_000L
             val createdAt = remote.createdAt?.let { runCatching { parseFeedInstant(it).toEpochMilli() }.getOrNull() }
                 ?: existing?.createdAt
@@ -381,7 +392,8 @@ class MovementHydration @javax.inject.Inject constructor(
                 stylePresetId = remote.stylePresetId,
                 color = remote.color,
                 icon = remote.icon,
-                isArchived = remote.isArchived,
+                isArchived = remote.isArchived || remote.deletedAt != null,
+                deletedAt = remote.deletedAt?.let { parseFeedInstant(it).toEpochMilli() * 1_000L },
                 remoteRevision = revision,
                 createdAt = createdAt,
                 updatedAt = nowMicros,
@@ -392,15 +404,13 @@ class MovementHydration @javax.inject.Inject constructor(
                 ).name,
             )
             if (existing == null) cardDao.insert(projection) else cardDao.update(projection)
+            projection.deletedAt?.let { InstrumentDeletion(database).setDeletion(userId, remote.id, true, it) }
             true
         }
 
-    private suspend fun applyPulledCardDeletion(userId: String, cardId: String): Boolean =
+    private suspend fun applyPulledInstrumentDeletion(userId: String, id: String, isCard: Boolean): Boolean =
         ownerTransaction(userId) {
-            val existing = cardDao.getById(userId, cardId) ?: return@ownerTransaction true
-            if (hasUnsentInstrument(userId, cardId)) return@ownerTransaction true
-            if (cardDao.countTransactionsForCard(userId, cardId) != 0) return@ownerTransaction false
-            cardDao.delete(userId, existing.id)
+            InstrumentDeletion(database).applyPhysicalDeletion(userId, id, isCard)
             true
         }
 

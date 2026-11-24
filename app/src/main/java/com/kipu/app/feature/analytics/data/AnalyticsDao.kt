@@ -63,12 +63,12 @@ interface AnalyticsDao {
     """)
     fun observeCategoryOptions(owner: String): Flow<List<AnalyticsCategoryRow>>
 
-    @Query("SELECT id, alias AS name FROM accounts WHERE user_id = :owner ORDER BY is_archived ASC, alias COLLATE NOCASE ASC")
+    @Query("SELECT id, alias AS name FROM accounts WHERE user_id = :owner AND deleted_at IS NULL ORDER BY is_archived ASC, alias COLLATE NOCASE ASC")
     fun observeAccountOptions(owner: String): Flow<List<AnalyticsOptionRow>>
 
     @Query("""
         SELECT id, COALESCE(NULLIF(TRIM(alias), ''), issuer) || ' •••• ' || last_four_digits AS name
-        FROM cards WHERE user_id = :owner ORDER BY is_archived ASC, name COLLATE NOCASE ASC
+        FROM cards WHERE user_id = :owner AND deleted_at IS NULL ORDER BY is_archived ASC, name COLLATE NOCASE ASC
     """)
     fun observeCardOptions(owner: String): Flow<List<AnalyticsOptionRow>>
 

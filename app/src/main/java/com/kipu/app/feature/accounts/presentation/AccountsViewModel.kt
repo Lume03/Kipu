@@ -1,5 +1,6 @@
 package com.kipu.app.feature.accounts.presentation
 
+import com.kipu.app.feature.accounts.presentation.detail.instrumentDeletionError
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kipu.app.core.finance.domain.model.AccountId
@@ -10,6 +11,7 @@ import com.kipu.app.core.finance.domain.model.OperationId
 import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.core.session.LocalAccess
+import com.kipu.app.feature.accounts.domain.DeleteOutcome
 import com.kipu.app.feature.accounts.domain.FinancialInstrumentsRepository
 import com.kipu.app.feature.accounts.domain.model.Account
 import com.kipu.app.feature.accounts.domain.model.AccountPreset
@@ -418,6 +420,27 @@ class AccountsViewModel @Inject constructor(
                 onFailure = { error ->
                     _eventChannel.send(AccountUiEvent.Error(error.message ?: "Error al actualizar apariencia"))
                 }
+            )
+        }
+    }
+
+    suspend fun instrumentDeletionPreview(instrumentId: String, isCard: Boolean): Result<DeleteOutcome> =
+        financialInstrumentsRepository.instrumentDeletionPreview(instrumentId, isCard)
+
+    fun deleteInstrument(
+        instrumentId: String,
+        isCard: Boolean,
+        onSuccess: (DeleteOutcome) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            financialInstrumentsRepository.deleteInstrument(instrumentId, isCard, OperationId.generate()).fold(
+                onSuccess = { outcome ->
+                    _eventChannel.send(AccountUiEvent.ShowMessage("Instrumento eliminado · Pendiente de sincronización"))
+                    onSuccess(outcome)
+                },
+                onFailure = { error ->
+                    _eventChannel.send(AccountUiEvent.Error(instrumentDeletionError(error)))
+                },
             )
         }
     }

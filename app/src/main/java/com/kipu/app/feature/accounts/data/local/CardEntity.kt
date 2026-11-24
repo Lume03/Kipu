@@ -72,4 +72,6 @@ data class CardEntity(
     val closingDayInclusive: Boolean = false,
     @ColumnInfo(name = "cycle_date_basis", defaultValue = "'OPERATION'")
     val cycleDateBasis: String = "OPERATION",
+    @ColumnInfo(name = "deleted_at")
+    val deletedAt: Long? = null,
 )

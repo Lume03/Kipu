@@ -119,6 +119,15 @@ data class SetArchivedRequestDto(
 )
 
 @Serializable
+data class DeleteInstrumentRequestDto(
+    @SerialName("operation_id") val operationId: String,
+    @SerialName("instrument_id") val instrumentId: String,
+    @SerialName("instrument_type") val instrumentType: String,
+    @SerialName("keep_history") val keepHistory: Boolean,
+    @SerialName("physical_only") val physicalOnly: Boolean,
+)
+
+@Serializable
 data class DeleteUnusedCardRequestDto(
     @SerialName("card_id") val cardId: String,
 )
@@ -139,6 +148,7 @@ data class CommandResponseDto(
     @SerialName("account_id") val accountId: String? = null,
     @SerialName("card_id") val cardId: String? = null,
     @SerialName("instrument_id") val instrumentId: String? = null,
+    @SerialName("delete_outcome") val deleteOutcome: String? = null,
     @SerialName("revision") val revision: Long? = null,
     @SerialName("error") val error: String? = null,
 )

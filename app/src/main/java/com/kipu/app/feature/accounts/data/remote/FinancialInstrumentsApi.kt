@@ -52,6 +52,9 @@ class FinancialInstrumentsApi @Inject constructor(
         return callRpc("set_instrument_archived_v1", request, expectedOwner)
     }
 
+    suspend fun deleteInstrument(request: DeleteInstrumentRequestDto, expectedOwner: String): FinancialApiResponse<CommandResponseDto> =
+        callRpc("delete_financial_instrument_v1", request, expectedOwner)
+
     suspend fun deleteUnusedCard(request: DeleteUnusedCardRequestDto, expectedOwner: String? = null): FinancialApiResponse<CommandResponseDto> {
         return callRpc("delete_unused_card_v1", request, expectedOwner)
     }

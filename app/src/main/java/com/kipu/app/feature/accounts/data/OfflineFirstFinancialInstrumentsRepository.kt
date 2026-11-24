@@ -36,7 +36,9 @@ import com.kipu.app.feature.accounts.data.remote.CreditCommandRequestDto
 import com.kipu.app.feature.accounts.data.remote.CreditTransactionCommandDto
 import com.kipu.app.feature.accounts.data.remote.FinancialApiResponse
 import com.kipu.app.feature.accounts.data.remote.FinancialInstrumentsApi
-import com.kipu.app.feature.accounts.data.remote.DeleteUnusedCardRequestDto
+import com.kipu.app.feature.accounts.data.remote.DeleteInstrumentRequestDto
+import com.kipu.app.feature.accounts.data.local.InstrumentDeletion
+import com.kipu.app.feature.accounts.domain.DeleteOutcome
 import com.kipu.app.feature.accounts.data.remote.RecordOpeningAdjustmentRequestDto
 import com.kipu.app.feature.accounts.data.remote.RegisterCardRequestDto
 import com.kipu.app.feature.accounts.data.remote.PersonalTeaCardCommandDto
@@ -150,7 +152,12 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                         accountDao.delete(userId, cmd.aggregateId)
                     }
                 }
-            } else syncDao.unblock(userId, cmd.aggregateType, cmd.aggregateId)
+            } else {
+                if (cmd.commandType == "DELETE_INSTRUMENT") {
+                    instrumentDeletion.setDeletion(userId, cmd.aggregateId, cmd.aggregateType == "CARD", null)
+                }
+                syncDao.unblock(userId, cmd.aggregateType, cmd.aggregateId)
+            }
             true
         }
         if (changed) scheduleSyncBestEffort(userId)
@@ -578,7 +585,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 val linkedAccount = accountDao.getById(userId, card.linkedAccountId.value)
                     ?: throw IllegalArgumentException("Linked account not found: ${card.linkedAccountId.value}")
 
-                require(!linkedAccount.isArchived) { "Cannot link card to archived account" }
+                require(!linkedAccount.isArchived && linkedAccount.deletedAt == null) { "Cannot link card to archived account" }
                 require(linkedAccount.type in listOf("SAVINGS", "BANK")) { "Linked account must be SAVINGS or BANK" }
                 require(linkedAccount.currency == card.currency.name) { "Card currency must match linked account currency" }
 
@@ -779,7 +786,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
             database.withTransaction {
                 val card = cardDao.getById(userId, cardId.value)
                     ?: throw IllegalArgumentException("Card not found: ${cardId.value}")
-                require(card.type == "CREDIT" && !card.isArchived) { "Only an active credit card can have a personal TEA" }
+                require(card.type == "CREDIT" && !card.isArchived && card.deletedAt == null) { "Only an active credit card can have a personal TEA" }
                 check(cardDao.updatePersonalTea(userId, cardId.value, teaBps, nowMicros) == 1) {
                     "Could not update personal TEA"
                 }
@@ -822,7 +829,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         return runCatching {
             database.withTransaction {
                 val card = cardDao.getById(userId, cardId.value) ?: error("Card not found")
-                require(card.type == "DEBIT" && !card.isArchived) { "Only active debit cards can be edited" }
+                require(card.type == "DEBIT" && !card.isArchived && card.deletedAt == null) { "Only active debit cards can be edited" }
                 check(cardDao.updateDebitDigits(userId, cardId.value, lastFourDigits, nowMicros) == 1)
                 val payload = com.kipu.app.feature.accounts.data.remote.UpdateDebitCardIdentityRequestDto(
                     operationId.value, cardId.value, lastFourDigits, card.remoteRevision.coerceAtLeast(1))
@@ -860,7 +867,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
             database.withTransaction {
                 val card = cardDao.getById(userId, cardId.value)
                     ?: throw IllegalArgumentException("Card not found: ${cardId.value}")
-                require(card.type == "CREDIT" && !card.isArchived) { "Only an active credit card can have terms updated" }
+                require(card.type == "CREDIT" && !card.isArchived && card.deletedAt == null) { "Only an active credit card can have terms updated" }
                 val digitsToSave = lastFourDigits?.trim()?.takeIf { it.length == 4 } ?: card.lastFourDigits
                 val aliasToSave = alias?.trim()?.ifBlank { null } ?: card.alias
                 check(
@@ -1048,63 +1055,99 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         }
     }
 
-    override suspend fun deleteUnusedCard(cardId: CardId, operationId: OperationId): Result<Unit> {
-        val userId = currentUserId() ?: return Result.failure(IllegalStateException("No active owner session"))
-        val nowMicros = System.currentTimeMillis() * 1000L
+    private val instrumentDeletion = InstrumentDeletion(database)
 
-        return runCatching {
-            database.withTransaction {
-                val movementsCount = movementDao.countByCard(userId, cardId.value)
-                require(movementsCount == 0 && cardDao.countTransactionsForCard(userId, cardId.value) == 0) { "Cannot delete card with existing movements" }
+    override suspend fun deleteUnusedCard(cardId: CardId, operationId: OperationId): Result<Unit> =
+        queueInstrumentDeletion(cardId.value, true, operationId, physicalOnly = true).map { }
 
-                val card = requireNotNull(cardDao.getById(userId, cardId.value))
-                val commands = mutableListOf<InstrumentSyncOutboxEntity>()
-                database.openHelper.writableDatabase.query(
-                    "SELECT operation_id FROM instrument_sync_outbox WHERE user_id=? AND aggregate_type='CARD' AND aggregate_id=?",
-                    arrayOf(userId, cardId.value),
-                ).use { cursor -> while (cursor.moveToNext()) {
-                    syncDao.getByOperationId(userId, cursor.getString(0))?.let(commands::add)
-                } }
-                if (commands.any { it.commandType == "REGISTER_CARD" } &&
-                    commands.all { it.attemptCount == 0 && it.state == "PENDING" }) {
-                    commands.forEach { syncDao.updateState(userId, it.operationId, "DISCARDED", null, "CANCELLED_BEFORE_SEND", nowMicros) }
-                    cardDao.delete(userId, cardId.value)
-                    card.accountId?.let { accountId ->
-                        val liability = accountDao.getById(userId, accountId)
-                        if (liability?.type == "CREDIT_LIABILITY") accountDao.delete(userId, accountId)
-                    }
-                    return@withTransaction
-                }
-                // A sent registration still needs its card/liability projection to finish the protocol.
-                cardDao.setArchived(userId, cardId.value, true, nowMicros)
-
-                val payload = DeleteUnusedCardRequestDto(
-                    cardId = cardId.value,
-                )
-                val payloadJson = json.encodeToString(payload)
-                val payloadHash = sha256(payloadJson)
-
-                val predecessorOpId = syncDao.getLatestForAggregate(userId, "CARD", cardId.value)?.takeIf { com.kipu.app.core.sync.OutboxPolicy.canPrecede(it.state) }?.operationId
-                syncDao.insert(
-                    InstrumentSyncOutboxEntity(
-                        operationId = operationId.value,
-                        userId = userId,
-                        commandType = "DELETE_UNUSED_CARD",
-                        aggregateType = "CARD",
-                        aggregateId = cardId.value,
-                        predecessorOperationId = predecessorOpId,
-                        expectedRevision = 0L,
-                        contractVersion = 1,
-                        payloadJson = payloadJson,
-                        payloadHash = payloadHash,
-                        state = "PENDING",
-                        createdAt = nowMicros,
-                        updatedAt = nowMicros,
-                    )
-                )
-            }
-            scheduleSyncBestEffort(userId)
+    override suspend fun instrumentDeletionPreview(instrumentId: String, isCard: Boolean): Result<DeleteOutcome> =
+        runCatching {
+            val owner = requireNotNull(currentUserId()) { "No active owner session" }
+            database.withTransaction { checkInstrumentDeletion(owner, instrumentId, isCard) }
         }
+
+    override suspend fun deleteInstrument(
+        instrumentId: String,
+        isCard: Boolean,
+        operationId: OperationId,
+    ): Result<DeleteOutcome> = queueInstrumentDeletion(instrumentId, isCard, operationId, physicalOnly = false)
+
+    private suspend fun checkInstrumentDeletion(owner: String, id: String, isCard: Boolean): DeleteOutcome {
+        val liabilityId = if (isCard) {
+            val card = requireNotNull(cardDao.getById(owner, id)) { "INSTRUMENT_NOT_FOUND" }
+            check(card.deletedAt == null) { "INSTRUMENT_ALREADY_DELETED" }
+            requireCardCanBeArchived(owner, card)
+            instrumentDeletion.liabilityId(owner, id)
+        } else {
+            val account = requireNotNull(accountDao.getById(owner, id)) { "INSTRUMENT_NOT_FOUND" }
+            check(account.deletedAt == null) { "INSTRUMENT_ALREADY_DELETED" }
+            check(account.type !in setOf("CREDIT_LIABILITY", "GOALS_VIRTUAL")) { "INSTRUMENT_NOT_DELETABLE" }
+            check(!instrumentDeletion.hasActiveAffiliatedWallet(owner, id)) {
+                "ACCOUNT_HAS_ACTIVE_AFFILIATED_WALLETS: Primero archiva o elimina las billeteras afiliadas."
+            }
+            null
+        }
+        return if (instrumentDeletion.hasHistory(owner, id, isCard, liabilityId)) DeleteOutcome.HIDDEN
+        else DeleteOutcome.PHYSICAL
+    }
+
+    private suspend fun requireCardCanBeArchived(owner: String, card: CardEntity) {
+        check(card.type != "CREDIT" || database.creditDao().getOutstandingBalanceForCard(owner, card.id) <= 0L) {
+            "CARD_HAS_OUTSTANDING_DEBT: Debes liquidar la deuda de la tarjeta antes de archivarla."
+        }
+    }
+
+    private suspend fun queueInstrumentDeletion(
+        instrumentId: String,
+        isCard: Boolean,
+        operationId: OperationId,
+        physicalOnly: Boolean,
+    ): Result<DeleteOutcome> = runCatching {
+        val owner = requireNotNull(currentUserId()) { "No active owner session" }
+        val nowMicros = System.currentTimeMillis() * 1_000L
+        val type = if (isCard) "CARD" else "ACCOUNT"
+        val outcome = database.withTransaction {
+            val previous = syncDao.getByOperationId(owner, operationId.value)
+            if (previous != null) {
+                require(previous.aggregateId == instrumentId && previous.aggregateType == type &&
+                    previous.commandType == "DELETE_INSTRUMENT") { "OPERATION_COLLISION" }
+                val request = json.decodeFromString<DeleteInstrumentRequestDto>(previous.payloadJson)
+                require(request.physicalOnly == physicalOnly) { "OPERATION_COLLISION" }
+                check(com.kipu.app.core.sync.OutboxPolicy.canPrecede(previous.state)) {
+                    previous.errorCode ?: previous.state
+                }
+                return@withTransaction if (request.keepHistory) DeleteOutcome.HIDDEN else DeleteOutcome.PHYSICAL
+            }
+            val preview = checkInstrumentDeletion(owner, instrumentId, isCard)
+            require(!physicalOnly || preview == DeleteOutcome.PHYSICAL) { "CARD_HAS_HISTORY" }
+            val payload = json.encodeToString(
+                DeleteInstrumentRequestDto(operationId.value, instrumentId, type, preview == DeleteOutcome.HIDDEN, physicalOnly),
+            )
+            val predecessor = syncDao.getLatestForAggregate(owner, type, instrumentId)
+                ?.takeIf { com.kipu.app.core.sync.OutboxPolicy.canPrecede(it.state) }
+            syncDao.insert(
+                InstrumentSyncOutboxEntity(
+                    operationId = operationId.value,
+                    userId = owner,
+                    commandType = "DELETE_INSTRUMENT",
+                    aggregateType = type,
+                    aggregateId = instrumentId,
+                    predecessorOperationId = predecessor?.operationId,
+                    expectedRevision = 0L,
+                    contractVersion = 1,
+                    payloadJson = payload,
+                    payloadHash = sha256(payload),
+                    state = "PENDING",
+                    createdAt = nowMicros,
+                    updatedAt = nowMicros,
+                ),
+            )
+            // Hide immediately. Keep the snapshot until the server checks for history on other devices.
+            instrumentDeletion.setDeletion(owner, instrumentId, isCard, -nowMicros)
+            preview
+        }
+        scheduleSyncBestEffort(owner)
+        outcome
     }
 
     override suspend fun payCreditCard(
@@ -1158,7 +1201,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                     ?: throw IllegalArgumentException("Source account not found: " + sourceAccountId.value)
                 val creditCard = cardDao.getById(userId, cardId.value)
                     ?: throw IllegalArgumentException("Credit card not found: " + cardId.value)
-                require(!sourceAccount.isArchived) { "Cannot pay from archived account" }
+                require(!sourceAccount.isArchived && sourceAccount.deletedAt == null) { "Cannot pay from archived account" }
                 require(sourceAccount.type == "BANK" || sourceAccount.type == "SAVINGS") {
                     "Only an active bank or savings account can pay a credit card"
                 }
@@ -1171,7 +1214,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 require(liabilityAccount.type == "CREDIT_LIABILITY" && liabilityAccount.currency == creditCard.currency) {
                     "Credit card liability account is incompatible"
                 }
-                require(!creditCard.isArchived) { "Cannot pay archived credit card" }
+                require(!creditCard.isArchived && creditCard.deletedAt == null) { "Cannot pay archived credit card" }
                 require(paymentAmount.minorUnits > 0L) { "Payment amount must be positive" }
                 val lockedIds = lockedInstrumentIds(userId)
                 require(cardId.value !in lockedIds) { "Card is locked by the Free plan selection" }
@@ -1411,7 +1454,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 require(liabilityAccount.type == "CREDIT_LIABILITY" && liabilityAccount.currency == card.currency) {
                     "Credit card liability account is incompatible"
                 }
-                require(!card.isArchived) { "Cannot record purchase on archived card" }
+                require(!card.isArchived && card.deletedAt == null) { "Cannot record purchase on archived card" }
                 require(cardId.value !in lockedInstrumentIds(userId)) {
                     "Card is locked by the Free plan selection"
                 }
@@ -1593,14 +1636,14 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 val remoteRevision = if (isCard) {
                     val card = cardDao.getById(userId, instrumentId)
                         ?: throw IllegalArgumentException("Card not found: $instrumentId")
-                    if (card.type == "CREDIT" && database.creditDao().getOutstandingBalanceForCard(userId, instrumentId) > 0L) {
-                        throw IllegalStateException("CARD_HAS_OUTSTANDING_DEBT: Debes liquidar la deuda de la tarjeta antes de archivarla.")
-                    }
+                    check(card.deletedAt == null) { "INSTRUMENT_ALREADY_DELETED" }
+                    requireCardCanBeArchived(userId, card)
                     cardDao.setArchived(userId, instrumentId, true, nowMicros)
                     card.remoteRevision
                 } else {
                     val account = accountDao.getById(userId, instrumentId)
                         ?: throw IllegalArgumentException("Account not found: $instrumentId")
+                    check(account.deletedAt == null) { "INSTRUMENT_ALREADY_DELETED" }
                     accountDao.setArchived(userId, instrumentId, true, nowMicros)
                     account.remoteRevision
                 }
@@ -1651,12 +1694,16 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 val remoteRevision = if (isCard) {
                     val card = cardDao.getById(userId, instrumentId)
                         ?: throw IllegalArgumentException("Card not found: $instrumentId")
+                    check(card.deletedAt == null) { "INSTRUMENT_ALREADY_DELETED" }
                     cardDao.setArchived(userId, instrumentId, false, nowMicros)
                     card.remoteRevision
                 } else {
                     val account = accountDao.getById(userId, instrumentId)
                         ?: throw IllegalArgumentException("Account not found: $instrumentId")
+                    check(account.deletedAt == null) { "INSTRUMENT_ALREADY_DELETED" }
                     if (account.type == AccountType.DIGITAL_WALLET.name) {
+                        val parent = account.linkedAccountId?.let { accountDao.getById(userId, it) }
+                        check(parent?.deletedAt == null) { "AFFILIATED_ACCOUNT_DELETED" }
                         requireWalletChannelAvailable(userId, account.presetId, account.id)
                     }
                     accountDao.setArchived(userId, instrumentId, false, nowMicros)
