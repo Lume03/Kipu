@@ -29,29 +29,31 @@ import androidx.compose.material.icons.automirrored.filled.CallMade
 import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,8 +63,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -72,8 +74,6 @@ import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.domain.model.DebtScheduleItem
 import com.kipu.app.feature.debts.domain.model.DebtSummary
 import com.kipu.app.ui.component.FilterOption
-import com.kipu.app.ui.component.OptionFilterButton
-import com.kipu.app.ui.component.OptionFilterSheet
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.component.OptionFilterButton
@@ -82,6 +82,7 @@ import com.kipu.app.ui.component.PlanningEmptyCard
 import com.kipu.app.ui.component.PlanningIdeaTile
 import com.kipu.app.ui.component.PlanningIdeasSection
 import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.formatMoneyTextDisplay
 import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.theme.CalmEmeraldColors
 import com.kipu.app.ui.theme.rememberPlanningColors
@@ -110,6 +111,7 @@ fun DebtListScreen(
     onDebtAction: (String, String) -> Unit = { id, _ -> onDebtSelected(id) },
     isLoading: Boolean = false,
     onViewUpcomingDues: () -> Unit = {},
+    dueHeadline: DueHeadline? = null,
 ) {
     var optionsId by rememberSaveable { mutableStateOf<String?>(null) }
     var showClosed by rememberSaveable { mutableStateOf(false) }
@@ -173,10 +175,9 @@ fun DebtListScreen(
                     onTypeSelected = onTypeSelected,
                 )
             }
-            item(key = "due_alerts") {
-                androidx.compose.material3.TextButton(onClick = onViewUpcomingDues, modifier = Modifier.testTag("debt_due_open")) {
-                    Text("Ver vencimientos")
-                }
+            // Only when something is pending (debt or card installment); nothing scheduled, nothing shown.
+            if (dueHeadline != null) item(key = "due_alerts") {
+                UpcomingDuesEntry(dueHeadline, onClick = onViewUpcomingDues)
             }
             when {
                 isLoading && debts.isEmpty() -> item(key = "loading") {
@@ -369,45 +370,42 @@ private fun DebtEmptyCard() {
 @Composable
 private fun UpcomingDuesEntry(headline: DueHeadline, onClick: () -> Unit) {
     val colors = rememberPlanningColors()
-    Card(
-        modifier = Modifier.fillMaxWidth().testTag("debt_empty_state"),
+    val masked = LocalBalanceMasked.current
+    val overdue = headline.overdueCount > 0
+    val payments = if (headline.count == 1) "1 pago" else "${headline.count} pagos"
+    val amount = headline.toPay?.let { " · ${formatMoneyTextDisplay(formatMinorUnits(it.minorUnits), it.currency.symbol(), masked)} por pagar" }.orEmpty()
+    val subtitle = if (overdue) {
+        val late = if (headline.overdueCount == 1) "1 vencida" else "${headline.overdueCount} vencidas"
+        late + amount
+    } else payments + amount
+    Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, colors.borderSubtle),
+        modifier = Modifier.fillMaxWidth().testTag("debt_due_open"),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
-                Modifier.size(80.dp).clip(CircleShape).background(colors.incomeBg),
+                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(colors.pillTrack),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Default.AccountBalance, contentDescription = null, tint = colors.primaryDeep, modifier = Modifier.size(36.dp))
+                Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.size(22.dp))
             }
-            Text(
-                "Todavía no tienes deudas ni préstamos",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                "Registra lo que debes o lo que te deben para seguir los pagos, los vencimientos y tu saldo pendiente.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.secondaryMuted,
-                textAlign = TextAlign.Center,
-            )
-            Button(
-                onClick = onRegister,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("debt_empty_register"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = colors.primaryDeep, contentColor = colors.onPrimaryDeep),
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Registrar deuda o préstamo", fontWeight = FontWeight.SemiBold)
+            Column(Modifier.weight(1f)) {
+                Text("Próximos vencimientos", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (overdue) colors.expenseText else colors.secondaryMuted,
+                    maxLines = 1,
+                )
             }
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.secondaryMuted)
         }
     }
 }

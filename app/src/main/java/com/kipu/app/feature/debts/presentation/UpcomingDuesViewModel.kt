@@ -30,10 +30,40 @@ data class UpcomingDuesUiState(
     val status: DueStatusFilter = DueStatusFilter.ALL,
     val obligationType: DebtObligationType? = null,
     val currency: Currency? = null,
+    /** Pending and overdue payments per origin chip, ignoring the selected origin. */
+    val originCounts: Map<DueOriginFilter, Int> = emptyMap(),
     val isLoading: Boolean = true,
     val error: String? = null,
     val today: java.time.LocalDate = java.time.LocalDate.now(java.time.ZoneId.of("America/Lima")),
 )
+
+/** What the pending payments add up to: shared by the Debts entry row and the dues summary card. */
+data class DueHeadline(
+    val count: Int,
+    val overdueCount: Int,
+    /** Outstanding amount still to pay (payable rows only); the main currency leads. */
+    val toPay: Money?,
+    val overdueToPay: Money?,
+    val nextDue: java.time.LocalDate?,
+)
+
+/** Pending and overdue rows only; paid rows never count. */
+fun List<UpcomingDue>.dueHeadline(today: java.time.LocalDate): DueHeadline {
+    val pending = filter { it.status != DueStatus.PAID }
+    fun List<UpcomingDue>.payableTotal(): Money? = filter { it.obligationType == DebtObligationType.PAYABLE }
+        .groupBy { it.outstanding.currency }
+        .map { (currency, rows) -> Money(rows.sumOf { it.outstanding.minorUnits }, currency) }
+        .filter { it.minorUnits > 0 }
+        .let { totals -> totals.firstOrNull { it.currency == Currency.PEN } ?: totals.maxByOrNull { it.minorUnits } }
+    val overdue = pending.filter { it.status == DueStatus.OVERDUE }
+    return DueHeadline(
+        count = pending.size,
+        overdueCount = overdue.size,
+        toPay = pending.payableTotal(),
+        overdueToPay = overdue.payableTotal(),
+        nextDue = pending.filter { it.dueDate >= today }.minOfOrNull { it.dueDate },
+    )
+}
 
 private data class DueData(val ownerId: String?, val snapshot: UpcomingDuesSnapshot? = null, val loading: Boolean = false, val error: String? = null)
 private data class DueFilters(val origin: DueOriginFilter, val status: DueStatusFilter, val type: DebtObligationType?, val currency: Currency?)
@@ -95,7 +125,15 @@ class UpcomingDuesViewModel @Inject constructor(
             ownerId = data.ownerId, rows = visible, periods = snapshot?.let { value -> visible.groupBy { it.period(value.today) } }.orEmpty(),
             payableTotals = totals(DebtObligationType.PAYABLE), receivableTotals = totals(DebtObligationType.RECEIVABLE),
             overdueCount = baseRows.count { it.status == DueStatus.OVERDUE }, origin = selected.origin, status = selected.status,
-            obligationType = selected.type, currency = selected.currency, isLoading = data.loading, error = data.error,
+            obligationType = selected.type, currency = selected.currency,
+            originCounts = snapshot?.rows.orEmpty().filter { it.status != DueStatus.PAID }.let { pending ->
+                mapOf(
+                    DueOriginFilter.ALL to pending.size,
+                    DueOriginFilter.DEBTS to pending.count { it.origin == DueOrigin.DEBT },
+                    DueOriginFilter.CARDS to pending.count { it.origin == DueOrigin.CARD },
+                )
+            },
+            isLoading = data.loading, error = data.error,
             today = snapshot?.today ?: java.time.LocalDate.now(java.time.ZoneId.of("America/Lima")),
         )
     }.catch { emit(UpcomingDuesUiState(isLoading = false, error = "No se pudieron mostrar los vencimientos. Intenta de nuevo.")) }

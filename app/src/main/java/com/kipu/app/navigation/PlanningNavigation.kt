@@ -221,6 +221,7 @@ internal fun PlanningRootContent(navController: NavController, backStackEntry: N
                     onAddReceivable = { navController.navigateToDebtOpening(DebtObligationType.RECEIVABLE) },
                     scheduledInstallments = debtState.scheduledInstallments,
                     onViewUpcomingDues = navController::navigateToUpcomingDues,
+                    dueHeadline = debtState.dueHeadline,
                     errorMessage = debtState.errorMessage,
                     openRegisterDebt = createRequested && selectedTab == PlanningTab.DEBTS,
                     onConsumeRegisterDebt = consumeCreate,

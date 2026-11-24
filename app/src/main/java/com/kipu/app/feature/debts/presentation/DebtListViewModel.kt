@@ -15,6 +15,8 @@ import com.kipu.app.feature.plans.domain.model.OfflineEntitlementLeaseDecision
 import java.util.UUID
 import com.kipu.app.feature.debts.domain.model.DebtScheduleItem
 import com.kipu.app.feature.debts.domain.model.DebtSummary
+import com.kipu.app.feature.debts.domain.usecase.ObserveUpcomingDues
+import kotlinx.coroutines.flow.map
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +34,8 @@ data class DebtListUiState(
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
     val hasPremiumAccess: Boolean = false,
+    /** Null when nothing is scheduled: the "Próximos vencimientos" entry stays hidden. */
+    val dueHeadline: DueHeadline? = null,
 ) {
     val activeDebtCount: Int get() = debts.count { it.status == DebtLifecycleStatus.ACTIVE }
 
@@ -51,6 +55,7 @@ class DebtListViewModel @Inject constructor(
     private val sessionCoordinator: SessionCoordinator,
     private val featureAccessCacheDao: FeatureAccessCacheDao,
     private val entitlementEvaluator: EffectiveEntitlementEvaluator,
+    private val observeUpcomingDues: ObserveUpcomingDues,
 ) : ViewModel() {
     private var userId: String? = null
 
@@ -71,7 +76,10 @@ class DebtListViewModel @Inject constructor(
                 combine(
                     repository.observeDebts(ownerId),
                     debtDao.observeInstallmentHighlights(ownerId),
-                ) { debts, installments ->
+                    observeUpcomingDues(ownerId)
+                        .map { snapshot -> snapshot.rows.dueHeadline(snapshot.today).takeIf { it.count > 0 } }
+                        .catch { emit(null) },
+                ) { debts, installments, headline ->
                     val highlights = installments.groupBy { it.debtId }.mapValues { (_, items) ->
                         val selected = items.firstOrNull { it.status == "PENDING" || it.status == "PARTIAL" }
                             ?: items.lastOrNull { it.status == "PAID" }
@@ -88,12 +96,15 @@ class DebtListViewModel @Inject constructor(
                             }.getOrNull()
                         }
                     }.mapNotNull { (debtId, installment) -> installment?.let { debtId to it } }.toMap()
-                    debts to highlights
+                    Triple(debts, highlights, headline)
                 }
                     .catch { _state.update { it.copy(isLoading = false, errorMessage = "No se pudieron cargar tus deudas.") } }
-                    .collect { (debts, highlights) ->
+                    .collect { (debts, highlights, headline) ->
                         _state.update {
-                            it.copy(debts = debts, scheduledInstallments = highlights, isLoading = false, errorMessage = null)
+                            it.copy(
+                                debts = debts, scheduledInstallments = highlights, dueHeadline = headline,
+                                isLoading = false, errorMessage = null,
+                            )
                         }
                     }
             }
