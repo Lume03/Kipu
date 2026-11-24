@@ -136,12 +136,11 @@ internal fun TextMovementDraftCard(
             onSelect = { type ->
                 if (draft.type != type) edit {
                     val valid = context.categories.any { cat -> cat.id == it.categoryId && (cat.type == null || cat.type == type) }
-                    val credit = context.accounts.any { acc -> acc.id == it.accountId && acc.isCredit }
+                    val incompatible = context.accounts.any { acc -> acc.id == it.accountId && !acc.accepts(type) }
                     it.copy(type = type, typeIdentified = true, categoryId = it.categoryId.takeIf { valid }, categoryAlternatives = emptyList(),
-                        accountId = it.accountId.takeUnless { type == MovementType.INCOME && credit },
+                        accountId = it.accountId.takeUnless { incompatible },
                         accountAlternatives = it.accountAlternatives.filter { id ->
-                            context.accounts.any { account -> account.id == id &&
-                                (!account.isCredit || type == MovementType.EXPENSE) }
+                            context.accounts.any { account -> account.id == id && account.accepts(type) }
                         })
                 }
             },
@@ -484,7 +483,7 @@ private fun AccountPicker(
 ) {
     val colors = rememberCalmEmeraldColors()
     val options = context.accounts.filter {
-        (draft.type == MovementType.EXPENSE || !it.isCredit) &&
+        it.accepts(draft.type) &&
             (draft.currency == null || draft.accountId != null || it.currency == draft.currency)
     }
     KipuBottomSheet(

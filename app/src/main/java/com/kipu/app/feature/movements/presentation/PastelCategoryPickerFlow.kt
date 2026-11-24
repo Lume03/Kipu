@@ -1,7 +1,6 @@
 package com.kipu.app.feature.movements.presentation
 
-import com.kipu.app.ui.theme.KipuModalSystemBars
-import com.kipu.app.ui.theme.kipuBottomSheetProperties
+import com.kipu.app.ui.component.KipuBottomSheet
 
 import com.kipu.app.feature.categories.presentation.categories.CategoryFormContent
 import com.kipu.app.feature.categories.domain.model.CategoryId
@@ -118,7 +117,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -524,8 +522,7 @@ fun PastelCategoryPickerBottomSheet(
 
     val kipuColors = rememberKipuColors()
 
-    ModalBottomSheet(
-        properties = kipuBottomSheetProperties(),
+    KipuBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -542,7 +539,6 @@ fun PastelCategoryPickerBottomSheet(
         },
         modifier = modifier.testTag("pastel_category_picker_sheet"),
     ) {
-        KipuModalSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

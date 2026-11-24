@@ -93,6 +93,7 @@ class MovementUxRefinementTest {
         var dismissed = false
         compose.setContent { KipuTheme { MovementFiltersSheet(MovementHistoryUiState(accessStatus = MovementHistoryAccessDecision.Allowed),
             onDismiss = { dismissed = true }, onApply = { applied++; it.validate() }) } }
+        compose.onNodeWithTag("btn_filter_amount").performScrollTo().performClick()
         compose.onNodeWithTag("input_filter_min_amount").performScrollTo().performTextInput("15,50")
         compose.onNodeWithTag("btn_close_filters").performClick()
         assertTrue(dismissed)
@@ -106,8 +107,12 @@ class MovementUxRefinementTest {
             MovementFiltersSheet(MovementHistoryUiState(ownerId = "ux-owner", accessStatus = MovementHistoryAccessDecision.Allowed),
                 onDismiss = {}, onApply = { applied++; it.validate() })
         } }
+        compose.onNodeWithTag("btn_filter_amount").performScrollTo().performClick()
         compose.onNodeWithTag("input_filter_min_amount").performScrollTo().performTextInput("15,50")
         restoration.emulateSavedInstanceStateRestore()
+        if (compose.onAllNodesWithTag("input_filter_min_amount").fetchSemanticsNodes().isEmpty()) {
+            compose.onNodeWithTag("btn_filter_amount").performScrollTo().performClick()
+        }
         compose.onNodeWithTag("input_filter_min_amount").performScrollTo().assertTextContains("15,50")
         assertEquals(0, applied)
     }

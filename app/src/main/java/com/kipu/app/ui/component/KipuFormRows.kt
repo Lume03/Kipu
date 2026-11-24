@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
@@ -132,7 +133,7 @@ fun KipuFieldRow(
     iconTint: Color,
     label: String,
     value: String,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     tag: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -149,13 +150,18 @@ fun KipuFieldRow(
 ) {
     val ec = rememberCalmEmeraldColors()
     val semantics = if (description != null) Modifier.semantics { contentDescription = description } else Modifier
+    val interaction = if (onClick == null) {
+        Modifier.semantics(mergeDescendants = true) { stateDescription = "No editable" }
+    } else {
+        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    }
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 64.dp)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .then(interaction)
                 .then(semantics)
                 .padding(horizontal = 16.dp, vertical = 10.dp)
                 .testTag(tag),
@@ -186,11 +192,13 @@ fun KipuFieldRow(
                 Spacer(Modifier.width(8.dp))
                 trailingBadge()
             }
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = ec.secondaryMuted,
-            )
+            if (onClick != null) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = ec.secondaryMuted,
+                )
+            }
         }
         val note = error ?: hint
         if (note != null) {
@@ -284,9 +292,12 @@ fun KipuAmountCard(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         textStyle = style.copy(color = amountColor),
                         cursorBrush = SolidColor(ec.primaryDeep),
+                        // Center the digits in the touch target so they line up with the currency symbol.
+                        decorationBox = { inner ->
+                            Box(Modifier.heightIn(min = 56.dp), contentAlignment = Alignment.CenterStart) { inner() }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 56.dp)
                             .testTag(inputTag)
                             .then(inputModifier),
                     )
