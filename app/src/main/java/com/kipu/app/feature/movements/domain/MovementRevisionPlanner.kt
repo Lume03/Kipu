@@ -21,22 +21,33 @@ class MovementRevisionPlanner @Inject constructor() {
         if (command.expectedRevision != head.commandBaseRevision) return reject("REVISION_CONFLICT")
         val debtSettlementVoid = command is MovementRevisionCommand.Void &&
             head.payload.operationKind in setOf("DEBT_PAYMENT", "DEBT_AMORTIZATION")
-        if ((context.hasSpecializedRelations && !debtSettlementVoid) ||
+        val cardDescription = command is MovementRevisionCommand.Revise && context.cardPurchaseDescriptionOnly &&
+            head.payload.type == MovementType.EXPENSE && head.payload.operationKind.equals("CARD_PURCHASE", ignoreCase = true)
+        val debtPrincipalCorrection = command is MovementRevisionCommand.Revise && context.debtPrincipalCorrection &&
+            head.payload.operationKind == "DEBT_DISBURSEMENT" && head.payload.type != MovementType.TRANSFER
+        if (!cardDescription && !debtPrincipalCorrection && ((context.hasSpecializedRelations && !debtSettlementVoid) ||
             !(head.payload.operationKind.equals("STANDARD",true) ||
-                (head.payload.operationKind == null && context.legacyStandardVerified) || debtSettlementVoid)) return reject("OPERATION_SPECIALIZED")
+                (head.payload.operationKind == null && context.legacyStandardVerified) || debtSettlementVoid))) return reject("OPERATION_SPECIALIZED")
         if (head.financialState == MovementFinancialState.LEGACY_FAILED) return reject("FINANCIAL_EVIDENCE_REQUIRED")
         if (head.financialState == MovementFinancialState.VOIDED) return if (command is MovementRevisionCommand.Void)
             MovementRevisionPlanningResult.AlreadyVoided else reject("ALREADY_VOIDED_FOR_EDIT")
         val before = head.payload
         val after = (command as? MovementRevisionCommand.Revise)?.payload ?: before
+        if (debtPrincipalCorrection && after != before.copy(amountMinor = after.amountMinor)) {
+            return reject("IMMUTABLE_DEBT_DISBURSEMENT")
+        }
         fun normalizedOperationKind(operationKind: String?): String? =
             operationKind ?: if (context.legacyStandardVerified) "STANDARD" else null
         if (after.type != before.type || after.currency != before.currency ||
             normalizedOperationKind(after.operationKind) != normalizedOperationKind(before.operationKind)) {
             return reject("IMMUTABLE_FINANCIAL_KIND")
         }
+        if (cardDescription && (after.amountMinor != before.amountMinor || after.occurredAt != before.occurredAt ||
+                after.sourceAccountId != before.sourceAccountId || after.destinationAccountId != before.destinationAccountId)) {
+            return reject("IMMUTABLE_CREDIT_PURCHASE")
+        }
         if (after.amountMinor <= 0L) return reject("INVALID_AMOUNT")
-        if (after.sourceAccountId.isNullOrBlank()) return reject("INVALID_REFERENCE")
+        if (!cardDescription && after.sourceAccountId.isNullOrBlank()) return reject("INVALID_REFERENCE")
         if (after.type == MovementType.TRANSFER && (after.destinationAccountId.isNullOrBlank() ||
                 after.sourceAccountId == after.destinationAccountId)) return reject("INVALID_TRANSFER")
         if (after.type != MovementType.TRANSFER && after.destinationAccountId != null) return reject("INVALID_REFERENCE")
@@ -59,6 +70,14 @@ class MovementRevisionPlanner @Inject constructor() {
             if (id != before.merchantId && !merchant.eligible) return reject("REFERENCE_NOT_ELIGIBLE")
         }
         return try {
+            if (cardDescription) {
+                return MovementRevisionPlanningResult.Ready(MovementMutationPlan(
+                    payload = after,
+                    financialState = head.financialState,
+                    proposedRevision = Math.addExact(head.commandBaseRevision, 1L),
+                    effects = emptyList(),
+                ))
+            }
             val original = financialEffects(before)
             if (netEffects(appliedEffects) != netEffects(original)) return reject("LEDGER_MISMATCH")
             val desired = if (command is MovementRevisionCommand.Void) emptyList() else financialEffects(after)

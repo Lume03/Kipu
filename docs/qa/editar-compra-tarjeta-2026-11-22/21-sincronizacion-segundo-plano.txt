@@ -1,0 +1,13 @@
+﻿11-22 20:31:51.668 D WM-WorkerWrapper: Starting work for com.kipu.app.feature.movements.data.sync.SyncMovementsWorker
+11-22 20:31:51.687 I WM-WorkerWrapper: Worker result SUCCESS for Work [  tags={ com.kipu.app.feature.movements.data.sync.SyncMovementsWorker } ]
+11-22 20:31:56.229 D WM-WorkerWrapper: Starting work for com.kipu.app.feature.movements.data.sync.SyncMovementsWorker
+11-22 20:31:56.292 I WM-WorkerWrapper: Worker result SUCCESS for Work [  tags={ com.kipu.app.feature.movements.data.sync.SyncMovementsWorker } ]
+11-22 20:32:21.665 D WM-WorkerWrapper: Starting work for com.kipu.app.feature.movements.data.sync.SyncMovementsWorker
+11-22 20:32:21.698 I WM-WorkerWrapper: Worker result SUCCESS for Work [  tags={ com.kipu.app.feature.movements.data.sync.SyncMovementsWorker } ]
+11-22 20:32:51.673 D WM-WorkerWrapper: Starting work for com.kipu.app.feature.movements.data.sync.SyncMovementsWorker
+11-22 20:32:51.701 I WM-WorkerWrapper: Worker result SUCCESS for Work [  tags={ com.kipu.app.feature.movements.data.sync.SyncMovementsWorker } ]
+
+Prueba nueva. Sin red, revisión guardada y app en segundo plano.
+{'revision': 3, 'transaction': 'PENDING', 'outbox': 'PENDING', 'attempts': 0, 'error': None}
+Con red restaurada, la app seguía en segundo plano al consultar Room.
+{'revision': 3, 'transaction': 'SYNCED', 'outbox': 'SYNCED', 'attempts': 1, 'error': None}

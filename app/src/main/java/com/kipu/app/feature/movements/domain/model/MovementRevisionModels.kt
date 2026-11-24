@@ -64,6 +64,8 @@ sealed interface MovementRevisionCommand {
 data class MovementMaintenanceContext(
     val hasSpecializedRelations: Boolean = false,
     val legacyStandardVerified: Boolean = false,
+    val cardPurchaseDescriptionOnly: Boolean = false,
+    val debtPrincipalCorrection: Boolean = false,
 )
 data class MovementAccountReference(val userId: String, val currency: String, val eligible: Boolean)
 data class MovementCategoryReference(val userId: String, val type: MovementType, val eligible: Boolean)

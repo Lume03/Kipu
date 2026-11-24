@@ -818,10 +818,16 @@ class MovementLocalDataSource @Inject constructor(
             val hasSpecializedRelations = txEntity.cardId != null ||
                 txEntity.installmentCount != null ||
                 !txEntity.legacyKind.isNullOrBlank()
+            val cardPurchaseDescriptionOnly = currentHead.payload.type.isCardPurchase(txEntity.operationKind, txEntity.cardId)
+            if (cardPurchaseDescriptionOnly && txEntity.revision == 1L && txEntity.syncStatus != "SYNCED") {
+                return@withTransaction MovementMutationResult.Rejected("CREDIT_PURCHASE_NOT_SYNCED")
+            }
             val isLegacyStandard = txEntity.operationKind == null && !hasSpecializedRelations
             val context = MovementMaintenanceContext(
                 hasSpecializedRelations = hasSpecializedRelations,
                 legacyStandardVerified = isLegacyStandard,
+                cardPurchaseDescriptionOnly = cardPurchaseDescriptionOnly,
+                debtPrincipalCorrection = debtPrincipalCorrection,
             )
 
             val references = collectReferences(
@@ -871,7 +877,7 @@ class MovementLocalDataSource @Inject constructor(
                 merchantProvisionalText = plan.payload.merchantProvisionalText,
                 occurredAt = plan.payload.occurredAt,
                 note = plan.payload.note,
-                status = plan.financialState.name,
+                status = if (cardPurchaseDescriptionOnly) txEntity.status else plan.financialState.name,
                 revision = plan.proposedRevision,
                 currentRevisionId = revisionId,
                 syncStatus = "PENDING",

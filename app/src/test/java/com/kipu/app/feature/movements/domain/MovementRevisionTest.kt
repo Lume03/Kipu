@@ -81,6 +81,27 @@ class MovementRevisionTest {
         rejected(revise(head(payload().copy(type=MovementType.INCOME,operationKind="REFUND"))),"OPERATION_SPECIALIZED")
         rejected(revise(head(),context=MovementMaintenanceContext(hasSpecializedRelations=true)),"OPERATION_SPECIALIZED")
     }
+    @Test fun `only a card expense qualifies for descriptive credit editing`() {
+        assertTrue(MovementType.EXPENSE.isCardPurchase("CARD_PURCHASE", "card"))
+        assertFalse(MovementType.EXPENSE.isCardPurchase("CARD_PURCHASE", null))
+        assertFalse(MovementType.INCOME.isCardPurchase("CARD_PURCHASE", "card"))
+        assertFalse(MovementType.EXPENSE.isCardPurchase("DEBT_PAYMENT", "card"))
+        assertFalse(MovementType.TRANSFER.isCardPurchase("CARD_PAYMENT", "card"))
+    }
+    @Test fun `descriptive credit edit preserves ledger and rejects changed amount date or source`() {
+        val purchase = payload().copy(operationKind = "CARD_PURCHASE", sourceAccountId = null)
+        val h = head(purchase)
+        val context = MovementMaintenanceContext(hasSpecializedRelations = true, cardPurchaseDescriptionOnly = true)
+        val liability = listOf(MovementFinancialEffect("liability", LedgerRole.LIABILITY, -2000, "PEN"))
+        val edited = purchase.copy(note = "New", merchantProvisionalText = "Merchant")
+        val plan = ready(revise(h, edited, context = context, effects = liability))
+        assertEquals(edited, plan.payload)
+        assertEquals(h.financialState, plan.financialState)
+        assertTrue(plan.effects.isEmpty())
+        for (changed in listOf(edited.copy(amountMinor = 1), edited.copy(occurredAt = 5000), edited.copy(sourceAccountId = "account-a"))) {
+            rejected(revise(h, changed, context = context, effects = liability), "IMMUTABLE_CREDIT_PURCHASE")
+        }
+    }
     @Test fun `legacy missing kind requires explicit standard evidence`() {
         val h=head(payload().copy(operationKind=null))
         rejected(revise(h),"OPERATION_SPECIALIZED")

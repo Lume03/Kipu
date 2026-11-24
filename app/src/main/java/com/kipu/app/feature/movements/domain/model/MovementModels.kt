@@ -211,3 +211,8 @@ data class TransactionItem(
     val cardAlias: String? = null,
     val cardLastFourDigits: String? = null,
 )
+
+internal fun MovementType.isCardPurchase(operationKind: String?, cardId: String?): Boolean =
+    this == MovementType.EXPENSE && operationKind.equals("CARD_PURCHASE", ignoreCase = true) && !cardId.isNullOrBlank()
+
+internal val Transaction.isCardPurchase: Boolean get() = type.isCardPurchase(operationKind, cardId)

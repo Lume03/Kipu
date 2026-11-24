@@ -125,3 +125,6 @@ data class InstallmentSimulation(
             "Distribución referencial sin intereses. Para estimar el costo financiero, configure la TEA de su tarjeta en el catálogo o ingrese su tasa contractual."
     }
 }
+
+internal fun stableCreditTransactionId(userId: String, operationId: String, suffix: String): String =
+    java.util.UUID.nameUUIDFromBytes("kipu:$userId:$operationId:$suffix".toByteArray(Charsets.UTF_8)).toString()

@@ -8,9 +8,16 @@ import com.kipu.app.feature.accounts.domain.DuePrincipalInstallment
 import com.kipu.app.feature.accounts.domain.model.*
 import com.kipu.app.feature.accounts.domain.usecase.*
 import com.kipu.app.feature.movements.data.local.*
+import com.kipu.app.feature.categories.data.local.CategoryEntity
+import com.kipu.app.feature.movements.data.remote.ReviseOrVoidTransactionRequestDto
+import com.kipu.app.feature.movements.domain.MovementRevisionRequestHasher
+import com.kipu.app.feature.movements.domain.model.ExpenseConsumptionQuery
+import com.kipu.app.feature.movements.domain.model.MovementMutationResult
+import com.kipu.app.feature.movements.domain.model.MovementRevisionCommand
 import com.kipu.app.testing.CreditDatabaseFixture
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -131,6 +138,51 @@ class CreditPurchaseContractRoomTest {
         assertEquals("DIRECT", row.purchaseType); assertEquals("INTEREST_FREE", row.financing)
         assertNull(row.teaBps); assertEquals(0L, row.interestMinor)
         assertEquals(120000L, row.principalMinor)
+    }
+    @Test fun `description revision preserves both purchase schedules and moves budget consumption`() = runBlocking {
+        val dao = f.db.movementDao()
+        val source = MovementLocalDataSource(f.db, dao, BalanceProjectionStore(dao))
+        val category = "new-credit-category"
+        f.db.categoryDao().insertCategory(CategoryEntity(category, null, null, "SYSTEM",
+            createdAt = 1, updatedAt = 1, categoryType = "EXPENSE"))
+        val hasher = MovementRevisionRequestHasher()
+        val budget = ExpenseConsumptionQuery("PEN", instant.toEpochMilli(), instant.toEpochMilli() + 1,
+            ZoneId.of("America/Lima"), setOf(category))
+        assertEquals(0L, source.queryExpenseConsumption(f.owner, budget).amountMinor)
+        for ((index, purchaseTerms) in listOf(PurchaseTerms.interestFree(), terms).withIndex()) {
+            val id = purchase(accepted = purchaseTerms)
+            val head = requireNotNull(source.getRevisionHead(f.owner, id))
+            val command = MovementRevisionCommand.Revise(f.operation().value, id, head.commandBaseRevision,
+                head.payload.copy(categoryId = category, merchantProvisionalText = "Corregido", note = "Nota"))
+            assertEquals(MovementMutationResult.Rejected("CREDIT_PURCHASE_NOT_SYNCED"),
+                source.commitRevisionAtomic(f.owner, command, hasher.computeHash(command)))
+            dao.updateTransactionSyncStatus(f.owner, id, "SYNCED", 1)
+            val original = requireNotNull(dao.getTransactionById(f.owner, id))
+            val schedule = f.db.creditDao().getInstallmentsForTransaction(f.owner, id)
+            val ledger = dao.getLedgerEntriesForTransaction(f.owner, id)
+            val debt = f.db.creditDao().getOutstandingBalanceForCard(f.owner, f.cardId.value)
+
+            val result = source.commitRevisionAtomic(f.owner, command, hasher.computeHash(command))
+            assertTrue(result is MovementMutationResult.Success)
+            val updated = requireNotNull(dao.getTransactionById(f.owner, id))
+            assertEquals(original, updated.copy(categoryId = original.categoryId, merchantProvisionalText = original.merchantProvisionalText,
+                note = original.note, revision = original.revision, currentRevisionId = original.currentRevisionId,
+                syncStatus = original.syncStatus, updatedAt = original.updatedAt))
+            assertEquals(schedule, f.db.creditDao().getInstallmentsForTransaction(f.owner, id))
+            assertEquals(ledger, dao.getLedgerEntriesForTransaction(f.owner, id))
+            assertEquals(debt, f.db.creditDao().getOutstandingBalanceForCard(f.owner, f.cardId.value))
+            assertEquals(category, updated.categoryId)
+            assertEquals("Corregido", updated.merchantProvisionalText)
+            assertEquals("Nota", updated.note)
+            val wire = Json.decodeFromString<ReviseOrVoidTransactionRequestDto>(dao.getAllOutboxForTransaction(f.owner, id).single().payload)
+            assertNull(wire.revisedPayload?.sourceAccountId)
+            assertEquals("CARD_PURCHASE", wire.revisedPayload?.operationKind)
+            assertEquals(120000L * (index + 1), source.queryExpenseConsumption(f.owner, budget).amountMinor)
+            assertEquals(0L, source.queryExpenseConsumption(f.owner, budget.copy(categoryIds = setOf(f.categoryId))).amountMinor)
+            val analysis = f.db.analyticsDao().observeExpenses(f.owner, budget.fromInclusive, budget.toExclusive).first()
+            assertEquals(index + 1, analysis.count { it.categoryId == category && it.cardId == f.cardId.value })
+            assertTrue(analysis.none { it.categoryId == f.categoryId })
+        }
     }
     @Test fun `FIFO payment excludes estimated interest and statuses reverse on void then refunds apply once`() = runBlocking {
         val id = purchase()

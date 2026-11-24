@@ -1,5 +1,7 @@
 package com.kipu.app.feature.movements.presentation
 
+import com.kipu.app.feature.movements.domain.model.isCardPurchase
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -79,6 +81,8 @@ fun MovementDetailSheet(
     val correctionRejected = terminalError || revisions.maxByOrNull { it.createdAt }?.rejectedSnapshot != null
     val pending = tx.syncStatus == MovementSyncStatus.PENDING || tx.syncStatus == MovementSyncStatus.IN_FLIGHT
     val specialized = isSpecializedMovement(item)
+    val cardPurchase = tx.isCardPurchase
+    val cardPurchaseAwaitingSync = cardPurchase && pending
     val esPeLocale = remember { Locale.forLanguageTag("es-PE") }
     val dateFormat = remember(esPeLocale) {
         DateTimeFormatter.ofPattern("d 'de' MMM 'de' yyyy, hh:mm a", esPeLocale).withZone(ZoneId.systemDefault())
@@ -757,7 +761,7 @@ fun MovementDetailSheet(
 
                     Button(
                         onClick = onEdit,
-                        enabled = !specialized,
+                        enabled = (!specialized || cardPurchase) && !cardPurchaseAwaitingSync,
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 50.dp)
@@ -780,12 +784,12 @@ fun MovementDetailSheet(
                         )
                     }
                 }
-                if (specialized) {
+                if ((specialized && !cardPurchase) || cardPurchaseAwaitingSync) {
                     Text(
-                        text = if (debtSettlement) {
-                            "Este movimiento pertenece a una deuda: corrígelo desde la deuda o anúlalo aquí."
-                        } else {
-                            "Este movimiento tiene cuotas o una tarjeta asociada: se corrige desde su gestión específica."
+                        text = when {
+                            cardPurchaseAwaitingSync -> "Podrás editar la compra cuando termine de sincronizarse."
+                            debtSettlement -> "Este movimiento pertenece a una deuda: corrígelo desde la deuda o anúlalo aquí."
+                            else -> "Este movimiento tiene cuotas o una tarjeta asociada: se corrige desde su gestión específica."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = emeraldColors.secondaryMuted,

@@ -23,6 +23,8 @@ import com.kipu.app.feature.movements.domain.model.MovementMutationResult
 import com.kipu.app.feature.movements.domain.model.MovementRevisionCommand
 import com.kipu.app.feature.movements.domain.model.MovementRevisionPayload
 import com.kipu.app.feature.movements.domain.model.MovementType
+import com.kipu.app.feature.movements.domain.model.MovementSyncStatus
+import com.kipu.app.feature.movements.domain.model.isCardPurchase
 import com.kipu.app.ui.component.formatMinorUnits
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
@@ -31,11 +33,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
+
+data class CardPurchaseEditorDetails(val ownerId: String, val cardLabel: String, val installmentCount: Int?)
 
 data class MovementEditorUiState(
     val isLoading: Boolean = true,
@@ -45,10 +50,12 @@ data class MovementEditorUiState(
     val currency: String = "PEN",
     val isSpecialized: Boolean = false,
     val specializedMessage: String? = null,
+    val cardPurchaseDetails: CardPurchaseEditorDetails? = null,
 
     // Initial / Baseline values for diff & summary
     val initialAmountMinor: Long = 0L,
     val initialSourceAccountId: String? = null,
+    val initialPaymentChannel: String? = null,
     val initialDestinationAccountId: String? = null,
     val initialCategoryId: String? = null,
     val initialCategoryName: String? = null,
@@ -217,14 +224,24 @@ class MovementEditorViewModel @Inject constructor(
                 return@launch
             }
 
-            val isSpecialized = !head.payload.operationKind.isNullOrBlank() ||
+            val cardPurchase = tx.isCardPurchase
+            val cardPurchaseAwaitingSync = cardPurchase && head.commandBaseRevision == 1L &&
+                tx.syncStatus != MovementSyncStatus.SYNCED
+            val cardPurchaseDetails = if (cardPurchase) {
+                val card = observeInstruments.observeCards().first().firstOrNull { it.id.value == tx.cardId }
+                val label = card?.alias ?: card?.let { "${it.issuer} · •••• ${it.lastFourDigits}" } ?: "Tarjeta de crédito"
+                CardPurchaseEditorDetails(userId, label, tx.installmentCount)
+            } else null
+            val isSpecialized = cardPurchaseAwaitingSync || (!cardPurchase && (!head.payload.operationKind.isNullOrBlank() ||
                 tx.cardId != null ||
                 tx.installmentCount != null ||
                 tx.operationKind.equals("CARD_PAYMENT", ignoreCase = true) ||
                 tx.operationKind.equals("CARD_PURCHASE", ignoreCase = true) ||
-                tx.legacyKind in setOf("OPENING", "ADJUSTMENT", "REVERSAL", "CARD_PAYMENT_CASH")
+                tx.legacyKind in setOf("OPENING", "ADJUSTMENT", "REVERSAL", "CARD_PAYMENT_CASH")))
 
-            val specializedMsg = if (isSpecialized) {
+            val specializedMsg = if (cardPurchaseAwaitingSync) {
+                "Podrás editar la compra cuando termine de sincronizarse."
+            } else if (isSpecialized) {
                 "Este movimiento tiene cuotas o una deuda asociada. Revísalo desde su gestión específica"
             } else null
 
@@ -255,8 +272,10 @@ class MovementEditorViewModel @Inject constructor(
                     currency = head.payload.currency,
                     isSpecialized = isSpecialized,
                     specializedMessage = specializedMsg,
+                    cardPurchaseDetails = cardPurchaseDetails,
                     initialAmountMinor = head.payload.amountMinor,
                     initialSourceAccountId = head.payload.sourceAccountId,
+                    initialPaymentChannel = tx.paymentChannel,
                     initialDestinationAccountId = head.payload.destinationAccountId,
                     initialCategoryId = head.payload.categoryId,
                     initialCategoryName = matchingCat?.name,
@@ -264,14 +283,14 @@ class MovementEditorViewModel @Inject constructor(
                     initialMerchantId = head.payload.merchantId,
                     initialOccurredAt = head.payload.occurredAt,
                     initialNote = head.payload.note,
-                    amountText = rejectedDraft?.let { formatMinorUnits(it.amountMinor) } ?: formattedAmount,
-                    selectedSourceAccountId = rejectedDraft?.sourceAccountId ?: head.payload.sourceAccountId,
-                    selectedDestinationAccountId = if (rejectedDraft != null) rejectedDraft.destinationAccountId else head.payload.destinationAccountId,
+                    amountText = rejectedDraft?.takeUnless { cardPurchase }?.let { formatMinorUnits(it.amountMinor) } ?: formattedAmount,
+                    selectedSourceAccountId = rejectedDraft?.takeUnless { cardPurchase }?.sourceAccountId ?: head.payload.sourceAccountId,
+                    selectedDestinationAccountId = if (rejectedDraft != null && !cardPurchase) rejectedDraft.destinationAccountId else head.payload.destinationAccountId,
                     selectedCategoryId = if (rejectedDraft != null) rejectedDraft.categoryId else head.payload.categoryId,
                     selectedCategoryName = if (rejectedDraft != null) current.availableCategories.firstOrNull { it.id == rejectedDraft.categoryId }?.name else matchingCat?.name,
                     merchantName = if (rejectedDraft != null) draftMerchantName else merchantName,
                     selectedMerchantId = if (rejectedDraft != null) rejectedDraft.merchantId else head.payload.merchantId,
-                    occurredAt = rejectedDraft?.occurredAt ?: head.payload.occurredAt,
+                    occurredAt = rejectedDraft?.takeUnless { cardPurchase }?.occurredAt ?: head.payload.occurredAt,
                     note = if (rejectedDraft != null) rejectedDraft.note.orEmpty() else head.payload.note.orEmpty(),
                     hasConflict = activeProposal != null,
                     conflictProposal = activeProposal,
@@ -285,14 +304,17 @@ class MovementEditorViewModel @Inject constructor(
     }
 
     fun onAmountChanged(newText: String) {
+        if (_uiState.value.cardPurchaseDetails != null) return
         _uiState.update { it.copy(amountText = newText, amountError = null) }
     }
 
     fun onSourceAccountSelected(accountId: String) {
+        if (_uiState.value.cardPurchaseDetails != null) return
         _uiState.update { it.copy(selectedSourceAccountId = accountId, sourceAccountError = null) }
     }
 
     fun onDestinationAccountSelected(accountId: String) {
+        if (_uiState.value.cardPurchaseDetails != null) return
         _uiState.update { it.copy(selectedDestinationAccountId = accountId, destinationAccountError = null) }
     }
 
@@ -320,6 +342,7 @@ class MovementEditorViewModel @Inject constructor(
     }
 
     fun onDateChanged(epochMilli: Long) {
+        if (_uiState.value.cardPurchaseDetails != null) return
         _uiState.update { it.copy(occurredAt = epochMilli) }
     }
 
@@ -349,7 +372,8 @@ class MovementEditorViewModel @Inject constructor(
         if (currentState.isSpecialized || currentState.isSaving || currentState.hasConflict) return
 
         val userId = getUserId() ?: return
-        val parsedAmount = MoneyInputParser.parseMinorUnits(currentState.amountText)
+        val cardPurchase = currentState.cardPurchaseDetails != null
+        val parsedAmount = if (cardPurchase) currentState.initialAmountMinor else MoneyInputParser.parseMinorUnits(currentState.amountText)
 
         var hasError = false
         if (parsedAmount == null || parsedAmount <= 0L) {
@@ -357,7 +381,7 @@ class MovementEditorViewModel @Inject constructor(
             hasError = true
         }
 
-        if (currentState.selectedSourceAccountId.isNullOrBlank()) {
+        if (!cardPurchase && currentState.selectedSourceAccountId.isNullOrBlank()) {
             _uiState.update { it.copy(sourceAccountError = "Selecciona una cuenta de origen") }
             hasError = true
         }
@@ -383,15 +407,15 @@ class MovementEditorViewModel @Inject constructor(
         viewModelScope.launch {
             val revisedPayload = MovementRevisionPayload(
                 type = currentState.movementType,
-                operationKind = null,
+                operationKind = "CARD_PURCHASE".takeIf { cardPurchase },
                 amountMinor = parsedAmount!!,
                 currency = currentState.currency,
-                sourceAccountId = currentState.selectedSourceAccountId,
+                sourceAccountId = if (cardPurchase) currentState.initialSourceAccountId else currentState.selectedSourceAccountId,
                 destinationAccountId = if (currentState.movementType == MovementType.TRANSFER) currentState.selectedDestinationAccountId else null,
                 categoryId = if (currentState.movementType != MovementType.TRANSFER) currentState.selectedCategoryId else null,
                 merchantId = currentState.selectedMerchantId,
                 merchantProvisionalText = currentState.merchantName.trim().takeIf { it.isNotBlank() && currentState.selectedMerchantId == null },
-                occurredAt = currentState.occurredAt,
+                occurredAt = if (cardPurchase) currentState.initialOccurredAt else currentState.occurredAt,
                 note = currentState.note.trim().takeIf { it.isNotBlank() },
             )
 

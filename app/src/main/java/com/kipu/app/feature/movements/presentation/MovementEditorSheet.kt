@@ -115,6 +115,9 @@ fun MovementEditorRoute(
     val merchantPickerViewModel: MerchantPickerViewModel = hiltViewModel()
     val merchantPickerState by merchantPickerViewModel.uiState.collectAsStateWithLifecycle()
     val merchantDiscovery = rememberMerchantDiscovery()
+    val receiptOwner = uiState.cardPurchaseDetails?.ownerId?.takeIf { !uiState.isLoading && uiState.transactionId == transactionId }
+    var receiptMessage by remember(transactionId) { mutableStateOf<String?>(null) }
+    val receipt = rememberMovementReceiptActions(receiptOwner, transactionId) { receiptMessage = it }
 
     LaunchedEffect(transactionId) {
         viewModel.loadTransaction(transactionId)
@@ -150,6 +153,10 @@ fun MovementEditorRoute(
         onDismissDiscardDialog = viewModel::onDismissDiscardDialog,
         onDiscardConflict = { uiState.conflictProposal?.let { viewModel.onDiscardConflict(it.proposalId) } },
         onRedoConflict = { uiState.conflictProposal?.let { viewModel.onRedoConflict(it.proposalId) } },
+        receiptAttached = receipt.attached,
+        onAttachReceipt = receipt.attach.takeIf { receiptOwner != null },
+        onOpenReceipt = receipt.open.takeIf { receipt.attached },
+        receiptMessage = receiptMessage,
         modifier = modifier,
     )
 }
@@ -177,6 +184,10 @@ fun MovementEditorSheet(
     onMerchantSelected: (MerchantCatalogEntry) -> Unit = { onMerchantChanged(it.name) },
     onRememberCategoryChanged: (Boolean) -> Unit = {},
     merchantDiscovery: MerchantDiscoveryUi? = null,
+    receiptAttached: Boolean = false,
+    onAttachReceipt: (() -> Unit)? = null,
+    onOpenReceipt: (() -> Unit)? = null,
+    receiptMessage: String? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -209,6 +220,10 @@ fun MovementEditorSheet(
             onDismissDiscardDialog = onDismissDiscardDialog,
             onDiscardConflict = onDiscardConflict,
             onRedoConflict = onRedoConflict,
+            receiptAttached = receiptAttached,
+            onAttachReceipt = onAttachReceipt,
+            onOpenReceipt = onOpenReceipt,
+            receiptMessage = receiptMessage,
         )
     }
 }
@@ -238,6 +253,10 @@ fun MovementEditorContent(
     onMerchantSelected: (MerchantCatalogEntry) -> Unit = { onMerchantChanged(it.name) },
     onRememberCategoryChanged: (Boolean) -> Unit = {},
     merchantDiscovery: MerchantDiscoveryUi? = null,
+    receiptAttached: Boolean = false,
+    onAttachReceipt: (() -> Unit)? = null,
+    onOpenReceipt: (() -> Unit)? = null,
+    receiptMessage: String? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val ec = rememberCalmEmeraldColors()
@@ -245,6 +264,8 @@ fun MovementEditorContent(
     var showDatePicker by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf<EditorPicker?>(null) }
     val editable = !uiState.isSpecialized && !uiState.hasConflict
+    val cardPurchase = uiState.cardPurchaseDetails
+    val financialFieldsEditable = editable && cardPurchase == null
     val changeCount = editorChangeCount(uiState)
     val parsedAmount = MoneyInputParser.parseMinorUnits(uiState.amountText)
     val amountInvalid = parsedAmount == null || parsedAmount <= 0L
@@ -448,10 +469,18 @@ fun MovementEditorContent(
                     uiState = uiState,
                     parsedAmount = parsedAmount,
                     amountInvalid = amountInvalid,
-                    enabled = editable,
+                    enabled = financialFieldsEditable,
                     onAmountChanged = onAmountChanged,
                     ec = ec,
                 )
+                if (cardPurchase != null) {
+                    Text(
+                        "Para cambiar el monto, la tarjeta o las cuotas, anula este gasto y regístralo de nuevo. La fecha se conserva porque determina el ciclo de facturación.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ec.secondaryMuted,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -471,29 +500,53 @@ fun MovementEditorContent(
                             value = editorDateLabel(uiState.occurredAt),
                             modified = dateChanged,
                             before = editorDateLabel(uiState.initialOccurredAt),
-                            enabled = editable,
+                            enabled = financialFieldsEditable,
                             tag = "editor_date_picker",
                             ec = ec,
-                            onClick = { showDatePicker = true },
+                            onClick = if (cardPurchase == null) ({ showDatePicker = true }) else null,
                         )
                         EditorRowDivider(ec)
                         val sourceName = uiState.availableAccounts.firstOrNull { it.id.value == uiState.selectedSourceAccountId }?.alias
-                        val sourceBefore = uiState.availableAccounts.firstOrNull { it.id.value == uiState.initialSourceAccountId }?.alias
+                        val initialAccount = uiState.availableAccounts.firstOrNull { it.id.value == uiState.initialSourceAccountId }?.alias
+                        val wallet = com.kipu.app.feature.movements.domain.model.WalletPaymentChannel.entries
+                            .firstOrNull { it.name == uiState.initialPaymentChannel }?.label
+                        val sourceBefore = listOfNotNull(wallet, initialAccount).joinToString(" · ").takeIf(String::isNotEmpty)
+                        val sourceDisplay = if (uiState.selectedSourceAccountId == uiState.initialSourceAccountId) sourceBefore else sourceName
                         EditorRow(
                             icon = Icons.Outlined.AccountBalance,
                             iconBg = ec.transferBg,
                             iconTint = ec.transferBlue,
-                            label = if (uiState.movementType == MovementType.TRANSFER) stringResource(R.string.movement_source_account) else "Cuenta",
-                            value = sourceName ?: "Seleccionar cuenta",
+                            label = when {
+                                cardPurchase != null -> "Tarjeta de crédito"
+                                uiState.movementType == MovementType.TRANSFER -> stringResource(R.string.movement_source_account)
+                                else -> "Cuenta"
+                            },
+                            value = cardPurchase?.cardLabel ?: sourceDisplay ?: "Seleccionar cuenta",
                             modified = uiState.selectedSourceAccountId != uiState.initialSourceAccountId,
                             before = sourceBefore ?: "Cuenta histórica",
-                            enabled = editable,
+                            enabled = financialFieldsEditable,
                             error = uiState.sourceAccountError,
                             tag = "editor_source_account",
                             errorTag = "error_source_account",
                             ec = ec,
-                            onClick = { picker = EditorPicker.SOURCE },
+                            onClick = if (cardPurchase == null) ({ picker = EditorPicker.SOURCE }) else null,
                         )
+                        if (cardPurchase != null) {
+                            EditorRowDivider(ec)
+                            EditorRow(
+                                icon = Icons.Outlined.Description,
+                                iconBg = ec.pillTrack,
+                                iconTint = ec.secondaryMuted,
+                                label = "Cuotas",
+                                value = cardPurchase.installmentCount?.takeIf { it > 1 }?.let { "$it cuotas" } ?: "Sin cuotas",
+                                modified = false,
+                                before = "",
+                                enabled = false,
+                                tag = "editor_credit_installments",
+                                ec = ec,
+                                onClick = null,
+                            )
+                        }
                         if (uiState.movementType == MovementType.TRANSFER) {
                             EditorRowDivider(ec)
                             val destName = uiState.availableAccounts.firstOrNull { it.id.value == uiState.selectedDestinationAccountId }?.alias
@@ -574,6 +627,31 @@ fun MovementEditorContent(
                             ec = ec,
                             onClick = { picker = EditorPicker.NOTE },
                         )
+                        if (editable && onAttachReceipt != null) {
+                            EditorRowDivider(ec)
+                            EditorRow(
+                                icon = Icons.Outlined.Description,
+                                iconBg = ec.pillTrack,
+                                iconTint = ec.secondaryMuted,
+                                label = "Comprobante",
+                                value = if (receiptAttached) "Cambiar PDF" else "Adjuntar PDF",
+                                modified = false,
+                                before = "",
+                                enabled = true,
+                                tag = "editor_attach_receipt",
+                                ec = ec,
+                                onClick = onAttachReceipt,
+                            )
+                            if (onOpenReceipt != null) {
+                                TextButton(onClick = onOpenReceipt, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                    Text("Abrir PDF")
+                                }
+                            }
+                            receiptMessage?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = ec.secondaryMuted,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                            }
+                        }
                     }
                 }
 
@@ -905,7 +983,7 @@ private fun EditorRow(
     enabled: Boolean,
     tag: String,
     @Suppress("UNUSED_PARAMETER") ec: CalmEmeraldColors,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     error: String? = null,
     errorTag: String = "",
 ) {
