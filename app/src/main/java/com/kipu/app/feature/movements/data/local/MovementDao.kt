@@ -91,6 +91,9 @@ interface MovementDao {
     @Query("SELECT * FROM transactions WHERE user_id = :userId AND id = :transactionId")
     suspend fun getTransactionById(userId: String, transactionId: String): TransactionEntity?
 
+    @Query("SELECT * FROM transactions WHERE user_id = :userId AND id = :transactionId AND " + VISIBLE_MOVEMENT_HISTORY)
+    suspend fun getHistoryTransactionById(userId: String, transactionId: String): TransactionEntity?
+
     @Query(
         """
         SELECT * FROM transactions 

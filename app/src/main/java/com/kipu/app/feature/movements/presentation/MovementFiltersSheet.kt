@@ -47,28 +47,28 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.feature.plans.presentation.PlanPurchaseViewModel
 import com.kipu.app.feature.plans.domain.model.CommercialOption
 import com.kipu.app.feature.plans.domain.model.LocalizedBillingOffer
 import com.kipu.app.R
-import com.kipu.app.core.finance.domain.MoneyInputParser
+import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.movements.domain.model.*
 import com.kipu.app.ui.component.KipuBottomSheet
+import com.kipu.app.ui.component.KipuOptionalDateField
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import com.kipu.app.ui.component.KipuFilterChip
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.feature.categories.presentation.components.MerchantPickerBottomSheet
 import com.kipu.app.feature.categories.presentation.components.MerchantPickerState
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 import androidx.compose.material.icons.Icons
@@ -86,9 +86,10 @@ fun MovementFiltersSheet(
     onViewPlans: () -> Unit = {},
     onDismissRecovery: () -> Unit = {},
     catalog: MovementFiltersCatalog? = null,
+    countDraft: (suspend (MovementFilterDraft) -> Long?)? = null,
 ) {
     key(state.ownerId) {
-        MovementFiltersSheetContent(state, onDismiss, onApply, onVerify, onViewPlans, onDismissRecovery, catalog)
+        MovementFiltersSheetContent(state, onDismiss, onApply, onVerify, onViewPlans, onDismissRecovery, catalog, countDraft)
     }
 }
 
@@ -102,6 +103,7 @@ private fun MovementFiltersSheetContent(
     onViewPlans: () -> Unit = {},
     onDismissRecovery: () -> Unit = {},
     catalog: MovementFiltersCatalog? = null,
+    countDraft: (suspend (MovementFilterDraft) -> Long?)? = null,
 ) {
     val themeColors = rememberKipuColors()
     val semanticColors = rememberCalmEmeraldColors()
@@ -117,9 +119,9 @@ private fun MovementFiltersSheetContent(
     }
     var errors by remember { mutableStateOf(emptyMap<String, FilterDraftError>()) }
     var validationAttempted by remember { mutableStateOf(false) }
-    var dates by remember { mutableStateOf(false) }
-    var showPeriodOptions by rememberSaveable { mutableStateOf(true) }
-    var showPremiumOptions by rememberSaveable { mutableStateOf(false) }
+    var showPeriodOptions by rememberSaveable { mutableStateOf(false) }
+    var showCustomDates by rememberSaveable { mutableStateOf(false) }
+    var cleared by rememberSaveable { mutableStateOf(false) }
     var showUpsell by remember { mutableStateOf(false) }
     val allowed = state.accessStatus == MovementHistoryAccessDecision.Allowed
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -132,12 +134,14 @@ private fun MovementFiltersSheetContent(
 
     val rows = state.allTransactions
     val accounts = remember(rows, catalog) {
-        (catalog?.accounts.orEmpty().map { MovementReferenceOption(it.id.value, it.alias) } + rows.flatMap {
+        val catalogAccounts = catalog?.accounts.orEmpty()
+        val liabilityIds = catalogAccounts.filter { it.type == AccountType.CREDIT_LIABILITY }.map { it.id.value }.toSet()
+        (catalogAccounts.map { MovementReferenceOption(it.id.value, it.alias) } + rows.flatMap {
             listOfNotNull(
                 it.transaction.sourceAccountId?.let { id -> MovementReferenceOption(id, it.sourceAccountAlias ?: "Cuenta histórica") },
                 it.transaction.destinationAccountId?.let { id -> MovementReferenceOption(id, it.destinationAccountAlias ?: "Cuenta histórica") }
             )
-        }).distinctBy { it.id }
+        }).distinctBy { it.id }.filterNot { it.id in liabilityIds }
     }
     val categories = remember(rows, catalog) {
         (catalog?.categories.orEmpty().map { MovementReferenceOption(it.id, it.displayName) } + rows.mapNotNull { row ->
@@ -162,11 +166,9 @@ private fun MovementFiltersSheetContent(
         var count = 0
         if (draft.fromDate.isNotBlank() || draft.toDate.isNotBlank()) count++
         if (draft.movementType != null) count++
-        if (draft.accountIds.isNotEmpty()) count++
+        if (draft.accountIds.isNotEmpty() || draft.cardIds.isNotEmpty() || draft.paymentChannels.isNotEmpty()) count++
         if (draft.categoryIds.isNotEmpty()) count++
-        if (draft.cardIds.isNotEmpty()) count++
         if (draft.merchantIds.isNotEmpty()) count++
-        if (draft.paymentChannels.isNotEmpty()) count++
         if (draft.minAmount.isNotBlank() || draft.maxAmount.isNotBlank()) count++
         if (draft.financialStates.isNotEmpty()) count++
         if (draft.syncStatuses.isNotEmpty()) count++
@@ -174,74 +176,42 @@ private fun MovementFiltersSheetContent(
         count
     }
 
-    // Live calculation of matching movements in local history
-    val matchingMovementsCount = remember(rows, draft) {
-        val fromMillis = runCatching { LocalDate.parse(draft.fromDate).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull()
-        val toMillis = runCatching { LocalDate.parse(draft.toDate).plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull()
-        val minMinor = draft.minAmount.takeIf { it.isNotBlank() }?.let { MoneyInputParser.parseMinorUnits(it) }
-        val maxMinor = draft.maxAmount.takeIf { it.isNotBlank() }?.let { MoneyInputParser.parseMinorUnits(it) }
-
-        rows.count { item ->
-            val tx = item.transaction
-            if (draft.movementType != null && tx.type != draft.movementType) return@count false
-            if (fromMillis != null && tx.occurredAt < fromMillis) return@count false
-            if (toMillis != null && tx.occurredAt >= toMillis) return@count false
-            if (draft.accountIds.isNotEmpty()) {
-                val hasAcc = (tx.sourceAccountId != null && tx.sourceAccountId in draft.accountIds) ||
-                    (tx.destinationAccountId != null && tx.destinationAccountId in draft.accountIds)
-                if (!hasAcc) return@count false
+    val draftToApply = if (allowed || cleared) draft else MovementFilterDraft.fromApplied(state.appliedFilters).copy(
+        fromDate = draft.fromDate, toDate = draft.toDate, movementType = draft.movementType,
+    )
+    val localCount = remember(rows, draftToApply, allowed) {
+        draftToApply.visibleResultCount(rows, allowed).toLong()
+    }
+    val matchingMovementsCount by produceState(
+        initialValue = localCount,
+        key1 = draftToApply,
+        key2 = state.searchQuery,
+        key3 = Triple(state.totalFilteredCount, localCount, state.accessStatus),
+    ) {
+        value = localCount
+        if (countDraft != null) {
+            delay(120)
+            try {
+                countDraft(draftToApply)?.let { value = it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The visible rows remain available for the preview if the history query fails.
             }
-            if (draft.categoryIds.isNotEmpty() && (tx.categoryId == null || tx.categoryId !in draft.categoryIds)) return@count false
-            if (draft.cardIds.isNotEmpty() && (tx.cardId == null || tx.cardId !in draft.cardIds)) return@count false
-            if (draft.merchantIds.isNotEmpty() && (tx.merchantId == null || tx.merchantId !in draft.merchantIds)) return@count false
-            if (draft.sources.isNotEmpty() && tx.captureSource !in draft.sources) return@count false
-            if (draft.paymentChannels.isNotEmpty()) {
-                val channel = WalletPaymentChannel.entries.firstOrNull { it.name == tx.paymentChannel }
-                if (channel == null || channel !in draft.paymentChannels) return@count false
-            }
-            if (minMinor != null && tx.amountMinor < minMinor) return@count false
-            if (maxMinor != null && tx.amountMinor > maxMinor) return@count false
-            if (draft.financialStates.isNotEmpty()) {
-                val stateMatch = when (tx.status) {
-                    TransactionStatus.ACTIVE, TransactionStatus.CONFIRMED -> MovementFinancialState.CONFIRMED in draft.financialStates
-                    TransactionStatus.REVISED -> MovementFinancialState.REVISED in draft.financialStates
-                    TransactionStatus.VOIDED -> MovementFinancialState.VOIDED in draft.financialStates
-                    TransactionStatus.FAILED -> MovementFinancialState.LEGACY_FAILED in draft.financialStates
-                }
-                if (!stateMatch) return@count false
-            }
-            if (draft.syncStatuses.isNotEmpty() && tx.syncStatus !in draft.syncStatuses) return@count false
-            true
         }
     }
 
-    // Date calculations
-    val today = remember { LocalDate.now() }
-    val fromDateObj = remember(draft.fromDate) { runCatching { LocalDate.parse(draft.fromDate) }.getOrNull() }
-    val toDateObj = remember(draft.toDate) { runCatching { LocalDate.parse(draft.toDate) }.getOrNull() }
+    val today = LocalDate.now()
+    val fromDateObj = draft.fromDate.toFilterDate()
+    val toDateObj = draft.toDate.toFilterDate()
     val isPeriodActive = draft.fromDate.isNotBlank() || draft.toDate.isNotBlank()
-    val isTodayPreset = isPeriodActive && draft.fromDate == today.toString() && draft.toDate == today.toString()
-    val is7DaysPreset = isPeriodActive && draft.fromDate == today.minusDays(6).toString() && draft.toDate == today.toString()
-    val isMonthPreset = isPeriodActive && draft.fromDate == today.withDayOfMonth(1).toString() && draft.toDate == today.withDayOfMonth(today.lengthOfMonth()).toString()
-    val isYearPreset = isPeriodActive && draft.fromDate == today.withDayOfYear(1).toString() && draft.toDate == today.withMonth(12).withDayOfMonth(31).toString()
-    val isCustomRange = isPeriodActive && !isTodayPreset && !is7DaysPreset && !isMonthPreset && !isYearPreset
-
-    val periodDurationDays = remember(fromDateObj, toDateObj) {
-        if (fromDateObj != null && toDateObj != null && !toDateObj.isBefore(fromDateObj)) {
-            ChronoUnit.DAYS.between(fromDateObj, toDateObj) + 1
-        } else null
-    }
-
-    val displayDateFormatter = remember { DateTimeFormatter.ofPattern("dd/MM/yyyy") }
+    val activePreset = MovementDatePreset.entries.firstOrNull { it.matches(draft, today) }
     val shortDateFormatter = remember { DateTimeFormatter.ofPattern("dd MMM", Locale("es")) }
-
+    val formattedRange = "${fromDateObj?.format(shortDateFormatter) ?: "…"} — ${toDateObj?.format(shortDateFormatter) ?: "…"}"
     val periodSubtitle = when {
         !isPeriodActive -> "Cualquier fecha"
-        isMonthPreset -> "Este mes: ${fromDateObj?.format(shortDateFormatter)} — ${toDateObj?.format(shortDateFormatter)}"
-        isTodayPreset -> "Hoy: ${fromDateObj?.format(shortDateFormatter)}"
-        is7DaysPreset -> "Últimos 7 días: ${fromDateObj?.format(shortDateFormatter)} — ${toDateObj?.format(shortDateFormatter)}"
-        isYearPreset -> "Este año: ${fromDateObj?.format(shortDateFormatter)} — ${toDateObj?.format(shortDateFormatter)}"
-        else -> "Personalizado: ${fromDateObj?.format(shortDateFormatter) ?: "…"} — ${toDateObj?.format(shortDateFormatter) ?: "…"}"
+        activePreset != null -> activePreset.label
+        else -> formattedRange
     }
 
     val reducedMotion = rememberReducedMotionEnabled()
@@ -271,6 +241,8 @@ private fun MovementFiltersSheetContent(
                 ) {
                     OutlinedButton(
                         onClick = {
+                            cleared = true
+                            showCustomDates = false
                             draft = MovementFilterDraft()
                             errors = emptyMap()
                             validationAttempted = false
@@ -285,39 +257,23 @@ private fun MovementFiltersSheetContent(
                         Text("Limpiar", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     }
 
-                    val hasZeroMatches = matchingMovementsCount == 0
+                    val hasZeroMatches = matchingMovementsCount == 0L
                     val ctaText = when {
                         activeFilterCount == 0 -> "Ver todos ($matchingMovementsCount movimientos)"
-                        matchingMovementsCount > 0 -> "Ver $matchingMovementsCount movimientos"
+                        matchingMovementsCount == 1L -> "Ver 1 movimiento"
+                        matchingMovementsCount > 1L -> "Ver $matchingMovementsCount movimientos"
                         else -> "Ver 0 movimientos"
                     }
 
                     Button(
                         onClick = {
-                            val draftToApply = if (!allowed) {
-                                val prev = MovementFilterDraft.fromApplied(state.appliedFilters)
-                                MovementFilterDraft(
-                                    fromDate = draft.fromDate,
-                                    toDate = draft.toDate,
-                                    movementType = draft.movementType,
-                                    accountIds = prev.accountIds,
-                                    categoryIds = prev.categoryIds,
-                                    cardIds = prev.cardIds,
-                                    merchantIds = prev.merchantIds,
-                                    paymentChannels = prev.paymentChannels,
-                                    financialStates = prev.financialStates,
-                                    syncStatuses = prev.syncStatuses,
-                                    sources = prev.sources,
-                                    minAmount = prev.minAmount,
-                                    maxAmount = prev.maxAmount,
-                                    currency = prev.currency
-                                )
-                            } else {
-                                draft
-                            }
                             val validation = onApply(draftToApply)
                             validationAttempted = true
                             errors = validation.errors
+                            if (validation.errors.keys.any { it == "from" || it == "to" }) {
+                                showPeriodOptions = true
+                                showCustomDates = true
+                            }
                         },
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -381,7 +337,7 @@ private fun MovementFiltersSheetContent(
                                 color = semanticColors.incomeBg,
                             ) {
                                 Text(
-                                    text = "$activeFilterCount activos",
+                                    text = if (activeFilterCount == 1) "1 activo" else "$activeFilterCount activos",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = FontWeight.Bold,
                                     ),
@@ -419,19 +375,16 @@ private fun MovementFiltersSheetContent(
                     ) {
                         // Date chip
                         if (isPeriodActive) {
-                            val chipLabel = when {
-                                isTodayPreset -> "Hoy"
-                                is7DaysPreset -> "7 días"
-                                isMonthPreset -> "Este mes"
-                                isYearPreset -> "Este año"
-                                else -> "${fromDateObj?.format(shortDateFormatter) ?: "…"} — ${toDateObj?.format(shortDateFormatter) ?: "…"}"
-                            }
+                            val chipLabel = activePreset?.label ?: formattedRange
                             ActiveFilterDismissChip(
                                 text = chipLabel,
                                 bgColor = themeColors.selectedSurface,
                                 borderColor = semanticColors.incomeBorder,
                                 textColor = themeColors.primary,
-                                onDismiss = { updateDraft(draft.copy(fromDate = "", toDate = "")) }
+                                onDismiss = {
+                                    showCustomDates = false
+                                    updateDraft(draft.copy(fromDate = "", toDate = ""))
+                                }
                             )
                         }
 
@@ -463,9 +416,18 @@ private fun MovementFiltersSheetContent(
                             )
                         }
 
+                        draft.cardIds.forEach { id ->
+                            ActiveFilterDismissChip(
+                                text = cards.firstOrNull { it.id == id }?.label ?: "Tarjeta",
+                                bgColor = themeColors.selectedSurface,
+                                borderColor = semanticColors.incomeBorder,
+                                textColor = themeColors.primary,
+                                onDismiss = { updateDraft(draft.copy(cardIds = draft.cardIds - id)) },
+                            )
+                        }
                         draft.sources.forEach { source ->
                             ActiveFilterDismissChip(
-                                text = "Fuente ${movementSourceLabel(source)}",
+                                text = "Fuente ${source.filterLabel()}",
                                 bgColor = themeColors.selectedSurface,
                                 borderColor = semanticColors.incomeBorder,
                                 textColor = themeColors.primary,
@@ -544,7 +506,8 @@ private fun MovementFiltersSheetContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { showPeriodOptions = !showPeriodOptions }
+                            .clickable(role = Role.Button) { showPeriodOptions = !showPeriodOptions }
+                            .semantics { stateDescription = if (showPeriodOptions) "Expandido" else "Colapsado" }
                             .testTag("btn_toggle_filter_period"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -591,22 +554,7 @@ private fun MovementFiltersSheetContent(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (!showPeriodOptions && periodDurationDays != null) {
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = semanticColors.incomeBg
-                                        ) {
-                                            Text(
-                                                text = "${periodDurationDays}d",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 10.sp
-                                                ),
-                                                color = semanticColors.incomeText,
-                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
+
                                 }
                             }
                         }
@@ -619,231 +567,45 @@ private fun MovementFiltersSheetContent(
                         )
                     }
 
-                    // Expanded Content for Card 1
-                    AnimatedVisibility(
-                        visible = showPeriodOptions,
-                        enter = if (reducedMotion) EnterTransition.None else fadeIn() + expandVertically(),
-                        exit = if (reducedMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            // Preset buttons row
-                            val isLargeScale = LocalDensity.current.fontScale >= 1.2f
-                            val firstPresets: @Composable RowScope.() -> Unit = {
+                    if (showPeriodOptions) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            MovementDatePreset.entries.forEach { preset ->
                                 FilterPresetChip(
-                                    label = "Hoy",
-                                    selected = isTodayPreset,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { updateDraft(draft.copy(fromDate = today.toString(), toDate = today.toString())) }
-                                )
-                                FilterPresetChip(
-                                    label = "7 días",
-                                    selected = is7DaysPreset,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { updateDraft(draft.copy(fromDate = today.minusDays(6).toString(), toDate = today.toString())) }
-                                )
-                            }
-                            val remainingPresets: @Composable RowScope.() -> Unit = {
-                                FilterPresetChip(
-                                    label = "Este mes",
-                                    selected = isMonthPreset,
-                                    modifier = Modifier.weight(if (isLargeScale) 1f else 1.2f),
+                                    label = preset.label,
+                                    selected = if (preset == MovementDatePreset.CUSTOM) {
+                                        showCustomDates || (isPeriodActive && activePreset == null)
+                                    } else !showCustomDates && activePreset == preset,
+                                    modifier = Modifier.testTag(if (preset == MovementDatePreset.CUSTOM) {
+                                        "btn_filter_dates"
+                                    } else "filter_period_${preset.name.lowercase()}"),
                                     onClick = {
-                                        val firstDay = today.withDayOfMonth(1)
-                                        val lastDay = today.withDayOfMonth(today.lengthOfMonth())
-                                        updateDraft(draft.copy(fromDate = firstDay.toString(), toDate = lastDay.toString()))
-                                    }
+                                        showCustomDates = preset == MovementDatePreset.CUSTOM
+                                        updateDraft(preset.apply(draft, today))
+                                    },
                                 )
-                                if (isCustomRange) {
-                                    FilterPresetChip(
-                                        label = "Personalizado",
-                                        selected = true,
-                                        modifier = Modifier.weight(if (isLargeScale) 1f else 1.5f),
-                                        onClick = { dates = true }
-                                    )
-                                } else {
-                                    FilterPresetChip(
-                                        label = if (isYearPreset) "Año" else "Todos",
-                                        selected = !isPeriodActive || isYearPreset,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            if (isPeriodActive && !isYearPreset) {
-                                                // Toggle to Year
-                                                updateDraft(draft.copy(fromDate = today.withDayOfYear(1).toString(), toDate = today.withMonth(12).withDayOfMonth(31).toString()))
-                                            } else {
-                                                // Clean
-                                                updateDraft(draft.copy(fromDate = "", toDate = ""))
-                                            }
-                                        }
-                                    )
-                                }
                             }
-                            if (isLargeScale) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = firstPresets)
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = remainingPresets)
-                                }
-                            } else {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    firstPresets()
-                                    remainingPresets()
-                                }
-                            }
-
-                            // Date Range Display Box / Custom Date Cards
-                            if (isCustomRange) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        // DESDE Card
-                                        Surface(
-                                            onClick = { dates = true },
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = themeColors.surface,
-                                            border = BorderStroke(1.dp, themeColors.border),
-                                            modifier = Modifier.weight(1f).testTag("btn_filter_dates")
-                                        ) {
-                                            Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                                Text(
-                                                    text = "DESDE",
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 10.sp
-                                                    ),
-                                                    color = themeColors.inkSecondary
-                                                )
-                                                Spacer(Modifier.height(4.dp))
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.CalendarMonth,
-                                                        contentDescription = null,
-                                                        tint = themeColors.primary,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Text(
-                                                        text = fromDateObj?.format(displayDateFormatter) ?: "Sin elegir",
-                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                        color = themeColors.inkPrimary
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        // HASTA Card
-                                        Surface(
-                                            onClick = { dates = true },
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = themeColors.surface,
-                                            border = BorderStroke(1.dp, themeColors.border),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                                Text(
-                                                    text = "HASTA",
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 10.sp
-                                                    ),
-                                                    color = themeColors.inkSecondary
-                                                )
-                                                Spacer(Modifier.height(4.dp))
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.CalendarMonth,
-                                                        contentDescription = null,
-                                                        tint = themeColors.primary,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Text(
-                                                        text = toDateObj?.format(displayDateFormatter) ?: "Sin elegir",
-                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                        color = themeColors.inkPrimary
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // Interval summary
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Intervalo seleccionado",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = themeColors.inkSecondary
-                                        )
-                                        if (periodDurationDays != null) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = semanticColors.incomeBg
-                                            ) {
-                                                Text(
-                                                    text = "$periodDurationDays días",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = semanticColors.incomeText,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                // Standard / Todos Capsule Box
-                                Surface(
-                                    onClick = { dates = true },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = themeColors.surface,
-                                    border = BorderStroke(1.dp, themeColors.border),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("btn_filter_dates")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.CalendarMonth,
-                                                contentDescription = null,
-                                                tint = if (isPeriodActive) themeColors.primary else themeColors.inkSecondary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = if (!isPeriodActive) "Historial completo (sin restricciones)"
-                                                else "${fromDateObj?.format(displayDateFormatter) ?: "…"} — ${toDateObj?.format(displayDateFormatter) ?: "…"}",
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                                color = themeColors.inkPrimary
-                                            )
-                                        }
-                                        if (periodDurationDays != null) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = semanticColors.incomeBg
-                                            ) {
-                                                Text(
-                                                    text = "${periodDurationDays}d",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = semanticColors.incomeText,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Errors
+                        }
+                        if (showCustomDates || (isPeriodActive && activePreset == null)) {
+                            KipuOptionalDateField(
+                                value = draft.fromDate,
+                                onValueChange = { updateDraft(draft.copy(fromDate = it)) },
+                                label = "Desde",
+                                calendarContentDescription = "Elegir fecha desde",
+                                tag = "filter_date_from",
+                                calendarOnly = true,
+                            )
                             FilterFieldError("from", errors["from"])
+                            KipuOptionalDateField(
+                                value = draft.toDate,
+                                onValueChange = { updateDraft(draft.copy(toDate = it)) },
+                                label = "Hasta",
+                                calendarContentDescription = "Elegir fecha hasta",
+                                tag = "filter_date_to",
+                                calendarOnly = true,
+                            )
                             FilterFieldError("to", errors["to"])
                         }
                     }
@@ -948,7 +710,7 @@ private fun MovementFiltersSheetContent(
                                 isSelected = draft.movementType == MovementType.TRANSFER,
                                 bulletColor = semanticColors.transferBlue,
                                 activeColor = semanticColors.transferBlue,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1.6f),
                                 onClick = { updateDraft(draft.copy(movementType = MovementType.TRANSFER)) }
                             )
                         }
@@ -1036,19 +798,12 @@ private fun MovementFiltersSheetContent(
                         }
                     }
 
-                    Text(
-                        text = "Filtra por cuenta, categoría, comercio o rango de importe.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = themeColors.inkSecondary
-                    )
-
-                    // 4 Rows for Advanced Filters
                     if (!allowed) {
                         // LOCKED / FREE STATE ROWS
                         LockedAdvancedRow(
                             icon = Icons.Rounded.AccountBalanceWallet,
-                            title = "Cuenta",
-                            summary = "Todas las cuentas",
+                            title = "Cuenta o tarjeta",
+                            summary = "Todas",
                             onClick = { showUpsell = true }
                         )
                         LockedAdvancedRow(
@@ -1060,7 +815,7 @@ private fun MovementFiltersSheetContent(
                         LockedAdvancedRow(
                             icon = Icons.Rounded.Payments,
                             title = "Importe / Rango",
-                            summary = "Monto mín. y máx.",
+                            summary = "Cualquier importe",
                             onClick = { showUpsell = true }
                         )
                         LockedAdvancedRow(
@@ -1073,7 +828,7 @@ private fun MovementFiltersSheetContent(
                         LockedAdvancedRow(
                             icon = Icons.Rounded.Category,
                             title = "Fuente",
-                            summary = "Manual, Notificación u OCR",
+                            summary = "Todas",
                             onClick = { showUpsell = true }
                         )
                         // Ver Premium CTA button in card
@@ -1116,13 +871,19 @@ private fun MovementFiltersSheetContent(
                             draft = draft,
                             onDraftChange = ::updateDraft,
                             errors = errors,
-                            allowed = true,
                             compactLayout = compactLayout,
                             accounts = accounts,
                             categories = categories,
                             cards = cards,
                             merchants = merchants,
                             catalog = catalog,
+                            observedChannels = rows.mapNotNull { item ->
+                                WalletPaymentChannel.entries.firstOrNull { it.name == item.transaction.paymentChannel }
+                            }.toSet(),
+                            currencies = (catalog?.accounts.orEmpty()
+                                .filter { it.type != AccountType.CREDIT_LIABILITY }.map { it.currency.name } +
+                                catalog?.cards.orEmpty().map { it.currency.name } +
+                                rows.map { it.transaction.currency }).toSet(),
                         )
                     }
                 }
@@ -1134,83 +895,6 @@ private fun MovementFiltersSheetContent(
         if (compactLayout) Spacer(Modifier.height(12.dp))
 
 
-    }
-
-    // DATE RANGE PICKER DIALOG
-    if (dates) {
-        fun String.utc(): Long? = runCatching { LocalDate.parse(this).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull()
-        val picker = rememberDateRangePickerState(
-            initialSelectedStartDateMillis = draft.fromDate.utc(),
-            initialSelectedEndDateMillis = draft.toDate.utc()
-        )
-        MovementDateRangeDialog(
-            onDismissRequest = { dates = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    fun Long?.date() = this?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString() }.orEmpty()
-                    updateDraft(draft.copy(fromDate = picker.selectedStartDateMillis.date(), toDate = picker.selectedEndDateMillis.date()))
-                    dates = false
-                }) {
-                    Text(
-                        stringResource(R.string.history_filter_apply),
-                        fontWeight = FontWeight.Bold,
-                        color = themeColors.primary
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { dates = false }) {
-                    Text(
-                        stringResource(R.string.history_filter_cancel),
-                        color = themeColors.inkSecondary
-                    )
-                }
-            }
-        ) {
-            DateRangePicker(
-                state = picker,
-                modifier = Modifier.fillMaxWidth().heightIn(max = 500.dp),
-                title = {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                stringResource(R.string.history_filter_select_dates),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(onClick = {
-                                picker.displayMode = if (picker.displayMode == DisplayMode.Picker) DisplayMode.Input else DisplayMode.Picker
-                            }, modifier = Modifier.size(48.dp)) {
-                                Icon(
-                                    imageVector = if (picker.displayMode == DisplayMode.Picker) Icons.Rounded.Edit else Icons.Rounded.DateRange,
-                                    contentDescription = stringResource(
-                                        if (picker.displayMode == DisplayMode.Picker)
-                                            R.string.history_filter_date_input_mode else R.string.history_filter_date_calendar_mode
-                                    ),
-                                    tint = themeColors.primary
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            FilterDateEndpoint(stringResource(R.string.history_filter_date_start), picker.selectedStartDateMillis, Modifier.weight(1f))
-                            FilterDateEndpoint(stringResource(R.string.history_filter_date_end), picker.selectedEndDateMillis, Modifier.weight(1f))
-                        }
-                    }
-                },
-                headline = null,
-                showModeToggle = false,
-            )
-        }
     }
 
     // MODAL UPSELL KIPU PRO
@@ -1285,7 +969,7 @@ private fun FilterPresetChip(
         shape = RoundedCornerShape(12.dp),
         color = if (selected) themeColors.primary else themeColors.surface,
         border = BorderStroke(1.dp, if (selected) themeColors.primary else themeColors.border),
-        modifier = modifier.heightIn(min = 36.dp)
+        modifier = modifier.heightIn(min = 48.dp)
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
             Text(
@@ -1356,58 +1040,95 @@ private fun MovementTypeSegment(
 
 /** Locked row in Free state with padlock */
 @Composable
-private fun LockedAdvancedRow(
+private fun LockedAdvancedRow(icon: ImageVector, title: String, summary: String, onClick: () -> Unit) {
+    FilterRow(icon, title, summary, Icons.Rounded.Lock, onClick = onClick)
+}
+
+@Composable
+private fun FilterRow(
     icon: ImageVector,
     title: String,
     summary: String,
-    onClick: () -> Unit
+    trailing: ImageVector,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+    onClick: () -> Unit,
 ) {
-    val themeColors = rememberKipuColors()
+    val colors = rememberKipuColors()
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
-        color = themeColors.surface,
-        border = BorderStroke(1.dp, themeColors.border),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = themeColors.inkSecondary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
+            Icon(icon, null, tint = colors.primary, modifier = Modifier.size(20.dp))
+            Text(title, Modifier.weight(1.25f), style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium, color = colors.inkPrimary)
+            Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                color = if (active) colors.primary else colors.inkSecondary, textAlign = TextAlign.End,
+                maxLines = if (LocalDensity.current.fontScale >= 1.3f) 3 else 2, overflow = TextOverflow.Ellipsis)
+            Icon(trailing, null, tint = colors.inkSecondary, modifier = Modifier.size(18.dp))
+        }
+    }
+}
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = themeColors.inkSecondary
-                )
-                Icon(
-                    imageVector = Icons.Rounded.Lock,
-                    contentDescription = null,
-                    tint = themeColors.inkSecondary,
-                    modifier = Modifier.size(16.dp)
+@Composable
+private fun FilterDisclosure(
+    tag: String,
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    active: Boolean,
+    forceOpen: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    var open by rememberSaveable(tag) { mutableStateOf(false) }
+    LaunchedEffect(forceOpen) { if (forceOpen) open = true }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterRow(
+            icon, title, summary,
+            if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+            Modifier.testTag(tag).semantics { stateDescription = if (open) "Expandido" else "Colapsado" },
+            active = active,
+            onClick = { open = !open },
+        )
+        if (open) content()
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> FilterChoices(
+    tag: String,
+    icon: ImageVector,
+    title: String,
+    emptySummary: String,
+    options: List<T>,
+    selected: Set<T>,
+    label: (T) -> String,
+    optionTag: (T) -> String,
+    onChange: (Set<T>) -> Unit,
+) {
+    val selection = options.filter { it in selected }
+    val summary = when (selection.size) {
+        0 -> emptySummary
+        1 -> label(selection.first())
+        else -> "${selection.size} seleccionados"
+    }
+    FilterDisclosure(tag, icon, title, summary, selection.isNotEmpty()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEach { option ->
+                KipuFilterChip(
+                    selected = option in selected,
+                    onClick = { onChange(selected.toggle(option)) },
+                    label = { Text(label(option)) },
+                    modifier = Modifier.testTag(optionTag(option)),
                 )
             }
         }
@@ -1420,7 +1141,7 @@ private fun LockedAdvancedRow(
 private fun FilterAmountInput(
     value: String,
     onValueChange: (String) -> Unit,
-    enabled: Boolean,
+    currencySymbol: String,
     label: String,
     error: FilterDraftError?,
     field: String,
@@ -1443,7 +1164,8 @@ private fun FilterAmountInput(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        enabled = enabled,
+        singleLine = true,
+        leadingIcon = { Text(currencySymbol) },
         label = { Text(label) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         visualTransformation = if (isMasked) PasswordVisualTransformation() else VisualTransformation.None,
@@ -1460,7 +1182,7 @@ private fun FilterAmountInput(
             .bringIntoViewRequester(bringIntoView)
             .onFocusChanged { focused = it.isFocused }
             .testTag(testTag)
-            .privateAmount(isMasked, enabled, hiddenDescription, onValueChange),
+            .privateAmount(isMasked, true, hiddenDescription, onValueChange),
     )
 }
 
@@ -1471,55 +1193,66 @@ private fun AdvancedFiltersControls(
     draft: MovementFilterDraft,
     onDraftChange: (MovementFilterDraft) -> Unit,
     errors: Map<String, FilterDraftError>,
-    allowed: Boolean,
     compactLayout: Boolean,
     accounts: List<MovementReferenceOption>,
     categories: List<MovementReferenceOption>,
     cards: List<MovementReferenceOption>,
     merchants: List<MovementReferenceOption>,
     catalog: MovementFiltersCatalog? = null,
+    currencies: Set<String>,
+    observedChannels: Set<WalletPaymentChannel>,
 ) {
     val themeColors = rememberKipuColors()
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Cuentas
+    val data = catalog ?: MovementFiltersCatalog()
+    val catalogAccounts = data.accounts.filter { it.type != AccountType.CREDIT_LIABILITY }
+    val catalogAccountIds = catalogAccounts.map { it.id.value }.toSet()
+    val catalogCardIds = data.cards.map { it.id.value }.toSet()
+    val affiliated = catalogAccounts.mapNotNull { account ->
+        account.walletFilterChannel()?.takeIf { account.linkedAccountId != null }?.let { account.id.value to it }
+    }.toMap()
+    val knownWalletChannels = catalogAccounts.mapNotNull { it.walletFilterChannel() }.toSet()
+    val legacyChannels = ((observedChannels - knownWalletChannels) + draft.paymentChannels - affiliated.values.toSet())
+        .associateBy { "channel:${it.name}" }
+    val walletChannels = affiliated + legacyChannels
+    val accountOptions = accounts + legacyChannels.map { (id, channel) ->
+        MovementReferenceOption(id, "Billetera ${channel.label}")
+    }
+    val instruments = accountOptions + cards
+    val selectedAccounts = draft.accountIds +
+        walletChannels.filterValues { it in draft.paymentChannels }.keys
+    val historicalAccounts = (accounts + draft.accountIds.map { MovementReferenceOption(it, "Cuenta histórica") })
+        .distinctBy { it.id }.filterNot { it.id in catalogAccountIds }
+    val historicalCards = (cards + draft.cardIds.map { MovementReferenceOption(it, "Tarjeta histórica") })
+        .distinctBy { it.id }.filterNot { it.id in catalogCardIds }
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ReferenceSelector(
             title = stringResource(R.string.history_accounts),
-            displayTitle = "Cuenta",
+            displayTitle = "Cuenta o tarjeta",
             icon = Icons.Rounded.AccountBalanceWallet,
-            emptySummary = "Todas las cuentas",
-            options = accounts,
-            selected = draft.accountIds,
-            enabled = allowed,
-            onChange = { onDraftChange(draft.copy(accountIds = it)) },
-            selectorContent = catalog?.let { data -> { dismiss ->
+            emptySummary = "Todas",
+            options = instruments,
+            selected = selectedAccounts + draft.cardIds,
+            enabled = true,
+            onChange = {},
+            selectorContent = { dismiss ->
                 AccountSelectorBottomSheet(
-                    accounts = data.accounts,
-                    creditCards = emptyList(),
+                    accounts = catalogAccounts,
+                    creditCards = data.cards,
                     purpose = AccountSelectorPurpose.FILTER,
-                    title = "Filtrar por cuenta",
+                    title = AccountSelectorDefaults.title(AccountSelectorPurpose.FILTER),
                     subtitle = AccountSelectorDefaults.subtitle(AccountSelectorPurpose.FILTER),
-                    selectedAccountIds = draft.accountIds,
-                    onSelectionConfirmed = { accountIds, _ ->
-                        onDraftChange(draft.copy(accountIds = accountIds))
+                    selectedAccountIds = selectedAccounts,
+                    selectedCardIds = draft.cardIds,
+                    onSelectionConfirmed = { accountIds, cardIds ->
+                        onDraftChange(draft.withInstruments(accountIds, cardIds, walletChannels))
                     },
                     onDismissRequest = dismiss,
-                    allowCreditCards = false,
+                    historyAccountOptions = historicalAccounts,
+                    historyCardOptions = historicalCards,
+                    historyWalletOptions = accountOptions.filter { it.id in legacyChannels },
                 )
-            } },
+            },
         )
-
-        Text("Canal de pago", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            WalletPaymentChannel.entries.forEach { channel ->
-                KipuFilterChip(
-                    selected = channel in draft.paymentChannels,
-                    enabled = allowed,
-                    onClick = { onDraftChange(draft.copy(paymentChannels = draft.paymentChannels.toggle(channel))) },
-                    label = { Text(channel.label) },
-                    modifier = Modifier.testTag("chip_filter_wallet_${channel.name.lowercase()}")
-                )
-            }
-        }
 
         // Categorías
         ReferenceSelector(
@@ -1529,7 +1262,7 @@ private fun AdvancedFiltersControls(
             emptySummary = "Todas las categorías",
             options = categories,
             selected = draft.categoryIds,
-            enabled = allowed,
+            enabled = true,
             onChange = { onDraftChange(draft.copy(categoryIds = it)) },
             selectorContent = catalog?.let { data -> { dismiss ->
                 PastelCategoryPickerBottomSheet(
@@ -1542,130 +1275,58 @@ private fun AdvancedFiltersControls(
             } },
         )
 
-        // Importe / Rango Card
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = themeColors.surface,
-            border = BorderStroke(1.dp, themeColors.border),
-            modifier = Modifier.fillMaxWidth()
+        val currencyOptions = currencies + setOfNotNull(draft.currency)
+        val currency = filterAmountCurrency(draft.currency, currencies)
+        val symbol = if (currency == "USD") "$" else "S/"
+        val hasAmount = draft.minAmount.isNotBlank() || draft.maxAmount.isNotBlank()
+        val amountSummary = when {
+            !hasAmount -> "Cualquier importe"
+            LocalBalanceMasked.current -> "Importe oculto"
+            draft.minAmount.isBlank() -> "Hasta $symbol ${draft.maxAmount}"
+            draft.maxAmount.isBlank() -> "Desde $symbol ${draft.minAmount}"
+            else -> "$symbol ${draft.minAmount} – ${draft.maxAmount}"
+        }
+        FilterDisclosure(
+            tag = "btn_filter_amount",
+            icon = Icons.Rounded.Payments,
+            title = "Importe / Rango",
+            summary = amountSummary,
+            active = hasAmount,
+            forceOpen = errors.keys.any { it in setOf("min", "max", "currency") },
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Payments,
-                            contentDescription = null,
-                            tint = themeColors.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Importe / Rango",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-
-                    val hasCustomAmount = draft.minAmount.isNotBlank() || draft.maxAmount.isNotBlank()
-                    val currSym = if (draft.currency == "USD") "$ " else "S/ "
-                    Text(
-                        text = when {
-                            !hasCustomAmount -> "Monto mín. y máx."
-                            LocalBalanceMasked.current -> "Importe oculto"
-                            else -> "$currSym${draft.minAmount.ifBlank { "0" }} – $currSym${draft.maxAmount.ifBlank { "∞" }}"
-                        },
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = if (hasCustomAmount) FontWeight.SemiBold else FontWeight.Normal
-                        ),
-                        color = if (hasCustomAmount) themeColors.primary else themeColors.inkSecondary
-                    )
-                }
-
-                // Currency selector
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        "Moneda:",
-                        modifier = if (compactLayout) Modifier.fillMaxWidth() else Modifier,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = themeColors.inkSecondary,
-                    )
-                    listOf("PEN", "USD").forEach { currency ->
+            if (currencyOptions.size > 1) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    currencyOptions.sorted().forEach { code ->
                         KipuFilterChip(
-                            selected = draft.currency == currency,
-                            enabled = allowed,
-                            onClick = { onDraftChange(draft.copy(currency = currency)) },
-                            modifier = Modifier.widthIn(min = 80.dp),
-                            label = { Text(currency) }
-                        )
-                    }
-                }
-                FilterFieldError("currency", errors["currency"])
-
-                // Min and Max Amount Input Fields
-                if (compactLayout) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FilterAmountInput(
-                            value = draft.minAmount,
-                            onValueChange = { onDraftChange(draft.copy(minAmount = it)) },
-                            enabled = allowed,
-                            label = stringResource(R.string.movements_filter_min_amount),
-                            error = errors["min"],
-                            field = "min",
-                            testTag = "input_filter_min_amount",
-                            hiddenDescription = "Importe mínimo oculto",
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        FilterAmountInput(
-                            value = draft.maxAmount,
-                            onValueChange = { onDraftChange(draft.copy(maxAmount = it)) },
-                            enabled = allowed,
-                            label = stringResource(R.string.movements_filter_max_amount),
-                            error = errors["max"],
-                            field = "max",
-                            testTag = "input_filter_max_amount",
-                            hiddenDescription = "Importe máximo oculto",
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        FilterAmountInput(
-                            value = draft.minAmount,
-                            onValueChange = { onDraftChange(draft.copy(minAmount = it)) },
-                            enabled = allowed,
-                            label = stringResource(R.string.movements_filter_min_amount),
-                            error = errors["min"],
-                            field = "min",
-                            testTag = "input_filter_min_amount",
-                            hiddenDescription = "Importe mínimo oculto",
-                            modifier = Modifier.weight(1f),
-                        )
-                        FilterAmountInput(
-                            value = draft.maxAmount,
-                            onValueChange = { onDraftChange(draft.copy(maxAmount = it)) },
-                            enabled = allowed,
-                            label = stringResource(R.string.movements_filter_max_amount),
-                            error = errors["max"],
-                            field = "max",
-                            testTag = "input_filter_max_amount",
-                            hiddenDescription = "Importe máximo oculto",
-                            modifier = Modifier.weight(1f),
+                            selected = code == currency,
+                            onClick = { onDraftChange(draft.copy(currency = code)) },
+                            label = { Text(if (code == "USD") "Dólares" else "Soles") },
+                            modifier = Modifier.testTag("filter_currency_$code"),
                         )
                     }
                 }
             }
+            FilterFieldError("currency", errors["currency"])
+            val fields: @Composable (Modifier) -> Unit = { fieldModifier ->
+                FilterAmountInput(
+                    value = draft.minAmount,
+                    onValueChange = { onDraftChange(draft.withAmount(it, draft.maxAmount, currencies)) },
+                    currencySymbol = symbol,
+                    label = "Mínimo",
+                    error = errors["min"], field = "min", testTag = "input_filter_min_amount",
+                    hiddenDescription = "Importe mínimo oculto", modifier = fieldModifier,
+                )
+                FilterAmountInput(
+                    value = draft.maxAmount,
+                    onValueChange = { onDraftChange(draft.withAmount(draft.minAmount, it, currencies)) },
+                    currencySymbol = symbol,
+                    label = "Máximo",
+                    error = errors["max"], field = "max", testTag = "input_filter_max_amount",
+                    hiddenDescription = "Importe máximo oculto", modifier = fieldModifier,
+                )
+            }
+            if (compactLayout) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { fields(Modifier.fillMaxWidth()) }
+            else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { fields(Modifier.weight(1f)) }
         }
 
         // Comercios
@@ -1676,7 +1337,7 @@ private fun AdvancedFiltersControls(
             emptySummary = "Por comercio o nota",
             options = merchants,
             selected = draft.merchantIds,
-            enabled = allowed,
+            enabled = true,
             onChange = { onDraftChange(draft.copy(merchantIds = it)) },
             selectorContent = catalog?.let { data -> { dismiss ->
                 var query by remember { mutableStateOf("") }
@@ -1692,69 +1353,23 @@ private fun AdvancedFiltersControls(
             } },
         )
 
-        // Tarjetas
-        if (cards.isNotEmpty()) {
-            ReferenceSelector(
-                title = stringResource(R.string.history_cards),
-                displayTitle = "Tarjeta",
-                icon = Icons.Rounded.CreditCard,
-                emptySummary = "Todas las tarjetas",
-                options = cards,
-                selected = draft.cardIds,
-                enabled = allowed,
-                onChange = { onDraftChange(draft.copy(cardIds = it)) },
-                selectorContent = catalog?.let { data -> { dismiss ->
-                    AccountSelectorBottomSheet(
-                        accounts = emptyList(), creditCards = data.cards,
-                        purpose = AccountSelectorPurpose.FILTER, title = "Filtrar por tarjeta",
-                        subtitle = "Puedes elegir varias", selectedCardIds = draft.cardIds,
-                        onSelectionConfirmed = { _, cardIds -> onDraftChange(draft.copy(cardIds = cardIds)) },
-                        onDismissRequest = dismiss,
-                    )
-                } },
-            )
-        }
-
-        // Estado financiero
-        Text("Estado del movimiento", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MovementFinancialState.entries.forEach { value ->
-                KipuFilterChip(
-                    selected = value in draft.financialStates,
-                    enabled = allowed,
-                    onClick = { onDraftChange(draft.copy(financialStates = draft.financialStates.toggle(value))) },
-                    label = { Text(value.uiLabel()) },
-                    modifier = Modifier.testTag("chip_filter_${value.name.lowercase()}")
-                )
-            }
-        }
-
-        // Procedencia del movimiento
-        Text("Fuente", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            com.kipu.app.feature.movements.domain.model.MovementSource.entries.forEach { source ->
-                KipuFilterChip(
-                    selected = source in draft.sources,
-                    enabled = allowed,
-                    onClick = { onDraftChange(draft.copy(sources = draft.sources.toggle(source))) },
-                    label = { Text(movementSourceLabel(source)) },
-                    modifier = Modifier.testTag("chip_filter_source_${source.name.lowercase()}")
-                )
-            }
-        }
-
-        // Estado de sincronización
-        Text(stringResource(R.string.history_sync_state), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MovementSyncStatus.entries.forEach { value ->
-                KipuFilterChip(
-                    selected = value in draft.syncStatuses,
-                    enabled = allowed,
-                    onClick = { onDraftChange(draft.copy(syncStatuses = draft.syncStatuses.toggle(value))) },
-                    label = { Text(value.uiLabel()) }
-                )
-            }
-        }
+        Text("Más filtros", style = MaterialTheme.typography.titleSmall, color = themeColors.inkSecondary,
+            modifier = Modifier.padding(top = 8.dp, start = 4.dp))
+        FilterChoices(
+            "btn_filter_state", Icons.Rounded.CheckCircle, "Estado del movimiento", "Todos",
+            MovementFinancialState.entries, draft.financialStates, MovementFinancialState::filterLabel,
+            { "chip_filter_${it.name.lowercase()}" },
+        ) { onDraftChange(draft.copy(financialStates = it)) }
+        FilterChoices(
+            "btn_filter_source", Icons.Rounded.Edit, "Fuente", "Todas",
+            MovementSource.entries, draft.sources, MovementSource::filterLabel,
+            { "chip_filter_source_${it.name.lowercase()}" },
+        ) { onDraftChange(draft.copy(sources = it)) }
+        FilterChoices(
+            "btn_filter_sync", Icons.Rounded.Sync, "Sincronización", "Todos",
+            MovementSyncStatus.entries, draft.syncStatuses, MovementSyncStatus::filterLabel,
+            { "chip_filter_sync_${it.name.lowercase()}" },
+        ) { onDraftChange(draft.copy(syncStatuses = it)) }
     }
 }
 
@@ -1961,18 +1576,6 @@ private fun UpsellBenefitItem(text: String) {
 }
 
 @Composable
-private fun FilterDateEndpoint(label: String, dateMillis: Long?, modifier: Modifier = Modifier) {
-    val date = dateMillis?.let {
-        Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()
-            .format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
-    }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(date ?: stringResource(R.string.history_filter_date_unselected), style = MaterialTheme.typography.titleMedium)
-    }
-}
-
-@Composable
 private fun FilterFieldError(field: String, error: FilterDraftError?) {
     if (error == null) return
     val message = when (field) {
@@ -1988,46 +1591,6 @@ private fun FilterFieldError(field: String, error: FilterDraftError?) {
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.testTag("error_filter_$field")
     )
-}
-
-/** Material's date dialog requires 360 dp; bound only the compact variant to its window. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun MovementDateRangeDialog(
-    onDismissRequest: () -> Unit,
-    confirmButton: @Composable () -> Unit,
-    dismissButton: @Composable () -> Unit,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    if (LocalConfiguration.current.screenWidthDp >= 360) {
-        DatePickerDialog(
-            onDismissRequest = onDismissRequest,
-            confirmButton = confirmButton,
-            dismissButton = dismissButton,
-            content = content
-        )
-    } else {
-        Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp),
-                shape = DatePickerDefaults.shape,
-                color = DatePickerDefaults.colors().containerColor,
-                tonalElevation = DatePickerDefaults.TonalElevation
-            ) {
-                Column {
-                    Box(Modifier.weight(1f, fill = false)) { Column(content = content) }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        dismissButton()
-                        confirmButton()
-                    }
-                }
-            }
-        }
-    }
 }
 
 private fun <T> Set<T>.toggle(value: T): Set<T> = if (value in this) this - value else this + value

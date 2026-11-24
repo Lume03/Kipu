@@ -59,4 +59,50 @@ class MovementFilterDraftTest {
         assertEquals(setOf(WalletPaymentChannel.PLIN), restored.paymentChannels)
         assertEquals(setOf(WalletPaymentChannel.PLIN), restored.validate().filters?.paymentChannels)
     }
+
+    @Test fun affiliatedWalletUsesChannelAndStandaloneWalletUsesItsAccountId() {
+        val selected = MovementFilterDraft().withInstruments(
+            accounts = setOf("debit-bank", "yape-affiliated", "plin-standalone"),
+            cards = setOf("credit-visa"),
+            walletChannelsById = mapOf("yape-affiliated" to WalletPaymentChannel.YAPE),
+        )
+        val applied = selected.validate().filters!!
+        assertEquals(setOf("debit-bank", "plin-standalone"), applied.accountIds)
+        assertEquals(setOf("credit-visa"), applied.cardIds)
+        assertEquals(setOf(WalletPaymentChannel.YAPE), applied.paymentChannels)
+        assertEquals(selected, MovementFilterDraft.fromApplied(applied))
+    }
+
+    @Test fun shortcutsAreInclusiveAndHandleMonthAndYearBoundaries() {
+        val today = LocalDate.of(2026, 1, 3)
+        val draft = MovementFilterDraft()
+        val ranges = mapOf(
+            MovementDatePreset.THIS_MONTH to ("2026-01-01" to "2026-01-31"),
+            MovementDatePreset.LAST_MONTH to ("2025-12-01" to "2025-12-31"),
+            MovementDatePreset.LAST_7 to ("2025-12-28" to "2026-01-03"),
+            MovementDatePreset.LAST_30 to ("2025-12-05" to "2026-01-03"),
+        )
+        ranges.forEach { (preset, range) ->
+            val updated = preset.apply(draft, today)
+            assertEquals(range, updated.fromDate to updated.toDate)
+            assertTrue(preset.matches(updated, today))
+        }
+        assertEquals("2024-02-29", MovementDatePreset.LAST_MONTH
+            .apply(draft, LocalDate.of(2024, 3, 8)).toDate)
+        assertEquals(draft, MovementDatePreset.CUSTOM.apply(draft, today))
+    }
+
+    @Test fun amountDefaultsToAvailableCurrencyAndPreservesExplicitCurrency() {
+        val draft = MovementFilterDraft()
+        val soles = draft.withAmount("15,50", "", setOf("PEN")).validate().filters!!
+        val dollars = draft.withAmount("", "20", setOf("USD")).validate().filters!!
+        assertEquals("PEN", soles.currency)
+        assertEquals(1550L, soles.minAmountMinor)
+        assertEquals("USD", dollars.currency)
+        assertEquals(2000L, dollars.maxAmountMinor)
+        assertEquals("PEN", filterAmountCurrency(null, emptySet()))
+        assertEquals("PEN", filterAmountCurrency(null, setOf("PEN", "USD")))
+        assertEquals("USD", filterAmountCurrency("USD", setOf("PEN", "USD")))
+        assertNull(draft.withAmount("", "", setOf("USD")).validate().filters!!.currency)
+    }
 }

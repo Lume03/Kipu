@@ -8,11 +8,11 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -38,6 +38,7 @@ fun KipuBottomSheet(
     containerColor: Color = MaterialTheme.colorScheme.surface,
     header: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
+    dragHandle: @Composable (() -> Unit)? = { BottomSheetDefaults.DragHandle() },
     content: @Composable ColumnScope.() -> Unit,
 ) {
     ModalBottomSheet(
@@ -46,15 +47,14 @@ fun KipuBottomSheet(
         sheetState = sheetState,
         shape = shape,
         containerColor = containerColor,
-        contentWindowInsets = { WindowInsets.statusBars.only(WindowInsetsSides.Top) },
-        modifier = modifier.imePadding(),
+        dragHandle = dragHandle,
+        // Keep top clearance outside the draggable surface. Padding inside it depends on
+        // the current offset and can change the height Material uses to recompute its anchor.
+        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).then(modifier),
+        contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom) },
     ) {
         KipuModalSystemBars()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding(),
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             header?.invoke()
             Column(
                 modifier = Modifier

@@ -48,12 +48,14 @@ data class AdvancedHistoryCriteria(
         }
     }
 
+    val hasInstrumentSelection: Boolean
+        get() = accountIds.isNotEmpty() || cardIds.isNotEmpty() || paymentChannels.isNotEmpty()
+
     fun hasCriteria(): Boolean {
-        return accountIds.isNotEmpty() ||
-            cardIds.isNotEmpty() ||
+        return hasInstrumentSelection ||
             categoryIds.isNotEmpty() ||
             merchantIds.isNotEmpty() ||
-            paymentChannels.isNotEmpty() || sources.isNotEmpty() ||
+            sources.isNotEmpty() ||
             minAmountMinor != null ||
             maxAmountMinor != null ||
             financialStates.isNotEmpty() ||

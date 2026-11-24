@@ -17,6 +17,7 @@ class MovementSourceFiltersTest {
         var applied: AdvancedFiltersState? = null
         compose.setContent { KipuTheme { MovementFiltersSheet(MovementHistoryUiState(ownerId = "owner"), {},
             { it.validate().also { result -> applied = result.filters } }) } }
+        compose.onNodeWithTag("btn_filter_source").performScrollTo().performClick()
         compose.onNodeWithTag("chip_filter_source_ocr").performScrollTo().performClick()
         compose.onNodeWithTag("chip_filter_source_notification").performScrollTo().performClick()
         compose.onNodeWithTag("chip_filter_source_ocr").performScrollTo().performClick()
@@ -30,6 +31,7 @@ class MovementSourceFiltersTest {
         compose.setContent { KipuTheme { MovementFiltersSheet(MovementHistoryUiState(ownerId = "owner",
             appliedFilters = AdvancedFiltersState(sources = setOf(MovementSource.OCR))), {},
             { it.validate().also { result -> applied = result.filters } }) } }
+        compose.onNodeWithTag("btn_filter_source").performScrollTo().performClick()
         compose.onNodeWithTag("chip_filter_source_ocr").performScrollTo().assertIsSelected()
         compose.onNodeWithTag("btn_reset_advanced_filters").performClick()
         compose.onNodeWithTag("chip_filter_source_ocr").performScrollTo().assertIsNotSelected()

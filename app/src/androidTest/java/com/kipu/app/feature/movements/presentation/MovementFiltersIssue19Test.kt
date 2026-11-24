@@ -28,27 +28,26 @@ import org.junit.Test
 class MovementFiltersIssue19Test {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun errorsStayBesideAmountsAndCurrencyAndRefreshWithoutApplying() {
+    @Test fun errorsStayBesideAmountsAndRefreshWithoutApplying() {
         var attempts = 0
         var applied: AdvancedFiltersState? = null
         compose.setContent { KipuTheme { MovementFiltersSheet(MovementHistoryUiState(ownerId = "fixture"), {}, {
             attempts++
             it.validate().also { result -> applied = result.filters }
         }) } }
+        compose.onNodeWithTag("btn_filter_amount").performScrollTo().performClick()
         compose.onNodeWithTag("input_filter_min_amount").performScrollTo().performTextInput("abc")
         compose.onNodeWithTag("input_filter_max_amount").performScrollTo().performTextInput("5")
         compose.onNodeWithTag("btn_apply_filters").assertIsDisplayed().performClick()
         assertNull(applied)
         compose.onNodeWithTag("input_filter_min_amount").performScrollTo()
         compose.onNodeWithTag("error_filter_min", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("error_filter_currency").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("input_filter_min_amount").performScrollTo().performTextReplacement("10")
         compose.onNodeWithTag("error_filter_min", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("input_filter_max_amount").performScrollTo()
         compose.onNodeWithTag("error_filter_max", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertTextEquals("El importe máximo debe ser igual o mayor al mínimo.")
         compose.onNodeWithTag("input_filter_max_amount").performTextReplacement("15,50")
         compose.onNodeWithTag("error_filter_max", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithText("PEN").performScrollTo().performClick()
         compose.onNodeWithTag("error_filter_currency").assertDoesNotExist()
         assertEquals(1, attempts)
         compose.onNodeWithTag("btn_apply_filters").performClick()
@@ -130,7 +129,7 @@ class MovementFiltersIssue19Test {
         compose.onNodeWithTag("btn_reference_Cuentas").performScrollTo().performClick()
         compose.onNodeWithTag("reference_option_old-id").assertIsDisplayed()
         compose.runOnIdle { state.value = MovementHistoryUiState(ownerId = "owner-two") }
-        compose.onNodeWithTag("input_reference_search").assertDoesNotExist()
+        compose.onNodeWithTag("account_selector_sheet").assertDoesNotExist()
         compose.onNodeWithTag("btn_reference_Cuentas").performScrollTo()
         compose.onNodeWithText("Referencia histórica").assertDoesNotExist()
     }
@@ -143,6 +142,7 @@ class MovementFiltersIssue19Test {
             applied = it
             it.validate()
         }) } }
+        compose.onNodeWithTag("btn_toggle_filter_period").performScrollTo().performClick()
         compose.onNodeWithText("Hoy").performScrollTo().performClick()
         compose.onNodeWithTag("btn_apply_filters").performClick()
         assertEquals(previous.accountIds, applied?.accountIds)
@@ -186,8 +186,9 @@ class MovementFiltersIssue19Test {
             }
         }) }
         compose.onNodeWithTag("btn_close_filters").assertExists()
-        compose.onNodeWithText("PEN").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("USD").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("btn_filter_amount").performScrollTo().performClick()
+        compose.onNodeWithTag("filter_currency_PEN").assertDoesNotExist()
+        compose.onNodeWithTag("filter_currency_USD").assertDoesNotExist()
         compose.onNodeWithTag("input_filter_min_amount").performScrollTo().performClick().performTextInput("25")
         val maxAmount = compose.onNodeWithTag("input_filter_max_amount").performScrollTo()
         val maxBounds = maxAmount.getUnclippedBoundsInRoot()
@@ -203,25 +204,21 @@ class MovementFiltersIssue19Test {
         compose.onNodeWithTag("btn_reset_advanced_filters").assertIsDisplayed()
         saveCompactEvidence("after-compact-large-text-dark.png", hasTestTag("panel_advanced_filters"))
         compose.onNodeWithTag("btn_apply_filters").performClick()
-        compose.onNodeWithTag("error_filter_currency").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("btn_reference_Cuentas").performScrollTo().performClick()
-        compose.onNodeWithTag("input_reference_search").performClick().performTextInput("texto largo")
+        compose.onNodeWithTag("account_selector_sheet").assertIsDisplayed()
         compose.onNodeWithText("Listo").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("btn_toggle_filter_period").performScrollTo().performClick()
         compose.onNodeWithTag("btn_filter_dates").performScrollTo().performClick()
-        compose.onNodeWithText("Seleccionar fechas").assertIsDisplayed()
-        compose.onNodeWithText("Inicio").assertIsDisplayed()
-        compose.onNodeWithText("Fin").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Escribir fechas").performClick()
-        compose.onNodeWithContentDescription("Elegir en el calendario").assertIsDisplayed()
-        compose.onNodeWithText("Cancelar").assertIsDisplayed()
-        val dateDialog = compose.onNode(isDialog() and hasAnyDescendant(hasText("Seleccionar fechas")))
+        compose.onNodeWithTag("filter_date_from-calendar").performScrollTo().performClick()
+        val dateDialog = compose.onNodeWithTag("filter_date_from-dialog")
+        dateDialog.assertIsDisplayed()
         val viewportWidth = with(compose.density) {
             InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.widthPixels.toDp()
         }
         val dialogBounds = dateDialog.getUnclippedBoundsInRoot()
         assertTrue("Date dialog must fit the viewport", dialogBounds.right - dialogBounds.left <= viewportWidth)
         saveCompactEvidence("after-compact-calendar-input-dark.png",
-            isDialog() and hasAnyDescendant(hasText("Seleccionar fechas")))
+            hasTestTag("filter_date_from-dialog"))
         compose.onNodeWithText("Cancelar").performClick()
     }
 

@@ -5,6 +5,25 @@ import androidx.sqlite.db.SupportSQLiteQuery
 import com.kipu.app.feature.movements.domain.model.MovementFinancialState
 import com.kipu.app.feature.movements.domain.model.MovementHistoryQuery
 
+// Legacy transaction rows project ledger facts with "legacy:" followed by the fact ID.
+// Classify a correction through its opening anchor and operation, even when its adjustment amount is zero.
+internal const val VISIBLE_MOVEMENT_HISTORY = """
+    COALESCE(transactions.legacy_kind, '') != 'OPENING'
+    AND (
+        COALESCE(transactions.legacy_kind, '') NOT IN ('ADJUSTMENT', 'REVERSAL')
+        OR transactions.id NOT GLOB 'legacy:*'
+        OR NOT EXISTS (
+            SELECT 1 FROM financial_movements fact
+            JOIN financial_movements adjustment ON adjustment.user_id = fact.user_id
+              AND adjustment.operation_id = fact.operation_id
+              AND adjustment.account_id = fact.account_id AND adjustment.kind = 'ADJUSTMENT'
+            JOIN financial_movements opening ON opening.user_id = adjustment.user_id
+              AND opening.id = adjustment.adjusts_movement_id AND opening.kind = 'OPENING'
+            WHERE fact.user_id = transactions.user_id AND fact.id = SUBSTR(transactions.id, 8)
+        )
+    )
+"""
+
 object MovementQuerySqlBuilder {
     fun build(userId: String, query: MovementHistoryQuery): SupportSQLiteQuery {
         val sql = StringBuilder("SELECT * FROM transactions")
@@ -49,20 +68,22 @@ object MovementQuerySqlBuilder {
         query: MovementHistoryQuery,
         includeCursor: Boolean,
     ) {
-        sql.append(" WHERE user_id = ?")
+        sql.append(" WHERE user_id = ? AND ").append(VISIBLE_MOVEMENT_HISTORY)
         if (query.advancedCriteria?.financialStates?.contains(MovementFinancialState.LEGACY_FAILED) != true) {
             sql.append(" AND status != 'FAILED'")
         }
         args.add(userId)
 
-        query.contextAccountId?.let { accountId ->
-            sql.append(" AND (source_account_id = ? OR destination_account_id = ?)")
-            args.add(accountId)
-            args.add(accountId)
-        }
-        query.contextPaymentChannel?.let { channel ->
-            sql.append(" AND source = ?")
-            args.add(channel.name)
+        if (query.advancedCriteria?.hasInstrumentSelection != true) {
+            query.contextAccountId?.let { accountId ->
+                sql.append(" AND (source_account_id = ? OR destination_account_id = ?)")
+                args.add(accountId)
+                args.add(accountId)
+            }
+            query.contextPaymentChannel?.let { channel ->
+                sql.append(" AND source = ?")
+                args.add(channel.name)
+            }
         }
 
         // Date range
@@ -107,16 +128,27 @@ object MovementQuerySqlBuilder {
         // Advanced criteria
         val adv = query.advancedCriteria
         if (adv != null) {
-            if (adv.accountIds.isNotEmpty()) {
-                val placeholders = adv.accountIds.joinToString(",") { "?" }
-                sql.append(" AND (source_account_id IN ($placeholders) OR destination_account_id IN ($placeholders))")
-                adv.accountIds.forEach { args.add(it) }
-                adv.accountIds.forEach { args.add(it) }
-            }
-            if (adv.cardIds.isNotEmpty()) {
-                val placeholders = adv.cardIds.joinToString(",") { "?" }
-                sql.append(" AND card_id IN ($placeholders)")
-                adv.cardIds.forEach { args.add(it) }
+            if (adv.hasInstrumentSelection) {
+                val instruments = buildList {
+                    if (adv.accountIds.isNotEmpty()) {
+                        val placeholders = adv.accountIds.joinToString(",") { "?" }
+                        add("source_account_id IN ($placeholders)")
+                        add("destination_account_id IN ($placeholders)")
+                        args.addAll(adv.accountIds)
+                        args.addAll(adv.accountIds)
+                    }
+                    if (adv.cardIds.isNotEmpty()) {
+                        val placeholders = adv.cardIds.joinToString(",") { "?" }
+                        add("card_id IN ($placeholders)")
+                        args.addAll(adv.cardIds)
+                    }
+                    if (adv.paymentChannels.isNotEmpty()) {
+                        val placeholders = adv.paymentChannels.joinToString(",") { "?" }
+                        add("source IN ($placeholders)")
+                        args.addAll(adv.paymentChannels.map { it.name })
+                    }
+                }
+                sql.append(instruments.joinToString(" OR ", " AND (", ")"))
             }
             if (adv.categoryIds.isNotEmpty()) {
                 val placeholders = adv.categoryIds.joinToString(",") { "?" }
@@ -133,12 +165,6 @@ object MovementQuerySqlBuilder {
                 val placeholders = adv.sources.joinToString(",") { "?" }
                 sql.append(" AND capture_source IN ($placeholders)")
                 adv.sources.forEach { args.add(it.name) }
-            }
-            if (adv.paymentChannels.isNotEmpty()) {
-                val channels = adv.paymentChannels.map { it.name }
-                val placeholders = channels.joinToString(",") { "?" }
-                sql.append(" AND source IN ($placeholders)")
-                channels.forEach(args::add)
             }
             if (adv.minAmountMinor != null) {
                 sql.append(" AND amount_minor >= ?")

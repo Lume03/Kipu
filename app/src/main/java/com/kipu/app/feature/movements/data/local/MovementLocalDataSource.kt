@@ -82,6 +82,9 @@ class MovementLocalDataSource @Inject constructor(
         return movementDao.getTransactionById(userId, transactionId)?.let { withOutboxStatus(it) }
     }
 
+    suspend fun getHistoryTransactionById(userId: String, transactionId: String): TransactionEntity? =
+        movementDao.getHistoryTransactionById(userId, transactionId)?.let { withOutboxStatus(it) }
+
     override suspend fun getPurchaseTransaction(userId: String, transactionId: String): Transaction? =
         movementDao.getTransactionById(userId, transactionId)?.toDomain()
 

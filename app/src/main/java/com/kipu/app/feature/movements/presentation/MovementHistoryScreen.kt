@@ -762,6 +762,7 @@ fun MovementHistoryRoute(
             onViewPlans = onNavigateToPlans,
             onDismissRecovery = viewModel::onDismissRecovery,
             catalog = filterCatalog,
+            countDraft = viewModel::countFilterDraft,
         )
     }
 }

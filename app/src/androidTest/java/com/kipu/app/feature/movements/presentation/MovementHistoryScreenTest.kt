@@ -368,6 +368,7 @@ class MovementHistoryScreenTest {
             MovementHistoryUiState(accessStatus = com.kipu.app.feature.movements.domain.model.MovementHistoryAccessDecision.Allowed,
                 appliedFilters = AdvancedFiltersState(financialStates = setOf(com.kipu.app.feature.movements.domain.model.MovementFinancialState.VOIDED))),
             onDismiss = {}, onApply = { applied = it; it.validate() }) } }
+        compose.onNodeWithTag("btn_filter_state").performScrollTo().performClick()
         compose.onNodeWithTag("chip_filter_voided").performScrollTo().assertIsSelected()
         compose.onNodeWithTag("btn_reset_advanced_filters").assertIsDisplayed().performClick()
         assertEquals(null, applied)

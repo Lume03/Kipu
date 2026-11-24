@@ -280,15 +280,7 @@ class MovementHistoryViewModel @Inject constructor(
         val (queryText, filterType, _) = basic
         HistoryRequest(
             ownerId = userId,
-            query = MovementHistoryQuery(
-                queryText = queryText.takeIf(String::isNotBlank),
-                fromInclusive = advanced.fromDate,
-                toExclusive = advanced.toDate,
-                types = filterType?.let(::setOf) ?: emptySet(),
-                contextAccountId = navigationAccountId?.takeIf { it in advanced.accountIds },
-                contextPaymentChannel = navigationChannel?.takeIf { it in advanced.paymentChannels },
-                advancedCriteria = advanced.withoutNavigationScope().toHistoryCriteria(),
-            ),
+            query = historyQuery(queryText, filterType, advanced),
             accessRefresh = accessRefresh,
             retry = retry,
             invalidation = 0,
@@ -918,25 +910,44 @@ class MovementHistoryViewModel @Inject constructor(
         val advanced = _advancedFilters.value
         return HistoryRequest(
             ownerId = owner,
-            query = MovementHistoryQuery(
-                queryText = _searchQuery.value.takeIf(String::isNotBlank),
-                fromInclusive = advanced.fromDate,
-                toExclusive = advanced.toDate,
-                types = _selectedFilterType.value?.let(::setOf) ?: emptySet(),
-                contextAccountId = navigationAccountId?.takeIf { it in advanced.accountIds },
-                contextPaymentChannel = navigationChannel?.takeIf { it in advanced.paymentChannels },
-                advancedCriteria = advanced.withoutNavigationScope().toHistoryCriteria(),
-            ),
+            query = historyQuery(_searchQuery.value, _selectedFilterType.value, advanced),
             accessRefresh = _accessRefresh.value,
             retry = _readRetry.value,
             invalidation = _datasetInvalidation.value,
         )
     }
 
-    private fun AdvancedFiltersState.withoutNavigationScope() = copy(
-        accountIds = accountIds - setOfNotNull(navigationAccountId),
-        paymentChannels = paymentChannels - setOfNotNull(navigationChannel),
-    )
+    private fun historyQuery(
+        text: String,
+        type: MovementType?,
+        advanced: AdvancedFiltersState,
+    ): MovementHistoryQuery {
+        val contextAccount = navigationAccountId?.takeIf { it in advanced.accountIds }
+        val contextChannel = navigationChannel?.takeIf { it in advanced.paymentChannels }
+        val isOnlyNavigationScope = advanced.cardIds.isEmpty() &&
+            advanced.accountIds == setOfNotNull(contextAccount) &&
+            advanced.paymentChannels == setOfNotNull(contextChannel)
+        val criteria = if (isOnlyNavigationScope) {
+            advanced.copy(accountIds = emptySet(), paymentChannels = emptySet())
+        } else advanced
+        return MovementHistoryQuery(
+            queryText = text.takeIf(String::isNotBlank),
+            fromInclusive = advanced.fromDate,
+            toExclusive = advanced.toDate,
+            types = type?.let(::setOf) ?: emptySet(),
+            contextAccountId = contextAccount,
+            contextPaymentChannel = contextChannel,
+            advancedCriteria = criteria.toHistoryCriteria(),
+        )
+    }
+
+    suspend fun countFilterDraft(draft: MovementFilterDraft): Long? {
+        val owner = sessionCoordinator.currentOwner?.verifiedUserId ?: return null
+        val filters = draft.validate().filters ?: return null
+        val query = historyQuery(_searchQuery.value, draft.movementType, filters)
+        val result = queryMovementHistoryUseCase?.getHistorySummary(owner, query) ?: return null
+        return result.totalCount.takeIf { sessionCoordinator.currentOwner?.verifiedUserId == owner }
+    }
 
     private fun loadFirstPage(request: HistoryRequest) {
         val owner = request.ownerId

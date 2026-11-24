@@ -7,11 +7,14 @@ import com.kipu.app.feature.accounts.data.local.AccountEntity
 import com.kipu.app.feature.movements.data.OfflineFirstMovementRepository
 import com.kipu.app.feature.movements.data.local.BalanceProjectionStore
 import com.kipu.app.feature.movements.data.local.MovementLocalDataSource
+import com.kipu.app.feature.movements.data.local.MovementQuerySqlBuilder
 import com.kipu.app.feature.movements.data.local.TransactionEntity
 import com.kipu.app.feature.movements.data.sync.MovementSyncScheduler
 import com.kipu.app.feature.movements.domain.MovementRevisionRequestHasher
 import com.kipu.app.feature.movements.domain.TransactionRequestHasher
 import com.kipu.app.feature.movements.domain.model.MovementHistoryCursor
+import com.kipu.app.feature.movements.domain.model.AdvancedHistoryCriteria
+import com.kipu.app.feature.movements.domain.model.WalletPaymentChannel
 import com.kipu.app.feature.movements.domain.model.MovementHistoryQuery
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -140,6 +143,76 @@ class MovementHistoryQueryCostRoomTest {
             println("A16-03 JVM 10k legacy page enrichment p95=${legacyLatencies.sorted()[p95Index]}ms; full batched repository p95=${p95}ms; samples=$latencies")
             assertEquals(1000, collectedIds.size)
             assertEquals(collectedIds.toSet().size, collectedIds.size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun instrumentUnionCountsUniqueMovementsAndKeepsIndividualFiltersAndFreeContext() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, KipuDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val owner = "filter-owner"
+            for (id in listOf("parent", "bank", "other")) {
+                db.accountDao().insert(AccountEntity(
+                    id = id, userId = owner, creationOperationId = "create-$id", alias = id,
+                    type = "BANK", currency = "PEN", presetId = null, color = null, icon = null,
+                    initialBalanceMinorUnits = 0, openedAt = 0, createdAt = 0, updatedAt = 0,
+                ))
+            }
+
+            fun transaction(
+                id: String,
+                account: String? = null,
+                card: String? = null,
+                source: String? = null,
+                category: String = "food",
+                currency: String = "PEN",
+                destination: String? = null,
+            ) = TransactionEntity(
+                id = id, userId = owner, type = if (destination != null || (account != null && card != null)) "TRANSFER" else "EXPENSE",
+                amountMinor = 500,
+                currencyCode = currency, sourceAccountId = account, destinationAccountId = destination,
+                cardId = card, source = source, categoryId = category, occurredAt = 12,
+                operationKind = when {
+                    card == null -> null
+                    account == null -> "CARD_PURCHASE"
+                    else -> "CARD_PAYMENT"
+                },
+                installmentCount = 1.takeIf { card != null && account == null },
+            )
+
+            val dao = db.movementDao()
+            dao.insertTransactions(listOf(
+                transaction("yape", account = "parent", source = "YAPE"),
+                transaction("parent-direct", account = "parent"),
+                transaction("plin", account = "parent", source = "PLIN"),
+                transaction("credit", card = "visa"),
+                transaction("bank", account = "bank"),
+                transaction("destination", account = "other", destination = "bank"),
+                transaction("both", account = "bank", card = "visa"),
+                transaction("wrong-category", card = "visa", category = "travel"),
+                transaction("dollars", card = "visa", currency = "USD"),
+            ))
+
+            suspend fun assertResults(query: MovementHistoryQuery, expected: Set<String>) {
+                val rows = dao.queryTransactions(MovementQuerySqlBuilder.build(owner, query))
+                assertEquals(expected, rows.map { it.id }.toSet())
+                assertEquals(expected.size.toLong(), dao.queryHistoryCounts(MovementQuerySqlBuilder.buildCount(owner, query)).single().totalCount)
+            }
+
+            val wallet = AdvancedHistoryCriteria(paymentChannels = setOf(WalletPaymentChannel.YAPE))
+            assertResults(MovementHistoryQuery(advancedCriteria = wallet), setOf("yape"))
+            assertResults(MovementHistoryQuery(advancedCriteria = AdvancedHistoryCriteria(accountIds = setOf("bank"))),
+                setOf("bank", "destination", "both"))
+            assertResults(MovementHistoryQuery(advancedCriteria = AdvancedHistoryCriteria(cardIds = setOf("visa"))),
+                setOf("credit", "both", "wrong-category", "dollars"))
+            val combined = MovementHistoryQuery(contextPaymentChannel = WalletPaymentChannel.YAPE,
+                advancedCriteria = wallet.copy(accountIds = setOf("bank"), cardIds = setOf("visa"),
+                    categoryIds = setOf("food"), minAmountMinor = 500, maxAmountMinor = 500, currency = "PEN"))
+            assertResults(combined, setOf("yape", "credit", "bank", "destination", "both"))
+            assertResults(combined.toBasicFallback(), setOf("yape"))
         } finally {
             db.close()
         }

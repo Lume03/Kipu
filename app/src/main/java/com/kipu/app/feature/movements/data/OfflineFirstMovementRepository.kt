@@ -264,7 +264,7 @@ class OfflineFirstMovementRepository @Inject constructor(
     override fun observeHistoryInvalidations(): Flow<Unit> = localDataSource.observeHistoryInvalidations()
 
     override suspend fun getHistoryItemById(userId: String, transactionId: String): TransactionItem? {
-        return localDataSource.getTransactionById(userId, transactionId)?.let { entity ->
+        return localDataSource.getHistoryTransactionById(userId, transactionId)?.let { entity ->
             mapEntitiesToItems(userId, listOf(entity)).singleOrNull()
         }
     }

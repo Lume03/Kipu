@@ -8,6 +8,9 @@ import com.kipu.app.feature.movements.domain.model.WalletPaymentChannel
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.ZoneId
+import com.kipu.app.feature.accounts.domain.model.Account
+import com.kipu.app.feature.accounts.domain.model.AccountPreset
+import com.kipu.app.feature.accounts.domain.model.AccountType
 
 data class MovementFilterDraft(
     val accountIds: Set<String> = emptySet(),
@@ -92,4 +95,107 @@ fun MovementSyncStatus.uiLabel(): String = when (this) {
     MovementSyncStatus.IN_FLIGHT -> "Sincronizando"
     MovementSyncStatus.CONFLICT -> "Revisar cambios"
     MovementSyncStatus.FAILED_PERMANENT -> "Requiere revisión"
+}
+
+internal enum class MovementDatePreset(val label: String) {
+    TODAY("Hoy"), THIS_MONTH("Este mes"), LAST_MONTH("Mes pasado"), LAST_7("Últimos 7 días"),
+    LAST_30("Últimos 30 días"), CUSTOM("Personalizado");
+
+    fun range(today: LocalDate): Pair<LocalDate, LocalDate>? = when (this) {
+        TODAY -> today to today
+        THIS_MONTH -> today.withDayOfMonth(1) to today.withDayOfMonth(today.lengthOfMonth())
+        LAST_MONTH -> today.withDayOfMonth(1).minusMonths(1) to today.withDayOfMonth(1).minusDays(1)
+        LAST_7 -> today.minusDays(6) to today
+        LAST_30 -> today.minusDays(29) to today
+        CUSTOM -> null
+    }
+
+    fun matches(draft: MovementFilterDraft, today: LocalDate): Boolean =
+        range(today)?.let { (from, to) -> draft.fromDate == from.toString() && draft.toDate == to.toString() } == true
+
+    fun apply(draft: MovementFilterDraft, today: LocalDate): MovementFilterDraft =
+        range(today)?.let { (from, to) -> draft.copy(fromDate = from.toString(), toDate = to.toString()) } ?: draft
+}
+
+internal fun MovementFilterDraft.withAmount(min: String, max: String, availableCurrencies: Set<String>) =
+    copy(minAmount = min, maxAmount = max, currency = filterAmountCurrency(currency, availableCurrencies))
+
+internal fun filterAmountCurrency(selected: String?, available: Set<String>): String =
+    selected ?: (available.singleOrNull() ?: "PEN")
+
+internal fun Account.walletFilterChannel(): WalletPaymentChannel? =
+    if (type != AccountType.DIGITAL_WALLET) null else when (preset) {
+        AccountPreset.YAPE -> WalletPaymentChannel.YAPE
+        AccountPreset.PLIN -> WalletPaymentChannel.PLIN
+        else -> null
+    }
+
+/** Affiliated wallets use the bank account in the ledger. Their payment channel identifies them. */
+internal fun MovementFilterDraft.withInstruments(
+    accounts: Set<String>,
+    cards: Set<String>,
+    walletChannelsById: Map<String, WalletPaymentChannel>,
+): MovementFilterDraft = copy(
+    accountIds = accounts - walletChannelsById.keys,
+    cardIds = cards,
+    paymentChannels = accounts.mapNotNull(walletChannelsById::get).toSet(),
+)
+
+internal fun String.toFilterDate(): LocalDate? = runCatching { LocalDate.parse(this) }.getOrNull()
+
+internal fun MovementFilterDraft.visibleResultCount(
+    rows: List<com.kipu.app.feature.movements.domain.model.TransactionItem>,
+    allowed: Boolean,
+): Int {
+    val zone = ZoneId.systemDefault()
+    val from = fromDate.toFilterDate()?.atStartOfDay(zone)?.toInstant()?.toEpochMilli()
+    val to = toDate.toFilterDate()?.plusDays(1)?.atStartOfDay(zone)?.toInstant()?.toEpochMilli()
+    val min = MoneyInputParser.parseMinorUnits(minAmount)
+    val max = MoneyInputParser.parseMinorUnits(maxAmount)
+    val hasInstruments = accountIds.isNotEmpty() || cardIds.isNotEmpty() || paymentChannels.isNotEmpty()
+    return rows.count { item ->
+        val tx = item.transaction
+        if (movementType != null && tx.type != movementType) return@count false
+        if (from != null && tx.occurredAt < from) return@count false
+        if (to != null && tx.occurredAt >= to) return@count false
+        if (!allowed) return@count true
+        if (hasInstruments && tx.sourceAccountId !in accountIds && tx.destinationAccountId !in accountIds &&
+            tx.cardId !in cardIds && paymentChannels.none { it.name == tx.paymentChannel }) return@count false
+        if (categoryIds.isNotEmpty() && tx.categoryId !in categoryIds) return@count false
+        if (merchantIds.isNotEmpty() && tx.merchantId !in merchantIds && tx.merchantProvisionalText !in merchantIds) return@count false
+        if (sources.isNotEmpty() && tx.captureSource !in sources) return@count false
+        if ((min != null || max != null) && currency != null && tx.currency != currency) return@count false
+        if (min != null && tx.amountMinor < min) return@count false
+        if (max != null && tx.amountMinor > max) return@count false
+        if (financialStates.isNotEmpty() && tx.status.toFinancialFilterState() !in financialStates) return@count false
+        if (syncStatuses.isNotEmpty() && tx.syncStatus !in syncStatuses) return@count false
+        true
+    }
+}
+
+private fun com.kipu.app.feature.movements.domain.model.TransactionStatus.toFinancialFilterState(): MovementFinancialState =
+    when (this) {
+        com.kipu.app.feature.movements.domain.model.TransactionStatus.ACTIVE,
+        com.kipu.app.feature.movements.domain.model.TransactionStatus.CONFIRMED -> MovementFinancialState.CONFIRMED
+        com.kipu.app.feature.movements.domain.model.TransactionStatus.REVISED -> MovementFinancialState.REVISED
+        com.kipu.app.feature.movements.domain.model.TransactionStatus.VOIDED -> MovementFinancialState.VOIDED
+        com.kipu.app.feature.movements.domain.model.TransactionStatus.FAILED -> MovementFinancialState.LEGACY_FAILED
+    }
+
+internal fun MovementFinancialState.filterLabel(): String = when (this) {
+    MovementFinancialState.LEGACY_FAILED -> "No registrado"
+    else -> uiLabel()
+}
+
+internal fun com.kipu.app.feature.movements.domain.model.MovementSource.filterLabel(): String =
+    if (this == com.kipu.app.feature.movements.domain.model.MovementSource.OCR) "Foto de comprobante"
+    else label
+
+internal fun MovementSyncStatus.filterLabel(): String = when (this) {
+    MovementSyncStatus.MIGRATED_LOCAL -> "Solo en este dispositivo"
+    MovementSyncStatus.PENDING -> "Por enviar"
+    MovementSyncStatus.IN_FLIGHT -> "Enviando"
+    MovementSyncStatus.CONFLICT -> "Cambios en conflicto"
+    MovementSyncStatus.FAILED_PERMANENT -> "No se pudo sincronizar"
+    MovementSyncStatus.SYNCED -> uiLabel()
 }
