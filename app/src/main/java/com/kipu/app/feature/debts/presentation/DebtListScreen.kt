@@ -76,6 +76,11 @@ import com.kipu.app.ui.component.OptionFilterButton
 import com.kipu.app.ui.component.OptionFilterSheet
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.OptionFilterButton
+import com.kipu.app.ui.component.OptionFilterSheet
+import com.kipu.app.ui.component.PlanningEmptyCard
+import com.kipu.app.ui.component.PlanningIdeaTile
+import com.kipu.app.ui.component.PlanningIdeasSection
 import com.kipu.app.ui.component.formatMinorUnits
 import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.theme.CalmEmeraldColors
@@ -180,7 +185,7 @@ fun DebtListScreen(
                     }
                 }
                 debts.isEmpty() -> {
-                    item(key = "empty") { DebtEmptyCard(onRegister = { requestCreate(null) }) }
+                    item(key = "empty") { DebtEmptyCard() }
                     item(key = "empty_types") {
                         DebtTypeShortcuts(
                             onPayable = { requestCreate(DebtObligationType.PAYABLE) },
@@ -350,7 +355,19 @@ private fun DebtFilterRow(
 }
 
 @Composable
-private fun DebtEmptyCard(onRegister: () -> Unit) {
+private fun DebtEmptyCard() {
+    PlanningEmptyCard(
+        icon = Icons.Default.AccountBalance,
+        title = "Aún no tienes deudas",
+        body = "Anota lo que debes o te deben y sigue cada pago.",
+        hint = "Toca + para anotar una.",
+        modifier = Modifier.testTag("debt_empty_state"),
+    )
+}
+
+/** Entry to the dues screen: neutral calendar tile, count and amount, overdue in red. */
+@Composable
+private fun UpcomingDuesEntry(headline: DueHeadline, onClick: () -> Unit) {
     val colors = rememberPlanningColors()
     Card(
         modifier = Modifier.fillMaxWidth().testTag("debt_empty_state"),
@@ -398,55 +415,14 @@ private fun DebtEmptyCard(onRegister: () -> Unit) {
 @Composable
 private fun DebtTypeShortcuts(onPayable: () -> Unit, onReceivable: () -> Unit) {
     val colors = rememberPlanningColors()
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        DebtTypeShortcut(
-            title = "Yo debo",
-            description = "Préstamos, cuotas, familiares",
-            icon = Icons.AutoMirrored.Filled.CallMade,
-            tint = colors.expenseText,
-            background = colors.expenseBg,
-            onClick = onPayable,
-            modifier = Modifier.weight(1f).fillMaxHeight().testTag("debt_shortcut_payable"),
-        )
-        DebtTypeShortcut(
-            title = "Me deben",
-            description = "Dinero que prestaste",
-            icon = Icons.AutoMirrored.Filled.CallReceived,
-            tint = colors.incomeText,
-            background = colors.incomeBg,
-            onClick = onReceivable,
-            modifier = Modifier.weight(1f).fillMaxHeight().testTag("debt_shortcut_receivable"),
-        )
-    }
-}
-
-@Composable
-private fun DebtTypeShortcut(
-    title: String,
-    description: String,
-    icon: ImageVector,
-    tint: Color,
-    background: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = rememberPlanningColors()
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(role = Role.Button, onClickLabel = "Registrar", onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, colors.borderSubtle),
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            DebtTypeBadgeIcon(icon, tint, background, size = 40)
-            Column {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text(description, style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
-            }
-        }
-    }
+    PlanningIdeasSection(
+        tiles = listOf(
+            PlanningIdeaTile("debt_shortcut_payable", Icons.AutoMirrored.Filled.CallMade, "Yo debo", "Préstamos, cuotas, familiares",
+                colors.expenseBg, colors.expenseText, onPayable),
+            PlanningIdeaTile("debt_shortcut_receivable", Icons.AutoMirrored.Filled.CallReceived, "Me deben", "Dinero que prestaste",
+                colors.incomeBg, colors.incomeText, onReceivable),
+        ),
+    )
 }
 
 @Composable

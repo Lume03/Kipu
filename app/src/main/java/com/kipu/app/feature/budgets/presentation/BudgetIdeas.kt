@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.SportsEsports
@@ -28,9 +29,11 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.kipu.app.ui.component.PlanningIdeaTile
+import com.kipu.app.ui.component.PlanningIdeasSection
 import com.kipu.app.ui.theme.PastelTone
 import com.kipu.app.ui.theme.at
-import com.kipu.app.ui.theme.rememberCalmEmeraldColors
+import com.kipu.app.ui.theme.rememberPlanningColors
 import com.kipu.app.ui.theme.rememberPastelTones
 import java.text.Normalizer
 import java.util.Locale
@@ -52,7 +55,9 @@ internal enum class BudgetIdea(
     TRANSPORT("transport", "Transporte y gasolina", 250, "Transporte", "transporte", Icons.Default.DirectionsCar, 1),
     LEISURE("leisure", "Ocio y salidas", 200, "Ocio", "ocio", Icons.Default.SportsEsports, 3);
 
-    val suggestion: String get() = "S/ $limitMajor / mes sugerido"
+    val shortTitle: String get() = if (this == LEISURE) title else budgetName
+
+    val suggestion: String get() = "S/ $limitMajor al mes"
 
     fun tone(tones: List<PastelTone>) = tones.at(toneIndex)
 
@@ -77,47 +82,15 @@ internal enum class BudgetIdea(
 }
 
 @Composable
-internal fun BudgetIdeasSection(onPick: (BudgetIdea) -> Unit, modifier: Modifier = Modifier) {
-    val colors = rememberCalmEmeraldColors()
+internal fun BudgetIdeasSection(onPick: (BudgetIdea) -> Unit, onOther: () -> Unit, modifier: Modifier = Modifier) {
     val tones = rememberPastelTones()
-    Column(modifier.fillMaxWidth().testTag("budget_ideas"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.padding(start = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Icons.Outlined.Lightbulb, contentDescription = null, tint = colors.primaryDeep, modifier = Modifier.size(16.dp))
-            Text(
-                "Ideas para empezar", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
-                color = colors.secondaryMuted, modifier = Modifier.semantics { heading() },
-            )
-        }
-        BudgetIdea.entries.forEach { idea ->
+    val primaryTile = rememberPlanningColors().incomeBg
+    PlanningIdeasSection(
+        tiles = BudgetIdea.entries.map { idea ->
             val tone = idea.tone(tones)
-            Surface(
-                onClick = { onPick(idea) },
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, colors.borderSubtle),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("budget_idea_${idea.key}"),
-            ) {
-                Row(
-                    Modifier.padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Surface(color = tone.tile, shape = RoundedCornerShape(12.dp), modifier = Modifier.size(40.dp)) {
-                        Box(contentAlignment = Alignment.Center) { Icon(idea.icon, contentDescription = null, tint = tone.ink, modifier = Modifier.size(20.dp)) }
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(idea.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = colors.primaryText)
-                        Text(idea.suggestion, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = colors.primaryDeep)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp), color = colors.incomeBg, border = BorderStroke(1.dp, colors.incomeBorder),
-                        modifier = Modifier.heightIn(min = 40.dp),
-                    ) {
-                        Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                            Text("+ Añadir", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = colors.incomeText)
-                        }
-                    }
-                }
-            }
-        }
-    }
+            PlanningIdeaTile("budget_idea_${idea.key}", idea.icon, idea.shortTitle, idea.suggestion, tone.tile, tone.ink) { onPick(idea) }
+        } + PlanningIdeaTile("budget_idea_other", Icons.Default.Add, "Otro presupuesto", "Tú decides", primaryTile, MaterialTheme.colorScheme.primary, onOther),
+        modifier = modifier,
+        containerTag = "budget_ideas",
+    )
 }

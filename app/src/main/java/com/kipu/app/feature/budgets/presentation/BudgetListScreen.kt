@@ -4,8 +4,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
@@ -36,22 +36,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.ui.graphics.Color
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kipu.app.feature.budgets.domain.BudgetStatus
 import com.kipu.app.ui.component.KipuCard
+import com.kipu.app.ui.component.PlanningEmptyCard
 import com.kipu.app.ui.theme.rememberPlanningColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -158,7 +159,7 @@ fun BudgetListScreen(
                 // Inside Planificación the central (+) already creates for the open tab, so no second button here.
                 if (!embedded) item { CreateButton(state.quota.isAtLimit, requestCreate) }
                 item { EmptyBudgets() }
-                item { BudgetIdeasSection(onPick = requestIdea) }
+                item { BudgetIdeasSection(onPick = requestIdea, onOther = requestCreate) }
             }
             is BudgetListUiState.Content -> LazyColumn(
                 Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp).testTag("budget_items"),
@@ -172,7 +173,7 @@ fun BudgetListScreen(
                 if (visible.isEmpty()) {
                     if (state.items.isEmpty() && !embedded) item { CreateButton(state.quota.isAtLimit, requestCreate) }
                     item { EmptyBudgets() }
-                    if (state.items.isEmpty()) item { BudgetIdeasSection(onPick = requestIdea) }
+                    if (state.items.isEmpty()) item { BudgetIdeasSection(onPick = requestIdea, onOther = requestCreate) }
                 }
                 items(visible, key = { it.id }) { item ->
                     BudgetSummaryCard(item, onOpen = { onOpenBudget(item.id) }, onOptions = { optionsId = item.id })
@@ -265,38 +266,13 @@ private fun QuotaCard(quota: BudgetQuotaState) {
 
 @Composable
 private fun EmptyBudgets() {
-    KipuCard(
-        modifier = Modifier.fillMaxWidth().testTag("budget_empty"),
-        shape = RoundedCornerShape(20.dp),
-        borderColor = null,
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(Modifier.size(108.dp).padding(4.dp)) {
-                Surface(shape = RoundedCornerShape(26.dp), color = com.kipu.app.ui.theme.rememberPlanningColors().incomeBg, modifier = Modifier.size(92.dp)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(progress = { 0.28f }, modifier = Modifier.size(52.dp), strokeWidth = 8.dp,
-                            color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                    }
-                }
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.BottomEnd).size(36.dp)) {
-                    Icon(Icons.Default.Add, null, Modifier.padding(6.dp), tint = MaterialTheme.colorScheme.onPrimary)
-                }
-            }
-            Text("Todavía no tienes presupuestos activos", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            Text(
-                "Pon un límite de gasto por periodo, para todo o para una categoría, y mira cuánto llevas. " +
-                    "Un presupuesto es solo planificación: no mueve dinero.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-        }
-    }
+    PlanningEmptyCard(
+        icon = Icons.Default.PieChart,
+        title = "Aún no tienes presupuestos",
+        body = "Pon un límite de gasto y mira cuánto llevas. No mueve tu dinero.",
+        hint = "Toca + para crear el primero.",
+        modifier = Modifier.testTag("budget_empty"),
+    )
 }
 
 @Composable
