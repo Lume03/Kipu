@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -107,6 +109,7 @@ fun GoalListScreen(
     onDiscardGoalConflict: (String) -> Unit = onOpenGoal,
     onAdjustGoalConflict: (String) -> Unit = onEditGoal,
     onResolveGoalConflict: (String) -> Unit = onOpenGoal,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val colors = rememberPlanningColors()
     val sections = state.displaySections()
@@ -161,6 +164,7 @@ fun GoalListScreen(
         when {
             state.isLoading -> CircularProgressIndicator(Modifier.padding(padding).padding(24.dp))
             else -> LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {

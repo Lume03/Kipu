@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -60,6 +62,7 @@ import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -87,11 +90,11 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.kipu.app.ui.component.WithKipuPickerLocale
 import com.kipu.app.R
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
@@ -106,6 +109,7 @@ import com.kipu.app.feature.analytics.domain.CurrencyComparison
 import com.kipu.app.feature.analytics.domain.PeriodResult
 import com.kipu.app.feature.categories.presentation.components.MerchantPickerBottomSheet
 import com.kipu.app.feature.categories.presentation.components.MerchantPickerState
+import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.presentation.AccountSelectorBottomSheet
 import com.kipu.app.feature.movements.presentation.AccountSelectorDefaults
 import com.kipu.app.feature.movements.presentation.AccountSelectorPurpose
@@ -114,21 +118,23 @@ import com.kipu.app.feature.movements.presentation.MovementFiltersCatalogViewMod
 import com.kipu.app.feature.movements.presentation.MovementReferenceOption
 import com.kipu.app.feature.movements.presentation.PastelCategoryPickerBottomSheet
 import com.kipu.app.feature.movements.presentation.ReferenceSelector
-import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.KipuEmptyState
 import com.kipu.app.ui.component.KipuErrorState
 import com.kipu.app.ui.component.KipuFilterChip
+import com.kipu.app.ui.component.KipuMainTopBar
+import com.kipu.app.ui.component.KipuMainTopBarAction
 import com.kipu.app.ui.component.KipuSkeletonBlock
 import com.kipu.app.ui.component.LocalBalanceMasked
-import com.kipu.app.ui.component.RootTabTopBar
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.RootTabTopBar
+import com.kipu.app.ui.component.WithKipuPickerLocale
 import com.kipu.app.ui.component.formatMinorUnits
 import com.kipu.app.ui.component.loadingSemantics
 import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.theme.at
-import com.kipu.app.ui.theme.rememberPastelTones
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
+import com.kipu.app.ui.theme.rememberPastelTones
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -258,24 +264,49 @@ fun AnalyticsScreen(
     val currency = currencies.firstOrNull { it.name == currencyName } ?: currencies.firstOrNull() ?: Currency.PEN
     val periodLabel = periodPillLabel(selection, ui, today, monthNames)
 
+    val listState = rememberLazyListState()
+
     CompositionLocalProvider(LocalBalanceMasked provides masked) {
         Scaffold(
             modifier = modifier.testTag(ANALYTICS_SCREEN_TAG),
             containerColor = colors.background,
             topBar = {
                 RootTabTopBar {
-                    AnalyticsHeader(
-                        periodLabel = periodLabel,
-                        periodEnabled = state !is AnalyticsUiState.Locked && state !is AnalyticsUiState.NoOwner,
-                        masked = masked,
-                        onToggleMask = { masked = !masked },
-                        onPeriod = { showPeriod = true },
-                        onNavigateBack = onNavigateBack,
-                    )
+                    val periodEnabled = state !is AnalyticsUiState.Locked && state !is AnalyticsUiState.NoOwner
+                    if (onNavigateBack == null) {
+                        KipuMainTopBar(
+                            title = stringResource(R.string.analytics_title),
+                            scrolled = listState.canScrollBackward,
+                        ) {
+                            AnalyticsMainPeriodPill(
+                                label = periodLabel,
+                                enabled = periodEnabled,
+                                onClick = { showPeriod = true },
+                            )
+                            KipuMainTopBarAction(
+                                icon = if (masked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                onClick = { masked = !masked },
+                                contentDescription = stringResource(
+                                    if (masked) R.string.analytics_show_amounts else R.string.analytics_hide_amounts
+                                ),
+                                modifier = Modifier.testTag(ANALYTICS_MASK_TOGGLE_TAG),
+                            )
+                        }
+                    } else {
+                        AnalyticsHeader(
+                            periodLabel = periodLabel,
+                            periodEnabled = periodEnabled,
+                            masked = masked,
+                            onToggleMask = { masked = !masked },
+                            onPeriod = { showPeriod = true },
+                            onNavigateBack = onNavigateBack,
+                        )
+                    }
                 }
             },
         ) { padding ->
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize().padding(padding),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -380,6 +411,44 @@ private fun periodPillLabel(selection: AnalyticsRequest, ui: AnalyticsSelectionU
         val wholeMonth = period.start.dayOfMonth == 1 && period.endInclusive == minOf(YearMonth.from(period.start).atEndOfMonth(), today)
         if (wholeMonth) YearMonth.from(period.start).shortLabel(monthNames)
         else stringResource(R.string.analytics_range_label, period.start.dayMonth(monthNames), period.endInclusive.dayMonth(monthNames))
+    }
+}
+
+@Composable
+private fun AnalyticsMainPeriodPill(label: String, enabled: Boolean, onClick: () -> Unit) {
+    val colors = rememberCalmEmeraldColors()
+    val description = stringResource(R.string.analytics_period_pill_desc, label)
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .widthIn(max = 124.dp)
+            .height(40.dp)
+            .clip(shape)
+            .background(colors.surfaceCard)
+            .border(BorderStroke(1.dp, colors.borderSubtle), shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description }
+            .testTag(ANALYTICS_PERIOD_TAG)
+            .padding(start = 12.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = colors.primaryText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics {},
+        )
+        Icon(
+            Icons.Outlined.ExpandMore,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(22.dp),
+        )
     }
 }
 

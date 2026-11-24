@@ -1,7 +1,5 @@
 package com.kipu.app.navigation
 
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -20,28 +18,27 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Flag
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PieChart
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,7 +47,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -64,13 +60,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import com.kipu.app.feature.budgets.presentation.BudgetListScreen
-import com.kipu.app.feature.budgets.presentation.BudgetListViewModel
 import com.kipu.app.feature.budgets.presentation.BudgetListUiState
+import com.kipu.app.feature.budgets.presentation.BudgetListViewModel
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.presentation.DebtListScreen
 import com.kipu.app.feature.debts.presentation.DebtListViewModel
 import com.kipu.app.feature.goals.presentation.GoalListScreen
 import com.kipu.app.feature.goals.presentation.GoalListViewModel
+import com.kipu.app.ui.component.KipuMainTopBar
+import com.kipu.app.ui.component.KipuMainTopBarAction
 import com.kipu.app.ui.component.RootTabTopBar
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.KipuEasingTokens
@@ -144,12 +142,31 @@ internal fun PlanningRootContent(navController: NavController, backStackEntry: N
         onPauseOrDispose { }
     }
 
+    val goalListState = rememberLazyListState()
+    val budgetListState = rememberLazyListState()
+    val debtListState = rememberLazyListState()
+
     Column(Modifier.fillMaxSize().testTag("planning_screen")) {
         RootTabTopBar {
-            PlanningHeader(
-                onNotifications = navController::navigateToNotifications,
-                onSettings = { navController.navigate(PROFILE_SETTINGS_ROUTE) },
-            )
+            KipuMainTopBar(
+                title = "Planificación",
+                scrolled = when (selectedTab) {
+                    PlanningTab.GOALS -> goalListState.canScrollBackward
+                    PlanningTab.BUDGETS -> budgetListState.canScrollBackward
+                    PlanningTab.DEBTS -> debtListState.canScrollBackward
+                },
+            ) {
+                KipuMainTopBarAction(
+                    icon = Icons.Outlined.Notifications,
+                    onClick = navController::navigateToNotifications,
+                    contentDescription = "Notificaciones",
+                )
+                KipuMainTopBarAction(
+                    icon = Icons.Outlined.Settings,
+                    onClick = { navController.navigate(PROFILE_SETTINGS_ROUTE) },
+                    contentDescription = "Configuraci?n",
+                )
+            }
         }
         androidx.compose.material3.TextButton(
             onClick = { navController.navigate("recurrences") },
@@ -163,6 +180,7 @@ internal fun PlanningRootContent(navController: NavController, backStackEntry: N
         RetainedRootTabs(selectedTabIndex = selectedTabIndex, pageCount = PlanningTab.entries.size) {
             RetainedRootPage(active = selectedTab == PlanningTab.GOALS) {
                 GoalListScreen(
+                    listState = goalListState,
                     state = goalState,
                     onNavigateBack = { navController.popBackStack() },
                     onCreateGoal = { navController.navigate(GOAL_CREATE_ROUTE) },
@@ -187,6 +205,7 @@ internal fun PlanningRootContent(navController: NavController, backStackEntry: N
             }
             RetainedRootPage(active = selectedTab == PlanningTab.BUDGETS) {
                 BudgetListScreen(
+                    listState = budgetListState,
                     state = budgetState,
                     onNavigateBack = { navController.popBackStack() },
                     onCreateBudget = { navController.navigate(BUDGET_CREATE_ROUTE) },
@@ -204,6 +223,7 @@ internal fun PlanningRootContent(navController: NavController, backStackEntry: N
             }
             RetainedRootPage(active = selectedTab == PlanningTab.DEBTS) {
                 DebtListScreen(
+                    listState = debtListState,
                     debts = debtState.debts,
                     isLoading = debtState.isLoading,
                     onDebtAction = { id, action ->
@@ -233,29 +253,6 @@ internal fun PlanningRootContent(navController: NavController, backStackEntry: N
             }
         }
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PlanningHeader(onNotifications: () -> Unit, onSettings: () -> Unit) {
-    TopAppBar(
-        title = {
-            Text(
-                "Planificación",
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.semantics { heading() },
-            )
-        },
-        actions = {
-            IconButton(onClick = onNotifications) {
-                Icon(Icons.Default.Notifications, contentDescription = "Notificaciones")
-            }
-            IconButton(onClick = onSettings) {
-                Icon(Icons.Default.Settings, contentDescription = "Configuración")
-            }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-    )
 }
 
 /**

@@ -1,24 +1,21 @@
 package com.kipu.app.feature.accounts.presentation.dashboard
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,7 +29,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -57,7 +53,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -81,6 +76,8 @@ import com.kipu.app.feature.accounts.presentation.detail.DeleteInstrumentSheet
 import com.kipu.app.feature.movements.presentation.QuickMovementBottomSheet
 import com.kipu.app.feature.notifications.presentation.UnreadNotificationBadge
 import com.kipu.app.ui.component.KipuErrorState
+import com.kipu.app.ui.component.KipuMainTopBar
+import com.kipu.app.ui.component.KipuMainTopBarAction
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.RootTabTopBar
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
@@ -152,6 +149,8 @@ fun DashboardScreen(
 
     val toggleMasked: () -> Unit = { onToggleMasked?.invoke() ?: viewModel.toggleMasked() }
 
+    val listState = rememberLazyListState()
+
     CompositionLocalProvider(LocalBalanceMasked provides isMasked) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -159,6 +158,8 @@ fun DashboardScreen(
                 RootTabTopBar {
                     DashboardTopBar(
                         displayName = displayName,
+                        scrolled = !state.isLoading && !instruments.isLoading &&
+                            (state.errorMessage == null || state.dashboardData != null) && listState.canScrollBackward,
                         unreadNotificationCount = unreadNotificationCount,
                         onNavigateToNotifications = onNavigateToNotifications,
                         onNavigateToSettings = onNavigateToSettings,
@@ -210,6 +211,7 @@ fun DashboardScreen(
                             Text(if (pendingRecurringPayments == 1) "1 pago recurrente pendiente" else "$pendingRecurringPayments pagos recurrentes pendientes")
                         }
                         DashboardContent(
+                            listState = listState,
                             data = state.dashboardData,
                             instruments = instruments,
                             creditNotifications = creditNotifications,
@@ -287,105 +289,51 @@ fun DashboardScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DashboardTopBar(
     displayName: String?,
+    scrolled: Boolean,
     unreadNotificationCount: Int,
     onNavigateToNotifications: () -> Unit,
     onNavigateToSettings: () -> Unit,
 ) {
     val emeraldColors = rememberCalmEmeraldColors()
     val initials = dashboardInitials(displayName)
-    val settingsContentDescription = stringResource(R.string.settings_access_content_description)
-    val compactLayout = isCompactAccountsLayout()
-    val profileAvatar: @Composable () -> Unit = {
-        Surface(
-            shape = CircleShape,
-            color = emeraldColors.incomeBg,
-            border = BorderStroke(1.5.dp, emeraldColors.incomeBorder),
-            modifier = Modifier.size(46.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (initials != null) {
-                    Text(
-                        text = initials,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold, fontSize = 15.sp),
-                        color = emeraldColors.primaryDeep,
-                    )
-                } else {
-                    Icon(Icons.Outlined.PersonOutline, contentDescription = null,
-                        tint = emeraldColors.primaryDeep, modifier = Modifier.size(24.dp))
-                }
-            }
-        }
-    }
-    val topBarActions: @Composable () -> Unit = {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // The badge and settings control keep their 48dp touch targets in both layouts.
-            UnreadNotificationBadge(
-                unreadCount = unreadNotificationCount,
-                onClick = onNavigateToNotifications,
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            IconButton(
-                onClick = onNavigateToSettings,
-                modifier = Modifier.size(48.dp).semantics { contentDescription = settingsContentDescription },
+    KipuMainTopBar(
+        title = "Mi dinero",
+        scrolled = scrolled,
+        subtitle = "Bienvenido",
+        leading = {
+            Surface(
+                shape = CircleShape,
+                color = emeraldColors.incomeBg,
+                border = BorderStroke(1.5.dp, emeraldColors.incomeBorder),
+                modifier = Modifier.size(46.dp),
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = emeraldColors.surfaceCard,
-                    border = BorderStroke(1.dp, emeraldColors.borderSubtle),
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = null,
-                            tint = emeraldColors.primaryText,
-                            modifier = Modifier.size(20.dp),
+                Box(contentAlignment = Alignment.Center) {
+                    if (initials != null) {
+                        Text(
+                            text = initials,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold, fontSize = 15.sp),
+                            color = emeraldColors.primaryDeep,
                         )
+                    } else {
+                        Icon(Icons.Outlined.PersonOutline, contentDescription = null,
+                            tint = emeraldColors.primaryDeep, modifier = Modifier.size(24.dp))
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
-        }
-    }
-
-    FlowRow(
-        modifier = Modifier.fillMaxWidth().background(emeraldColors.background).statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        maxItemsInEachRow = if (compactLayout) 1 else 2,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
+        },
     ) {
-        Row(
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            profileAvatar()
-            Column(Modifier.weight(1f)) {
-                if (!compactLayout) {
-                    Text(
-                        text = "Bienvenido",
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                        color = emeraldColors.secondaryMuted,
-                    )
-                }
-                Text(
-                    text = "Mi dinero",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold, fontSize = 21.sp),
-                    color = emeraldColors.primaryText,
-                    maxLines = if (compactLayout) 2 else 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Box(Modifier.weight(0.55f), contentAlignment = Alignment.CenterEnd) {
-            topBarActions()
-        }
+        UnreadNotificationBadge(
+            unreadCount = unreadNotificationCount,
+            onClick = onNavigateToNotifications,
+        )
+        KipuMainTopBarAction(
+            icon = Icons.Outlined.Settings,
+            onClick = onNavigateToSettings,
+            contentDescription = stringResource(R.string.settings_access_content_description),
+        )
     }
 }
 
@@ -435,6 +383,7 @@ internal fun EmptyDashboardContent(
 /** H1–H6: hero, calendar, plan, accounts with their wallets, credit cards and archive. */
 @Composable
 private fun DashboardContent(
+    listState: LazyListState = rememberLazyListState(),
     data: FinancialDashboardData?,
     instruments: InstrumentsUiState,
     creditNotifications: List<CreditUtilizationNotification>,
@@ -518,6 +467,7 @@ private fun DashboardContent(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),

@@ -17,38 +17,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.rounded.NorthEast
-import androidx.compose.material.icons.rounded.SouthWest
-import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.runtime.key
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.semantics.heading
-import com.kipu.app.ui.component.BrandLogo
-import com.kipu.app.ui.component.KipuBrand
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.NorthEast
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SouthWest
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Surface
-import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,15 +52,19 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -80,12 +76,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.R
@@ -93,27 +91,31 @@ import com.kipu.app.feature.categories.presentation.components.MerchantAvatar
 import com.kipu.app.feature.categories.presentation.components.MerchantLogoDrawables
 import com.kipu.app.feature.categories.presentation.components.MovementCategoryIconAvatar
 import com.kipu.app.feature.categories.presentation.components.getMerchantVisualProfile
+import com.kipu.app.feature.movements.domain.isRefundEligible
 import com.kipu.app.feature.movements.domain.model.MovementSyncStatus
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.model.TransactionItem
 import com.kipu.app.feature.movements.domain.model.TransactionStatus
 import com.kipu.app.feature.movements.domain.model.WalletPaymentChannel
-import com.kipu.app.feature.movements.domain.isRefundEligible
 import com.kipu.app.feature.recurrences.presentation.RecurrenceLifecycleScreen
 import com.kipu.app.feature.recurrences.presentation.RecurrencePresentationState
 import com.kipu.app.feature.recurrences.presentation.RecurrencePresentationViewModel
 import com.kipu.app.feature.recurrences.presentation.RecurrenceRegistrationScreen
+import com.kipu.app.ui.component.BrandLogo
+import com.kipu.app.ui.component.KipuBrand
 import com.kipu.app.ui.component.KipuEmptyState
 import com.kipu.app.ui.component.KipuErrorState
+import com.kipu.app.ui.component.KipuMainTopBar
+import com.kipu.app.ui.component.KipuMainTopBarAction
 import com.kipu.app.ui.component.KipuOfflineBanner
 import com.kipu.app.ui.component.KipuPendingSyncTag
 import com.kipu.app.ui.component.KipuSkeletonBlock
 import com.kipu.app.ui.component.LocalBalanceMasked
-import com.kipu.app.ui.component.RootTabTopBar
-import com.kipu.app.ui.component.MovementAvatarPresentation
-import com.kipu.app.ui.component.loadingSemantics
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.MovementAvatarPresentation
+import com.kipu.app.ui.component.RootTabTopBar
 import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.loadingSemantics
 import com.kipu.app.ui.component.movementAvatarPresentation
 import com.kipu.app.ui.component.rememberNetworkOffline
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
@@ -140,6 +142,7 @@ fun MovementHistoryRoute(
     onReauthenticate: () -> Unit = {},
     onOpenRecurrence: ((String) -> Unit)? = null,
     onOpenRecurrences: (() -> Unit)? = null,
+    isMainTab: Boolean = true,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val remoteSession by viewModel.remoteSession.collectAsStateWithLifecycle()
@@ -217,66 +220,101 @@ fun MovementHistoryRoute(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             RootTabTopBar {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = stringResource(R.string.movements_title),
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = emeraldColors.primaryText,
-                        )
-                    },
-                    actions = {
+                if (isMainTab) {
+                    KipuMainTopBar(
+                        title = stringResource(R.string.movements_title),
+                        scrolled = listState.canScrollBackward,
+                    ) {
                         onNavigateToImport?.let { openImport ->
-                            IconButton(
+                            KipuMainTopBarAction(
+                                icon = Icons.Rounded.FileUpload,
                                 onClick = openImport,
+                                contentDescription = null,
                                 modifier = Modifier
-                                    .size(48.dp)
                                     .testTag("btn_import_movements")
                                     .semantics { contentDescription = "Importar movimientos" },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.FileUpload,
-                                    contentDescription = null,
-                                    tint = emeraldColors.primaryText,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
+                            )
                         }
-                        IconButton(
+                        KipuMainTopBarAction(
+                            icon = if (masked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                             onClick = onToggleMasked,
+                            contentDescription = null,
                             modifier = Modifier
-                                .size(48.dp)
                                 .testTag("btn_toggle_amounts")
                                 .semantics {
                                     role = Role.Switch
                                     contentDescription = if (masked) "Mostrar importes" else "Ocultar importes"
                                 },
-                        ) {
-                            Icon(
-                                imageVector = if (masked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                contentDescription = null,
-                                tint = emeraldColors.primaryText,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
-                        IconButton(
+                        )
+                        KipuMainTopBarAction(
+                            icon = Icons.Rounded.Settings,
                             onClick = onNavigateToSettings,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .semantics { contentDescription = settingsContentDescription },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = null,
-                                tint = emeraldColors.secondaryMuted,
-                                modifier = Modifier.size(22.dp),
+                            contentDescription = null,
+                            modifier = Modifier.semantics { contentDescription = settingsContentDescription },
+                        )
+                    }
+                } else {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = stringResource(R.string.movements_title),
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = emeraldColors.primaryText,
                             )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = emeraldColors.background),
-                )
+                        },
+                        actions = {
+                            onNavigateToImport?.let { openImport ->
+                                IconButton(
+                                    onClick = openImport,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("btn_import_movements")
+                                        .semantics { contentDescription = "Importar movimientos" },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FileUpload,
+                                        contentDescription = null,
+                                        tint = emeraldColors.primaryText,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = onToggleMasked,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("btn_toggle_amounts")
+                                    .semantics {
+                                        role = Role.Switch
+                                        contentDescription = if (masked) "Mostrar importes" else "Ocultar importes"
+                                    },
+                            ) {
+                                Icon(
+                                    imageVector = if (masked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = null,
+                                    tint = emeraldColors.primaryText,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = onNavigateToSettings,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .semantics { contentDescription = settingsContentDescription },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = null,
+                                    tint = emeraldColors.secondaryMuted,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = emeraldColors.background),
+                    )
+                }
             }
         },
         containerColor = emeraldColors.background,

@@ -16,11 +16,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,6 +34,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.kipu.app.ui.component.KipuMainTopBarAction
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 
 /** Counts above this value collapse to "99+" so the pill never grows past three glyphs. */
@@ -47,7 +46,7 @@ internal fun unreadBadgeText(count: Int): String =
 /**
  * Bell button with the unread counter (KIP-16).
  *
- * The bell sits in its own 44dp circle and the counter is drawn as a sibling *above* that circle,
+ * The bell sits in its own 40dp circle and the counter is drawn as a sibling *above* that circle,
  * anchored to its top-end corner, so the circular shape can never clip it. The pill grows towards
  * the bell (start side) as digits are added: 1 digit is a perfect 18dp circle, 2 digits and "99+"
  * become a pill. A ring in the card colour separates it from the bell outline.
@@ -71,27 +70,15 @@ fun UnreadNotificationBadge(
 
     // 48dp keeps the minimum touch target; nothing in this box clips.
     Box(modifier = modifier.size(48.dp), contentAlignment = Alignment.Center) {
-        Surface(
+        KipuMainTopBarAction(
+            icon = Icons.Outlined.Notifications,
             onClick = onClick,
-            shape = CircleShape,
-            color = palette.surfaceCard,
-            border = BorderStroke(1.dp, palette.borderSubtle),
-            modifier = Modifier
-                .size(44.dp)
-                .semantics {
-                    contentDescription = description
-                    role = Role.Button
-                },
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Outlined.Notifications,
-                    contentDescription = null,
-                    tint = palette.primaryText,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        }
+            contentDescription = null,
+            modifier = Modifier.semantics {
+                contentDescription = description
+                role = Role.Button
+            },
+        )
         AnimatedVisibility(
             visible = visibleCount > 0,
             enter = if (disableMotion) EnterTransition.None else scaleIn(initialScale = 0.6f) + fadeIn(),

@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -82,6 +84,7 @@ fun BudgetListScreen(
     onEditBudget: (String) -> Unit = onOpenBudget,
     onFinishBudget: (String) -> Unit = onOpenBudget,
     onDeleteBudget: (String) -> Unit = onOpenBudget,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     var optionsId by rememberSaveable { mutableStateOf<String?>(null) }
     var showQuotaDialog by rememberSaveable { mutableStateOf(false) }
@@ -151,7 +154,8 @@ fun BudgetListScreen(
                 tag = "budget_error",
             )
             is BudgetListUiState.Empty -> LazyColumn(
-                Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
+                state = listState,
+                modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 // Premium has no quota to show; an empty item would still add a gap above the list.
@@ -162,7 +166,8 @@ fun BudgetListScreen(
                 item { BudgetIdeasSection(onPick = requestIdea, onOther = requestCreate) }
             }
             is BudgetListUiState.Content -> LazyColumn(
-                Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp).testTag("budget_items"),
+                state = listState,
+                modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp).testTag("budget_items"),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 val visible = state.items.filter { it.status == BudgetStatus.ACTIVE }
