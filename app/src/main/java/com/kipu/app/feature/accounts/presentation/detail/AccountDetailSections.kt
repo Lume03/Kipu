@@ -3,8 +3,6 @@ package com.kipu.app.feature.accounts.presentation.detail
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,19 +31,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.kipu.app.core.finance.domain.MoneyInputParser
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.accounts.domain.model.Account
 import com.kipu.app.feature.accounts.domain.model.AccountPreset
@@ -63,6 +64,7 @@ import com.kipu.app.feature.movements.presentation.privateAmount
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import com.kipu.app.ui.component.symbol
+import com.kipu.app.ui.component.formatMinorUnits
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 
 private fun Account.subtitle(): String {
@@ -194,26 +196,26 @@ internal fun AccountQuickActions(
 }
 
 @Composable
-internal fun AccountOpeningBalanceRow(account: Account, enabled: Boolean, onCorrect: () -> Unit) {
-    val colors = rememberCalmEmeraldColors()
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = colors.surfaceCard,
-        border = BorderStroke(1.dp, colors.borderSubtle),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Saldo inicial", style = MaterialTheme.typography.labelLarge, color = colors.secondaryMuted)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                MoneyText(account.initialBalance, style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                TextButton(onClick = onCorrect, enabled = enabled,
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("correct_opening_balance")
-                        .semantics { contentDescription = "Corregir saldo inicial" }) {
-                    Text("Corregir")
-                }
-            }
+internal fun TransportQuickActions(onRecharge: () -> Unit, onRegisterFare: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = onRecharge, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+            Text("Recargar")
         }
+        OutlinedButton(onClick = onRegisterFare, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+            Text("Registrar pasaje")
+        }
+    }
+}
+
+@Composable
+internal fun AdjustCurrentBalanceRow(enabled: Boolean, onAdjust: () -> Unit) {
+    OutlinedButton(
+        onClick = onAdjust,
+        enabled = enabled,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("adjust_current_balance"),
+    ) {
+        Text("Ajustar saldo actual", fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -347,22 +349,42 @@ private fun ReadOnlyKindRow(icon: ImageVector, text: String, modifier: Modifier 
     }
 }
 
-/** C6: audited opening balance correction. Keeps the reverse + adjustment semantics of the app. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun OpeningBalanceCorrectionSheet(
-    account: Account,
-    currentBalance: Money?,
-    amountText: String,
-    amountError: String?,
-    parsedMinorUnits: Long?,
-    onAmountChange: (String) -> Unit,
+internal fun CurrentBalanceAdjustmentSheet(
+    accountAlias: String?,
+    currentBalance: Money,
+    effectiveOpeningMinor: Long,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-    effectiveOpeningMinor: Long = account.initialBalance.minorUnits,
+    onConfirm: (Long) -> Unit,
 ) {
     val colors = rememberCalmEmeraldColors()
-    val difference = parsedMinorUnits?.let { it - effectiveOpeningMinor }
+    var amountText by remember { mutableStateOf("") }
+    var submitted by remember { mutableStateOf(false) }
+    val onAmountChange: (String) -> Unit = {
+        amountText = it
+        submitted = false
+    }
+    val input = amountText.trim()
+    val realMinor = if (input.startsWith('-')) {
+        MoneyInputParser.parseMinorUnits(input.drop(1))?.let { -it }
+    } else {
+        MoneyInputParser.parseMinorUnits(input)
+    }
+    val adjustment = realMinor?.let { CurrentBalanceAdjustment(currentBalance.minorUnits, it, effectiveOpeningMinor) }
+    val amountError = if (submitted) {
+        when {
+            adjustment == null -> "Ingresa un importe válido con hasta dos decimales."
+            adjustment.correctedOpeningMinor < 0L ->
+                "Ese saldo es demasiado bajo para ajustarlo. Revisa los movimientos de la cuenta."
+            adjustment.correctedOpeningMinor > Money.MAX_MONEY_MINOR ->
+                "Ese saldo supera el importe que Kipu puede ajustar."
+            else -> null
+        }
+    } else {
+        null
+    }
+    val difference = adjustment?.differenceMinor
     KipuBottomSheet(
         onDismissRequest = onDismiss,
         header = {
@@ -371,7 +393,7 @@ internal fun OpeningBalanceCorrectionSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "Corregir saldo inicial",
+                    "Ajustar saldo actual",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
@@ -383,46 +405,55 @@ internal fun OpeningBalanceCorrectionSheet(
         },
         footer = {
             Button(
-                onClick = onConfirm,
+                onClick = {
+                    if (adjustment != null && adjustment.correctedOpeningMinor in 0..Money.MAX_MONEY_MINOR) {
+                        if (adjustment.differenceMinor == 0L) onDismiss() else onConfirm(adjustment.correctedOpeningMinor)
+                    } else {
+                        submitted = true
+                    }
+                },
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = colors.primaryDeep, contentColor = colors.onPrimaryDeep),
-                modifier = Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp).testTag("apply_opening_correction"),
-            ) { Text("Aplicar corrección", fontWeight = FontWeight.Bold) }
+                modifier = Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp).testTag("apply_balance_adjustment"),
+            ) { Text("Aplicar ajuste", fontWeight = FontWeight.Bold) }
         },
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (accountAlias != null) {
+                Text(accountAlias, style = MaterialTheme.typography.titleSmall)
+            }
             Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Saldo inicial registrado", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    MoneyText(Money(effectiveOpeningMinor, account.currency), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Saldo en Kipu", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    MoneyText(currentBalance, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
             }
             OutlinedTextField(
                 value = amountText,
                 onValueChange = onAmountChange,
-                label = { Text("Saldo inicial correcto (${account.currency.name})") },
-                prefix = { Text(account.currency.symbol() + " ") },
+                label = { Text("Saldo real hoy") },
+                prefix = { Text(currentBalance.currency.symbol() + " ") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 visualTransformation = if (LocalBalanceMasked.current) PasswordVisualTransformation() else VisualTransformation.None,
                 isError = amountError != null,
                 supportingText = amountError?.let { { Text(it) } },
                 shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().testTag("opening_amount")
-                    .privateAmount(LocalBalanceMasked.current, true, "Saldo inicial oculto", onAmountChange),
+                modifier = Modifier.fillMaxWidth().testTag("real_balance_amount")
+                    .privateAmount(LocalBalanceMasked.current, true, "Saldo real oculto", onAmountChange),
             )
             if (difference != null && difference != 0L) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Diferencia", style = MaterialTheme.typography.bodyMedium, color = colors.secondaryMuted)
                     MoneyText(
-                        amount = (if (difference > 0) "+" else "-") + com.kipu.app.ui.component.formatMinorUnits(kotlin.math.abs(difference)),
-                        currencySymbol = account.currency.symbol(),
+                        amount = (if (difference > 0) "+" else "-") + formatMinorUnits(kotlin.math.abs(difference)),
+                        currencySymbol = currentBalance.currency.symbol(),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = if (difference > 0) colors.incomeText else colors.expenseText,
@@ -430,79 +461,17 @@ internal fun OpeningBalanceCorrectionSheet(
                 }
             }
             Surface(shape = RoundedCornerShape(14.dp), color = colors.incomeBg) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Se conserva el movimiento de apertura original y se registra su reverso junto con el importe corregido. Tu historial no se borra.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.incomeText,
-                    )
-                    if (currentBalance != null && difference != null && !account.isArchived) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Saldo actual", style = MaterialTheme.typography.bodyMedium, color = colors.incomeText)
-                            MoneyText(currentBalance, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = colors.incomeText)
-                            Text("→", color = colors.incomeText)
-                            MoneyText(
-                                Money(currentBalance.minorUnits + difference, currentBalance.currency),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.incomeText,
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = "Kipu registra un ajuste por la diferencia; tus movimientos no cambian.",
+                    modifier = Modifier.padding(14.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.incomeText,
+                )
             }
             Spacer(Modifier.size(4.dp))
         }
     }
 }
-
-/** C7-C8: archive confirmation body notes (affiliated wallets and remaining balance). */
-@Composable
-internal fun ColumnScope.ArchiveAccountNotes(
-    affiliatedWallets: List<Account>,
-    remainingBalance: Money?,
-) {
-    val colors = rememberCalmEmeraldColors()
-    affiliatedWallets.forEach { wallet ->
-        ArchiveNote("${wallet.alias} está afiliada a esta cuenta y comparte su saldo.", colors.warningBg, colors.warningText)
-    }
-    if (remainingBalance != null && remainingBalance.minorUnits > 0L) {
-        Surface(shape = RoundedCornerShape(12.dp), color = colors.warningBg, modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Aún tiene saldo:", style = MaterialTheme.typography.bodySmall, color = colors.warningText)
-                    MoneyText(remainingBalance, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = colors.warningText)
-                }
-                Text(
-                    "Considera transferirlo antes de archivar.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.warningText,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ArchiveNote(text: String, container: Color, content: Color) {
-    Surface(shape = RoundedCornerShape(12.dp), color = container, modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = content,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-        )
-    }
-}
-
 
 /** C10 / T loading: placeholders shaped like the final content, announced once to TalkBack. */
 @Composable

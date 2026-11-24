@@ -357,7 +357,7 @@ class AccountsViewModel @Inject constructor(
             recordOpeningAdjustmentUseCase(accountId, correctedAmount, correctedDate).fold(
                 onSuccess = {
                     _eventChannel.send(
-                        AccountUiEvent.ShowMessage("Saldo inicial corregido · Pendiente de sincronización"),
+                        AccountUiEvent.ShowMessage("Saldo actualizado"),
                     )
                     onSuccess()
                 },

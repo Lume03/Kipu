@@ -722,6 +722,7 @@ fun MovementHistoryRoute(
             onViewPlans = onNavigateToPlans,
             onDismissRecovery = viewModel::onDismissRecovery,
             catalog = filterCatalog,
+            countDraft = viewModel::countFilterDraft,
         )
     }
 }
@@ -773,7 +774,7 @@ fun TransactionRow(
     val legacyTitle = when (tx.legacyKind) {
         "OPENING" -> "Saldo inicial"
         "ADJUSTMENT" -> "Ajuste de saldo"
-        "REVERSAL" -> "Reversión de apertura"
+        "REVERSAL" -> "Reversión"
         "CARD_PAYMENT_CASH" -> "Pago de tarjeta"
         else -> null
     }

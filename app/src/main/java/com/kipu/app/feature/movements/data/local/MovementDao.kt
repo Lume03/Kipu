@@ -411,7 +411,8 @@ interface MovementDao {
     @Query(
         """
         SELECT source_account_id FROM transactions
-        WHERE user_id = :userId AND status = 'ACTIVE' AND source_account_id IS NOT NULL
+        WHERE user_id = :userId AND status = 'ACTIVE' AND source_account_id IS NOT NULL AND
+        """ + VISIBLE_MOVEMENT_HISTORY + """
         GROUP BY source_account_id
         ORDER BY COUNT(*) DESC, source_account_id ASC
         LIMIT 1

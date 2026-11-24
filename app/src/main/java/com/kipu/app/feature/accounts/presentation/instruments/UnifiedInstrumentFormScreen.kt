@@ -1109,7 +1109,7 @@ fun UnifiedInstrumentFormScreen(
                     }
                     if (kind != InstrumentKind.WALLET || !walletAffiliated) {
                         Column(Modifier.bringIntoViewRequester(amountBringIntoViewRequester), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AddFormLabel("Saldo inicial", "Opcional · por defecto 0", isError = balanceError != null)
+                            AddFormLabel("Saldo actual", "Opcional · por defecto 0", isError = balanceError != null)
                             AddFormTextField(
                                 value = balanceInput,
                                 onValueChange = { balanceInput = it; balanceError = null },
@@ -1117,7 +1117,7 @@ fun UnifiedInstrumentFormScreen(
                                 prefix = currencySymbol(currency),
                                 keyboardType = KeyboardType.Decimal,
                                 errorMessage = balanceError,
-                                hint = "Es el dinero que tienes hoy en esta cuenta. Podrás corregirlo luego.",
+                                hint = "Lo que tienes hoy en esta cuenta. Podrás ajustarlo cuando quieras.",
                             )
                         }
                     }

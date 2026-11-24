@@ -126,16 +126,16 @@ class AccountDetailScreenTest {
     }
 
     @Test
-    fun maskedOpeningCorrectionKeepsTheStoredAmountPrivateAndAcceptsExplicitInput() {
+    fun maskedBalanceAdjustmentKeepsTheStoredAmountPrivateAndAcceptsExplicitInput() {
         var correctedAmount: Long? = null
         setScreen(account(), masked = true, onCorrectOpeningBalance = { correctedAmount = it })
-        compose.onNodeWithTag("correct_opening_balance").performScrollTo().performClick()
-        compose.onAllNodesWithText("100.00", substring = true).assertCountEquals(0)
-        compose.onNodeWithContentDescription("Saldo inicial oculto").performSemanticsAction(SemanticsActions.SetText) {
+        compose.onNodeWithTag("adjust_current_balance").performScrollTo().performClick()
+        compose.onAllNodesWithText("25.00", substring = true).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Saldo real oculto").performSemanticsAction(SemanticsActions.SetText) {
             it(AnnotatedString("12.50"))
         }
-        compose.onNodeWithText("Aplicar corrección").performClick()
-        compose.runOnIdle { assertEquals(1_250L, correctedAmount) }
+        compose.onNodeWithTag("apply_balance_adjustment").performClick()
+        compose.runOnIdle { assertEquals(8_750L, correctedAmount) }
     }
 
     @Test
@@ -212,18 +212,18 @@ class AccountDetailScreenTest {
     }
 
     @Test
-    fun openingBalanceChangesOnlyAfterExplicitAuditedCorrectionConfirmation() {
+    fun balanceChangesOnlyAfterExplicitAdjustmentConfirmation() {
         var correctedAmount: Long? = null
         setScreen(account = account(), onCorrectOpeningBalance = { correctedAmount = it })
 
-        compose.onNodeWithTag("correct_opening_balance").performScrollTo().performClick()
-        compose.onNodeWithText("Se conserva el movimiento de apertura original", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Saldo inicial correcto (PEN)").performTextReplacement("12.50")
+        compose.onNodeWithTag("adjust_current_balance").performScrollTo().performClick()
+        compose.onNodeWithText("Kipu registra un ajuste por la diferencia", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("real_balance_amount").performTextReplacement("12.50")
         compose.runOnIdle { assertEquals(null, correctedAmount) }
 
-        compose.onNodeWithText("Aplicar corrección").performClick()
+        compose.onNodeWithTag("apply_balance_adjustment").performClick()
 
-        compose.runOnIdle { assertEquals(1_250L, correctedAmount) }
+        compose.runOnIdle { assertEquals(8_750L, correctedAmount) }
     }
 
     @Test

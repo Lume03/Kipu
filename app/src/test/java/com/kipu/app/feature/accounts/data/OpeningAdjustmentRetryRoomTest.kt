@@ -1,9 +1,15 @@
 package com.kipu.app.feature.accounts.data
 
 import com.kipu.app.core.finance.domain.model.*
+import com.kipu.app.feature.accounts.data.local.FinancialMovementEntity
 import com.kipu.app.feature.accounts.data.sync.InstrumentSyncScheduler
 import com.kipu.app.feature.accounts.domain.model.*
 import com.kipu.app.feature.accounts.domain.usecase.RecordOpeningAdjustment
+import com.kipu.app.feature.movements.data.local.MovementQuerySqlBuilder
+import com.kipu.app.feature.movements.data.local.TransactionEntity
+import com.kipu.app.feature.movements.domain.model.AdvancedHistoryCriteria
+import com.kipu.app.feature.movements.domain.model.MovementHistoryQuery
+import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.testing.CreditDatabaseFixture
 import io.mockk.*
 import java.time.Instant
@@ -39,6 +45,74 @@ class OpeningAdjustmentRetryRoomTest {
         repository.recordOpeningAdjustment(account.id, Money(30000, Currency.PEN), date, f.operation()).getOrThrow()
         assertEquals(30000L, repository.observeEffectiveOpeningMinor(f.owner, account.id.value).first())
         assertEquals(10000L, f.db.accountDao().getById(f.owner, account.id.value)!!.initialBalanceMinorUnits)
+    }
+
+    @Test fun `opening and its corrections stay in the ledger but are excluded from history summaries`() = runBlocking {
+        create()
+        repository.recordOpeningAdjustment(account.id, Money(11200, Currency.PEN), date, f.operation()).getOrThrow()
+        repository.recordOpeningAdjustment(account.id, Money(0, Currency.PEN), date, f.operation()).getOrThrow()
+
+        val financial = f.db.financialMovementDao()
+        val history = f.db.movementDao()
+        val facts = financial.observeByAccount(f.owner, account.id.value).first()
+        assertEquals(5, facts.size)
+        assertEquals(0L, financial.getAccountBalance(f.owner, account.id.value))
+        for (fact in facts.filter { it.amountMinorUnits != 0L }) {
+            val visibleId = "legacy:${fact.id}"
+            assertNotNull(history.getTransactionById(f.owner, visibleId))
+            assertNull(history.getHistoryTransactionById(f.owner, visibleId))
+        }
+        assertNull(history.getMostUsedSourceAccountId(f.owner))
+
+        val amountByType = mapOf(MovementType.INCOME to 2000L, MovementType.EXPENSE to 700L)
+        history.insertTransactions(amountByType.map { (type, amount) ->
+            TransactionEntity(type.name, f.owner, type.name, amount, "PEN", sourceAccountId = account.id.value,
+                occurredAt = date.toEpochMilli())
+        })
+        val month = MovementHistoryQuery(fromInclusive = date.toEpochMilli(), toExclusive = date.toEpochMilli() + 1)
+        val scopedSearch = month.copy(
+            contextAccountId = account.id.value,
+            queryText = account.alias,
+            advancedCriteria = AdvancedHistoryCriteria(minAmountMinor = 1, currency = "PEN"),
+        )
+        for (query in listOf(month, scopedSearch)) {
+            assertEquals(amountByType.keys.map { it.name }.toSet(),
+                history.queryTransactions(MovementQuerySqlBuilder.build(f.owner, query)).map { it.id }.toSet())
+            assertEquals(2L, history.queryHistoryCounts(MovementQuerySqlBuilder.buildCount(f.owner, query)).single().totalCount)
+            assertEquals(1300L, history.queryHistoryNetFlows(MovementQuerySqlBuilder.buildNetFlow(f.owner, query)).single().netAmountMinor)
+            for ((type, amount) in amountByType) {
+                val byType = query.copy(types = setOf(type))
+                assertEquals(amount, history.queryTransactions(MovementQuerySqlBuilder.build(f.owner, byType)).single().amountMinor)
+                assertEquals(1L, history.queryHistoryCounts(MovementQuerySqlBuilder.buildCount(f.owner, byType)).single().totalCount)
+            }
+        }
+    }
+
+    @Test fun `a purchase reversal stays visible even with a purchase adjustment in the same operation`() = runBlocking {
+        val financial = f.db.financialMovementDao()
+        val original = FinancialMovementEntity(
+            id = MovementId.generate().value, operationId = f.operation().value, operationSequence = 0,
+            userId = f.owner, kind = "CREDIT_PURCHASE", amountMinorUnits = -700, currency = "PEN",
+            accountId = f.liabilityId, cardId = f.cardId.value, effectiveAt = date.toEpochMilli() * 1000,
+            createdAt = date.toEpochMilli() * 1000,
+        )
+        val reversal = original.copy(
+            id = MovementId.generate().value, operationId = f.operation().value, kind = "REVERSAL",
+            amountMinorUnits = 700, reversesMovementId = original.id,
+        )
+        financial.insertRaw(original)
+        financial.insert(reversal)
+        financial.insertRaw(reversal.copy(
+            id = MovementId.generate().value, operationSequence = 1, kind = "ADJUSTMENT",
+            amountMinorUnits = -400, reversesMovementId = null, adjustsMovementId = original.id,
+        ))
+
+        val history = f.db.movementDao()
+        val query = MovementHistoryQuery()
+        val reversalId = "legacy:${reversal.id}"
+        assertEquals(reversalId, history.queryTransactions(MovementQuerySqlBuilder.build(f.owner, query)).single().id)
+        assertEquals(1L, history.queryHistoryCounts(MovementQuerySqlBuilder.buildCount(f.owner, query)).single().totalCount)
+        assertNotNull(history.getHistoryTransactionById(f.owner, reversalId))
     }
 
     @Test fun `card commit succeeds when scheduler fails`() = runBlocking {

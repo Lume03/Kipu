@@ -189,15 +189,16 @@ fun AccountDetailScreen(
     } else {
         null
     }
-    val effectiveOpeningMinor by remember(viewModel, account?.id, account?.userId) {
-        account?.let(viewModel::observeEffectiveOpeningMinor) ?: kotlinx.coroutines.flow.flowOf(null)
-    }.collectAsStateWithLifecycle(initialValue = null)
     val linkedAccount = account?.linkedAccountId?.let { parentId ->
         (instruments.activeAccounts + instruments.archivedAccounts).firstOrNull { it.id == parentId }
     }
     val debitAccount = (card as? DebitCard)?.linkedAccountId?.let { parentId ->
         (instruments.activeAccounts + instruments.archivedAccounts).firstOrNull { it.id == parentId }
     }
+    val adjustmentAccount = balanceAdjustmentAccount(account, linkedAccount, debitAccount)
+    val effectiveOpeningMinor by remember(viewModel, adjustmentAccount?.id, adjustmentAccount?.userId) {
+        adjustmentAccount?.let(viewModel::observeEffectiveOpeningMinor) ?: flowOf(null)
+    }.collectAsStateWithLifecycle(initialValue = null)
     val affiliatedWallets = account?.let { parent ->
         instruments.activeAccounts.filter { it.linkedAccountId == parent.id && it.type == AccountType.DIGITAL_WALLET }
     }.orEmpty()
@@ -329,8 +330,23 @@ fun AccountDetailScreen(
                 )
             }
         },
-        onCorrectOpeningBalance = { correctedAmount ->
+        onSaveWalletAppearance = { alias, preset, digits ->
             account?.let { target ->
+                isSubmitting = true
+                viewModel.updateAppearance(
+                    accountId = target.id,
+                    alias = alias,
+                    preset = preset,
+                    colorToken = if (preset == target.preset) target.colorToken else preset?.defaultColorToken,
+                    iconToken = if (preset == target.preset) target.iconToken else preset?.defaultIconToken,
+                    cardLastFour = digits,
+                )
+            }
+        },
+        onRecharge = { startTransportMovement(recharge = true) },
+        onRegisterFare = { startTransportMovement(recharge = false) },
+        onCorrectOpeningBalance = { correctedAmount ->
+            adjustmentAccount?.let { target ->
                 isSubmitting = true
                 viewModel.recordOpeningAdjustment(
                     accountId = target.id,
@@ -555,7 +571,13 @@ fun AccountDetailContent(
     onRetryCardMovements: () -> Unit = {},
     summaryError: Boolean = false,
     onRetrySummary: () -> Unit = {},
-    effectiveOpeningMinor: Long? = null,
+    onSaveWalletAppearance: (String, AccountPreset?, String) -> Unit = { _, _, _ -> },
+    onRecharge: () -> Unit = {},
+    onRegisterFare: () -> Unit = {},
+    effectiveOpeningMinor: Long? = balanceAdjustmentAccount(account, linkedAccount, debitAccount)?.initialBalance?.minorUnits,
+    onRequestDelete: () -> Unit = {},
+    onTransferBalance: (() -> Unit)? = null,
+    unavailableWalletProviders: Set<AccountPreset> = emptySet(),
 ) {
     val reducedMotion = rememberReducedMotionEnabled()
     val defaultBringIntoViewSpec = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
@@ -575,10 +597,8 @@ fun AccountDetailContent(
     var showArchiveConfirmation by remember(instrumentKey) { mutableStateOf(false) }
     var showReactivateConfirmation by remember(instrumentKey) { mutableStateOf(false) }
     var showAppearanceEditor by remember(instrumentKey) { mutableStateOf(false) }
-    var showOpeningCorrection by remember(instrumentKey) { mutableStateOf(false) }
-    var openingAmount by remember(instrumentKey, effectiveOpeningMinor, account?.initialBalance?.minorUnits) {
-        mutableStateOf((effectiveOpeningMinor ?: account?.initialBalance?.minorUnits)?.let(::formatMinorUnits).orEmpty())
-    }
+    val adjustmentAccount = balanceAdjustmentAccount(account, linkedAccount, debitAccount)
+    var showBalanceAdjustment by remember(instrumentKey, adjustmentAccount?.id) { mutableStateOf(false) }
     val defaultDebitNetwork = remember(account) {
         if (account?.preset == AccountPreset.SCOTIABANK) CardNetwork.MASTERCARD else CardNetwork.VISA
     }
@@ -588,7 +608,6 @@ fun AccountDetailContent(
     var debitDigits by remember(instrumentKey, linkedDebitCard?.id, linkedDebitCard?.lastFourDigits) { mutableStateOf(linkedDebitCard?.lastFourDigits.orEmpty()) }
     var debitDigitsError by remember(instrumentKey) { mutableStateOf<String?>(null) }
     var aliasError by remember(instrumentKey) { mutableStateOf<String?>(null) }
-    var openingAmountError by remember(instrumentKey) { mutableStateOf<String?>(null) }
     val archived = account?.isArchived ?: card?.isArchived ?: false
     val emeraldColors = rememberCalmEmeraldColors()
 
@@ -842,14 +861,27 @@ fun AccountDetailContent(
                         }
                     }
 
-                    account?.let { target ->
+                    if (account != null) {
                         AccountSummaryCard(
-                            account = target,
+                            account = account,
                             currentBalance = currentBalance,
                             linkedAccount = linkedAccount,
                             affiliatedWallets = affiliatedWallets,
                         )
+                    }
 
+                    if (account?.type == AccountType.TRANSPORT_CARD && !archived) {
+                        TransportQuickActions(onRecharge, onRegisterFare)
+                    }
+
+                    if (adjustmentAccount != null) {
+                        AdjustCurrentBalanceRow(
+                            enabled = !isSubmitting && currentBalance != null && effectiveOpeningMinor != null,
+                            onAdjust = { showBalanceAdjustment = true },
+                        )
+                    }
+
+                    account?.let { target ->
                         creditNotifications.forEach { notification ->
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
@@ -869,12 +901,6 @@ fun AccountDetailContent(
                         }
                         AccountQuickActions(
                             onMovements = if (canOpenMovementHistory) ({ onNavigateToMovements(target) }) else null,
-                        )
-
-                        AccountOpeningBalanceRow(
-                            account = target,
-                            enabled = !isSubmitting,
-                            onCorrect = { showOpeningCorrection = true },
                         )
 
                         if (!archived) {
@@ -1061,27 +1087,15 @@ fun AccountDetailContent(
         )
     }
 
-    if (showOpeningCorrection && account != null) {
-        OpeningBalanceCorrectionSheet(
-            account = account,
+    if (showBalanceAdjustment && adjustmentAccount != null && currentBalance != null && effectiveOpeningMinor != null) {
+        CurrentBalanceAdjustmentSheet(
+            accountAlias = adjustmentAccount.alias.takeIf { account?.linkedAccountId != null || card is DebitCard },
             currentBalance = currentBalance,
-            amountText = openingAmount,
-            amountError = openingAmountError,
-            parsedMinorUnits = MoneyInputParser.parseMinorUnits(openingAmount),
-            effectiveOpeningMinor = effectiveOpeningMinor ?: account.initialBalance.minorUnits,
-            onAmountChange = { value ->
-                openingAmount = value
-                openingAmountError = null
-            },
-            onDismiss = { showOpeningCorrection = false },
-            onConfirm = {
-                val amount = MoneyInputParser.parseMinorUnits(openingAmount)
-                if (amount == null) {
-                    openingAmountError = "Ingresa un importe válido con hasta dos decimales."
-                } else {
-                    showOpeningCorrection = false
-                    onCorrectOpeningBalance(amount)
-                }
+            effectiveOpeningMinor = effectiveOpeningMinor,
+            onDismiss = { showBalanceAdjustment = false },
+            onConfirm = { correctedOpening ->
+                showBalanceAdjustment = false
+                onCorrectOpeningBalance(correctedOpening)
             },
         )
     }
