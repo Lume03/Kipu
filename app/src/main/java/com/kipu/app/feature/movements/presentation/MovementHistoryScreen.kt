@@ -1,10 +1,5 @@
 package com.kipu.app.feature.movements.presentation
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -80,7 +75,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -159,45 +153,14 @@ fun MovementHistoryRoute(
     val settingsContentDescription = stringResource(R.string.settings_access_content_description)
     val emeraldColors = rememberCalmEmeraldColors()
     val listState = rememberLazyListState()
-    val context = LocalContext.current
-    val receiptPreferences = remember(context) {
-        context.getSharedPreferences("movement_receipts_v1", Context.MODE_PRIVATE)
-    }
-    val detailItem = uiState.selectedDetail
+    val detailReceipt = rememberMovementReceiptActions(
+        uiState.selectedDetail?.transaction?.userId, uiState.selectedDetail?.transaction?.id,
+    ) { message -> scope.launch { snackbarHostState.showSnackbar(message) } }
     var recurrenceSource by remember { mutableStateOf<TransactionItem?>(null) }
     var showRecurrenceList by remember { mutableStateOf(false) }
     // The editor opens over the list (same screen) so the history stays visible behind its scrim.
     var editingTransactionId by rememberSaveable { mutableStateOf<String?>(null) }
     var editorSession by rememberSaveable { mutableStateOf(0) }
-    var receiptUriText by remember(detailItem?.transaction?.userId, detailItem?.transaction?.id) {
-        mutableStateOf(detailItem?.let { row ->
-            receiptPreferences.getString(movementReceiptPreferenceKey(row), null)
-        })
-    }
-    val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val row = detailItem
-        if (uri != null && row != null) {
-            val isPdf = runCatching { context.contentResolver.getType(uri)?.substringBefore(';') }
-                .getOrNull()
-                ?.let { it == "application/pdf" } ?: true
-            val persisted = isPdf && runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-            }.isSuccess
-            if (persisted) {
-                receiptPreferences.edit()
-                    .putString(movementReceiptPreferenceKey(row), uri.toString())
-                    .apply()
-                receiptUriText = uri.toString()
-                scope.launch { snackbarHostState.showSnackbar("Comprobante PDF guardado en este dispositivo") }
-            } else {
-                scope.launch { snackbarHostState.showSnackbar("No se pudo guardar el acceso al PDF. Elige otro archivo.") }
-            }
-        }
-    }
-
     LaunchedEffect(listState) {
         snapshotFlow {
             val layout = listState.layoutInfo
@@ -612,19 +575,16 @@ fun MovementHistoryRoute(
             },
             onVoid = { viewModel.onCloseDetail(); viewModel.onSelectTransactionForVoid(item) },
             onDiscardRejected = viewModel::onDiscardRejectedMovement,
-            receiptAttached = !receiptUriText.isNullOrBlank(),
-            onAttachReceipt = { receiptPicker.launch(arrayOf("application/pdf")) },
-            onOpenReceipt = {
-                val uri = receiptUriText?.let(Uri::parse)
-                if (uri != null) {
-                    runCatching {
-                        val intent = Intent(Intent.ACTION_VIEW)
-                            .setDataAndType(uri, "application/pdf")
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        context.startActivity(Intent.createChooser(intent, "Abrir comprobante"))
-                    }.onFailure {
-                        scope.launch { snackbarHostState.showSnackbar("No se pudo abrir el comprobante PDF") }
-                    }
+            receiptAttached = detailReceipt.attached,
+            onAttachReceipt = detailReceipt.attach,
+            onOpenReceipt = detailReceipt.open,
+            recurrenceName = recurrenceState.expectedPayments.firstOrNull { it.matchedTransactionId == item.transaction.id }
+                ?.let { payment -> recurrenceState.recurrences.firstOrNull { it.id == payment.recurrenceId } }
+                ?.let { rule -> (rule.templateTransaction["concept"] as? kotlinx.serialization.json.JsonPrimitive)?.content },
+            onOpenRecurrence = {
+                recurrenceState.expectedPayments.firstOrNull { it.matchedTransactionId == item.transaction.id }?.let {
+                    viewModel.onCloseDetail()
+                    onOpenRecurrence?.invoke(it.recurrenceId)
                 }
             },
             onRegisterRecurrence = {
@@ -762,7 +722,6 @@ fun MovementHistoryRoute(
             onViewPlans = onNavigateToPlans,
             onDismissRecovery = viewModel::onDismissRecovery,
             catalog = filterCatalog,
-            countDraft = viewModel::countFilterDraft,
         )
     }
 }
@@ -1225,9 +1184,6 @@ fun TransactionIconAvatar(
         }
     }
 }
-
-private fun movementReceiptPreferenceKey(item: TransactionItem): String =
-    "${item.transaction.userId}:${item.transaction.id}"
 
 /** El campo local va un paso por delante del ViewModel mientras se escribe; solo se resincroniza ante cambios externos. */
 private fun isTypingSearch(field: androidx.compose.ui.text.input.TextFieldValue, published: String): Boolean =
