@@ -109,7 +109,6 @@ import com.kipu.app.feature.accounts.presentation.AccountsViewModel
 import com.kipu.app.feature.accounts.presentation.components.CardStylePresets
 import com.kipu.app.feature.accounts.presentation.components.CardStyleType
 import com.kipu.app.ui.component.CardNetworkLogo
-import com.kipu.app.ui.component.KipuBrand
 import com.kipu.app.ui.component.logoRes
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.KipuMotionTokens
@@ -559,6 +558,11 @@ fun UnifiedInstrumentFormScreen(
 
     fun handleSubmit() {
         if (isSubmitting) return
+        if (kind == InstrumentKind.WALLET && walletProvider in unavailableWalletProviders) return
+        if (quotaFull && kind != InstrumentKind.CASH && kind != InstrumentKind.TRANSPORT && !isAffiliatedWallet) {
+            showQuotaLimit = true
+            return
+        }
         var valid = true
         var firstInvalidRequester: BringIntoViewRequester? = null
 
@@ -713,12 +717,20 @@ fun UnifiedInstrumentFormScreen(
                     maxQuota = instrumentsUiState.maxFreeQuota,
                     onNavigateToPlans = onNavigateToPlans,
                     onSelectSavingsDebit = {
-                        setKind(InstrumentKind.SAVINGS_DEBIT)
-                        currentStep = InstrumentFlowStep.FORM_OTHER
+                        if (quotaFull) {
+                            showQuotaLimit = true
+                        } else {
+                            setKind(InstrumentKind.SAVINGS_DEBIT)
+                            currentStep = InstrumentFlowStep.FORM_OTHER
+                        }
                     },
                     onSelectCreditCard = {
-                        setKind(InstrumentKind.CREDIT_CARD)
-                        currentStep = InstrumentFlowStep.CREDIT_SELECT_BANK
+                        if (quotaFull) {
+                            showQuotaLimit = true
+                        } else {
+                            setKind(InstrumentKind.CREDIT_CARD)
+                            currentStep = InstrumentFlowStep.CREDIT_SELECT_BANK
+                        }
                     },
                     onSelectWallet = {
                         setKind(InstrumentKind.WALLET)
@@ -726,6 +738,10 @@ fun UnifiedInstrumentFormScreen(
                     },
                     onSelectCash = {
                         setKind(InstrumentKind.CASH)
+                        currentStep = InstrumentFlowStep.FORM_OTHER
+                    },
+                    onSelectTransport = onNavigateToNewTransport ?: {
+                        setKind(InstrumentKind.TRANSPORT)
                         currentStep = InstrumentFlowStep.FORM_OTHER
                     },
                     onCancel = onNavigateBack,
@@ -1104,7 +1120,7 @@ fun UnifiedInstrumentFormScreen(
                     AddFormBottomBar(
                         label = if (isSubmitting) "Guardando…" else saveTitle,
                         onClick = ::handleSubmit,
-                        enabled = !isSubmitting,
+                        enabled = !isSubmitting && (kind != InstrumentKind.WALLET || walletProvider !in unavailableWalletProviders),
                         hasErrors = hasFormErrors,
                     )
                 },
@@ -1128,20 +1144,15 @@ fun UnifiedInstrumentFormScreen(
                     if (kind == InstrumentKind.WALLET) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             AddFormLabel("¿Qué billetera usas?")
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                listOf(AccountPreset.YAPE to KipuBrand.YAPE, AccountPreset.PLIN to KipuBrand.PLIN).forEach { (provider, brand) ->
-                                    AddFormWalletProviderCard(
-                                        brand = brand,
-                                        label = provider.defaultName,
-                                        selected = walletProvider == provider,
-                                        onClick = {
-                                            walletProvider = provider
-                                            if (!hasAliasBeenEdited) alias = "Billetera ${provider.defaultName}"
-                                            selectedWalletAccountId = null
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
+                            WalletProviderPicker(
+                                providers = walletProviders,
+                                selected = walletProvider.takeUnless { it in unavailableWalletProviders },
+                                unavailable = unavailableWalletProviders,
+                                onSelect = ::selectWalletProvider,
+                                enabled = !isSubmitting,
+                            )
+                            if (walletProviders.all { it in unavailableWalletProviders }) {
+                                Text("Ya tienes todas las billeteras disponibles.", color = calmColors.secondaryMuted)
                             }
                         }
                     }

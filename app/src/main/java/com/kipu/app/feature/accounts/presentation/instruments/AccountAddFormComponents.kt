@@ -1,5 +1,10 @@
 package com.kipu.app.feature.accounts.presentation.instruments
 
+import com.kipu.app.feature.accounts.domain.model.AccountPreset
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.foundation.layout.Spacer
 import com.kipu.app.feature.accounts.presentation.isCompactAccountsLayout
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -45,10 +50,12 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -266,33 +273,109 @@ internal fun AddFormBankField(bank: BankChoice, onClick: () -> Unit) {
     }
 }
 
-/** Large Yape/Plin selector: logo tile + name, with a check when selected. */
 @Composable
-internal fun AddFormWalletProviderCard(brand: KipuBrand, label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun WalletProviderPicker(
+    providers: List<AccountPreset>,
+    selected: AccountPreset?,
+    unavailable: Set<AccountPreset>,
+    onSelect: (AccountPreset) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val colors = rememberCalmEmeraldColors()
+    val astroPayVariants = listOf(AccountPreset.ASTROPAY, AccountPreset.ASTROPAY_GLOBAL).filter { it in providers }
+    val tiles = providers.filterNot { it == AccountPreset.ASTROPAY_GLOBAL }
+    var inUseHint by remember { mutableStateOf<AccountPreset?>(null) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        tiles.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { provider ->
+                    val variants = if (provider == AccountPreset.ASTROPAY) astroPayVariants else listOf(provider)
+                    val firstAvailable = variants.firstOrNull { it !in unavailable }
+                    AddFormWalletProviderCard(
+                        brand = KipuBrand.from(provider.name),
+                        label = provider.defaultName,
+                        selected = selected in variants,
+                        enabled = enabled,
+                        inUse = firstAvailable == null,
+                        onClick = {
+                            if (firstAvailable == null) inUseHint = provider
+                            else if (selected !in variants) { inUseHint = null; onSelect(firstAvailable) }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        inUseHint?.let { provider ->
+            Text(
+                "Ya tienes ${provider.defaultName} activa. Ábrela desde Dinero para editarla; solo puede haber una por billetera.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.secondaryMuted,
+            )
+        }
+        if (selected in astroPayVariants) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                astroPayVariants.forEachIndexed { index, variant ->
+                    SegmentedButton(
+                        selected = selected == variant,
+                        enabled = enabled && variant !in unavailable,
+                        onClick = { onSelect(variant) },
+                        shape = SegmentedButtonDefaults.itemShape(index, astroPayVariants.size),
+                        colors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = colors.incomeBg,
+                            activeContentColor = colors.primaryDeep,
+                            activeBorderColor = colors.primaryDeep,
+                            inactiveContainerColor = colors.surfaceCard,
+                            inactiveContentColor = colors.primaryText,
+                            inactiveBorderColor = colors.borderSubtle,
+                        ),
+                    ) {
+                        Text(variant.defaultName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddFormWalletProviderCard(brand: KipuBrand?, label: String, selected: Boolean, enabled: Boolean, inUse: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val calmColors = rememberCalmEmeraldColors()
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (selected) calmColors.incomeBg else calmColors.surfaceCard,
         border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) calmColors.primaryDeep else calmColors.borderSubtle),
         modifier = modifier
-            .clickable(role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 48.dp)
+            .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .semantics { this.selected = selected },
     ) {
         Box {
             Column(
-                Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 8.dp),
+                Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                BrandLogo(brand = brand, fallbackName = label, contentDescription = null, size = 72.dp)
-                Text(label, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = calmColors.primaryText)
+                BrandLogo(brand = brand, fallbackName = label, contentDescription = null, size = 40.dp, modifier = Modifier.alpha(if (inUse) 0.45f else 1f))
+                Text(label, style = MaterialTheme.typography.labelLarge, color = if ((enabled && !inUse) || selected) calmColors.primaryText else calmColors.secondaryMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (inUse) {
+                Text(
+                    "Ya agregada",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = calmColors.secondaryMuted,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                        .background(calmColors.background, RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+                )
             }
             if (selected) {
                 Box(
-                    Modifier.align(Alignment.TopEnd).padding(10.dp).size(26.dp).clip(CircleShape).background(calmColors.primaryDeep),
+                    Modifier.align(Alignment.TopEnd).padding(5.dp).size(16.dp).clip(CircleShape).background(calmColors.primaryDeep),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Default.Check, contentDescription = null, tint = calmColors.onPrimaryDeep, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Check, contentDescription = null, tint = calmColors.onPrimaryDeep, modifier = Modifier.size(11.dp))
                 }
             }
         }
@@ -320,12 +403,12 @@ internal fun AddFormBalanceModeCard(
             .clickable(role = Role.RadioButton, onClick = onClick)
             .semantics(mergeDescendants = true) { this.selected = selected },
     ) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(tileColor), contentAlignment = Alignment.Center) {
-                Icon(if (isLink) Icons.Default.Link else Icons.Default.Wallet, contentDescription = null, tint = iconColor, modifier = Modifier.size(26.dp))
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(36.dp).clip(RoundedCornerShape(14.dp)).background(tileColor), contentAlignment = Alignment.Center) {
+                Icon(if (isLink) Icons.Default.Link else Icons.Default.Wallet, contentDescription = null, tint = iconColor, modifier = Modifier.size(20.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = calmColors.primaryText)
+                Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold), color = calmColors.primaryText)
                 Text(description, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = calmColors.secondaryMuted)
             }
             RadioDot(selected)

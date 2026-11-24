@@ -1,5 +1,6 @@
 package com.kipu.app.feature.accounts.presentation.detail
 
+import com.kipu.app.feature.accounts.presentation.instruments.WalletProviderPicker
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -250,6 +251,7 @@ internal fun AccountPresentationCard(
     modifier: Modifier = Modifier,
     debitDigitsField: (@Composable () -> Unit)? = null,
     debitDigitsValid: Boolean = true,
+    unavailableWalletProviders: Set<AccountPreset> = emptySet(),
 ) {
     val colors = rememberCalmEmeraldColors()
     val selectablePresets = AccountPreset.selectableFor(account.type).filter { preset ->
@@ -279,6 +281,16 @@ internal fun AccountPresentationCard(
                     icon = Icons.Rounded.Payments,
                     text = "Cuenta de efectivo · ${account.currency.name}",
                     modifier = Modifier.testTag("cash_presentation"),
+                )
+            } else if (account.type == AccountType.DIGITAL_WALLET) {
+                Text("Proveedor", style = MaterialTheme.typography.titleSmall, color = colors.primaryText)
+                WalletProviderPicker(
+                    providers = selectablePresets,
+                    selected = selectedPreset,
+                    unavailable = unavailableWalletProviders,
+                    onSelect = onPresetSelected,
+                    enabled = !isSubmitting,
+                    modifier = Modifier.testTag("account_preset_selector"),
                 )
             } else if (selectablePresets.isNotEmpty()) {
                 ExposedDropdownMenuBox(
