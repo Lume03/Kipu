@@ -201,12 +201,14 @@ data class DebtDescriptionPatch(
     val dueDate: LocalDate?,
     val notes: String?,
     val expectedRevision: Long,
+    val principalMinor: Long? = null,
 )
 
 sealed interface DebtDetailsEditResult {
     data class Applied(val state: DebtDescriptionState) : DebtDetailsEditResult
     data class Conflict(val currentRevision: Long) : DebtDetailsEditResult
     data class Rejected(val code: String) : DebtDetailsEditResult
+    data class BelowPaidPrincipal(val paidMinor: Long) : DebtDetailsEditResult
 }
 
 sealed interface DebtDeleteResult {

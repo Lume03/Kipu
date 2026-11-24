@@ -32,6 +32,16 @@ data class DebtDueBalanceRow(
 
 @Dao
 interface DebtDao {
+    @Query("""
+        SELECT COALESCE(SUM(CASE WHEN e.principal_delta_minor IS NULL THEN e.amount_minor
+                                 ELSE MAX(0, -e.principal_delta_minor) END), 0)
+        FROM debt_events e
+        LEFT JOIN transactions t ON t.user_id = e.user_id AND t.id = e.transaction_id
+        WHERE e.user_id = :userId AND e.debt_id = :debtId AND e.event_type = 'PAYMENT'
+          AND (t.status IS NULL OR t.status != 'VOIDED')
+    """)
+    suspend fun getPaidPrincipal(userId: String, debtId: String): Long
+
     @Query("SELECT COUNT(*) FROM debt_command_outbox WHERE user_id=:userId AND state NOT IN ('APPLIED','DUPLICATE','COMPLETED','SYNCED','SUCCEEDED')")
     suspend fun countUnresolvedCommands(userId: String): Int
 

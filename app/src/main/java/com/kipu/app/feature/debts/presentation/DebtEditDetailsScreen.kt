@@ -14,8 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -52,6 +50,7 @@ fun DebtEditDetailsScreen(
     onNotesChange: (String) -> Unit,
     onSave: () -> Unit,
     onNavigateBack: () -> Unit,
+    onPrincipalAmountChange: (String) -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -78,7 +77,6 @@ fun DebtEditDetailsScreen(
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("Actualiza los datos de referencia; los movimientos y el saldo se conservan.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedTextField(
                 value = state.counterpartyName,
                 onValueChange = onCounterpartyNameChange,
@@ -86,16 +84,14 @@ fun DebtEditDetailsScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Principal · no editable", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(state.principalAmount, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                }
-            }
+            DebtAmountCard(
+                label = "Principal",
+                amount = state.principalAmount,
+                onAmountChange = onPrincipalAmountChange,
+                currencyCode = state.currencyCode,
+                enabled = !state.isSaving && !state.isLoading && state.revision > 0,
+                tag = "edit-debt-principal",
+            )
             KipuOptionalDateField(
                 value = state.dueDate,
                 onValueChange = onDueDateChange,

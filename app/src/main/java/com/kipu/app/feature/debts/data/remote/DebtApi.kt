@@ -54,6 +54,7 @@ class DebtApi @Inject constructor(
         val RPC_BY_COMMAND = mapOf(
             "OPEN_DEBT" to "open_debt_v1",
             "EDIT_DEBT_DETAILS" to "edit_debt_details_v1",
+            "CORRECT_DEBT_PRINCIPAL" to "correct_debt_principal_v1",
             "DELETE_DEBT_IF_UNREFERENCED" to "delete_debt_if_unreferenced_v1",
             "SETTLE_DEBT" to "settle_debt_v1",
             "SET_DEBT_SCHEDULE" to "set_debt_schedule_v1",

@@ -8,6 +8,25 @@ import androidx.room.Transaction
 
 @Dao
 interface DebtOutboxDao {
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM debt_command_outbox
+            WHERE user_id = :userId AND debt_id = :debtId AND command_type = 'CORRECT_DEBT_PRINCIPAL'
+              AND state NOT IN ('SYNCED', 'DISCARDED'))
+    """)
+    suspend fun hasUnresolvedPrincipalCorrection(userId: String, debtId: String): Boolean
+
+    @Query("""
+        SELECT successor.* FROM debt_command_outbox root_command
+        JOIN debt_command_outbox successor ON successor.user_id = root_command.user_id AND successor.debt_id = root_command.debt_id
+        WHERE root_command.user_id = :userId AND root_command.operation_id = :operationId
+          AND (successor.created_at > root_command.created_at OR
+               (successor.created_at = root_command.created_at AND successor.rowid >= root_command.rowid))
+          AND successor.command_type != 'REMOTE_SNAPSHOT'
+          AND successor.state NOT IN ('SYNCED', 'DISCARDED')
+        ORDER BY successor.created_at DESC, successor.rowid DESC
+    """)
+    suspend fun getUnresolvedCommandSuffix(userId: String, operationId: String): List<DebtOutboxEntity>
+
     @Query("SELECT * FROM debt_command_outbox WHERE user_id=:userId AND debt_id=:debtId AND command_type='REMOTE_SNAPSHOT' AND state='CONFLICT' ORDER BY created_at,rowid")
     suspend fun getRemoteSnapshots(userId: String, debtId: String): List<DebtOutboxEntity>
 

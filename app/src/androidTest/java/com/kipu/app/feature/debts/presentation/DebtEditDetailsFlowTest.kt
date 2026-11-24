@@ -1,7 +1,6 @@
 package com.kipu.app.feature.debts.presentation
 
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -16,11 +15,11 @@ class DebtEditDetailsFlowTest {
     val compose = createComposeRule()
 
     @Test
-    fun descriptiveEditDoesNotExposePrincipalAsEditableAndSavesNotes() {
+    fun descriptiveEditSavesNameAndNotes() {
         val state = mutableStateOf(
             DebtEditUiState(
                 counterpartyName = "Banco local",
-                principalAmount = "S/ 50.00",
+                principalAmount = "50.00",
                 currencyCode = "PEN",
                 revision = 1L,
             ),
@@ -36,12 +35,12 @@ class DebtEditDetailsFlowTest {
                 onNotesChange = { state.value = state.value.copy(notes = it) },
                 onSave = { savedName = state.value.counterpartyName; savedNotes = state.value.notes },
                 onNavigateBack = {},
+                onPrincipalAmountChange = {},
             )
         }
 
         compose.onNodeWithText("Banco local").performTextReplacement("Banco actualizado")
         compose.onNodeWithText("Notas").performTextReplacement("Acuerdo actualizado")
-        compose.onNodeWithText("S/ 50.00").assertIsDisplayed()
         compose.onNodeWithTag("edit-debt-save").performClick()
 
         assertEquals("Banco actualizado", savedName)

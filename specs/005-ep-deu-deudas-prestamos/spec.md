@@ -8,6 +8,8 @@
 
 **Input**: Sprint 5 scope for HU-26, HU-27, HU-28, and HU-29 from Kipu Product Backlog V4.2, supported by process P17 and Architecture and Data V4.2.
 
+**Refined**: 2026-11-23 — Decisión del Owner: «Editar deuda» permite corregir el principal original de una deuda o préstamo con una revisión auditable de la apertura. La amortización conserva su flujo de pago o cobro.
+
 ## User Scenarios & Testing
 
 ### User Story 1 — Registrar y administrar una deuda propia (Priority: P1)
@@ -51,7 +53,7 @@ Como persona usuaria, quiero registrar el dinero que presto y los préstamos his
 
 Como persona usuaria, quiero registrar una amortización o cobranza con principal e interés real separados, para que el saldo de la obligación y mis resultados operativos sean correctos.
 
-**Why this priority**: HU-28 is the only valid way to change principal after opening and is required before HU-29 can mark an obligation settled.
+**Why this priority**: HU-28 governs payment and collection of outstanding principal and supplies the settlement history that HU-29 uses for closure.
 
 **Independent Test**: Apply a partial principal payment and a partial principal collection, including a real-interest amount. Verify that the account changes by the total cash flow, the obligation changes only by principal, and only real interest affects operating income or expense.
 
@@ -63,6 +65,7 @@ Como persona usuaria, quiero registrar una amortización o cobranza con principa
 4. **Given** a user collects S/50 of principal and S/5 of real interest on a RECEIVABLE loan, **When** the user confirms the collection, **Then** cash increases by S/55, the receivable decreases by S/50, and only S/5 is recognized as operating income.
 5. **Given** the outstanding principal is S/30, **When** the user tries to pay or collect S/40 of principal, **Then** the operation is rejected without changing cash, principal, or history.
 6. **Given** a confirmed settlement is later voided or corrected, **When** the correction is applied, **Then** the principal and lifecycle state are recalculated from valid events and the correction remains auditable. *(Decisión Owner 2026-11-05: BUG-003 — anular pago de deuda desde el detalle de la deuda Y desde el movimiento vinculado, misma RPC; reabre la deuda si estaba cerrada)*.
+7. **Given** an active debt or loan without an active schedule has an incorrect opening amount, **When** the user saves a positive principal at least equal to principal already paid or collected, **Then** the app records an auditable opening correction, shows the corrected principal in history, and derives the obligation and any linked account balance from the corrected opening and valid events. A historical opening has no cash effect. Invalid corrections are rejected before saving, and an edit committed offline is queued for synchronization.
 7. **Given** an identical settlement is retried after a connectivity failure, **When** the system receives the retry, **Then** it returns the prior result and does not create a second financial effect.
 
 ---
@@ -105,7 +108,7 @@ Como persona usuaria, quiero planificar cuotas y vencimientos sin que se interpr
 - **FR-003**: A PAYABLE opening MUST ask whether money was received now. If yes, it MUST increase the selected same-currency account and the liability by equal principal amounts without creating operating income. If historical, it MUST create no cash movement.
 - **FR-004**: A new RECEIVABLE opening MUST require an active, user-owned, same-currency source account and MUST decrease that account while increasing receivables by equal principal amounts without creating operating expense.
 - **FR-005**: A historical RECEIVABLE whose disbursement is already reflected in opening balances MUST NOT decrease cash again and MUST retain an auditable opening basis.
-- **FR-006**: The system MUST keep descriptive edits separate from financial corrections; editing a counterparty name or note MUST NOT change principal or confirmed settlements.
+- **FR-006**: The system MUST preserve principal and settlements on descriptive edits. An explicit correction to the original principal MUST preserve the opening and settlement evidence, and append a movement revision and compensating ledger entries when the opening moved cash.
 - **FR-007**: The system MUST derive principal outstanding from the opening amount and valid confirmed principal events. A stored, editable balance MUST NOT override those events.
 - **FR-008**: Every settlement MUST capture principal separately from any real interest and MUST validate that principal is positive and does not exceed the current outstanding principal.
 - **FR-009**: A PAYABLE settlement MUST reduce cash by principal plus real interest, reduce the liability by principal only, and recognize only real interest as operating expense.

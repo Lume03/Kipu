@@ -276,6 +276,7 @@ fun NavGraphBuilder.debtDestinations(navController: NavController) {
         DebtEditDetailsScreen(
             state = state,
             onCounterpartyNameChange = viewModel::onCounterpartyNameChange,
+            onPrincipalAmountChange = viewModel::onPrincipalAmountChange,
             onDueDateChange = viewModel::onDueDateChange,
             onNotesChange = viewModel::onNotesChange,
             onSave = viewModel::save,

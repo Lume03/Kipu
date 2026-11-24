@@ -140,7 +140,7 @@ private fun FixtureForm(scene: Scene, onSave: (LocalDate?) -> Unit = {}) {
             dueDateInput = "2026-11-10", dueDate = LocalDate.parse("2026-11-10"),
         )) }
         val edit = androidx.compose.runtime.remember { mutableStateOf(DebtEditUiState(
-            counterpartyName = "Persona de ejemplo", principalAmount = "S/ 50.00",
+            counterpartyName = "Persona de ejemplo", principalAmount = "50.00",
             currencyCode = "PEN", dueDate = "2026-11-10", revision = 1L,
         )) }
         val dateChanged: (String) -> Unit = { raw -> debt.value = debt.value.copy(
@@ -151,7 +151,7 @@ private fun FixtureForm(scene: Scene, onSave: (LocalDate?) -> Unit = {}) {
             Scene.RECEIVABLE -> ReceivableDebtFormScreen(debt.value, {}, {}, {}, {}, {}, dateChanged, {}, { onSave(debt.value.dueDate) }, {})
             Scene.DEBT_EDIT -> DebtEditDetailsScreen(edit.value, {}, { edit.value = edit.value.copy(dueDate = it) }, {}, {
                 onSave(edit.value.dueDate.takeIf(String::isNotBlank)?.let(LocalDate::parse))
-            }, {})
+            }, {}, {})
             Scene.GOAL_NEW, Scene.GOAL_EDIT -> GoalFormScreen(
                 existingGoal = if (scene == Scene.GOAL_EDIT) fixtureGoal() else null,
                 accounts = emptyList(), isSaving = false, errorMessage = null, onNavigateBack = {},

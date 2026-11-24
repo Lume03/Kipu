@@ -37,7 +37,7 @@ internal fun DebtActionsSheet(
         }
         add(PlanningAction("Ver historial", "Todos los pagos y ajustes registrados", Icons.Default.History, onHistory, tag = "debt_action_history"))
         if (debt.status == DebtLifecycleStatus.ACTIVE) {
-            add(PlanningAction("Editar", "Nombre, vencimiento y nota", Icons.Default.Edit, onEdit, tag = "debt_action_edit"))
+            add(PlanningAction("Editar", "Principal, nombre, vencimiento y nota", Icons.Default.Edit, onEdit, tag = "debt_action_edit"))
             add(PlanningAction("Cerrar deuda", "Resolver el saldo pendiente", Icons.Default.Check, onClose, PlanningActionTone.PRIMARY, tag = "debt_action_close"))
         }
         add(PlanningAction("Eliminar deuda", "Solo sin operaciones relacionadas; conserva tu dinero", Icons.Default.Delete, onManage,

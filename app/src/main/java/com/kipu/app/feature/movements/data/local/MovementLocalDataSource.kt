@@ -637,6 +637,8 @@ class MovementLocalDataSource @Inject constructor(
             "ACTIVE" -> MovementFinancialState.CONFIRMED
             else -> MovementFinancialState.LEGACY_FAILED
         }
+        val debtIncome = entity.type == "INCOME" &&
+            (entity.operationKind ?: entity.legacyKind) == "DEBT_DISBURSEMENT"
         val payload = MovementRevisionPayload(
             type = MovementType.valueOf(entity.type),
             operationKind = entity.operationKind ?: entity.legacyKind?.takeIf {
@@ -644,8 +646,8 @@ class MovementLocalDataSource @Inject constructor(
             },
             amountMinor = entity.amountMinor,
             currency = entity.currencyCode,
-            sourceAccountId = entity.sourceAccountId,
-            destinationAccountId = entity.destinationAccountId,
+            sourceAccountId = entity.sourceAccountId ?: entity.destinationAccountId.takeIf { debtIncome },
+            destinationAccountId = entity.destinationAccountId.takeUnless { debtIncome },
             categoryId = entity.categoryId,
             merchantId = entity.merchantId,
             merchantProvisionalText = entity.merchantProvisionalText,
@@ -793,6 +795,59 @@ class MovementLocalDataSource @Inject constructor(
         userId: String,
         command: MovementRevisionCommand.Revise,
         requestHash: String,
+    ): MovementMutationResult = commitRevisionAtomic(userId, command, requestHash, debtPrincipalCorrection = false)
+
+    internal suspend fun commitDebtPrincipalCorrection(
+        userId: String,
+        command: MovementRevisionCommand.Revise,
+        requestHash: String,
+    ): MovementMutationResult = commitRevisionAtomic(userId, command, requestHash, debtPrincipalCorrection = true)
+
+    internal suspend fun discardDebtPrincipalCorrection(
+        userId: String,
+        transactionId: String,
+        commandId: String,
+        previousRevisionId: String?,
+        restoreSyncStatus: String,
+    ) {
+        val current = movementDao.getTransactionById(userId, transactionId) ?: return
+        val localRevision = current.currentRevisionId?.let { movementDao.getRevision(userId, it) } ?: return
+        if (current.syncStatus == "SYNCED" || localRevision.commandId != commandId) return
+        val previous = checkNotNull(localRevision.previousPayload?.let(MovementRevisionSnapshotCodec::decodeSnapshot))
+        val now = System.currentTimeMillis()
+        val auditId = "discard:$commandId"
+        val restored = current.copy(
+            amountMinor = previous.amountMinor, status = previous.status, revision = localRevision.baseRevision,
+            sourceAccountId = previous.sourceAccountId, destinationAccountId = previous.destinationAccountId,
+            currentRevisionId = previousRevisionId,
+            syncStatus = restoreSyncStatus, updatedAt = now,
+        )
+        movementDao.insertRevision(TransactionRevisionEntity(
+            userId, auditId, transactionId, auditId, "REVISE", current.revision, current.revision + 1,
+            MovementRevisionSnapshotCodec.encode(current), MovementRevisionSnapshotCodec.encode(restored),
+            "DEBT_PRINCIPAL_CORRECTION_DISCARDED", "RECONCILIATION", now,
+        ))
+        val entries = movementDao.getLedgerEntriesForTransaction(userId, transactionId).associateBy { it.id }
+        val effects = movementDao.getLedgerEffects(userId, transactionId).filter { it.revisionId == localRevision.revisionId }
+        for ((ordinal, effect) in effects.withIndex()) {
+            val entry = entries.getValue(effect.ledgerEntryId)
+            val entryId = "$auditId:$ordinal"
+            movementDao.insertLedgerEntries(listOf(entry.copy(id = entryId, role = "REVERSAL",
+                signedAmountMinor = Math.negateExact(entry.signedAmountMinor), createdAt = now)))
+            movementDao.insertLedgerEffect(MovementLedgerEffectEntity(userId, auditId, ordinal, transactionId,
+                auditId, entryId, effect.commandId, effect.effectOrdinal))
+            movementDao.insertLedgerAlias(MovementLedgerAliasEntity(userId, entryId, auditId, ordinal))
+        }
+        movementDao.updateTransaction(restored)
+        val account = checkNotNull(previous.sourceAccountId ?: previous.destinationAccountId)
+        balanceProjectionStore.rebuildBalanceFromLedger(userId, account, previous.currencyCode)
+    }
+
+    private suspend fun commitRevisionAtomic(
+        userId: String,
+        command: MovementRevisionCommand.Revise,
+        requestHash: String,
+        debtPrincipalCorrection: Boolean,
     ): MovementMutationResult {
         return database.withTransaction {
             val existingReceipt = movementDao.getReceipt(userId, command.idempotencyKey)
@@ -959,6 +1014,11 @@ class MovementLocalDataSource @Inject constructor(
             plan.payload.destinationAccountId?.let { touchedAccounts.add(it to plan.payload.currency) }
             for ((accId, curr) in touchedAccounts) {
                 balanceProjectionStore.rebuildBalanceFromLedger(userId, accId, curr)
+            }
+
+            // The debt outbox owns the compound command and sends its revision in the same RPC.
+            if (debtPrincipalCorrection) {
+                return@withTransaction MovementMutationResult.Success(buildRevisionHead(updatedEntity, hasPendingOutbox = true), isDuplicate = false)
             }
 
             movementDao.insertOrUpdateReceipt(

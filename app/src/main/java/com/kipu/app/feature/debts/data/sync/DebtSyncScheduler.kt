@@ -24,6 +24,7 @@ import com.kipu.app.feature.accounts.data.remote.PullChangesRequestDto
 import com.kipu.app.feature.debts.data.local.DebtDao
 import com.kipu.app.feature.debts.data.local.DebtOutboxDao
 import com.kipu.app.feature.debts.data.local.DebtOutboxEntity
+import com.kipu.app.feature.debts.data.local.DebtLocalDataSource
 import com.kipu.app.feature.debts.data.remote.DebtApi
 import com.kipu.app.feature.debts.data.remote.DebtApiResponse
 import com.kipu.app.feature.debts.data.remote.DebtCommandRemoteResult
@@ -34,6 +35,7 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
 interface DebtSyncScheduler {
@@ -164,11 +166,11 @@ class SyncDebtChangesWorker @AssistedInject constructor(
                 false
             }
             "CONFLICT" -> {
-                finishCommand(command, "CONFLICT", "STALE_REVISION", response.currentRevision)
+                finishCommand(command, "CONFLICT", response.error?.code ?: "STALE_REVISION", response.currentRevision, response.currentDebt)
                 false
             }
             "REJECTED" -> {
-                finishCommand(command, "FAILED_PERMANENT", response.error?.code ?: "REJECTED", null)
+                finishCommand(command, "FAILED_PERMANENT", response.error?.code ?: "REJECTED", response.currentRevision, response.currentDebt)
                 false
             }
             else -> {
@@ -183,6 +185,7 @@ class SyncDebtChangesWorker @AssistedInject constructor(
         state: String,
         errorCode: String?,
         remoteRevision: Long?,
+        remoteDebt: JsonObject? = null,
     ) {
         val now = System.currentTimeMillis()
         val attempt = command.attemptCount + 1
@@ -191,6 +194,18 @@ class SyncDebtChangesWorker @AssistedInject constructor(
             if (sessionCoordinator.currentOwner?.verifiedUserId != command.userId) return@withTransaction
             val completed = outboxDao.completeClaimed(command, state, nextAttemptAt, errorCode, now)
             if (!completed) return@withTransaction
+            val principalCorrection = command.commandType == DebtLocalDataSource.CORRECT_DEBT_PRINCIPAL
+            if (principalCorrection && remoteDebt != null && remoteRevision != null && state != "SYNCED") {
+                changeFeedApplier.savePrincipalConflict(command.userId, command.debtId, remoteRevision, remoteDebt)
+            }
+            if (principalCorrection && state == "SYNCED") {
+                val receipt = movementDao.getReceipt(command.userId, command.operationId)
+                val opening = receipt?.transactionId?.let { movementDao.getTransactionById(command.userId, it) }
+                val revision = opening?.currentRevisionId?.let { movementDao.getRevision(command.userId, it) }
+                if (opening != null && revision?.commandId == DebtLocalDataSource.stablePrincipalRevisionId(command.operationId)) {
+                    movementDao.updateTransaction(opening.copy(acknowledgedRevision = opening.revision, syncStatus = "SYNCED"))
+                }
+            }
             if (command.commandType == "OPEN_DEBT" && state in setOf("CONFLICT", "FAILED_PERMANENT")) {
                 val transactionIds = mutableSetOf<String>()
                 database.openHelper.writableDatabase.query(
@@ -208,7 +223,7 @@ class SyncDebtChangesWorker @AssistedInject constructor(
             }
             if (state == "SYNCED" && outboxDao.countPendingForDebt(command.userId, command.debtId) > 0) {
                 debtDao.updateSyncState(command.userId, command.debtId, "PENDING")
-            } else if (remoteRevision != null) {
+            } else if (remoteRevision != null && (!principalCorrection || state == "SYNCED")) {
                 debtDao.updateRemoteRevision(command.userId, command.debtId, remoteRevision, debtSyncState)
             } else {
                 debtDao.updateSyncState(command.userId, command.debtId, debtSyncState)

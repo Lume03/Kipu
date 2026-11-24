@@ -418,6 +418,9 @@ class MovementHydration @javax.inject.Inject constructor(
     ): Boolean = ownerTransaction(userId) {
         // The server names an ordinary movement STANDARD; locally that kind is null.
         val remoteKind = remote.operationKind?.takeUnless { it.equals("STANDARD", ignoreCase = true) }
+        val debtIncome = remoteKind == "DEBT_DISBURSEMENT" && remote.type == "INCOME"
+        val sourceAccountId = remote.sourceAccountId ?: remote.destinationAccountId.takeIf { debtIncome }
+        val destinationAccountId = remote.destinationAccountId.takeUnless { debtIncome }
         val existing = movementDao.getTransactionById(userId, remote.id)
         val accountIds = remote.ledgerEntries.map { it.accountId }.distinct()
         if (accountIds.any { accountDao.getById(userId, it) == null }) return@ownerTransaction false
@@ -514,8 +517,8 @@ class MovementHydration @javax.inject.Inject constructor(
                 transactionId = remote.id,
                 amountMinor = remote.amountMinor,
                 currencyCode = remote.currencyCode,
-                sourceAccountId = remote.sourceAccountId,
-                destinationAccountId = remote.destinationAccountId,
+                sourceAccountId = sourceAccountId,
+                destinationAccountId = destinationAccountId,
                 categoryId = remote.categoryId,
                 merchantId = remote.merchantId,
                 merchantProvisionalText = remote.merchantProvisionalText,
@@ -549,7 +552,7 @@ class MovementHydration @javax.inject.Inject constructor(
         movementDao.insertPulledTransaction(TransactionEntity(
             id = remote.id, userId = userId, type = remote.type,
             amountMinor = remote.amountMinor, currencyCode = remote.currencyCode,
-            sourceAccountId = remote.sourceAccountId, destinationAccountId = remote.destinationAccountId,
+            sourceAccountId = sourceAccountId, destinationAccountId = destinationAccountId,
             categoryId = remote.categoryId, merchantId = remote.merchantId,
             merchantProvisionalText = remote.merchantProvisionalText,
             occurredAt = occurredAt, note = remote.note,

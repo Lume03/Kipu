@@ -147,6 +147,10 @@ class DebtChangeFeedApplier @Inject constructor(
         ))
     }
 
+    internal suspend fun savePrincipalConflict(userId: String, debtId: String, revision: Long, snapshot: kotlinx.serialization.json.JsonObject) {
+        saveConflictSnapshot(userId, debtId, SyncChangeItemDto(0L, "DEBT", debtId, revision, "UPSERT", snapshot))
+    }
+
     private suspend fun applyDebtChange(userId: String, change: SyncChangeItemDto, acceptRemote: Boolean = false) {
 
         val payload = change.payload ?: throw InvalidDebtChangePage("DEBT_PAYLOAD_REQUIRED")
@@ -170,6 +174,9 @@ class DebtChangeFeedApplier @Inject constructor(
         }
 
         val existing = debtDao.getDebtIncludingDeleted(userId, remote.id)
+        // The correction RPC checks the expected revision under the debt lock and returns the winner on conflict.
+        if (!acceptRemote && existing?.syncState == "PENDING" && remote.revision <= existing.revision &&
+            database.debtOutboxDao().hasUnresolvedPrincipalCorrection(userId, remote.id)) return
         if (!acceptRemote && existing != null && remote.revision < existing.revision) {
             if (existing.syncState == "SYNCED") return
             throw StaleDebtRevision(remote.id, existing.revision, remote.revision)

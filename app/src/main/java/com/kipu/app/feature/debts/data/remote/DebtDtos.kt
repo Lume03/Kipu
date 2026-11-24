@@ -19,6 +19,7 @@ data class DebtCommandRemoteResult(
     @SerialName("current_revision") val currentRevision: Long? = null,
     @SerialName("remaining_minor") val remainingMinor: Long? = null,
     @SerialName("result") val result: String? = null,
+    @SerialName("current_debt") val currentDebt: JsonObject? = null,
     @SerialName("error") val error: DebtRemoteError? = null,
 )
 
