@@ -1,5 +1,7 @@
 package com.kipu.app.feature.movements.data.sync
 
+import com.kipu.app.core.network.AuthenticatedSessionProvider
+
 import com.kipu.app.core.sync.OutboxPolicy
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
@@ -85,6 +87,7 @@ class SyncMovementsWorker @AssistedInject constructor(
     private val sessionCoordinator: SessionCoordinator,
     private val debtSyncScheduler: com.kipu.app.feature.debts.data.sync.DebtSyncScheduler,
     private val sharedChangeFeed: com.kipu.app.core.sync.SharedChangeFeed,
+    private val sessionProvider: AuthenticatedSessionProvider,
 ) : CoroutineWorker(appContext, workerParams) {
 
     private val hydration = MovementHydration(movementDao, financialApi, accountDao, cardDao, database, sessionCoordinator)
@@ -132,15 +135,14 @@ class SyncMovementsWorker @AssistedInject constructor(
         }
 
         val remoteSession = sessionCoordinator.remoteSession.value
-        if (remoteSession is RemoteSession.Valid && remoteSession.userId == targetUserId &&
-            remoteSession.expiresAt.isAfter(Instant.now())) {
-            ownerTransaction(targetUserId) { movementDao.clearAuthRetryBackoff(targetUserId, System.currentTimeMillis()) }
-        }
-
-        if (remoteSession !is RemoteSession.Valid || remoteSession.userId != targetUserId || !remoteSession.expiresAt.isAfter(Instant.now())) {
+        val sessionValid = remoteSession is RemoteSession.Valid && remoteSession.userId == targetUserId &&
+            remoteSession.expiresAt.isAfter(Instant.now())
+        if (!sessionValid && !recoverSession(targetUserId)) {
             ownerTransaction(targetUserId) { movementDao.waitForAuth(targetUserId) }
-            return Result.success()
+            return if (sessionCoordinator.remoteSession.value !is RemoteSession.ReauthenticationRequired &&
+                movementDao.hasUnfinishedOutbox(targetUserId)) Result.retry() else Result.success()
         }
+        ownerTransaction(targetUserId) { movementDao.clearAuthRetryBackoff(targetUserId, System.currentTimeMillis()) }
         var anyFailed = false
         // Lease immediately before each network call, rather than leasing a waiting batch.
         while (!isStopped) {
@@ -176,6 +178,17 @@ class SyncMovementsWorker @AssistedInject constructor(
 
         // Delayed retries, an unexpired lease or the batch limit must keep the worker scheduled.
         return if (anyFailed || movementDao.hasUnfinishedOutbox(targetUserId)) Result.retry() else Result.success()
+    }
+
+    private suspend fun recoverSession(userId: String): Boolean {
+        if (sessionCoordinator.remoteSession.value is RemoteSession.ReauthenticationRequired) return false
+        val session = ownerRequest(userId) {
+            sessionProvider.currentSession() ?: sessionProvider.refreshSession()
+        }
+        val recovered = session?.userId?.toString() == userId
+        SecureLog.i("SyncMovementsWorker", if (recovered) "Session recovered for movement sync"
+            else "Session unavailable for movement sync")
+        return recovered
     }
 
     private suspend fun processCommand(cmd: MovementOutboxEntity, now: Long): Boolean {

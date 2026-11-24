@@ -195,6 +195,7 @@ class MovementRefundSyncTest {
         sessionCoordinator = session,
         debtSyncScheduler = NoOpDebtSyncScheduler,
         sharedChangeFeed = movementFeedFixture(database, financialApi, session),
+        sessionProvider = mockk(relaxed = true),
     )
 
     private data class RefundFixture(val purchaseId: String, val refundId: String, val idempotencyKey: String)

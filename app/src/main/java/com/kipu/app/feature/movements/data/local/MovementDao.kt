@@ -57,7 +57,7 @@ interface MovementDao {
 
     @Query("""
         SELECT EXISTS(SELECT 1 FROM movement_outbox
-            WHERE user_id = :userId AND state IN ('PENDING', 'RETRY', 'IN_FLIGHT'))
+            WHERE user_id = :userId AND state IN ('PENDING', 'RETRY', 'IN_FLIGHT', 'WAITING_FOR_AUTH'))
     """)
     suspend fun hasUnfinishedOutbox(userId: String): Boolean
 

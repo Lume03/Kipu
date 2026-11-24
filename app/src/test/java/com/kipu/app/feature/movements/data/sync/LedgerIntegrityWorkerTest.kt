@@ -39,6 +39,7 @@ class LedgerIntegrityWorkerTest {
     private val api = mockk<MovementApi>()
     private val financialApi = mockk<FinancialInstrumentsApi>()
     private val session = mockk<SessionCoordinator>(relaxed = true)
+    private val sessionProvider = mockk<com.kipu.app.core.network.AuthenticatedSessionProvider>()
     private val params = mockk<WorkerParameters>(relaxed = true)
     private val prefs get() = context.getSharedPreferences("movement_contract_recovery", Context.MODE_PRIVATE)
     private val repairKey get() = "ledger-net-20261026-v1:$userId"
@@ -63,6 +64,38 @@ class LedgerIntegrityWorkerTest {
 
     @After
     fun tearDown() { database.close() }
+
+    @Test
+    fun expiredSessionRefreshesAndDrainsHeldCommandsWithoutForeground() = runBlocking {
+        val tx = register(command())
+        dao.waitForAuth(userId)
+        every { session.remoteSession } returns MutableStateFlow(RemoteSession.Valid(userId, java.time.Instant.EPOCH))
+        coEvery { sessionProvider.currentSession() } returns null
+        coEvery { sessionProvider.refreshSession() } returns com.kipu.app.core.network.AuthenticatedSession(UUID.fromString(userId), "test-token")
+        coEvery { api.registerTransaction(any(), userId) } returns
+            MovementApiResponse.Success(RegisterTransactionResponseDto(status = "APPLIED"))
+
+        assertEquals(androidx.work.ListenableWorker.Result.success(), worker().doWork())
+        assertEquals("SYNCED", dao.getAllOutboxForTransaction(userId, tx.id).single().state)
+        coVerify(exactly = 1) { sessionProvider.refreshSession() }
+    }
+
+    @Test
+    fun authOutageKeepsQueuedWorkRetryableUntilExplicitReauthenticationIsRequired() = runBlocking {
+        val tx = register(command())
+        val remote = MutableStateFlow<RemoteSession>(RemoteSession.RefreshRequired(userId))
+        every { session.remoteSession } returns remote
+        coEvery { sessionProvider.currentSession() } returns null
+        coEvery { sessionProvider.refreshSession() } returns null
+
+        assertEquals(androidx.work.ListenableWorker.Result.retry(), worker().doWork())
+        assertEquals("WAITING_FOR_AUTH", dao.getAllOutboxForTransaction(userId, tx.id).single().state)
+
+        remote.value = RemoteSession.ReauthenticationRequired(userId)
+        assertEquals(androidx.work.ListenableWorker.Result.success(), worker().doWork())
+        coVerify(exactly = 1) { sessionProvider.refreshSession() }
+        coVerify(exactly = 0) { api.registerTransaction(any(), any()) }
+    }
 
     @Test
     fun firstPullDoesNotDownloadTheSamePageAgainForHistoricalRepair() = runBlocking {
@@ -286,5 +319,6 @@ class LedgerIntegrityWorkerTest {
     }
 
     private fun worker(workerDao: MovementDao = dao) = SyncMovementsWorker(context, params, workerDao, api, financialApi,
-        database.accountDao(), database.cardDao(), database, session, NoOpDebtSyncScheduler, movementFeedFixture(database, financialApi, session, workerDao))
+        database.accountDao(), database.cardDao(), database, session, NoOpDebtSyncScheduler,
+        movementFeedFixture(database, financialApi, session, workerDao), sessionProvider)
 }
