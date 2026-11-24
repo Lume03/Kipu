@@ -71,11 +71,13 @@ import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.accounts.domain.model.Card as DomainCard
 import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.feature.accounts.domain.model.CreditUtilizationNotification
+import com.kipu.app.feature.accounts.domain.model.DebitCard
 import com.kipu.app.feature.accounts.domain.model.FinancialDashboardData
+import com.kipu.app.feature.accounts.presentation.AccountUiEvent
 import com.kipu.app.feature.accounts.presentation.AccountsViewModel
 import com.kipu.app.feature.accounts.presentation.DashboardUiState
 import com.kipu.app.feature.accounts.presentation.InstrumentsUiState
-import com.kipu.app.feature.accounts.presentation.isCompactAccountsLayout
+import com.kipu.app.feature.accounts.presentation.detail.DeleteInstrumentSheet
 import com.kipu.app.feature.movements.presentation.QuickMovementBottomSheet
 import com.kipu.app.feature.notifications.presentation.UnreadNotificationBadge
 import com.kipu.app.ui.component.KipuErrorState
@@ -106,6 +108,7 @@ fun DashboardScreen(
     pendingRecurringPayments: Int = 0,
     onNavigateToRecurrences: () -> Unit = {},
     profileViewModel: DashboardProfileViewModel = hiltViewModel(),
+    onNavigateToNewTransport: () -> Unit = onNavigateToNewAccount,
 ) {
     val scope = rememberCoroutineScope()
     val state by viewModel.dashboardUiState.collectAsStateWithLifecycle()
@@ -115,6 +118,7 @@ fun DashboardScreen(
     var showQuotaSelection by remember { mutableStateOf(false) }
     var showRegisterMovementSheet by rememberSaveable { mutableStateOf(false) }
     var isArchivedExpanded by rememberSaveable { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<ArchivedRow?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val vmMasked by viewModel.isMasked.collectAsStateWithLifecycle()
     val isMasked = vmMasked || LocalBalanceMasked.current
@@ -128,6 +132,15 @@ fun DashboardScreen(
         }
     }
     LaunchedEffect(viewModel) { viewModel.refreshCreditUtilizationNotifications() }
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event ->
+            val message = when (event) {
+                is AccountUiEvent.ShowMessage -> event.message
+                is AccountUiEvent.Error -> event.message
+            }
+            snackbarHostState.showSnackbar(message)
+        }
+    }
 
     // Respond to root navigation register movement trigger
     LaunchedEffect(openRegisterMovement) {
@@ -204,12 +217,23 @@ fun DashboardScreen(
                             isFirstUse = shouldShowEmptyDashboard(state, instruments),
                             isArchivedExpanded = isArchivedExpanded,
                             onToggleArchived = { isArchivedExpanded = !isArchivedExpanded },
+                            onDeleteArchived = { deleteTarget = it },
+                            onReactivateArchived = { row ->
+                                val account = instruments.archivedAccounts.firstOrNull { !row.isCard && it.id.value == row.id }
+                                val card = instruments.archivedCards.firstOrNull { row.isCard && it.id.value == row.id }
+                                val sharesActiveGroup = card is DebitCard &&
+                                    instruments.activeAccounts.any { it.id == card.linkedAccountId }
+                                val isComputable = !sharesActiveGroup &&
+                                    (account?.isComputableForQuota ?: card?.isComputableForQuota ?: true)
+                                viewModel.reactivateInstrument(row.id, row.isCard, isComputable)
+                            },
                             onToggleMasked = toggleMasked,
                             onAccountClick = onAccountClick,
                             onCardClick = onCardClick,
                             onManageQuota = { showQuotaSelection = true },
                             onNavigateToPlans = onNavigateToPlans,
                             onNavigateToNewAccount = onNavigateToNewAccount,
+                            onNavigateToNewTransport = onNavigateToNewTransport,
                             onNavigateToNewCard = onNavigateToNewCard,
                             onNavigateToCalendar = onNavigateToCalendar,
                         )
@@ -217,6 +241,20 @@ fun DashboardScreen(
                 }
             }
         }
+    }
+
+    deleteTarget?.let { row ->
+        DeleteInstrumentSheet(
+            instrumentId = row.id,
+            isCard = row.isCard,
+            name = row.title,
+            preview = viewModel::instrumentDeletionPreview,
+            onConfirm = {
+                deleteTarget = null
+                viewModel.deleteInstrument(row.id, row.isCard)
+            },
+            onDismiss = { deleteTarget = null },
+        )
     }
 
     if (showQuotaSelection) {
@@ -413,6 +451,9 @@ private fun DashboardContent(
     onNavigateToNewCard: () -> Unit,
     modifier: Modifier = Modifier,
     onNavigateToCalendar: (() -> Unit)? = null,
+    onNavigateToNewTransport: () -> Unit = onNavigateToNewAccount,
+    onReactivateArchived: (ArchivedRow) -> Unit = {},
+    onDeleteArchived: (ArchivedRow) -> Unit = {},
 ) {
     val emeraldColors = rememberCalmEmeraldColors()
     val computableCount = data?.activeComputableCount ?: instruments.activeComputableCount
@@ -428,7 +469,6 @@ private fun DashboardContent(
     // The plan quota is shown before any add flow starts, never as a permanent banner.
     var showQuotaLimit by remember { mutableStateOf(false) }
     val quotaFull = maxQuota > 0 && computableCount >= maxQuota
-    val addAccount = { if (quotaFull) showQuotaLimit = true else onNavigateToNewAccount() }
     val addCard = { if (quotaFull) showQuotaLimit = true else onNavigateToNewCard() }
     if (showQuotaLimit) {
         AlertDialog(
@@ -455,7 +495,9 @@ private fun DashboardContent(
         instruments.activeAccounts.any { it.currency == Currency.USD }
 
     val archivedRows = remember(data, instruments) {
-        val archivedWithDebt = data?.creditCards.orEmpty().filter { it.card.isArchived && it.debt.minorUnits > 0L }
+        val archivedDebtByCard = data?.creditCards.orEmpty()
+            .filter { it.card.isArchived && it.debt.minorUnits > 0L }
+            .associate { it.card.id to it.debt }
         instruments.archivedAccounts.map { account ->
             val issuer = AccountPreset.normalizedFor(account.type, account.preset)
                 ?.takeIf { it != AccountPreset.CASH && it != AccountPreset.GENERIC }?.defaultName
@@ -465,15 +507,7 @@ private fun DashboardContent(
                 subtitle = listOfNotNull(issuer, account.type.dashboardLabel(), account.currency.name).joinToString(" · "),
                 isCard = false,
             )
-        } + archivedWithDebt.map { item ->
-            ArchivedRow(
-                id = item.card.id.value,
-                title = item.card.alias ?: "${item.card.issuer} ${item.card.network}",
-                subtitle = "${item.card.issuer} · ${item.card.network} •••• ${item.card.lastFourDigits}",
-                debt = item.debt,
-                isCard = true,
-            )
-        } + instruments.archivedCards.filter { card -> archivedWithDebt.none { it.card.id == card.id } }.map { card ->
+        } + instruments.archivedCards.map { card ->
             ArchivedRow(
                 id = card.id.value,
                 title = card.alias ?: "${card.issuer} ${card.network}",
@@ -540,7 +574,7 @@ private fun DashboardContent(
             DashboardSectionHeader(
                 title = "Cuentas y efectivo",
                 addLabel = "Agregar",
-                onAdd = addAccount,
+                onAdd = onNavigateToNewAccount,
                 manageLabel = "Gestionar cupos",
                 onManage = onManageQuota,
                 // Only after a downgrade leaves more active instruments than the plan allows.
@@ -548,7 +582,7 @@ private fun DashboardContent(
             )
         }
         if (groups.isEmpty()) {
-            item(key = "accounts_empty") { DashboardNoAccountsCard(onAddAccount = addAccount) }
+            item(key = "accounts_empty") { DashboardNoAccountsCard(onAddAccount = onNavigateToNewAccount) }
         } else {
             items(groups, key = { it.account.account.id.value }) { group ->
                 DashboardAccountGroupCard(group = group, isMasked = isMasked, onAccountClick = onAccountClick)
@@ -602,6 +636,8 @@ private fun DashboardContent(
                     expanded = isArchivedExpanded,
                     onToggle = onToggleArchived,
                     onOpen = { row -> if (row.isCard) onCardClick(row.id) else onAccountClick(row.id) },
+                    onReactivate = onReactivateArchived,
+                    onDelete = onDeleteArchived,
                 )
             }
         }

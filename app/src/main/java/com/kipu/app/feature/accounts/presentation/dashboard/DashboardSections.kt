@@ -1,5 +1,12 @@
 package com.kipu.app.feature.accounts.presentation.dashboard
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -730,13 +737,14 @@ internal data class ArchivedRow(
     val isCard: Boolean,
 )
 
-/** H4: archived instruments keep their history; opening one lets the user reactivate it. */
 @Composable
 internal fun DashboardArchivedSection(
     rows: List<ArchivedRow>,
     expanded: Boolean,
     onToggle: () -> Unit,
     onOpen: (ArchivedRow) -> Unit,
+    onReactivate: (ArchivedRow) -> Unit,
+    onDelete: (ArchivedRow) -> Unit,
 ) {
     val colors = rememberCalmEmeraldColors()
     val reducedMotion = rememberReducedMotionEnabled()
@@ -783,30 +791,54 @@ internal fun DashboardArchivedSection(
             ) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
                     rows.forEach { row ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .clickable { onOpen(row) }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(row.title, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), fontWeight = FontWeight.Bold, color = colors.primaryText)
-                                Text(row.subtitle, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = colors.secondaryMuted)
-                                if (row.debt != null) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("Deuda pendiente: ", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = colors.expenseText)
-                                        MoneyText(money = row.debt, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold), color = colors.expenseText)
+                        key(row.id, row.isCard) {
+                            var menuExpanded by remember { mutableStateOf(false) }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .clickable { onOpen(row) }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(row.title, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), fontWeight = FontWeight.Bold, color = colors.primaryText)
+                                    Text(row.subtitle, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = colors.secondaryMuted)
+                                    if (row.debt != null) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("Deuda pendiente: ", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = colors.expenseText)
+                                            MoneyText(money = row.debt, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold), color = colors.expenseText)
+                                        }
+                                    }
+                                }
+                                Box {
+                                    IconButton(onClick = { menuExpanded = true }) {
+                                        Icon(Icons.Rounded.MoreVert, contentDescription = "Opciones de ${row.title}", tint = colors.secondaryMuted)
+                                    }
+                                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text("Reactivar") },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onReactivate(row)
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Eliminar", color = colors.expenseText) },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onDelete(row)
+                                            },
+                                        )
                                     }
                                 }
                             }
+                            HorizontalDivider(color = colors.pillTrack)
                         }
-                        HorizontalDivider(color = colors.pillTrack)
                     }
                     Text(
-                        "Conservan su historial. Abre una para reactivarla.",
+                        "Conservan su historial. Reactívalas o elimínalas desde el menú.",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                         color = colors.secondaryMuted,
                         modifier = Modifier.padding(vertical = 10.dp),

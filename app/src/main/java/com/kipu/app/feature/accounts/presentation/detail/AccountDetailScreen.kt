@@ -301,6 +301,31 @@ fun AccountDetailScreen(
     val transferSource = (account ?: debitAccount)?.takeUnless { it.isArchived }
     val movementViewModel = if (transferSource != null) hiltViewModel<QuickMovementViewModel>() else null
     var showQuickMovement by rememberSaveable(instrumentId) { mutableStateOf(false) }
+    var showDeleteConfirmation by remember(instrumentId, isCard) { mutableStateOf(false) }
+    val movementScope = rememberCoroutineScope()
+    fun startTransportMovement(recharge: Boolean) {
+        val target = transportAccount ?: return
+        val movement = movementViewModel ?: return
+        movementScope.launch {
+            movement.prepareTransportMovement(target.id.value, recharge)
+            showQuickMovement = true
+        }
+    }
+
+    fun startBalanceTransfer() {
+        val target = transferSource ?: return
+        val movement = movementViewModel ?: return
+        movementScope.launch {
+            movement.resetForm()
+            movement.onTypeSelected(MovementType.TRANSFER)
+            withTimeoutOrNull(1_000) {
+                movement.uiState.first { state -> state.availableAccounts.any { it.id == target.id } }
+                movement.onSourceAccountSelected(target.id.value)
+            }
+            showQuickMovement = true
+        }
+    }
+
     AccountDetailContent(
         account = account,
         card = card,
@@ -371,6 +396,12 @@ fun AccountDetailScreen(
                 )
             }
         },
+        onRequestDelete = { showDeleteConfirmation = true },
+        onTransferBalance = if (transferSource != null) ::startBalanceTransfer else null,
+        unavailableWalletProviders = instruments.activeAccounts
+            .filter { it.type == AccountType.DIGITAL_WALLET && it.id != account?.id }
+            .mapNotNull { it.preset }
+            .toSet(),
         onArchive = {
             isSubmitting = true
             viewModel.archiveInstrument(instrumentId, isCard)
@@ -392,6 +423,33 @@ fun AccountDetailScreen(
         debitAccount = debitAccount,
         onNavigateToLinkedAccount = onNavigateToLinkedAccount,
     )
+
+    if (showDeleteConfirmation && (account != null || card != null)) {
+        DeleteInstrumentSheet(
+            instrumentId = instrumentId,
+            isCard = isCard,
+            name = account?.alias ?: card?.alias ?: card?.let { "${it.issuer} ${it.network}" }.orEmpty(),
+            preview = viewModel::instrumentDeletionPreview,
+            onConfirm = {
+                showDeleteConfirmation = false
+                isSubmitting = true
+                viewModel.deleteInstrument(instrumentId, isCard)
+            },
+            onDismiss = { showDeleteConfirmation = false },
+        )
+    }
+
+    if (showQuickMovement && movementViewModel != null) {
+        QuickMovementBottomSheet(
+            viewModel = movementViewModel,
+            onDismissRequest = { showQuickMovement = false },
+            onMessage = { message -> movementScope.launch { snackbarHostState.showSnackbar(message) } },
+            onNavigateToNewAccount = {
+                showQuickMovement = false
+                onNavigateToNewAccount()
+            },
+        )
+    }
 
     if (showCardTermsEditor && card is CreditCard) {
         CreditCardTermsSheet(
@@ -819,6 +877,7 @@ fun AccountDetailContent(
                         onNavigateToRateCatalog = onNavigateToRateCatalog,
                         onEditCreditTerms = onEditCreditCardTerms,
                         onArchiveClick = { showArchiveConfirmation = true },
+                        onDeleteClick = onRequestDelete,
                         onReactivateClick = { showReactivateConfirmation = true },
                     )
 
@@ -1087,34 +1146,29 @@ fun AccountDetailContent(
     }
 
     if (showArchiveConfirmation) {
-        AlertDialog(
-            onDismissRequest = { showArchiveConfirmation = false },
-            title = { Text("¿Archivar ${if (card == null) "la cuenta" else "la tarjeta"}?") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .verticalScroll(rememberScrollState())
-                        .testTag("archive_confirmation_content"),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("No se eliminarán los movimientos ni el historial. Podrás encontrar el instrumento en Archivados y reactivarlo después.")
-                    if (account != null) {
-                        ArchiveAccountNotes(
-                            affiliatedWallets = affiliatedWallets,
-                            remainingBalance = currentBalance,
-                        )
-                    }
+        ArchiveInstrumentSheet(
+            name = title,
+            identity = {
+                if (account != null) {
+                    AccountIdentityIcon(account, size = 36.dp)
+                } else {
+                    BrandLogo(brand = KipuBrand.from(card?.issuer), fallbackName = card?.issuer ?: title, contentDescription = null, size = 36.dp)
                 }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    showArchiveConfirmation = false
-                    onArchive()
-                }) { Text("Archivar") }
+            balance = currentBalance,
+            affiliatedWallets = affiliatedWallets,
+            onTransfer = onTransferBalance?.let { transfer ->
+                { showArchiveConfirmation = false; transfer() }
             },
-            dismissButton = {
-                TextButton(onClick = { showArchiveConfirmation = false }) { Text("Cancelar") }
+            onArchive = {
+                showArchiveConfirmation = false
+                onArchive()
             },
+            onDelete = {
+                showArchiveConfirmation = false
+                onRequestDelete()
+            },
+            onDismiss = { showArchiveConfirmation = false },
         )
     }
 
@@ -2040,6 +2094,7 @@ private fun CreditCardActionsSection(
     onNavigateToRateCatalog: (String) -> Unit,
     onEditCreditTerms: () -> Unit,
     onArchiveClick: () -> Unit,
+    onDeleteClick: () -> Unit,
     onReactivateClick: () -> Unit,
 ) {
     val emeraldColors = rememberCalmEmeraldColors()
@@ -2240,7 +2295,7 @@ private fun CreditCardActionsSection(
             }
 
             OutlinedButton(
-                onClick = onArchiveClick,
+                onClick = onDeleteClick,
                 enabled = !isSubmitting,
                 border = BorderStroke(1.dp, emeraldColors.expenseBorder),
                 modifier = Modifier
@@ -2255,7 +2310,7 @@ private fun CreditCardActionsSection(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("Eliminar tarjeta permanentemente", color = emeraldColors.expenseText, fontWeight = FontWeight.Medium)
+                Text("Eliminar tarjeta", color = emeraldColors.expenseText, fontWeight = FontWeight.Medium)
             }
         }
     }

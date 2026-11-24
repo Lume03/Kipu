@@ -60,8 +60,8 @@ class DashboardRedesignStatesTest {
         compose.onNodeWithText("S/ 1,197.70").assertIsDisplayed()
         compose.onNodeWithText("S/ 1,097.70").assertIsDisplayed()
         compose.scrolled("Cuentas y efectivo", false).assertIsDisplayed()
-        compose.scrolled("Saldo de Cuenta BCP", false).assertIsDisplayed()
-        compose.onNodeWithText("Saldo de BBVA").assertExists()
+        compose.scrolledToDescription("Afiliado a Cuenta BCP").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Afiliado a BBVA").assertExists()
         compose.scrolled("Tarjetas de crédito", false).assertIsDisplayed()
         compose.onNodeWithText("Mejorar a PRO").assertDoesNotExist()
         capture("H1-dinero")
@@ -118,7 +118,7 @@ class DashboardRedesignStatesTest {
 
         compose.onNodeWithText("Mi dinero").assertIsDisplayed()
         compose.scrolled("Cuentas y efectivo", false).assertIsDisplayed()
-        compose.scrolled("Saldo de Cuenta BCP", false).assertIsDisplayed()
+        compose.scrolledToDescription("Afiliado a Cuenta BCP").assertIsDisplayed()
         capture("H1-dark-1_3x")
         compose.scrolled("Tarjetas de crédito", false).assertIsDisplayed()
         capture("H1-dark-1_3x-tarjetas")
@@ -128,6 +128,11 @@ class DashboardRedesignStatesTest {
         onNode(androidx.compose.ui.test.hasScrollAction())
             .performScrollToNode(androidx.compose.ui.test.hasText(text, substring = substring))
             .let { onNodeWithText(text, substring = substring) }
+
+    private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.scrolledToDescription(text: String) =
+        onNode(androidx.compose.ui.test.hasScrollAction())
+            .performScrollToNode(androidx.compose.ui.test.hasContentDescription(text))
+            .let { onNodeWithContentDescription(text) }
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onNodeWithContentDescription(text: String) =
         onNode(androidx.compose.ui.test.hasContentDescription(text))
