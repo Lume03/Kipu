@@ -445,7 +445,9 @@ class QuickMovementViewModelTest {
             RegisterTransactionResult.Failure("Retry")
         }
         assertEquals("12.50", viewModel.uiState.value.amountText)
-        assertEquals("Ana", viewModel.uiState.value.merchantName)
+        assertEquals("", viewModel.uiState.value.merchantName)
+        assertEquals(null, viewModel.uiState.value.merchantProvisionalText)
+        assertEquals("Yape a Ana", viewModel.uiState.value.note)
         assertTrue(commands.isEmpty())
         viewModel.onAmountChanged("15.20")
         viewModel.onCategorySelected(viewModel.uiState.value.availableCategories.first { it.id == testCategoryId.value })
@@ -482,6 +484,8 @@ class QuickMovementViewModelTest {
         }
         assertEquals(MovementType.INCOME, viewModel.uiState.value.type)
         assertEquals("20.00", viewModel.uiState.value.amountText)
+        assertEquals("Yape de Remitente", viewModel.uiState.value.note)
+        assertEquals("", viewModel.uiState.value.merchantName)
         assertTrue(viewModel.uiState.value.availableCategories.any { it.id == testIncomeCategoryId.value })
     }
 

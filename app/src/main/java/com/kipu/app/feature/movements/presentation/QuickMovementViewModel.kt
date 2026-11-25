@@ -40,7 +40,10 @@ import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.accounts.domain.usecase.ObserveFinancialDashboard
 import com.kipu.app.feature.accounts.domain.usecase.ObserveInstruments
 import com.kipu.app.feature.accounts.domain.usecase.ConfirmCreditPurchase
+import com.kipu.app.feature.categories.domain.MerchantAliasEvaluation
+import com.kipu.app.feature.categories.domain.MerchantAliasRules
 import com.kipu.app.feature.categories.domain.MerchantPreferenceResolution
+import com.kipu.app.feature.categories.domain.MerchantTextMatcher
 import com.kipu.app.feature.categories.data.sync.CategorySyncScheduler
 import com.kipu.app.feature.categories.domain.model.CategoryId
 import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
@@ -243,14 +246,51 @@ class QuickMovementViewModel @Inject constructor(
                 amountText = amountMinor?.let { java.math.BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty(),
                 occurredAt = occurredAt ?: current.occurredAt,
                 isDateManuallySelected = occurredAt != null,
-                merchantName = recipient.orEmpty(),
-                merchantProvisionalText = recipient?.takeIf(String::isNotBlank),
+                // The Yape counterpart is usually a person: it goes to the note, never to the merchant field.
+                note = current.note.ifBlank { receiptCounterpartNote(recipient, movementType).orEmpty() },
                 selectedSourceAccountId = (penAccounts.firstOrNull { it.preset?.name == "YAPE" }
                     ?: penAccounts.firstOrNull())?.id?.value,
                 selectedSourceCardId = null,
                 currency = "PEN",
                 isMoreDetailsExpanded = true,
             )
+        }
+        val counterpart = recipient?.trim()?.takeIf(String::isNotBlank) ?: return
+        if (movementType != MovementType.EXPENSE) return
+        val repository = categoriesRepository ?: return
+        val ownerId = getUserId()?.let(::UserId) ?: return
+        val autoNote = receiptCounterpartNote(counterpart, movementType)
+        val requestedDraft = candidateId
+        viewModelScope.launch {
+            val merchant = try {
+                resolveReceiptMerchant(ownerId, counterpart, repository)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } ?: return@launch
+            val current = _uiState.value
+            if (receiptDraftId != requestedDraft || current.type != MovementType.EXPENSE ||
+                current.selectedMerchantId != null || current.merchantName.isNotBlank()) return@launch
+            // A known merchant (user alias or catalog) replaces the automatic note, never one the user typed.
+            if (current.note == autoNote) _uiState.update { it.copy(note = "") }
+            onMerchantSelected(merchant)
+        }
+    }
+
+    /** Only an exact user alias or a confident catalog match turns a Yape counterpart into a merchant. */
+    private suspend fun resolveReceiptMerchant(
+        ownerId: UserId,
+        counterpart: String,
+        repository: com.kipu.app.feature.categories.domain.CategoriesRepository,
+    ): MerchantCatalogEntry? {
+        val catalog = repository.observeMerchantCatalog().first().filter { it.isActive }
+        val byId = catalog.associateBy { it.id }
+        val aliases = repository.observeMerchantAliasRules(ownerId).first()
+        return when (val alias = MerchantAliasRules.evaluate(ownerId, counterpart, aliases, byId.keys)) {
+            is MerchantAliasEvaluation.Match -> byId[alias.merchantId]
+            is MerchantAliasEvaluation.NeedsReview -> null
+            MerchantAliasEvaluation.NoMatch -> MerchantTextMatcher.suggestForMovement(counterpart, counterpart, catalog)
         }
     }
 
@@ -1360,3 +1400,7 @@ class QuickMovementViewModel @Inject constructor(
             ?: (sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId
     }
 }
+
+/** "Yape a Ana" for a payment, "Yape de Ana" for money received; null when the receipt has no counterpart. */
+internal fun receiptCounterpartNote(recipient: String?, type: MovementType): String? =
+    recipient?.trim()?.takeIf(String::isNotBlank)?.let { if (type == MovementType.INCOME) "Yape de $it" else "Yape a $it" }
