@@ -40,6 +40,8 @@ internal fun ReferenceSelector(
     onLockedClick: (() -> Unit)? = null,
     onChange: (Set<String>) -> Unit,
     selectorContent: (@Composable (onDismiss: () -> Unit) -> Unit)? = null,
+    /** Optional custom row; receives the summary, whether a selection exists and the open action. */
+    trigger: (@Composable (summary: String, active: Boolean, onClick: () -> Unit) -> Unit)? = null,
 ) {
     val themeColors = rememberKipuColors()
     var open by rememberSaveable { mutableStateOf(false) }
@@ -58,15 +60,17 @@ internal fun ReferenceSelector(
         else -> stringResource(R.string.history_filter_selection_more, firstSelected, selected.size - 1)
     }
 
-    Surface(
-        onClick = {
-            if (enabled) {
-                search = ""
-                open = true
-            } else {
-                onLockedClick?.invoke()
-            }
-        },
+    val openSelector: () -> Unit = {
+        if (enabled) {
+            search = ""
+            open = true
+        } else {
+            onLockedClick?.invoke()
+        }
+    }
+
+    if (trigger != null) trigger(summary, selected.isNotEmpty(), openSelector) else Surface(
+        onClick = openSelector,
         enabled = enabled,
         shape = RoundedCornerShape(12.dp),
         color = themeColors.surface,

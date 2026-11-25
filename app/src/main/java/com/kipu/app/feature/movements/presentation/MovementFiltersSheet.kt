@@ -61,7 +61,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import com.kipu.app.ui.component.KipuFilterChip
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.role
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.feature.categories.presentation.components.MerchantPickerBottomSheet
 import com.kipu.app.feature.categories.presentation.components.MerchantPickerState
@@ -119,7 +122,7 @@ private fun MovementFiltersSheetContent(
     }
     var errors by remember { mutableStateOf(emptyMap<String, FilterDraftError>()) }
     var validationAttempted by remember { mutableStateOf(false) }
-    var showPeriodOptions by rememberSaveable { mutableStateOf(false) }
+    var openSection by rememberSaveable { mutableStateOf<String?>(null) }
     var showCustomDates by rememberSaveable { mutableStateOf(false) }
     var cleared by rememberSaveable { mutableStateOf(false) }
     var showUpsell by remember { mutableStateOf(false) }
@@ -130,6 +133,10 @@ private fun MovementFiltersSheetContent(
     fun updateDraft(updated: MovementFilterDraft) {
         draft = updated
         if (validationAttempted) errors = updated.validate().errors
+    }
+
+    fun toggleSection(id: String) {
+        openSection = if (openSection == id) null else id
     }
 
     val rows = state.allTransactions
@@ -271,8 +278,10 @@ private fun MovementFiltersSheetContent(
                             validationAttempted = true
                             errors = validation.errors
                             if (validation.errors.keys.any { it == "from" || it == "to" }) {
-                                showPeriodOptions = true
+                                openSection = SECTION_PERIOD
                                 showCustomDates = true
+                            } else if (validation.errors.keys.any { it in setOf("min", "max", "currency") }) {
+                                openSection = SECTION_AMOUNT
                             }
                         },
                         shape = RoundedCornerShape(12.dp),
@@ -480,7 +489,7 @@ private fun MovementFiltersSheetContent(
         // IME visibility belongs to the sheet window, not its launching activity.
         val keyboardOpen = WindowInsets.isImeVisible
         val keyboardBottomPadding = if (keyboardOpen) with(LocalDensity.current) { footerHeightPx.toDp() } + 8.dp else 0.dp
-        // Scrollable content body
+        // Scrollable content body: a compact list of sections, only one open at a time.
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -491,401 +500,198 @@ private fun MovementFiltersSheetContent(
                 .padding(bottom = keyboardBottomPadding),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // CARD 1: Periodo y Fecha
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = themeColors.surfaceSubtle,
-                border = BorderStroke(1.dp, semanticColors.incomeBorder),
-                modifier = Modifier.fillMaxWidth().animateContentSize().testTag("filter_period_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            FilterGroup(reducedMotion) {
+                // Fecha
+                FilterSection(
+                    tag = "btn_toggle_filter_period",
+                    icon = Icons.Rounded.CalendarMonth,
+                    title = "Fecha",
+                    summary = periodSubtitle,
+                    active = isPeriodActive,
+                    open = openSection == SECTION_PERIOD,
+                    onToggle = { toggleSection(SECTION_PERIOD) },
+                    modifier = Modifier.testTag("filter_period_card"),
                 ) {
-                    // Header of Card 1 (Clickable to collapse/expand)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(role = Role.Button) { showPeriodOptions = !showPeriodOptions }
-                            .semantics { stateDescription = if (showPeriodOptions) "Expandido" else "Colapsado" }
-                            .testTag("btn_toggle_filter_period"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    val customSelected = showCustomDates || (isPeriodActive && activePreset == null)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().selectableGroup(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        MovementDatePreset.entries.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                pair.forEach { preset ->
+                                    FilterOptionTile(
+                                        label = preset.label,
+                                        selected = if (preset == MovementDatePreset.CUSTOM) customSelected
+                                            else !showCustomDates && activePreset == preset,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag(if (preset == MovementDatePreset.CUSTOM) {
+                                                "btn_filter_dates"
+                                            } else "filter_period_${preset.name.lowercase()}"),
+                                        onClick = {
+                                            showCustomDates = preset == MovementDatePreset.CUSTOM
+                                            updateDraft(preset.apply(draft, today))
+                                        },
+                                    )
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    if (customSelected) {
+                        KipuOptionalDateField(
+                            value = draft.fromDate,
+                            onValueChange = { updateDraft(draft.copy(fromDate = it)) },
+                            label = "Desde",
+                            calendarContentDescription = "Elegir fecha desde",
+                            tag = "filter_date_from",
+                            calendarOnly = true,
+                        )
+                        FilterFieldError("from", errors["from"])
+                        KipuOptionalDateField(
+                            value = draft.toDate,
+                            onValueChange = { updateDraft(draft.copy(toDate = it)) },
+                            label = "Hasta",
+                            calendarContentDescription = "Elegir fecha hasta",
+                            tag = "filter_date_to",
+                            calendarOnly = true,
+                        )
+                        FilterFieldError("to", errors["to"])
+                    }
+                }
+
+                FilterGroupDivider()
+
+                // Tipo de movimiento: mutually exclusive, shown as a radio list.
+                val typeOptions = listOf(
+                    Triple<MovementType?, String, Color?>(null, "Todos", null),
+                    Triple(MovementType.EXPENSE, "Gastos", semanticColors.expenseText),
+                    Triple(MovementType.INCOME, "Ingresos", semanticColors.incomeText),
+                    Triple(MovementType.TRANSFER, "Transferencias", semanticColors.transferBlue),
+                )
+                FilterSection(
+                    tag = "btn_toggle_filter_type",
+                    icon = Icons.Rounded.SwapVert,
+                    title = "Tipo de movimiento",
+                    summary = typeOptions.first { it.first == draft.movementType }.second,
+                    active = draft.movementType != null,
+                    open = openSection == SECTION_TYPE,
+                    onToggle = { toggleSection(SECTION_TYPE) },
+                ) {
+                    Column(Modifier.fillMaxWidth().selectableGroup()) {
+                        typeOptions.forEach { (type, label, dot) ->
+                            FilterRadioRow(
+                                label = label,
+                                selected = draft.movementType == type,
+                                dotColor = dot,
+                                modifier = Modifier.testTag("filter_type_${type?.name?.lowercase() ?: "all"}"),
+                                onClick = { updateDraft(draft.copy(movementType = type)) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Filtros avanzados
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(start = 4.dp),
+                ) {
+                    Text(
+                        text = "Filtros avanzados",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = themeColors.inkPrimary
+                    )
+                    Surface(shape = RoundedCornerShape(6.dp), color = semanticColors.incomeBg) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isPeriodActive) themeColors.primary else themeColors.primaryContainer,
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CalendarMonth,
-                                        contentDescription = null,
-                                        tint = if (isPeriodActive) themeColors.onPrimary else themeColors.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "Fecha",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = themeColors.inkPrimary
-                                    )
-                                    if (isPeriodActive) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Box(Modifier.size(6.dp).background(themeColors.primary, CircleShape))
-                                    }
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = periodSubtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = themeColors.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-
-                                }
-                            }
-                        }
-
-                        Icon(
-                            imageVector = if (showPeriodOptions) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = themeColors.inkSecondary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-
-                    if (showPeriodOptions) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            MovementDatePreset.entries.forEach { preset ->
-                                FilterPresetChip(
-                                    label = preset.label,
-                                    selected = if (preset == MovementDatePreset.CUSTOM) {
-                                        showCustomDates || (isPeriodActive && activePreset == null)
-                                    } else !showCustomDates && activePreset == preset,
-                                    modifier = Modifier.testTag(if (preset == MovementDatePreset.CUSTOM) {
-                                        "btn_filter_dates"
-                                    } else "filter_period_${preset.name.lowercase()}"),
-                                    onClick = {
-                                        showCustomDates = preset == MovementDatePreset.CUSTOM
-                                        updateDraft(preset.apply(draft, today))
-                                    },
-                                )
-                            }
-                        }
-                        if (showCustomDates || (isPeriodActive && activePreset == null)) {
-                            KipuOptionalDateField(
-                                value = draft.fromDate,
-                                onValueChange = { updateDraft(draft.copy(fromDate = it)) },
-                                label = "Desde",
-                                calendarContentDescription = "Elegir fecha desde",
-                                tag = "filter_date_from",
-                                calendarOnly = true,
-                            )
-                            FilterFieldError("from", errors["from"])
-                            KipuOptionalDateField(
-                                value = draft.toDate,
-                                onValueChange = { updateDraft(draft.copy(toDate = it)) },
-                                label = "Hasta",
-                                calendarContentDescription = "Elegir fecha hasta",
-                                tag = "filter_date_to",
-                                calendarOnly = true,
-                            )
-                            FilterFieldError("to", errors["to"])
-                        }
-                    }
-                }
-            }
-
-            // SECTION 2: TIPO DE MOVIMIENTO
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "TIPO DE MOVIMIENTO",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.5.sp
-                    ),
-                    color = themeColors.inkSecondary,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
-
-                val isLargeScaleTypes = LocalDensity.current.fontScale >= 1.2f
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = themeColors.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isLargeScaleTypes) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                MovementTypeSegment(
-                                    title = "Todos",
-                                    isSelected = draft.movementType == null,
-                                    activeColor = themeColors.primary,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { updateDraft(draft.copy(movementType = null)) }
-                                )
-                                MovementTypeSegment(
-                                    title = "Gastos",
-                                    isSelected = draft.movementType == MovementType.EXPENSE,
-                                    bulletColor = semanticColors.expenseText,
-                                    activeColor = semanticColors.expenseText,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { updateDraft(draft.copy(movementType = MovementType.EXPENSE)) }
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                MovementTypeSegment(
-                                    title = "Ingresos",
-                                    isSelected = draft.movementType == MovementType.INCOME,
-                                    bulletColor = semanticColors.incomeText,
-                                    activeColor = semanticColors.incomeText,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { updateDraft(draft.copy(movementType = MovementType.INCOME)) }
-                                )
-                                MovementTypeSegment(
-                                    title = "Transferencias",
-                                    isSelected = draft.movementType == MovementType.TRANSFER,
-                                    bulletColor = semanticColors.transferBlue,
-                                    activeColor = semanticColors.transferBlue,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { updateDraft(draft.copy(movementType = MovementType.TRANSFER)) }
-                                )
-                            }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            MovementTypeSegment(
-                                title = "Todos",
-                                isSelected = draft.movementType == null,
-                                activeColor = themeColors.primary,
-                                modifier = Modifier.weight(1f),
-                                onClick = { updateDraft(draft.copy(movementType = null)) }
-                            )
-                            MovementTypeSegment(
-                                title = "Gastos",
-                                isSelected = draft.movementType == MovementType.EXPENSE,
-                                bulletColor = semanticColors.expenseText,
-                                activeColor = semanticColors.expenseText,
-                                modifier = Modifier.weight(1f),
-                                onClick = { updateDraft(draft.copy(movementType = MovementType.EXPENSE)) }
-                            )
-                            MovementTypeSegment(
-                                title = "Ingresos",
-                                isSelected = draft.movementType == MovementType.INCOME,
-                                bulletColor = semanticColors.incomeText,
-                                activeColor = semanticColors.incomeText,
-                                modifier = Modifier.weight(1f),
-                                onClick = { updateDraft(draft.copy(movementType = MovementType.INCOME)) }
-                            )
-                            MovementTypeSegment(
-                                title = "Transferencias",
-                                isSelected = draft.movementType == MovementType.TRANSFER,
-                                bulletColor = semanticColors.transferBlue,
-                                activeColor = semanticColors.transferBlue,
-                                modifier = Modifier.weight(1.6f),
-                                onClick = { updateDraft(draft.copy(movementType = MovementType.TRANSFER)) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // SECTION 3: Filtros avanzados
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = themeColors.surfaceSubtle,
-                border = BorderStroke(1.dp, semanticColors.incomeBorder),
-                modifier = Modifier.fillMaxWidth().animateContentSize().testTag("filter_advanced_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // Header of Advanced Section
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "Filtros avanzados",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = themeColors.inkPrimary
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = semanticColors.incomeBg
-                            ) {
-                                if (allowed) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Verified,
-                                            contentDescription = null,
-                                            tint = themeColors.primary,
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Spacer(Modifier.width(3.dp))
-                                        Text(
-                                            text = "PRO ACTIVO",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 10.sp
-                                            ),
-                                            color = themeColors.primary
-                                        )
-                                    }
-                                } else {
-                                    Text(
-                                        text = "PREMIUM",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp
-                                        ),
-                                        color = themeColors.primary,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        if (!allowed) {
                             Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = null,
-                                tint = semanticColors.warningText,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.MilitaryTech,
+                                imageVector = if (allowed) Icons.Rounded.Verified else Icons.Rounded.Lock,
                                 contentDescription = null,
                                 tint = themeColors.primary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = if (allowed) "PRO ACTIVO" else "PREMIUM",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                ),
+                                color = themeColors.primary
                             )
                         }
                     }
+                }
 
-                    if (!allowed) {
-                        // LOCKED / FREE STATE ROWS
-                        LockedAdvancedRow(
-                            icon = Icons.Rounded.AccountBalanceWallet,
-                            title = "Cuenta o tarjeta",
-                            summary = "Todas",
-                            onClick = { showUpsell = true }
-                        )
-                        LockedAdvancedRow(
-                            icon = Icons.Rounded.Category,
-                            title = "Categoría",
-                            summary = "Todas las categorías",
-                            onClick = { showUpsell = true }
-                        )
-                        LockedAdvancedRow(
-                            icon = Icons.Rounded.Payments,
-                            title = "Importe / Rango",
-                            summary = "Cualquier importe",
-                            onClick = { showUpsell = true }
-                        )
-                        LockedAdvancedRow(
-                            icon = Icons.Rounded.Storefront,
-                            title = "Comercio",
-                            summary = "Por comercio o nota",
-                            onClick = { showUpsell = true }
-                        )
-
-                        LockedAdvancedRow(
-                            icon = Icons.Rounded.Category,
-                            title = "Fuente",
-                            summary = "Todas",
-                            onClick = { showUpsell = true }
-                        )
-                        // Ver Premium CTA button in card
-                        Surface(
-                            onClick = { showUpsell = true },
-                            shape = RoundedCornerShape(12.dp),
-                            color = themeColors.selectedSurface,
-                            border = BorderStroke(1.dp, semanticColors.incomeBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MilitaryTech,
-                                    contentDescription = null,
-                                    tint = themeColors.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Ver Premium",
-                                    color = themeColors.primary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp
-                                )
-                            }
-                        }
-
-                        // Fallback & recovery banner support
-                        if (state.fallbackUsed || state.recovery != HistoryAccessRecovery.IDLE ||
-                            state.accessStatus is MovementHistoryAccessDecision.RevalidationRequired) {
-                            MovementAccessCard(state, onViewPlans, onVerify, onDismissRecovery)
-                        }
-                    } else {
-                        // UNLOCKED / PRO PLAN CONTROLS
-                        AdvancedFiltersControls(
-                            draft = draft,
-                            onDraftChange = ::updateDraft,
-                            errors = errors,
-                            compactLayout = compactLayout,
-                            accounts = accounts,
-                            categories = categories,
-                            cards = cards,
-                            merchants = merchants,
-                            catalog = catalog,
-                            observedChannels = rows.mapNotNull { item ->
-                                WalletPaymentChannel.entries.firstOrNull { it.name == item.transaction.paymentChannel }
-                            }.toSet(),
-                            currencies = (catalog?.accounts.orEmpty()
-                                .filter { it.type != AccountType.CREDIT_LIABILITY }.map { it.currency.name } +
-                                catalog?.cards.orEmpty().map { it.currency.name } +
-                                rows.map { it.transaction.currency }).toSet(),
-                        )
+                if (!allowed) {
+                    // LOCKED / FREE STATE ROWS
+                    FilterGroup(reducedMotion, Modifier.testTag("filter_advanced_card")) {
+                        LockedAdvancedRow(Icons.Rounded.AccountBalanceWallet, "Cuenta o tarjeta", "Todas") { showUpsell = true }
+                        FilterGroupDivider()
+                        LockedAdvancedRow(Icons.Rounded.Category, "Categoría", "Todas las categorías") { showUpsell = true }
+                        FilterGroupDivider()
+                        LockedAdvancedRow(Icons.Rounded.Payments, "Importe / Rango", "Cualquier importe") { showUpsell = true }
+                        FilterGroupDivider()
+                        LockedAdvancedRow(Icons.Rounded.Storefront, "Comercio", "Por comercio o nota") { showUpsell = true }
+                        FilterGroupDivider()
+                        LockedAdvancedRow(Icons.Rounded.Edit, "Fuente", "Todas") { showUpsell = true }
                     }
+                    OutlinedButton(
+                        onClick = { showUpsell = true },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, semanticColors.incomeBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = themeColors.selectedSurface,
+                            contentColor = themeColors.primary,
+                        ),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MilitaryTech,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(text = "Ver Premium", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+
+                    // Fallback & recovery banner support
+                    if (state.fallbackUsed || state.recovery != HistoryAccessRecovery.IDLE ||
+                        state.accessStatus is MovementHistoryAccessDecision.RevalidationRequired) {
+                        MovementAccessCard(state, onViewPlans, onVerify, onDismissRecovery)
+                    }
+                } else {
+                    // UNLOCKED / PRO PLAN CONTROLS
+                    AdvancedFiltersControls(
+                        draft = draft,
+                        onDraftChange = ::updateDraft,
+                        errors = errors,
+                        compactLayout = compactLayout,
+                        reducedMotion = reducedMotion,
+                        openSection = openSection,
+                        onToggleSection = ::toggleSection,
+                        accounts = accounts,
+                        categories = categories,
+                        cards = cards,
+                        merchants = merchants,
+                        catalog = catalog,
+                        observedChannels = rows.mapNotNull { item ->
+                            WalletPaymentChannel.entries.firstOrNull { it.name == item.transaction.paymentChannel }
+                        }.toSet(),
+                        currencies = (catalog?.accounts.orEmpty()
+                            .filter { it.type != AccountType.CREDIT_LIABILITY }.map { it.currency.name } +
+                            catalog?.cards.orEmpty().map { it.currency.name } +
+                            rows.map { it.transaction.currency }).toSet(),
+                    )
                 }
             }
 
@@ -893,8 +699,6 @@ private fun MovementFiltersSheetContent(
         }
 
         if (compactLayout) Spacer(Modifier.height(12.dp))
-
-
     }
 
     // MODAL UPSELL KIPU PRO
@@ -955,84 +759,137 @@ private fun ActiveFilterDismissChip(
     }
 }
 
-/** Preset chip inside Periodo y Fecha card */
+private const val SECTION_PERIOD = "period"
+private const val SECTION_TYPE = "type"
+private const val SECTION_AMOUNT = "amount"
+private const val SECTION_STATE = "state"
+private const val SECTION_SOURCE = "source"
+private const val SECTION_SYNC = "sync"
+
+/** Rounded container holding a list of filter rows, like the grouped rows in Ajustes. */
 @Composable
-private fun FilterPresetChip(
-    label: String,
-    selected: Boolean,
+private fun FilterGroup(
+    reducedMotion: Boolean,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    content: @Composable ColumnScope.() -> Unit,
 ) {
-    val themeColors = rememberKipuColors()
+    val colors = rememberKipuColors()
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) themeColors.primary else themeColors.surface,
-        border = BorderStroke(1.dp, if (selected) themeColors.primary else themeColors.border),
-        modifier = modifier.heightIn(min = 48.dp)
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (reducedMotion) Modifier else Modifier.animateContentSize()),
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                ),
-                color = if (selected) themeColors.onPrimary else themeColors.inkPrimary,
-                textAlign = TextAlign.Center,
-            )
-        }
+        Column(Modifier.fillMaxWidth(), content = content)
     }
 }
 
-/** Segmented item for TIPO DE MOVIMIENTO */
 @Composable
-private fun MovementTypeSegment(
+private fun FilterGroupDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 64.dp),
+        thickness = 1.dp,
+        color = rememberKipuColors().border,
+    )
+}
+
+/** Compact row: tinted icon, title, current value and trailing affordance. */
+@Composable
+private fun FilterSectionRow(
+    icon: ImageVector,
     title: String,
-    isSelected: Boolean,
-    activeColor: Color,
-    bulletColor: Color? = null,
+    summary: String,
+    active: Boolean,
+    trailing: ImageVector,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    expanded: Boolean? = null,
+    onClick: () -> Unit,
 ) {
-    val themeColors = rememberKipuColors()
-    if (isSelected) {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = themeColors.surface,
-            shadowElevation = 1.dp,
-            border = BorderStroke(1.dp, themeColors.border),
-            modifier = modifier.heightIn(min = 34.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
-            ) {
-                if (bulletColor != null) {
-                    Box(Modifier.size(6.dp).background(bulletColor, CircleShape))
-                    Spacer(Modifier.width(4.dp))
-                }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                    color = activeColor,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-    } else {
+    val colors = rememberKipuColors()
+    val largeFont = LocalDensity.current.fontScale >= 1.3f
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .then(
+                if (expanded != null) {
+                    Modifier.semantics { stateDescription = if (expanded) "Expandido" else "Colapsado" }
+                } else Modifier
+            )
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Box(
-            modifier = modifier
-                .heightIn(min = 34.dp)
-                .clickable(role = Role.RadioButton, onClick = onClick)
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(if (active) colors.primary else colors.primary.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
         ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (active) colors.onPrimary else colors.primary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                color = themeColors.inkSecondary,
-                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.inkPrimary,
+                maxLines = if (largeFont) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                color = if (active) colors.primary else colors.inkSecondary,
+                maxLines = if (largeFont) 3 else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(trailing, contentDescription = null, tint = colors.inkSecondary, modifier = Modifier.size(20.dp))
+    }
+}
+
+/** Expandable section; the caller owns which section is open so only one opens at a time. */
+@Composable
+private fun FilterSection(
+    tag: String,
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    active: Boolean,
+    open: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier.fillMaxWidth()) {
+        FilterSectionRow(
+            icon = icon,
+            title = title,
+            summary = summary,
+            active = active,
+            trailing = if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+            modifier = Modifier.testTag(tag),
+            expanded = open,
+            onClick = onToggle,
+        )
+        if (open) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                content = content,
             )
         }
     }
@@ -1041,65 +898,111 @@ private fun MovementTypeSegment(
 /** Locked row in Free state with padlock */
 @Composable
 private fun LockedAdvancedRow(icon: ImageVector, title: String, summary: String, onClick: () -> Unit) {
-    FilterRow(icon, title, summary, Icons.Rounded.Lock, onClick = onClick)
+    FilterSectionRow(icon, title, summary, active = false, trailing = Icons.Rounded.Lock, onClick = onClick)
 }
 
+/** Uniform-width option for exclusive presets (dates). */
 @Composable
-private fun FilterRow(
-    icon: ImageVector,
-    title: String,
-    summary: String,
-    trailing: ImageVector,
+private fun FilterOptionTile(
+    label: String,
+    selected: Boolean,
     modifier: Modifier = Modifier,
-    active: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = rememberKipuColors()
     Surface(
+        selected = selected,
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
-        color = colors.surface,
-        border = BorderStroke(1.dp, colors.border),
-        modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
+        color = if (selected) colors.primary else colors.surfaceSubtle,
+        border = BorderStroke(1.dp, if (selected) colors.primary else colors.border),
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .semantics { role = Role.RadioButton },
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(icon, null, tint = colors.primary, modifier = Modifier.size(20.dp))
-            Text(title, Modifier.weight(1.25f), style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium, color = colors.inkPrimary)
-            Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
-                color = if (active) colors.primary else colors.inkSecondary, textAlign = TextAlign.End,
-                maxLines = if (LocalDensity.current.fontScale >= 1.3f) 3 else 2, overflow = TextOverflow.Ellipsis)
-            Icon(trailing, null, tint = colors.inkSecondary, modifier = Modifier.size(18.dp))
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                color = if (selected) colors.onPrimary else colors.inkPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+            )
         }
     }
 }
 
+/** Radio row for mutually exclusive options. */
 @Composable
-private fun FilterDisclosure(
-    tag: String,
-    icon: ImageVector,
-    title: String,
-    summary: String,
-    active: Boolean,
-    forceOpen: Boolean = false,
-    content: @Composable () -> Unit,
+private fun FilterRadioRow(
+    label: String,
+    selected: Boolean,
+    dotColor: Color?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
 ) {
-    var open by rememberSaveable(tag) { mutableStateOf(false) }
-    LaunchedEffect(forceOpen) { if (forceOpen) open = true }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterRow(
-            icon, title, summary,
-            if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-            Modifier.testTag(tag).semantics { stateDescription = if (open) "Expandido" else "Colapsado" },
-            active = active,
-            onClick = { open = !open },
+    val colors = rememberKipuColors()
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = null,
+            colors = RadioButtonDefaults.colors(selectedColor = colors.primary, unselectedColor = colors.inkSecondary),
+            modifier = Modifier.padding(start = 4.dp),
         )
-        if (open) content()
+        if (dotColor != null) Box(Modifier.size(8.dp).background(dotColor, CircleShape))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            ),
+            color = colors.inkPrimary,
+            modifier = Modifier.weight(1f),
+        )
     }
+}
+
+/** Standard-height Material filter chip (32dp visual, 48dp touch target). */
+@Composable
+private fun CompactFilterChip(
+    selected: Boolean,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, style = MaterialTheme.typography.labelLarge) },
+        leadingIcon = if (selected) {
+            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
+        } else null,
+        shape = RoundedCornerShape(8.dp),
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
+            selectedBorderColor = MaterialTheme.colorScheme.primary,
+        ),
+        modifier = modifier,
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1113,6 +1016,8 @@ private fun <T> FilterChoices(
     selected: Set<T>,
     label: (T) -> String,
     optionTag: (T) -> String,
+    open: Boolean,
+    onToggle: () -> Unit,
     onChange: (Set<T>) -> Unit,
 ) {
     val selection = options.filter { it in selected }
@@ -1121,18 +1026,54 @@ private fun <T> FilterChoices(
         1 -> label(selection.first())
         else -> "${selection.size} seleccionados"
     }
-    FilterDisclosure(tag, icon, title, summary, selection.isNotEmpty()) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    FilterSection(tag, icon, title, summary, selection.isNotEmpty(), open, onToggle) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             options.forEach { option ->
-                KipuFilterChip(
+                CompactFilterChip(
                     selected = option in selected,
-                    onClick = { onChange(selected.toggle(option)) },
-                    label = { Text(label(option)) },
+                    label = label(option),
                     modifier = Modifier.testTag(optionTag(option)),
+                    onClick = { onChange(selected.toggle(option)) },
                 )
             }
         }
     }
+}
+
+/** Reference row (account, category, merchant) that opens its own picker. */
+@Composable
+private fun ReferenceFilterRow(
+    title: String,
+    displayTitle: String,
+    icon: ImageVector,
+    emptySummary: String,
+    options: List<MovementReferenceOption>,
+    selected: Set<String>,
+    onChange: (Set<String>) -> Unit,
+    selectorContent: (@Composable (onDismiss: () -> Unit) -> Unit)?,
+) {
+    ReferenceSelector(
+        title = title,
+        displayTitle = displayTitle,
+        icon = icon,
+        emptySummary = emptySummary,
+        options = options,
+        selected = selected,
+        enabled = true,
+        onChange = onChange,
+        selectorContent = selectorContent,
+        trigger = { summary, active, onClick ->
+            FilterSectionRow(
+                icon = icon,
+                title = displayTitle,
+                summary = summary,
+                active = active,
+                trailing = Icons.Rounded.ChevronRight,
+                modifier = Modifier.testTag("btn_reference_$title"),
+                onClick = onClick,
+            )
+        },
+    )
 }
 
 /** Shared amount field for the compact and regular filter layouts. */
@@ -1194,6 +1135,9 @@ private fun AdvancedFiltersControls(
     onDraftChange: (MovementFilterDraft) -> Unit,
     errors: Map<String, FilterDraftError>,
     compactLayout: Boolean,
+    reducedMotion: Boolean,
+    openSection: String?,
+    onToggleSection: (String) -> Unit,
     accounts: List<MovementReferenceOption>,
     categories: List<MovementReferenceOption>,
     cards: List<MovementReferenceOption>,
@@ -1224,152 +1168,172 @@ private fun AdvancedFiltersControls(
         .distinctBy { it.id }.filterNot { it.id in catalogAccountIds }
     val historicalCards = (cards + draft.cardIds.map { MovementReferenceOption(it, "Tarjeta histórica") })
         .distinctBy { it.id }.filterNot { it.id in catalogCardIds }
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ReferenceSelector(
-            title = stringResource(R.string.history_accounts),
-            displayTitle = "Cuenta o tarjeta",
-            icon = Icons.Rounded.AccountBalanceWallet,
-            emptySummary = "Todas",
-            options = instruments,
-            selected = selectedAccounts + draft.cardIds,
-            enabled = true,
-            onChange = {},
-            selectorContent = { dismiss ->
-                AccountSelectorBottomSheet(
-                    accounts = catalogAccounts,
-                    creditCards = data.cards,
-                    purpose = AccountSelectorPurpose.FILTER,
-                    title = AccountSelectorDefaults.title(AccountSelectorPurpose.FILTER),
-                    subtitle = AccountSelectorDefaults.subtitle(AccountSelectorPurpose.FILTER),
-                    selectedAccountIds = selectedAccounts,
-                    selectedCardIds = draft.cardIds,
-                    onSelectionConfirmed = { accountIds, cardIds ->
-                        onDraftChange(draft.withInstruments(accountIds, cardIds, walletChannels))
-                    },
-                    onDismissRequest = dismiss,
-                    historyAccountOptions = historicalAccounts,
-                    historyCardOptions = historicalCards,
-                    historyWalletOptions = accountOptions.filter { it.id in legacyChannels },
-                )
-            },
-        )
+    Column(
+        modifier = Modifier.fillMaxWidth().testTag("filter_advanced_card"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterGroup(reducedMotion) {
+            ReferenceFilterRow(
+                title = stringResource(R.string.history_accounts),
+                displayTitle = "Cuenta o tarjeta",
+                icon = Icons.Rounded.AccountBalanceWallet,
+                emptySummary = "Todas",
+                options = instruments,
+                selected = selectedAccounts + draft.cardIds,
+                onChange = {},
+                selectorContent = { dismiss ->
+                    AccountSelectorBottomSheet(
+                        accounts = catalogAccounts,
+                        creditCards = data.cards,
+                        purpose = AccountSelectorPurpose.FILTER,
+                        title = AccountSelectorDefaults.title(AccountSelectorPurpose.FILTER),
+                        subtitle = AccountSelectorDefaults.subtitle(AccountSelectorPurpose.FILTER),
+                        selectedAccountIds = selectedAccounts,
+                        selectedCardIds = draft.cardIds,
+                        onSelectionConfirmed = { accountIds, cardIds ->
+                            onDraftChange(draft.withInstruments(accountIds, cardIds, walletChannels))
+                        },
+                        onDismissRequest = dismiss,
+                        historyAccountOptions = historicalAccounts,
+                        historyCardOptions = historicalCards,
+                        historyWalletOptions = accountOptions.filter { it.id in legacyChannels },
+                    )
+                },
+            )
 
-        // Categorías
-        ReferenceSelector(
-            title = stringResource(R.string.history_categories),
-            displayTitle = "Categoría",
-            icon = Icons.Rounded.Category,
-            emptySummary = "Todas las categorías",
-            options = categories,
-            selected = draft.categoryIds,
-            enabled = true,
-            onChange = { onDraftChange(draft.copy(categoryIds = it)) },
-            selectorContent = catalog?.let { data -> { dismiss ->
-                PastelCategoryPickerBottomSheet(
-                    categories = data.categories, selectedCategoryId = null, onSelect = {},
-                    onCreateCategory = { _, _, _, _, _ -> Result.failure(UnsupportedOperationException()) },
-                    onDismiss = dismiss, title = "Filtrar por categoría", subtitle = "Puedes elegir varias",
-                    allowCreate = false, multiSelect = true, selectedCategoryIds = draft.categoryIds,
-                    onConfirmMultiple = { onDraftChange(draft.copy(categoryIds = it)) },
-                )
-            } },
-        )
+            FilterGroupDivider()
 
-        val currencyOptions = currencies + setOfNotNull(draft.currency)
-        val currency = filterAmountCurrency(draft.currency, currencies)
-        val symbol = if (currency == "USD") "$" else "S/"
-        val hasAmount = draft.minAmount.isNotBlank() || draft.maxAmount.isNotBlank()
-        val amountSummary = when {
-            !hasAmount -> "Cualquier importe"
-            LocalBalanceMasked.current -> "Importe oculto"
-            draft.minAmount.isBlank() -> "Hasta $symbol ${draft.maxAmount}"
-            draft.maxAmount.isBlank() -> "Desde $symbol ${draft.minAmount}"
-            else -> "$symbol ${draft.minAmount} – ${draft.maxAmount}"
-        }
-        FilterDisclosure(
-            tag = "btn_filter_amount",
-            icon = Icons.Rounded.Payments,
-            title = "Importe / Rango",
-            summary = amountSummary,
-            active = hasAmount,
-            forceOpen = errors.keys.any { it in setOf("min", "max", "currency") },
-        ) {
-            if (currencyOptions.size > 1) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    currencyOptions.sorted().forEach { code ->
-                        KipuFilterChip(
-                            selected = code == currency,
-                            onClick = { onDraftChange(draft.copy(currency = code)) },
-                            label = { Text(if (code == "USD") "Dólares" else "Soles") },
-                            modifier = Modifier.testTag("filter_currency_$code"),
-                        )
+            // Categorías
+            ReferenceFilterRow(
+                title = stringResource(R.string.history_categories),
+                displayTitle = "Categoría",
+                icon = Icons.Rounded.Category,
+                emptySummary = "Todas las categorías",
+                options = categories,
+                selected = draft.categoryIds,
+                onChange = { onDraftChange(draft.copy(categoryIds = it)) },
+                selectorContent = catalog?.let { data -> { dismiss ->
+                    PastelCategoryPickerBottomSheet(
+                        categories = data.categories, selectedCategoryId = null, onSelect = {},
+                        onCreateCategory = { _, _, _, _, _ -> Result.failure(UnsupportedOperationException()) },
+                        onDismiss = dismiss, title = "Filtrar por categoría", subtitle = "Puedes elegir varias",
+                        allowCreate = false, multiSelect = true, selectedCategoryIds = draft.categoryIds,
+                        onConfirmMultiple = { onDraftChange(draft.copy(categoryIds = it)) },
+                    )
+                } },
+            )
+
+            FilterGroupDivider()
+
+            val currencyOptions = currencies + setOfNotNull(draft.currency)
+            val currency = filterAmountCurrency(draft.currency, currencies)
+            val symbol = if (currency == "USD") "$" else "S/"
+            val hasAmount = draft.minAmount.isNotBlank() || draft.maxAmount.isNotBlank()
+            val amountSummary = when {
+                !hasAmount -> "Cualquier importe"
+                LocalBalanceMasked.current -> "Importe oculto"
+                draft.minAmount.isBlank() -> "Hasta $symbol ${draft.maxAmount}"
+                draft.maxAmount.isBlank() -> "Desde $symbol ${draft.minAmount}"
+                else -> "$symbol ${draft.minAmount} – ${draft.maxAmount}"
+            }
+            FilterSection(
+                tag = "btn_filter_amount",
+                icon = Icons.Rounded.Payments,
+                title = "Importe / Rango",
+                summary = amountSummary,
+                active = hasAmount,
+                open = openSection == SECTION_AMOUNT,
+                onToggle = { onToggleSection(SECTION_AMOUNT) },
+            ) {
+                if (currencyOptions.size > 1) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        currencyOptions.sorted().forEach { code ->
+                            CompactFilterChip(
+                                selected = code == currency,
+                                label = if (code == "USD") "Dólares" else "Soles",
+                                modifier = Modifier.testTag("filter_currency_$code"),
+                                onClick = { onDraftChange(draft.copy(currency = code)) },
+                            )
+                        }
                     }
                 }
+                FilterFieldError("currency", errors["currency"])
+                val fields: @Composable (Modifier) -> Unit = { fieldModifier ->
+                    FilterAmountInput(
+                        value = draft.minAmount,
+                        onValueChange = { onDraftChange(draft.withAmount(it, draft.maxAmount, currencies)) },
+                        currencySymbol = symbol,
+                        label = "Mínimo",
+                        error = errors["min"], field = "min", testTag = "input_filter_min_amount",
+                        hiddenDescription = "Importe mínimo oculto", modifier = fieldModifier,
+                    )
+                    FilterAmountInput(
+                        value = draft.maxAmount,
+                        onValueChange = { onDraftChange(draft.withAmount(draft.minAmount, it, currencies)) },
+                        currencySymbol = symbol,
+                        label = "Máximo",
+                        error = errors["max"], field = "max", testTag = "input_filter_max_amount",
+                        hiddenDescription = "Importe máximo oculto", modifier = fieldModifier,
+                    )
+                }
+                if (compactLayout) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { fields(Modifier.fillMaxWidth()) }
+                else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { fields(Modifier.weight(1f)) }
             }
-            FilterFieldError("currency", errors["currency"])
-            val fields: @Composable (Modifier) -> Unit = { fieldModifier ->
-                FilterAmountInput(
-                    value = draft.minAmount,
-                    onValueChange = { onDraftChange(draft.withAmount(it, draft.maxAmount, currencies)) },
-                    currencySymbol = symbol,
-                    label = "Mínimo",
-                    error = errors["min"], field = "min", testTag = "input_filter_min_amount",
-                    hiddenDescription = "Importe mínimo oculto", modifier = fieldModifier,
-                )
-                FilterAmountInput(
-                    value = draft.maxAmount,
-                    onValueChange = { onDraftChange(draft.withAmount(draft.minAmount, it, currencies)) },
-                    currencySymbol = symbol,
-                    label = "Máximo",
-                    error = errors["max"], field = "max", testTag = "input_filter_max_amount",
-                    hiddenDescription = "Importe máximo oculto", modifier = fieldModifier,
-                )
-            }
-            if (compactLayout) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { fields(Modifier.fillMaxWidth()) }
-            else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { fields(Modifier.weight(1f)) }
+
+            FilterGroupDivider()
+
+            // Comercios
+            ReferenceFilterRow(
+                title = stringResource(R.string.history_merchants),
+                displayTitle = "Comercio",
+                icon = Icons.Rounded.Storefront,
+                emptySummary = "Por comercio o nota",
+                options = merchants,
+                selected = draft.merchantIds,
+                onChange = { onDraftChange(draft.copy(merchantIds = it)) },
+                selectorContent = catalog?.let { data -> { dismiss ->
+                    var query by remember { mutableStateOf("") }
+                    MerchantPickerBottomSheet(
+                        state = MerchantPickerState(query = query, catalogEntries = data.merchants,
+                            searchResults = data.merchants.filter { it.name.contains(query.trim(), ignoreCase = true) }),
+                        onQueryChange = { query = it },
+                        onSelectMerchant = { onDraftChange(draft.copy(merchantIds = draft.merchantIds.toggle(it.id.value))) },
+                        onSetProvisionalText = {}, onClearSelection = { onDraftChange(draft.copy(merchantIds = emptySet())) },
+                        onDismiss = dismiss, title = "Filtrar por comercio", subtitle = "Puedes elegir varios",
+                        allowProvisionalText = false, selectedMerchantIds = draft.merchantIds, dismissOnSelect = false,
+                    )
+                } },
+            )
         }
 
-        // Comercios
-        ReferenceSelector(
-            title = stringResource(R.string.history_merchants),
-            displayTitle = "Comercio",
-            icon = Icons.Rounded.Storefront,
-            emptySummary = "Por comercio o nota",
-            options = merchants,
-            selected = draft.merchantIds,
-            enabled = true,
-            onChange = { onDraftChange(draft.copy(merchantIds = it)) },
-            selectorContent = catalog?.let { data -> { dismiss ->
-                var query by remember { mutableStateOf("") }
-                MerchantPickerBottomSheet(
-                    state = MerchantPickerState(query = query, catalogEntries = data.merchants,
-                        searchResults = data.merchants.filter { it.name.contains(query.trim(), ignoreCase = true) }),
-                    onQueryChange = { query = it },
-                    onSelectMerchant = { onDraftChange(draft.copy(merchantIds = draft.merchantIds.toggle(it.id.value))) },
-                    onSetProvisionalText = {}, onClearSelection = { onDraftChange(draft.copy(merchantIds = emptySet())) },
-                    onDismiss = dismiss, title = "Filtrar por comercio", subtitle = "Puedes elegir varios",
-                    allowProvisionalText = false, selectedMerchantIds = draft.merchantIds, dismissOnSelect = false,
-                )
-            } },
+        Text(
+            "Más filtros",
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = themeColors.inkPrimary,
+            modifier = Modifier.padding(top = 8.dp, start = 4.dp),
         )
-
-        Text("Más filtros", style = MaterialTheme.typography.titleSmall, color = themeColors.inkSecondary,
-            modifier = Modifier.padding(top = 8.dp, start = 4.dp))
-        FilterChoices(
-            "btn_filter_state", Icons.Rounded.CheckCircle, "Estado del movimiento", "Todos",
-            MovementFinancialState.entries, draft.financialStates, MovementFinancialState::filterLabel,
-            { "chip_filter_${it.name.lowercase()}" },
-        ) { onDraftChange(draft.copy(financialStates = it)) }
-        FilterChoices(
-            "btn_filter_source", Icons.Rounded.Edit, "Fuente", "Todas",
-            MovementSource.entries, draft.sources, MovementSource::filterLabel,
-            { "chip_filter_source_${it.name.lowercase()}" },
-        ) { onDraftChange(draft.copy(sources = it)) }
-        FilterChoices(
-            "btn_filter_sync", Icons.Rounded.Sync, "Sincronización", "Todos",
-            MovementSyncStatus.entries, draft.syncStatuses, MovementSyncStatus::filterLabel,
-            { "chip_filter_sync_${it.name.lowercase()}" },
-        ) { onDraftChange(draft.copy(syncStatuses = it)) }
+        FilterGroup(reducedMotion) {
+            FilterChoices(
+                "btn_filter_state", Icons.Rounded.CheckCircle, "Estado del movimiento", "Todos",
+                MovementFinancialState.entries, draft.financialStates, MovementFinancialState::filterLabel,
+                { "chip_filter_${it.name.lowercase()}" },
+                open = openSection == SECTION_STATE, onToggle = { onToggleSection(SECTION_STATE) },
+            ) { onDraftChange(draft.copy(financialStates = it)) }
+            FilterGroupDivider()
+            FilterChoices(
+                "btn_filter_source", Icons.Rounded.Edit, "Fuente", "Todas",
+                MovementSource.entries, draft.sources, MovementSource::filterLabel,
+                { "chip_filter_source_${it.name.lowercase()}" },
+                open = openSection == SECTION_SOURCE, onToggle = { onToggleSection(SECTION_SOURCE) },
+            ) { onDraftChange(draft.copy(sources = it)) }
+            FilterGroupDivider()
+            FilterChoices(
+                "btn_filter_sync", Icons.Rounded.Sync, "Sincronización", "Todos",
+                MovementSyncStatus.entries, draft.syncStatuses, MovementSyncStatus::filterLabel,
+                { "chip_filter_sync_${it.name.lowercase()}" },
+                open = openSection == SECTION_SYNC, onToggle = { onToggleSection(SECTION_SYNC) },
+            ) { onDraftChange(draft.copy(syncStatuses = it)) }
+        }
     }
 }
 
