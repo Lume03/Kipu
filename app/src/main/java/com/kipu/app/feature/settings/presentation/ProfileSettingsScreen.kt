@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Inbox
@@ -76,13 +77,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -117,6 +114,7 @@ fun ProfileSettingsScreen(
     modifier: Modifier = Modifier,
     onNavigateToReceipts: (() -> Unit)? = null,
     onNavigateToCaptureInbox: (() -> Unit)? = null,
+    onNavigateToRecurrences: (() -> Unit)? = null,
 ) {
     val themeColors = rememberKipuColors()
     val semanticColors = rememberCalmEmeraldColors()
@@ -500,6 +498,15 @@ fun ProfileSettingsScreen(
                     }
                 }
 
+                onNavigateToRecurrences?.let {
+                    SettingsActionCard(
+                        icon = Icons.Default.Autorenew,
+                        title = "Mis recurrencias",
+                        subtitle = "Suscripciones y pagos periódicos programados",
+                        onClick = it,
+                    )
+                }
+
                 // 6. Gestionar Categorías
                 SettingsActionCard(
                     icon = Icons.Default.Category,
@@ -585,21 +592,6 @@ fun ProfileSettingsScreen(
                         Text("Cerrar sesión", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     }
                 }
-
-                // Logo.dev free plan: commercial use requires a visible attribution link.
-                val uriHandler = LocalUriHandler.current
-                Text(
-                    text = "Logos por Logo.dev",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textDecoration = TextDecoration.Underline,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { uriHandler.openUri("https://logo.dev") }
-                        .padding(vertical = 12.dp)
-                        .testTag("logo_dev_attribution"),
-                )
 
                 Spacer(modifier = Modifier.height(16.dp))
             }

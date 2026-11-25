@@ -7,13 +7,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DataObject
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -31,6 +33,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -38,12 +42,17 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.R
+import com.kipu.app.ui.component.KipuIconTile
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DataPrivacyScreen(
     viewModel: PortabilityViewModel,
@@ -53,6 +62,7 @@ fun DataPrivacyScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val movementAiEnabled by viewModel.movementAiEnabled.collectAsStateWithLifecycle(initialValue = false)
     var confirmation by remember { mutableStateOf<String?>(null) }
+    var showAiPrivacyInfo by rememberSaveable { mutableStateOf(false) }
     val csv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) {
         it?.let { uri -> viewModel.export(uri, false) }
     }
@@ -60,68 +70,134 @@ fun DataPrivacyScreen(
         it?.let { uri -> viewModel.export(uri, true) }
     }
     val colors = rememberCalmEmeraldColors()
+    val uriHandler = LocalUriHandler.current
     val ready = !state.busy && state.pending != null
+
     Scaffold(
         containerColor = colors.background,
         topBar = {
             TopAppBar(
-                title = { Text("Datos y privacidad", fontWeight = FontWeight.SemiBold) },
+                title = { Text("Datos y privacidad", fontWeight = FontWeight.SemiBold, fontSize = 18.sp) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.surfaceCard),
             )
         },
     ) { padding ->
         Column(
-            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PrivacyHero(state.pending, state.busy, onRefresh = viewModel::refresh)
 
             ActionGroup {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    Modifier
+                        .fillMaxWidth()
                         .toggleable(movementAiEnabled, role = Role.Switch, onValueChange = viewModel::setMovementAiEnabled)
-                        .padding(16.dp),
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(stringResource(R.string.text_movement_ai_consent_title),
-                            style = MaterialTheme.typography.titleSmall, color = colors.primaryText)
-                        Text(stringResource(R.string.text_movement_ai_consent_description),
-                            style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
+                    KipuIconTile(
+                        icon = Icons.Default.AutoAwesome,
+                        background = colors.incomeBg,
+                        tint = colors.primaryDeep,
+                        size = 34.dp,
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                stringResource(R.string.text_movement_ai_consent_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.primaryText,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(role = Role.Button) { showAiPrivacyInfo = true }
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    .testTag("movement_ai_more_info"),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Info,
+                                    contentDescription = "Más información sobre privacidad de IA",
+                                    tint = colors.primaryDeep,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    "Más info",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.primaryDeep,
+                                )
+                            }
+                        }
+                        Text(
+                            "Envía la frase a Google Gemini si faltan datos.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.secondaryMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     Switch(checked = movementAiEnabled, onCheckedChange = null)
                 }
             }
 
-            SectionLabel("Exportar")
-            ActionGroup {
-                PrivacyAction(Icons.Outlined.TableChart, "Movimientos en CSV", "Para abrir en Excel o Google Sheets", ready) { confirmation = "csv" }
-                ActionDivider()
-                PrivacyAction(Icons.Outlined.DataObject, "Todos mis datos en JSON", "Copia completa de tu cuenta", ready) { confirmation = "json" }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SectionLabel("Exportar")
+                ActionGroup {
+                    PrivacyAction(Icons.Outlined.TableChart, "Movimientos en CSV", "Para Excel o Google Sheets", ready) { confirmation = "csv" }
+                    ActionDivider()
+                    PrivacyAction(Icons.Outlined.DataObject, "Todos mis datos en JSON", "Copia completa de tu cuenta", ready) { confirmation = "json" }
+                }
             }
 
-            SectionLabel("Recuperar")
-            ActionGroup {
-                PrivacyAction(Icons.Outlined.CloudDownload, "Restaurar mis datos", "Trae lo sincronizado en tu cuenta. Necesita Internet.", ready) { confirmation = "restore" }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SectionLabel("Recuperar")
+                ActionGroup {
+                    PrivacyAction(Icons.Outlined.CloudDownload, "Restaurar mis datos", "Trae lo sincronizado (requiere Internet)", ready) { confirmation = "restore" }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.Info, contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.size(13.dp))
+                    Text(
+                        "Tu suscripción Premium se gestiona en Google Play; restaurar no la cambia.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.secondaryMuted,
+                    )
+                }
             }
+
             state.restore?.let { result ->
                 ActionGroup {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         result.modules.forEach { (name, success) ->
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(
                                     if (success) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline,
                                     contentDescription = null,
                                     tint = if (success) colors.incomeText else colors.expenseText,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(16.dp),
                                 )
                                 Text(
                                     "${restoreModuleName(name)}: ${if (success) "completado" else "no se pudo restaurar; puedes reintentar"}",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = colors.primaryText,
                                 )
                             }
@@ -132,6 +208,7 @@ fun DataPrivacyScreen(
                     }
                 }
             }
+
             state.message?.let { message ->
                 val title = when (state.messageKind) {
                     PortabilityMessageKind.SUCCESS -> "Operación completada"
@@ -141,127 +218,183 @@ fun DataPrivacyScreen(
                 }
                 val error = state.messageKind == PortabilityMessageKind.ERROR
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = if (error) colors.expenseBg else colors.incomeBg,
                     modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                 ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             title,
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = if (error) colors.expenseText else colors.incomeText,
                         )
-                        Text(message, style = MaterialTheme.typography.bodyMedium, color = colors.primaryText)
+                        Text(message, style = MaterialTheme.typography.bodySmall, color = colors.primaryText)
                     }
                 }
-            }
-
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Icon(Icons.Outlined.Info, contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.padding(top = 2.dp).size(16.dp))
-                Text(
-                    "Tu suscripción Premium se gestiona en Google Play; restaurar datos no la cambia.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.secondaryMuted,
-                )
             }
 
             // Integration slot for HU-06 part B; account deletion has its own confirmation and reauthentication.
             accountDeletion?.let { deletion ->
-                SectionLabel("Zona de riesgo")
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = colors.surfaceCard,
-                    border = BorderStroke(1.dp, colors.expenseBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            "Borra tu cuenta y todos tus datos de Kipu. No se puede deshacer.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.secondaryMuted,
-                        )
-                        deletion()
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SectionLabel("Zona de riesgo")
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colors.surfaceCard,
+                        border = BorderStroke(1.dp, colors.expenseBorder),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                "Borra tu cuenta y todos tus datos de Kipu. No se puede deshacer.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryMuted,
+                            )
+                            deletion()
+                        }
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
+
+            // Logo.dev free plan: commercial use requires a visible attribution link.
+            Text(
+                text = "Logos por Logo.dev",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.secondaryMuted,
+                textDecoration = TextDecoration.Underline,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { uriHandler.openUri("https://logo.dev") }
+                    .padding(vertical = 4.dp)
+                    .testTag("logo_dev_attribution"),
+            )
         }
     }
+
+    if (showAiPrivacyInfo) {
+        AlertDialog(
+            onDismissRequest = { showAiPrivacyInfo = false },
+            title = { Text(stringResource(R.string.text_movement_ai_consent_title)) },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.text_movement_ai_consent_description),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.primaryText,
+                    )
+                    Text(
+                        "• Qué no se envía: tus saldos, tu historial de movimientos, identificadores ni datos de tu perfil quedan fuera de la solicitud.\n" +
+                            "• Sin retención en Kipu: no almacenamos tus frases, sugerencias ni grabaciones de audio, y siempre revisas el borrador antes de guardar.\n" +
+                            "• Control local: el consentimiento es específico de esta cuenta y este dispositivo; puedes desactivarlo cuando quieras.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.secondaryMuted,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAiPrivacyInfo = false }) { Text("Entendido") }
+            },
+        )
+    }
+
     confirmation?.let { action ->
-        AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(if (action == "restore") "Restaurar mis datos" else "Exportar mis datos") },
-            text = { Text("Hay ${state.pending?.total ?: 0} cambios locales sin sincronizar. No están en el servidor. La restauración recupera únicamente datos sincronizados; los cambios locales pendientes se conservan.") },
-            confirmButton = { TextButton(onClick = {
-                confirmation = null
-                when (action) { "csv" -> csv.launch("kipu-movimientos.csv"); "json" -> json.launch("kipu-datos.json"); else -> viewModel.restore() }
-            }) { Text("Continuar") } },
+        AlertDialog(
+            onDismissRequest = { confirmation = null },
+            title = { Text(if (action == "restore") "Restaurar mis datos" else "Exportar mis datos") },
+            text = {
+                Text("Hay ${state.pending?.total ?: 0} cambios locales sin sincronizar. No están en el servidor. La restauración recupera únicamente datos sincronizados; los cambios locales pendientes se conservan.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmation = null
+                    when (action) {
+                        "csv" -> csv.launch("kipu-movimientos.csv")
+                        "json" -> json.launch("kipu-datos.json")
+                        else -> viewModel.restore()
+                    }
+                }) { Text("Continuar") }
+            },
             dismissButton = { TextButton(onClick = { confirmation = null }) { Text("Cancelar") } },
         )
     }
 }
 
-/** Brand header: what the screen is for, plus the live sync status that gates export and restore. */
+/** Compact brand header: screen purpose plus live sync status that gates export and restore. */
 @Composable
 private fun PrivacyHero(pending: PendingLocalSummary?, busy: Boolean, onRefresh: () -> Unit) {
     val colors = rememberCalmEmeraldColors()
+    val total = pending?.total
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(Brush.linearGradient(listOf(colors.heroGradientStart, colors.heroGradientEnd)))
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Box(
-                Modifier.size(48.dp).background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp)),
+                Modifier.size(36.dp).background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Outlined.Shield, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+                Icon(Icons.Outlined.Shield, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Tus datos son tuyos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
-                Text("Llévatelos o recupéralos cuando quieras.", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
+                Text(
+                    "Tus datos son tuyos",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(7.dp)
+                            .background(if (total == null || total == 0) Color(0xFF6EE7B7) else Color(0xFFFCD34D), CircleShape),
+                    )
+                    Text(
+                        when {
+                            busy -> "Procesando…"
+                            total == null -> "Revisando cambios…"
+                            total == 0 -> "Todo sincronizado · llévatelos o recupéralos"
+                            total == 1 -> "1 cambio sin sincronizar"
+                            else -> "$total cambios sin sincronizar"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.9f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-        }
-        val total = pending?.total
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-                .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(8.dp).background(if (total == null || total == 0) Color(0xFF6EE7B7) else Color(0xFFFCD34D), CircleShape))
-            Spacer(Modifier.width(10.dp))
-            Text(
-                when {
-                    busy -> "Procesando…"
-                    total == null -> "Revisando cambios…"
-                    total == 0 -> "Todo sincronizado"
-                    total == 1 -> "1 cambio sin sincronizar"
-                    else -> "$total cambios sin sincronizar"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                modifier = Modifier.weight(1f),
-            )
             if (busy) {
-                CircularProgressIndicator(Modifier.padding(14.dp).size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                }
             } else {
-                IconButton(onClick = onRefresh) { Icon(Icons.Outlined.Refresh, "Actualizar pendientes", tint = Color.White) }
+                IconButton(onClick = onRefresh, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Outlined.Refresh, "Actualizar pendientes", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
             }
         }
         pending?.byModule?.filterValues { it > 0 }?.takeIf { it.isNotEmpty() }?.let { modules ->
             Text(
                 modules.entries.joinToString(" · ") { (module, count) -> "${pendingModuleName(module)}: $count" } +
                     ". Aún no están en el servidor.",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall,
                 color = Color.White.copy(alpha = 0.85f),
             )
         }
@@ -272,10 +405,10 @@ private fun PrivacyHero(pending: PendingLocalSummary?, busy: Boolean, onRefresh:
 private fun SectionLabel(text: String) {
     Text(
         text.uppercase(),
-        style = MaterialTheme.typography.labelMedium,
+        style = MaterialTheme.typography.labelSmall,
         fontWeight = FontWeight.Bold,
         color = rememberCalmEmeraldColors().secondaryMuted,
-        modifier = Modifier.padding(start = 4.dp, top = 8.dp).semantics { heading() },
+        modifier = Modifier.padding(start = 4.dp).semantics { heading() },
     )
 }
 
@@ -283,7 +416,7 @@ private fun SectionLabel(text: String) {
 private fun ActionGroup(content: @Composable ColumnScope.() -> Unit) {
     val colors = rememberCalmEmeraldColors()
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = colors.surfaceCard,
         border = BorderStroke(1.dp, colors.borderSubtle),
         modifier = Modifier.fillMaxWidth(),
@@ -292,7 +425,7 @@ private fun ActionGroup(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun ActionDivider() {
-    HorizontalDivider(Modifier.padding(start = 72.dp), color = rememberCalmEmeraldColors().borderSubtle)
+    HorizontalDivider(Modifier.padding(start = 56.dp), color = rememberCalmEmeraldColors().borderSubtle)
 }
 
 @Composable
@@ -301,21 +434,39 @@ private fun PrivacyAction(icon: ImageVector, title: String, subtitle: String, en
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 72.dp)
+            .heightIn(min = 50.dp)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .alpha(if (enabled) 1f else 0.5f)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(42.dp).background(colors.incomeBg, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = colors.primaryDeep, modifier = Modifier.size(22.dp))
+        Box(Modifier.size(34.dp).background(colors.incomeBg, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = colors.primaryDeep, modifier = Modifier.size(18.dp))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = colors.primaryText)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.primaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.secondaryMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.secondaryMuted)
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = colors.secondaryMuted,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

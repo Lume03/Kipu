@@ -68,6 +68,7 @@ fun NavGraphBuilder.settingsDestinations(
             onSignOut = onSignOut,
             onNavigateToReceipts = { navController.navigate(IMPORT_HUB_ROUTE) },
             onNavigateToCaptureInbox = { navController.navigateToCaptureInbox() },
+            onNavigateToRecurrences = { navController.navigate("recurrences") },
         )
     }
 

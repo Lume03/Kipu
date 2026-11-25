@@ -21,10 +21,12 @@ fun AccountDeletionSection(viewModel: AccountDeletionViewModel, onCompleted: () 
     OutlinedButton(
         onClick = viewModel::open,
         enabled = !state.busy,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
     ) {
-        Text("Eliminar cuenta", color = MaterialTheme.colorScheme.error)
+        Text("Eliminar cuenta", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
     }
     state.request?.takeUnless { it.local == DeletionLocal.CLEARED }?.let { request ->
         Text(remoteDescription(request.remote))
