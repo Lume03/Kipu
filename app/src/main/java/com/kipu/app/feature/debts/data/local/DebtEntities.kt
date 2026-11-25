@@ -32,6 +32,12 @@ data class DebtEntity(
     @ColumnInfo(name = "deleted_at") val deletedAt: Long? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "original_loan_principal_minor") val originalLoanPrincipalMinor: Long? = null,
+    @ColumnInfo(name = "fixed_payment_minor") val fixedPaymentMinor: Long? = null,
+    @ColumnInfo(name = "loan_periodic_rate") val loanPeriodicRate: Double? = null,
+    @ColumnInfo(name = "loan_installment_count") val loanInstallmentCount: Int? = null,
+    @ColumnInfo(name = "loan_previously_paid") val loanPreviouslyPaid: Int? = null,
+    @ColumnInfo(name = "loan_frequency") val loanFrequency: String? = null,
 )
 
 @Entity(
@@ -63,6 +69,7 @@ data class DebtInstallmentEntity(
     @ColumnInfo(name = "deleted_at") val deletedAt: Long? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "planned_interest_minor") val plannedInterestMinor: Long? = null,
 )
 
 @Entity(

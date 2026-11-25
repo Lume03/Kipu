@@ -35,6 +35,7 @@
 | account_id | condicional | Obligatorio para desembolso/cobro de caja nuevo. Propietario, estado y moneda verificados. |
 | due_date, reminder_lead_days, notes | no | Preferencia de vencimiento y aviso; no causan movimiento financiero. |
 | expected_revision | no | Se usa para cambios sobre obligación existente, no para crear. |
+| fixed_loan | no | Solo PAYABLE. Objeto con `original_principal_minor`, `fixed_payment_minor`, `periodic_rate`, `installment_count`, `previously_paid`, `frequency` e `installments`. Cada cuota incluye `id` estable, `installment_number`, `due_date`, `principal_minor` e `interest_minor` planificado. `due_date` de la solicitud ancla el próximo cobro. |
 
 ### Comportamiento
 
@@ -43,6 +44,7 @@
 - RECEIVABLE + NEW_CASH_FLOW requiere cuenta y reduce caja mientras aumenta por cobrar, sin gasto operativo.
 - RECEIVABLE + HISTORICAL registra la apertura sin segunda salida de caja.
 - El servidor valida la cuota combinada de obligaciones activas en la misma sección crítica que crea la obligación; el límite Free vigente es 2.
+- El outbox envía `OPEN_DEBT` con `fixed_loan` a `open_fixed_debt_v1`. El RPC reutiliza el recibo, la cuota de plan y las reglas de apertura de `open_debt_v1`, valida el cronograma e inserta deuda y cuotas en una misma transacción. `total_minor` equivale a la suma del capital de las cuotas restantes. Históricos con cuotas previas omiten `account_id`; un desembolso nuevo requiere cero cuotas previas. El feed publica `DEBT` antes de `DEBT_INSTALLMENT`. El alta simple conserva su RPC.
 
 ### Respuesta
 
@@ -69,6 +71,7 @@
 - El tramo de principal es DEBT_PAYMENT y no cuenta como ingreso/gasto ni consumo de presupuesto. El interés real, si existe, se registra como movimiento operativo separado y enlazado con DEBT_AMORTIZATION; solo ese tramo participa en resultados.
 - La operación crea el evento PAYMENT y los movimientos/asientos vinculados de forma atómica.
 - No se recorta el exceso ni se permite principal mayor al pendiente.
+- Al pagar una cuota de préstamo fijo, el cliente adjunta su `installment_id` y propone el principal y el interés planificado aún no registrado para esa cuota. El servidor contabiliza los importes reales confirmados mediante el contrato de liquidación existente.
 - La anulación o corrección de una liquidación (BUG-003) se realiza mediante la misma RPC `void_transaction_v1`, ejecutable tanto desde el detalle de la deuda (`DebtDetailScreen`/`DebtDetailViewModel`) como desde el movimiento vinculado en el historial (`MovementHistoryScreen`/`VoidTransaction`). Revierte atómicamente la pareja principal e interés (sin escrituras parciales); la vista de saldo ignora eventos cuyo principal está `VOIDED`, recalcula cuotas del cronograma y reabre la obligación a estado `ACTIVE` si estaba en `SETTLED`. *(Decisión Owner 2026-11-05: anular pago de deuda desde el detalle de la deuda Y desde el movimiento vinculado, misma RPC; reabre la deuda si estaba cerrada)*.
 
 ### Respuesta
@@ -81,6 +84,10 @@
 - La suma de cuotas debe igualar el principal planificado. Secuencia y fechas son válidas; importes son positivos.
 - Guardar o alcanzar un vencimiento no crea pago ni reduce principal.
 - Reemplazar/cancelar el cronograma cancela cuotas PENDING y PARTIAL y elimina o reprograma solo recordatorios pendientes asociados; el resultado es idempotente.
+- **Recalcular / reparar préstamo de cuota fija (`fixed_loan` en `SET_DEBT_SCHEDULE` → `recalculate_fixed_debt_schedule_v1`)**:
+  - Cuando la solicitud `SET_DEBT_SCHEDULE` incluye `fixed_loan` (`original_principal_minor`, `fixed_payment_minor`, `periodic_rate`, `installment_count`, `previously_paid`, `frequency`, `installments` con `principal_minor` e `interest_minor`), el cliente enruta el comando a `recalculate_fixed_debt_schedule_v1`.
+  - El RPC valida propiedad, revisión esperada (`expected_revision`), idempotencia por `(user_id, 'SET_DEBT_SCHEDULE', operation_id)` y que la suma de `principal_minor` de las cuotas pendientes regeneradas coincida con el principal pendiente actual (o actualiza el principal de apertura histórica si no existen pagos registrados en Kipu).
+  - Regenera de forma atómica las cuotas pendientes haciendo `INSERT ... ON CONFLICT (debt_id, installment_number) DO UPDATE` (preservando el `id` estable y aumentando `revision` cuando el número de cuota ya existía, incluso si estaba `CANCELLED`), cancela cuotas pendientes sobrantes fuera del nuevo rango, actualiza los metadatos `original_loan_principal_minor`, `fixed_payment_minor`, `loan_periodic_rate`, `loan_installment_count`, `loan_previously_paid`, `loan_frequency` y `due_date` en `public.debts`, y publica `DEBT` y `DEBT_INSTALLMENT` en `internal.sync_changes`.
 
 ## Cierre — `CLOSE_DEBT`
 

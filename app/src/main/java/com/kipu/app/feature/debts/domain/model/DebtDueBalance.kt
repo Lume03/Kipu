@@ -13,4 +13,5 @@ data class DebtDueBalance(
     val remainingMinor: Long?,
     val lastSettlementAt: Instant?,
     val lastGeneralSettlementAt: Instant?,
+    val remainingPlannedInterestMinor: Long? = null,
 )

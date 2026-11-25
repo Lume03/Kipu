@@ -1,5 +1,8 @@
 package com.kipu.app.feature.debts.data.local
 
+import com.kipu.app.feature.debts.domain.FixedInstallmentLoan
+import com.kipu.app.feature.debts.domain.calculateFixedInstallmentLoan
+
 import com.kipu.app.core.finance.domain.model.Money
 import androidx.room.withTransaction
 import com.kipu.app.feature.plans.domain.model.FreePlanLimits
@@ -41,6 +44,7 @@ import com.kipu.app.feature.movements.domain.model.MovementMutationResult
 import com.kipu.app.feature.movements.domain.model.MovementRevisionCommand
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.security.MessageDigest
 import java.util.UUID
@@ -193,6 +197,19 @@ class DebtLocalDataSource @Inject constructor(
         }
 
         val needsCashMovement = command.openingMode == DebtOpeningMode.NEW_CASH_FLOW
+        val fixedLoan = command.fixedLoan
+        if (fixedLoan != null) {
+            val expectedLoan = command.dueDate?.let {
+                calculateFixedInstallmentLoan(
+                    fixedLoan.originalPrincipalMinor, fixedLoan.totalInstallments, fixedLoan.fixedPaymentMinor,
+                    fixedLoan.previouslyPaid, it, fixedLoan.frequency,
+                )
+            }
+            if (command.obligationType != DebtObligationType.PAYABLE || expectedLoan != fixedLoan ||
+                command.principalMinor != fixedLoan.remainingPrincipalMinor ||
+                (needsCashMovement && fixedLoan.previouslyPaid != 0) || (!needsCashMovement && command.accountId != null)
+            ) return@withTransaction DebtCommandResult.Rejected("INVALID_FIXED_LOAN")
+        }
         val account = if (needsCashMovement) {
             val id = command.accountId
                 ?: return@withTransaction DebtCommandResult.Rejected("ACCOUNT_REQUIRED")
@@ -223,6 +240,12 @@ class DebtLocalDataSource @Inject constructor(
             revision = 1L,
             createdAt = now,
             updatedAt = now,
+            originalLoanPrincipalMinor = fixedLoan?.originalPrincipalMinor,
+            fixedPaymentMinor = fixedLoan?.fixedPaymentMinor,
+            loanPeriodicRate = fixedLoan?.periodicRate,
+            loanInstallmentCount = fixedLoan?.totalInstallments,
+            loanPreviouslyPaid = fixedLoan?.previouslyPaid,
+            loanFrequency = fixedLoan?.frequency?.name,
         )
         val event = DebtEventEntity(
             id = stableEventId(command.identity.operationId),
@@ -237,6 +260,22 @@ class DebtLocalDataSource @Inject constructor(
         )
 
         debtDao.insertDebt(debt)
+        if (fixedLoan != null) {
+            debtDao.insertInstallments(fixedLoan.pending.map { installment ->
+                DebtInstallmentEntity(
+                    id = fixedLoanInstallmentId(debt.id, installment.number),
+                    userId = userId,
+                    debtId = debt.id,
+                    installmentNumber = installment.number,
+                    dueDate = installment.dueDate.toString(),
+                    amountMinor = installment.principalMinor,
+                    status = "PENDING",
+                    createdAt = now,
+                    updatedAt = now,
+                    plannedInterestMinor = installment.interestMinor,
+                )
+            })
+        }
 
         if (account != null && transactionId != null) {
             val isPayable = command.obligationType == DebtObligationType.PAYABLE
@@ -566,6 +605,12 @@ class DebtLocalDataSource @Inject constructor(
         if (command.reminderLeadDays != null && command.reminderLeadDays !in 0..365) {
             return@withTransaction DebtCommandResult.Rejected("INVALID_REMINDER_LEAD_DAYS")
         }
+
+        val fixedLoan = command.fixedLoan
+        if (fixedLoan != null) {
+            return@withTransaction recalculateFixedLoanSchedule(userId, current, command, fixedLoan)
+        }
+
         if (command.cancelSchedule) {
             if (command.installments.isNotEmpty() || command.reminderLeadDays != null) {
                 return@withTransaction DebtCommandResult.Rejected("INVALID_SCHEDULE_CANCELLATION")
@@ -661,6 +706,181 @@ class DebtLocalDataSource @Inject constructor(
         )
         DebtCommandResult.Applied(command.debtId, updated.revision, current.remainingPrincipalMinor)
     }
+
+    private suspend fun recalculateFixedLoanSchedule(
+        userId: String,
+        current: DebtSummaryRow,
+        command: SetDebtScheduleCommand,
+        fixedLoan: FixedInstallmentLoan,
+    ): DebtCommandResult {
+        if (command.cancelSchedule) {
+            return DebtCommandResult.Rejected("INVALID_FIXED_LOAN")
+        }
+        val nextDue = command.nextDueDate ?: fixedLoan.pending.firstOrNull()?.dueDate
+            ?: return DebtCommandResult.Rejected("INVALID_FIXED_LOAN")
+        val expectedLoan = calculateFixedInstallmentLoan(
+            fixedLoan.originalPrincipalMinor,
+            fixedLoan.totalInstallments,
+            fixedLoan.fixedPaymentMinor,
+            fixedLoan.previouslyPaid,
+            nextDue,
+            fixedLoan.frequency,
+        )
+        if (current.obligationType != DebtObligationType.PAYABLE.name || expectedLoan != fixedLoan) {
+            return DebtCommandResult.Rejected("INVALID_FIXED_LOAN")
+        }
+        val debt = debtDao.getDebt(userId, command.debtId)
+            ?: return DebtCommandResult.Rejected("DEBT_NOT_FOUND")
+        if (debt.openingMode != DebtOpeningMode.HISTORICAL.name && fixedLoan.previouslyPaid != 0) {
+            return DebtCommandResult.Rejected("INVALID_FIXED_LOAN")
+        }
+
+        val existingInstallments = debtDao.getInstallments(userId, command.debtId)
+        val paidNumbers = existingInstallments.filter { it.status == "PAID" }.map { it.installmentNumber }.toSet()
+        if (paidNumbers.any { it <= fixedLoan.previouslyPaid || it > fixedLoan.totalInstallments }) {
+            return DebtCommandResult.Rejected("INVALID_FIXED_LOAN_SCHEDULE")
+        }
+
+        val pendingItems = fixedLoan.pending.filter { it.number !in paidNumbers }
+        if (pendingItems.isEmpty()) {
+            return DebtCommandResult.Rejected("INVALID_INSTALLMENT_COUNT")
+        }
+
+        // Compute net non-opening delta (payments, adjustments, forgiveness) so historical opening totalMinor
+        // stays consistent with the recalculated pending principal sum.
+        val events = debtDao.getEvents(userId, command.debtId)
+        val netDelta = events.sumOf { event ->
+            val voided = event.transactionId?.let { txId ->
+                movementDao.getTransactionById(userId, txId)?.status == "VOIDED"
+            } ?: false
+            when {
+                voided -> 0L
+                event.principalDeltaMinor != null -> event.principalDeltaMinor
+                event.eventType == DebtEventType.PAYMENT.name -> -event.amountMinor
+                else -> 0L
+            }
+        }
+        val targetPendingPrincipal = pendingItems.sumOf { it.principalMinor }
+        val newTotalMinor = if (debt.openingMode == DebtOpeningMode.HISTORICAL.name) {
+            (targetPendingPrincipal - netDelta).coerceAtLeast(1L)
+        } else {
+            debt.totalMinor
+        }
+        val newRemainingPrincipal = (newTotalMinor + netDelta).coerceAtLeast(0L)
+        if (newRemainingPrincipal != targetPendingPrincipal) {
+            return DebtCommandResult.Rejected("SCHEDULE_TOTAL_MISMATCH")
+        }
+        if (fixedLoan.previouslyPaid == 0 && newTotalMinor != fixedLoan.originalPrincipalMinor) {
+            return DebtCommandResult.Rejected("INVALID_FIXED_LOAN")
+        }
+        if (fixedLoan.previouslyPaid > 0 && newTotalMinor >= fixedLoan.originalPrincipalMinor) {
+            return DebtCommandResult.Rejected("INVALID_FIXED_LOAN")
+        }
+
+        val now = clock.millis()
+        val existingByNumber = existingInstallments.associateBy { it.installmentNumber }
+        val resolvedInstallments = pendingItems.map { item ->
+            val existing = existingByNumber[item.number]
+            val resolvedId = existing?.id ?: fixedLoanInstallmentId(command.debtId, item.number)
+            val nextRevision = (existing?.revision ?: 0L) + 1L
+            DebtInstallmentEntity(
+                id = resolvedId,
+                userId = userId,
+                debtId = command.debtId,
+                installmentNumber = item.number,
+                dueDate = item.dueDate.toString(),
+                amountMinor = item.principalMinor,
+                status = "PENDING",
+                revision = nextRevision,
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now,
+                plannedInterestMinor = item.interestMinor,
+            )
+        }
+        val activeNumbers = resolvedInstallments.map { it.installmentNumber }.toSet() + paidNumbers
+        val toCancel = existingInstallments.filter {
+            it.installmentNumber !in activeNumbers && (it.status == "PENDING" || it.status == "PARTIAL")
+        }
+        if (toCancel.isNotEmpty()) {
+            debtDao.updateInstallments(
+                toCancel.map { it.copy(status = "CANCELLED", revision = it.revision + 1L, updatedAt = now) },
+            )
+        }
+        resolvedInstallments.forEach { installment ->
+            debtDao.upsertInstallment(installment)
+        }
+
+        if (debt.openingMode == DebtOpeningMode.HISTORICAL.name && newTotalMinor != debt.totalMinor) {
+            events.firstOrNull { it.eventType == DebtEventType.DISBURSEMENT.name && it.transactionId == null }
+                ?.let { disbursement ->
+                    debtDao.upsertEvent(disbursement.copy(amountMinor = newTotalMinor))
+                }
+        }
+
+        val firstPendingDue = resolvedInstallments.minByOrNull { it.installmentNumber }?.dueDate ?: nextDue.toString()
+        val updatedDebt = debt.copy(
+            totalMinor = newTotalMinor,
+            dueDate = firstPendingDue,
+            reminderLeadDays = command.reminderLeadDays,
+            originalLoanPrincipalMinor = fixedLoan.originalPrincipalMinor,
+            fixedPaymentMinor = fixedLoan.fixedPaymentMinor,
+            loanPeriodicRate = fixedLoan.periodicRate,
+            loanInstallmentCount = fixedLoan.totalInstallments,
+            loanPreviouslyPaid = fixedLoan.previouslyPaid,
+            loanFrequency = fixedLoan.frequency.name,
+            revision = current.revision + 1L,
+            syncState = "PENDING",
+            updatedAt = now,
+        )
+        debtDao.updateDebt(updatedDebt)
+
+        val resolvedScheduleItems = resolvedInstallments.map { entity ->
+            DebtScheduleItem(
+                id = entity.id,
+                installmentNumber = entity.installmentNumber,
+                dueDate = LocalDate.parse(entity.dueDate),
+                principalMinor = entity.amountMinor,
+                status = entity.status,
+                revision = entity.revision,
+                plannedInterestMinor = entity.plannedInterestMinor,
+            )
+        }
+        val payload = fixedSchedulePayload(
+            command = command.copy(installments = resolvedScheduleItems),
+            fixedLoan = fixedLoan,
+            totalMinor = newTotalMinor,
+            dueDate = firstPendingDue,
+        )
+        debtOutboxDao.insert(
+            DebtOutboxEntity(
+                userId = userId,
+                operationId = command.identity.operationId,
+                debtId = command.debtId,
+                commandType = SET_DEBT_SCHEDULE_COMMAND,
+                requestHash = command.identity.requestHash,
+                payload = payload.toString(),
+                createdAt = now,
+                updatedAt = now,
+            ),
+        )
+        movementDao.insertOrUpdateReceipt(
+            LocalCommandReceiptEntity(
+                userId = userId,
+                idempotencyKey = command.identity.operationId,
+                requestHash = command.identity.requestHash,
+                status = "PENDING",
+                responsePayload = "{\"status\":\"APPLIED\",\"debt_id\":\"${command.debtId}\",\"revision\":${updatedDebt.revision},\"remaining_minor\":$newRemainingPrincipal}",
+                contractVersion = command.identity.contractVersion,
+                commandType = SET_DEBT_SCHEDULE_COMMAND,
+                expectedRevision = command.expectedRevision,
+                resultingRevision = updatedDebt.revision,
+                createdAt = now,
+                updatedAt = now,
+            ),
+        )
+        return DebtCommandResult.Applied(command.debtId, updatedDebt.revision, newRemainingPrincipal)
+    }
+
 
     suspend fun closeDebt(userId: String, command: DebtClosureCommand): DebtCommandResult = database.withTransaction {
         if (userId.isBlank() || !isUuid(command.debtId) || !isUuid(command.identity.operationId)) {
@@ -1002,6 +1222,43 @@ class DebtLocalDataSource @Inject constructor(
         })
     }
 
+    private fun fixedSchedulePayload(
+        command: SetDebtScheduleCommand,
+        fixedLoan: FixedInstallmentLoan,
+        totalMinor: Long,
+        dueDate: String,
+    ) = buildJsonObject {
+        put("contract_version", command.identity.contractVersion)
+        put("operation_id", command.identity.operationId)
+        put("request_hash", command.identity.requestHash)
+        put("debt_id", command.debtId)
+        put("expected_revision", command.expectedRevision)
+        put("total_minor", totalMinor)
+        put("due_date", dueDate)
+        if (command.reminderLeadDays == null) put("reminder_lead_days", JsonNull)
+        else put("reminder_lead_days", command.reminderLeadDays)
+        put("fixed_loan", buildJsonObject {
+            put("original_principal_minor", fixedLoan.originalPrincipalMinor)
+            put("fixed_payment_minor", fixedLoan.fixedPaymentMinor)
+            put("periodic_rate", fixedLoan.periodicRate)
+            put("installment_count", fixedLoan.totalInstallments)
+            put("previously_paid", fixedLoan.previouslyPaid)
+            put("frequency", fixedLoan.frequency.name)
+            put("installments", buildJsonArray {
+                command.installments.forEach { item ->
+                    add(buildJsonObject {
+                        put("id", item.id)
+                        put("installment_number", item.installmentNumber)
+                        put("due_date", item.dueDate.toString())
+                        put("principal_minor", item.principalMinor)
+                        put("interest_minor", item.plannedInterestMinor ?: 0L)
+                    })
+                }
+            })
+        })
+    }
+
+
     private fun closurePayload(command: DebtClosureCommand, occurredAt: Long) = buildJsonObject {
         put("contract_version", command.identity.contractVersion)
         put("operation_id", command.identity.operationId)
@@ -1067,7 +1324,31 @@ class DebtLocalDataSource @Inject constructor(
         command.dueDate?.let { put("due_date", it.toString()) }
         command.reminderLeadDays?.let { put("reminder_lead_days", it) }
         command.notes?.trim()?.takeIf(String::isNotEmpty)?.let { put("notes", it) }
+        command.fixedLoan?.let { loan ->
+            put("fixed_loan", buildJsonObject {
+                put("original_principal_minor", loan.originalPrincipalMinor)
+                put("fixed_payment_minor", loan.fixedPaymentMinor)
+                put("periodic_rate", loan.periodicRate)
+                put("installment_count", loan.totalInstallments)
+                put("previously_paid", loan.previouslyPaid)
+                put("frequency", loan.frequency.name)
+                put("installments", buildJsonArray {
+                    loan.pending.forEach { installment ->
+                        add(buildJsonObject {
+                            put("id", fixedLoanInstallmentId(command.debtId, installment.number))
+                            put("installment_number", installment.number)
+                            put("due_date", installment.dueDate.toString())
+                            put("principal_minor", installment.principalMinor)
+                            put("interest_minor", installment.interestMinor)
+                        })
+                    }
+                })
+            })
+        }
     }
+
+    private fun fixedLoanInstallmentId(debtId: String, number: Int): String =
+        UUID.nameUUIDFromBytes("fixed-loan:$debtId:$number".toByteArray(Charsets.UTF_8)).toString()
 
     private fun settlementPayload(command: SettleDebtCommand, plan: DebtSettlementPlan) = buildJsonObject {
         put("contract_version", command.identity.contractVersion)
@@ -1100,7 +1381,14 @@ class DebtLocalDataSource @Inject constructor(
         syncState = syncState,
         revision = revision,
         openingMode = DebtOpeningMode.valueOf(openingMode),
+        originalLoanPrincipalMinor = originalLoanPrincipalMinor,
+        fixedPaymentMinor = fixedPaymentMinor,
+        loanPeriodicRate = loanPeriodicRate,
+        loanInstallmentCount = loanInstallmentCount,
+        loanPreviouslyPaid = loanPreviouslyPaid,
+        loanFrequency = loanFrequency,
     )
+
 
     private fun DebtCommandResult.Applied.toReceiptJson(): String =
         Json.encodeToString(

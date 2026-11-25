@@ -1645,3 +1645,15 @@ val MIGRATION_43_44 = object : Migration(43, 44) {
         db.execSQL("ALTER TABLE cards ADD COLUMN deleted_at INTEGER")
     }
 }
+
+val MIGRATION_44_45 = object : Migration(44, 45) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE debts ADD COLUMN original_loan_principal_minor INTEGER")
+        db.execSQL("ALTER TABLE debts ADD COLUMN fixed_payment_minor INTEGER")
+        db.execSQL("ALTER TABLE debts ADD COLUMN loan_periodic_rate REAL")
+        db.execSQL("ALTER TABLE debts ADD COLUMN loan_installment_count INTEGER")
+        db.execSQL("ALTER TABLE debts ADD COLUMN loan_previously_paid INTEGER")
+        db.execSQL("ALTER TABLE debts ADD COLUMN loan_frequency TEXT")
+        db.execSQL("ALTER TABLE debt_installments ADD COLUMN planned_interest_minor INTEGER")
+    }
+}

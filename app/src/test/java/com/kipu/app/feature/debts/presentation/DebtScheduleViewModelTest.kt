@@ -143,6 +143,108 @@ class DebtScheduleViewModelTest {
         coVerify(exactly = 2) { repository.setDebtSchedule(userId, any()) }
     }
 
+    @Test
+    fun fixedLoanProjectionBuildsPreKipuAndKipuRowsAndDetectsCancelledSchedule() {
+        val nextDue = LocalDate.of(2026, 12, 15)
+        val yapeDebt = debt("owner").copy(
+            principalMinor = 74_557L,
+            remainingPrincipalMinor = 74_557L,
+            dueDate = nextDue,
+            originalLoanPrincipalMinor = 200_000L,
+            fixedPaymentMinor = 26_844L,
+            loanPeriodicRate = 0.039554334565,
+            loanInstallmentCount = 9,
+            loanPreviouslyPaid = 6,
+            loanFrequency = "MONTHLY",
+        )
+        val activeInstallments = listOf(
+            com.kipu.app.feature.debts.domain.model.DebtScheduleItem("i7", 7, nextDue, 23_895L, status = "PENDING", plannedInterestMinor = 2_949L),
+            com.kipu.app.feature.debts.domain.model.DebtScheduleItem("i8", 8, nextDue.plusMonths(1), 24_840L, status = "PENDING", plannedInterestMinor = 2_004L),
+            com.kipu.app.feature.debts.domain.model.DebtScheduleItem("i9", 9, nextDue.plusMonths(2), 25_822L, status = "PENDING", plannedInterestMinor = 1_021L),
+        )
+
+        val projection = requireNotNull(buildFixedLoanScheduleProjection(yapeDebt, activeInstallments, today = LocalDate.of(2026, 12, 1)))
+        org.junit.Assert.assertEquals(6, projection.preKipuRows.size)
+        org.junit.Assert.assertTrue(projection.preKipuRows.all { it.status == FixedLoanInstallmentRowStatus.PAID_BEFORE_KIPU })
+        org.junit.Assert.assertEquals(3, projection.kipuRows.size)
+        org.junit.Assert.assertEquals(FixedLoanInstallmentRowStatus.NEXT, projection.kipuRows[0].status)
+        org.junit.Assert.assertTrue(projection.kipuRows[0].isNextActionable)
+        org.junit.Assert.assertEquals(FixedLoanInstallmentRowStatus.PENDING, projection.kipuRows[1].status)
+        org.junit.Assert.assertEquals(FixedLoanInstallmentRowStatus.PENDING, projection.kipuRows[2].status)
+        org.junit.Assert.assertEquals(6, projection.paidCount)
+        org.junit.Assert.assertEquals(9, projection.totalCount)
+        assertFalse(projection.hasInconsistentSchedule)
+
+        // When installment 7 is PAID, installment 8 becomes NEXT and paidCount becomes 7
+        val afterFirstPayment = listOf(
+            activeInstallments[0].copy(status = "PAID"),
+            activeInstallments[1],
+            activeInstallments[2],
+        )
+        val projectionAfterPay = requireNotNull(buildFixedLoanScheduleProjection(yapeDebt.copy(remainingPrincipalMinor = 50_662L), afterFirstPayment, today = LocalDate.of(2026, 12, 16)))
+        org.junit.Assert.assertEquals(7, projectionAfterPay.paidCount)
+        org.junit.Assert.assertEquals(FixedLoanInstallmentRowStatus.PAID, projectionAfterPay.kipuRows[0].status)
+        org.junit.Assert.assertEquals(FixedLoanInstallmentRowStatus.NEXT, projectionAfterPay.kipuRows[1].status)
+        org.junit.Assert.assertEquals(8, projectionAfterPay.nextRow?.number)
+
+        // When installments 7..9 were cancelled by the old generic planner bug, hasInconsistentSchedule is true
+        val cancelledInstallments = activeInstallments.map { it.copy(status = "CANCELLED") }
+        val brokenProjection = requireNotNull(buildFixedLoanScheduleProjection(yapeDebt, cancelledInstallments, today = LocalDate.of(2026, 12, 1)))
+        assertTrue(brokenProjection.hasInconsistentSchedule)
+    }
+
+    @Test
+    fun recalculateFixedLoanEmitsSetDebtScheduleWithFixedLoanAndPreventsGenericCancel() = runTest(dispatcher) {
+        val userId = "88000000-0000-4000-8000-000000000001"
+        val nextDue = LocalDate.of(2026, 12, 15)
+        val yapeDebt = debt(userId).copy(
+            principalMinor = 74_557L,
+            remainingPrincipalMinor = 74_557L,
+            dueDate = nextDue,
+            originalLoanPrincipalMinor = 200_000L,
+            fixedPaymentMinor = 26_844L,
+            loanPeriodicRate = 0.039554334565,
+            loanInstallmentCount = 9,
+            loanPreviouslyPaid = 6,
+            loanFrequency = "MONTHLY",
+        )
+        val repository = mockk<DebtRepository>(relaxed = true)
+        val session = mockk<SessionCoordinator>()
+        every { session.localAccess } returns MutableStateFlow(LocalAccess.Available(userId, RemoteSession.Absent))
+        every { repository.observeDebt(userId, DEBT_ID) } returns flowOf(yapeDebt)
+        every { repository.observeInstallments(userId, DEBT_ID) } returns flowOf(emptyList())
+        coEvery { repository.setDebtSchedule(userId, any()) } returns DebtCommandResult.Applied(DEBT_ID, 2, 74_557L)
+
+        val viewModel = DebtScheduleViewModel(SavedStateHandle(mapOf("debtId" to DEBT_ID)), repository, session)
+        advanceUntilIdle()
+
+        // cancelSchedule is blocked for fixed loans
+        viewModel.cancelSchedule()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { repository.setDebtSchedule(userId, any()) }
+
+        // openRecalculateLoan prefills Yape Crédito values and recalculateFixedLoan emits fixedLoan command
+        viewModel.openRecalculateLoan()
+        org.junit.Assert.assertEquals("268.44", viewModel.state.value.recalcFixedPayment)
+        org.junit.Assert.assertEquals("9", viewModel.state.value.recalcInstallmentCount)
+        org.junit.Assert.assertEquals("6", viewModel.state.value.recalcPreviouslyPaid)
+
+        viewModel.recalculateFixedLoan()
+        advanceUntilIdle()
+        coVerify(exactly = 1) {
+            repository.setDebtSchedule(
+                userId,
+                match { cmd ->
+                    cmd.fixedLoan != null &&
+                        cmd.fixedLoan.totalInstallments == 9 &&
+                        cmd.fixedLoan.previouslyPaid == 6 &&
+                        cmd.installments.map { it.installmentNumber } == listOf(7, 8, 9) &&
+                        cmd.installments.sumOf { it.principalMinor } == 74_557L
+                },
+            )
+        }
+    }
+
     private fun debt(userId: String) = DebtSummary(
         debtId = DEBT_ID,
         userId = userId,

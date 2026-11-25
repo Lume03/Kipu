@@ -27,8 +27,12 @@ class DebtApi @Inject constructor(
     private val sessionProvider: AuthenticatedSessionProvider,
 ) {
     suspend fun execute(expectedOwner: String, commandType: String, payload: JsonObject): DebtApiResponse<DebtCommandRemoteResult> {
-        val rpc = RPC_BY_COMMAND[commandType]
-            ?: return DebtApiResponse.Error(400, "Unsupported debt command")
+        val rpc = when {
+            commandType == "OPEN_DEBT" && "fixed_loan" in payload -> "open_fixed_debt_v1"
+            commandType == "SET_DEBT_SCHEDULE" && "fixed_loan" in payload -> "recalculate_fixed_debt_schedule_v1"
+            else -> RPC_BY_COMMAND[commandType] ?: return DebtApiResponse.Error(400, "Unsupported debt command")
+        }
+
         return try {
             val session = sessionProvider.currentSession()
                 ?: return DebtApiResponse.Error(401, "No active session")

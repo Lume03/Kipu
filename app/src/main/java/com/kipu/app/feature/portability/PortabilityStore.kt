@@ -21,6 +21,7 @@ class PortabilityStore @Inject constructor(private val database: KipuDatabase) {
                             put(name, when (cursor.getType(index)) {
                                 Cursor.FIELD_TYPE_NULL -> JsonNull
                                 Cursor.FIELD_TYPE_INTEGER -> JsonPrimitive(cursor.getLong(index))
+                                Cursor.FIELD_TYPE_FLOAT -> JsonPrimitive(cursor.getDouble(index))
                                 else -> JsonPrimitive(cursor.getString(index))
                             })
                         }

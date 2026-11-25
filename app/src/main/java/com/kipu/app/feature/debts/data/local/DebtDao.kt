@@ -28,6 +28,7 @@ data class DebtDueBalanceRow(
     val remainingMinor: Long?,
     val lastSettlementAt: Long?,
     val lastGeneralSettlementAt: Long?,
+    val remainingPlannedInterestMinor: Long?,
 )
 
 @Dao
@@ -62,13 +63,18 @@ interface DebtDao {
                 WHERE g.user_id = d.user_id AND g.debt_id = d.id AND g.installment_id IS NULL
                   AND (gt.status IS NULL OR gt.status != 'VOIDED')
                   AND (g.event_type = 'PAYMENT' OR g.principal_delta_minor < 0)
-               ) AS lastGeneralSettlementAt
+               ) AS lastGeneralSettlementAt,
+               MAX(0, i.planned_interest_minor - COALESCE(SUM(
+                   CASE WHEN e.event_type = 'PAYMENT' AND t.status != 'VOIDED' AND interest.status != 'VOIDED'
+                        THEN interest.amount_minor ELSE 0 END
+               ), 0)) AS remainingPlannedInterestMinor
         FROM debts d
         LEFT JOIN debt_installments i ON i.user_id = d.user_id AND i.debt_id = d.id
             AND i.deleted_at IS NULL AND i.status IN ('PENDING', 'PARTIAL', 'PAID', 'PLANNED')
         LEFT JOIN debt_events e ON e.user_id = d.user_id AND e.debt_id = d.id
             AND (i.id IS NULL OR e.installment_id = i.id)
         LEFT JOIN transactions t ON t.user_id = e.user_id AND t.id = e.transaction_id
+        LEFT JOIN transactions interest ON interest.user_id = e.user_id AND interest.id = e.interest_transaction_id
         WHERE d.user_id = :userId AND d.deleted_at IS NULL AND d.status != 'CANCELLED'
         GROUP BY d.user_id, d.id, i.id
         ORDER BY i.due_date, i.installment_number, d.id
@@ -91,7 +97,10 @@ interface DebtDao {
                ), 0)) END AS remainingPrincipalMinor,
                d.currency_code AS currencyCode, d.opened_on AS openedOn, d.opening_mode AS openingMode,
                d.due_date AS dueDate, d.reminder_lead_days AS reminderLeadDays,
-               d.notes AS notes, d.status AS status, d.sync_state AS syncState, d.revision AS revision
+               d.notes AS notes, d.status AS status, d.sync_state AS syncState, d.revision AS revision,
+               d.original_loan_principal_minor AS originalLoanPrincipalMinor, d.fixed_payment_minor AS fixedPaymentMinor,
+               d.loan_periodic_rate AS loanPeriodicRate, d.loan_installment_count AS loanInstallmentCount,
+               d.loan_previously_paid AS loanPreviouslyPaid, d.loan_frequency AS loanFrequency
         FROM debts d
         LEFT JOIN debt_events e ON e.user_id = d.user_id AND e.debt_id = d.id
         LEFT JOIN transactions t ON t.user_id = e.user_id AND t.id = e.transaction_id
@@ -114,7 +123,10 @@ interface DebtDao {
                ), 0)) END AS remainingPrincipalMinor,
                d.currency_code AS currencyCode, d.opened_on AS openedOn, d.opening_mode AS openingMode,
                d.due_date AS dueDate, d.reminder_lead_days AS reminderLeadDays,
-               d.notes AS notes, d.status AS status, d.sync_state AS syncState, d.revision AS revision
+               d.notes AS notes, d.status AS status, d.sync_state AS syncState, d.revision AS revision,
+               d.original_loan_principal_minor AS originalLoanPrincipalMinor, d.fixed_payment_minor AS fixedPaymentMinor,
+               d.loan_periodic_rate AS loanPeriodicRate, d.loan_installment_count AS loanInstallmentCount,
+               d.loan_previously_paid AS loanPreviouslyPaid, d.loan_frequency AS loanFrequency
         FROM debts d
         LEFT JOIN debt_events e ON e.user_id = d.user_id AND e.debt_id = d.id
         LEFT JOIN transactions t ON t.user_id = e.user_id AND t.id = e.transaction_id

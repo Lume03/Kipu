@@ -82,3 +82,18 @@
 | **HU-27** | Registrar dinero prestado a otra persona | **CUMPLIDO** | Apertura RECEIVABLE (desembolso desde cuenta e histórica), validación de cuenta de origen y protección de historia verificados en unitarios, instrumentados y pgTAP. |
 | **HU-28** | Pagar o cobrar principal e interés por separado | **CUMPLIDO** | Amortización y cobro atómicos, separación de interés real sin alterar gastos/ingresos operativos para principal, e idempotencia; BUG-003 corregido y verificado (anulación desde detalle y movimiento). |
 | **HU-29** | Planificar cuotas, recibir avisos y cerrar obligaciones | **CUMPLIDO** | Cronograma con suma exacta, recordatorios sin efecto financiero, cierre con saldo cero, y reapertura de `SETTLED` a `ACTIVE` tras anulación de liquidación (BUG-003). |
+
+## FR-026 — Validación local del préstamo de cuota fija (2026-11-25)
+
+**Veredicto focalizado: APPROVED.** La aceptación visual en teléfono y la sincronización en el entorno remoto quedan pendientes.
+
+- Android compiló `:app:compileDebugKotlin`, `:app:compileDebugUnitTestKotlin` y `:app:compileDebugAndroidTestKotlin`. Las 59 pruebas unitarias de `com.kipu.app.feature.debts.*` pasaron, incluidas cinco de amortización francesa y la comprobación Room del interés pendiente ante pagos parciales anulados.
+- La migración `20261125192733_fixed_installment_loans.sql` pasó `supabase db reset --local` en un stack aislado. Las 170 comprobaciones pgTAP de deudas pasaron en nueve archivos. El archivo nuevo verifica 19 condiciones de apertura histórica y nueva, idempotencia, rollback, propiedad, feed y contabilización de un pago.
+- La suite local completa ejecutó 1702 comprobaciones en 88 archivos. Tres fallaron también con la base en `20261124162105`, anterior a FR-026. Son las comprobaciones 1 y 37 de `local_advisor_security_hardening.test.sql` y la 2 de `wallet_account_affiliation.test.sql`.
+- La apertura integra las cuotas al comando existente y conserva su numeración. La migración Room 44 → 45 y los campos de Supabase son aditivos. El modo admite hasta 120 cuotas y frecuencias mensual, cada dos semanas y semanal. El aviso un día antes se puede activar desde el alta y usa el sistema de recordatorios de cuotas. El gasto se reconoce al confirmar el interés real.
+
+### Verificación posterior en teléfono
+
+1. Crear «Yo debo» → «Préstamo en cuotas» con acreedor «Yape Crédito», principal S/ 2,000.00, 9 cuotas de S/ 268.44, 6 ya pagadas, frecuencia mensual y próximo cobro el 15 dic. 2026. Usar «Ya estaba registrado previamente». Comprobar que aparece un saldo de capital de S/ 745.57 y que la cuenta Yape conserva su saldo al abrir la deuda.
+2. Confirmar que el detalle muestra «Cuota 7 de 9 · S/ 268.44 · 15 dic.» y 6 de 9 cuotas pagadas. Revisar las cuotas del 15 dic. 2026, 15 ene. 2027 y 15 feb. 2027. La última suma S/ 268.43 por el ajuste de capital en céntimos.
+3. Abrir «Registrar pago» y verificar que propone S/ 238.95 de principal y S/ 29.49 de interés, ambos editables. Al confirmar el cargo real desde Yape, comprobar que la cuenta baja S/ 268.44, solo S/ 29.49 se registra como gasto operativo y el saldo de principal baja a S/ 506.62. La próxima cuota debe ser la 8. Si se activó el aviso, verificar la conciliación del recordatorio al confirmar el pago.

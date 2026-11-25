@@ -143,3 +143,9 @@ No constitution exception is proposed. The feature reuses the existing app/datab
 ### Verificación del contrato de apertura — 2026-11-03
 
 La investigación Sprint 9 confirma que el alta local y la recuperación remota tienen representaciones auxiliares distintas del mismo desembolso. Se conserva el mecanismo de comandos/feed existente: ninguna segunda operación ni modificación del saldo es necesaria. Véanse la nota de [modelo](data-model.md#representación-localremota-observada--2026-11-03) y el [informe](../sprint-9-device-validation.md#procedencia-de-los-desembolsos-locales--2026-11-03); no se cambia el alcance HU-26/HU-27.
+
+## Refinamiento 2026-11-25 — préstamo de cuota fija
+
+**Propagated**: 2026-11-25 — FR-026 y User Story 5.
+
+FR-026 amplía la apertura PAYABLE de HU-26 y reutiliza la liquidación de HU-28 y cuotas/avisos de HU-29. Android calcula la anualidad francesa en unidades menores y envía un único comando de apertura con términos y cuotas pendientes. Room y Supabase agregan columnas opcionales. La RPC específica usa el mismo recibo y la misma transacción para el desembolso, cuando proceda, el evento de apertura y las cuotas. El detalle y el formulario de pago consumen los datos sincronizados. Validar con pgTAP, las pruebas unitarias de deudas y las compilaciones Android de producción y de pruebas.

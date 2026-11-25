@@ -27,7 +27,7 @@ La autoridad del usuario es `auth.uid()`. Toda apertura, liquidación, cuota, ev
 | user_id | UUID | Dueño derivado de sesión en servidor. |
 | obligation_type | PAYABLE / RECEIVABLE | No intercambiables; determinan dirección de caja. |
 | counterparty_name | texto | Edición descriptiva no cambia principal. |
-| total_minor | entero positivo | Principal inicial; no se edita para corregir historia. |
+| total_minor | entero positivo | Principal de la apertura en Kipu. En un préstamo histórico de cuota fija es el capital que seguía pendiente al incorporarlo. |
 | currency_code | moneda | Debe coincidir con cuenta de cada movimiento relacionado. |
 | opened_on | fecha | Nueva columna aditiva para fecha efectiva, distinta de created_at. |
 | due_date | fecha nullable | Vencimiento general opcional. |
@@ -36,6 +36,10 @@ La autoridad del usuario es `auth.uid()`. Toda apertura, liquidación, cuota, ev
 | status | ACTIVE / SETTLED / CANCELLED | SETTLED solo con saldo derivado cero. CANCELLED conserva cualquier saldo e historia. |
 | revision | entero positivo | Revisión optimista y orden de sincronización. |
 | deleted_at | timestamp nullable | Soft-delete para tombstone; no ocultar obligaciones con saldo o historia. |
+| original_loan_principal_minor, fixed_payment_minor | enteros nullable | Principal contratado y cuota nominal de un préstamo de cuota fija. |
+| loan_periodic_rate | real nullable | Tasa implícita del periodo como proporción, p. ej. 0.039554 para 3.9554 %. |
+| loan_installment_count, loan_previously_paid | enteros nullable | Número total de cuotas contratadas y cantidad cubierta antes de la apertura histórica. |
+| loan_frequency | texto nullable | MONTHLY, EVERY_TWO_WEEKS o WEEKLY. Las fechas se anclan al día del próximo cobro. |
 
 ### DebtEvent / `debt_events`
 
@@ -58,6 +62,8 @@ El saldo vigente se calcula como principal inicial más la suma de deltas de eve
 - Añadir configuración/fecha de aviso solo si la preferencia no puede derivarse de `debts.reminder_lead_days`; no persistir un segundo saldo ni marcar PAID por vencimiento.
 - UNIQUE(debt_id, installment_number), con validación además de pertenencia del padre y propietario.
 - El estado de cuota se deriva de pagos válidos asignados; al anular un pago se recalculan cuota y obligación.
+- Para una apertura de cuota fija, `planned_interest_minor` conserva el interés estimado junto al capital en `amount_minor`. Las filas persistidas en `debt_installments` comienzan en `loan_previously_paid + 1` y conservan su numeración contractual (`1..loan_previously_paid` se derivan por amortización francesa como «Pagada antes de Kipu» sin generar eventos ni movimientos en Kipu). La última cuota puede variar por el ajuste de capital en céntimos. Los cronogramas ordinarios mantienen `planned_interest_minor` nulo.
+- Al recalcular o reparar un préstamo de cuota fija (`recalculate_fixed_debt_schedule_v1`), las cuotas pendientes (`PENDING`/`PARTIAL` o `CANCELLED` por reemplazo previo) se actualizan sobre su `installment_number` existente (`ON CONFLICT (debt_id, installment_number) DO UPDATE`, incrementando `revision`) y cualquier cuota pendiente sobrante fuera del nuevo rango pasa a `CANCELLED`, manteniendo intactas las cuotas `PAID` y la restricción `UNIQUE (debt_id, installment_number)`.
 
 ### Settlement y movimiento financiero
 
@@ -74,6 +80,7 @@ Un único comando de liquidación acepta principal, interés real (por defecto c
 
 - PAYABLE nuevo: evento de apertura, aumento de caja por principal y pasivo por principal; el movimiento lleva DEBT_DISBURSEMENT y no es ingreso.
 - PAYABLE histórico: evento de apertura sin movimiento de caja.
+- PAYABLE de cuota fija histórico: el evento de apertura refleja el capital pendiente. El número de cuotas cubiertas con anterioridad es un dato de origen. Los eventos y movimientos nuevos empiezan a registrarse con los pagos confirmados en Kipu.
 - RECEIVABLE nuevo: evento de apertura, disminución de caja y aumento de cuenta por cobrar; el movimiento lleva DEBT_DISBURSEMENT y no es gasto.
 - RECEIVABLE histórico ya reflejado en apertura: evento de apertura sin una segunda salida.
 - SETTLED requiere pendiente cero. CANCELLED no significa SETTLED y mantiene saldo consultable.

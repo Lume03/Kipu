@@ -199,6 +199,12 @@ class DebtChangeFeedApplier @Inject constructor(
             deletedAt = remote.deletedAt?.let(::parseInstantMillis),
             createdAt = remote.createdAt?.let(::parseInstantMillis) ?: existing?.createdAt ?: clock.millis(),
             updatedAt = remote.updatedAt?.let(::parseInstantMillis) ?: clock.millis(),
+            originalLoanPrincipalMinor = remote.originalLoanPrincipalMinor,
+            fixedPaymentMinor = remote.fixedPaymentMinor,
+            loanPeriodicRate = remote.loanPeriodicRate,
+            loanInstallmentCount = remote.loanInstallmentCount,
+            loanPreviouslyPaid = remote.loanPreviouslyPaid,
+            loanFrequency = remote.loanFrequency,
         )
         if (!acceptRemote && existing != null && remote.revision == existing.revision) {
             if (!sameDebtContent(existing, entity)) {
@@ -312,6 +318,7 @@ class DebtChangeFeedApplier @Inject constructor(
             deletedAt = remote.deletedAt?.let(::parseInstantMillis),
             createdAt = remote.createdAt?.let(::parseInstantMillis) ?: existing?.createdAt ?: clock.millis(),
             updatedAt = remote.updatedAt?.let(::parseInstantMillis) ?: clock.millis(),
+            plannedInterestMinor = remote.plannedInterestMinor,
         )
         if (!acceptRemote && existing != null && change.revision == existing.revision &&
             existing.copy(createdAt = installment.createdAt, updatedAt = installment.updatedAt) != installment) {
@@ -331,7 +338,13 @@ class DebtChangeFeedApplier @Inject constructor(
             left.reminderLeadDays == right.reminderLeadDays &&
             left.notes == right.notes &&
             left.status == right.status &&
-            left.deletedAt == right.deletedAt
+            left.deletedAt == right.deletedAt &&
+            left.originalLoanPrincipalMinor == right.originalLoanPrincipalMinor &&
+            left.fixedPaymentMinor == right.fixedPaymentMinor &&
+            left.loanPeriodicRate == right.loanPeriodicRate &&
+            left.loanInstallmentCount == right.loanInstallmentCount &&
+            left.loanPreviouslyPaid == right.loanPreviouslyPaid &&
+            left.loanFrequency == right.loanFrequency
 
     private fun sameEventContent(left: DebtEventEntity, right: DebtEventEntity): Boolean =
         left.userId == right.userId &&
@@ -378,6 +391,12 @@ private data class RemoteDebtDto(
     @SerialName("deleted_at") val deletedAt: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("original_loan_principal_minor") val originalLoanPrincipalMinor: Long? = null,
+    @SerialName("fixed_payment_minor") val fixedPaymentMinor: Long? = null,
+    @SerialName("loan_periodic_rate") val loanPeriodicRate: Double? = null,
+    @SerialName("loan_installment_count") val loanInstallmentCount: Int? = null,
+    @SerialName("loan_previously_paid") val loanPreviouslyPaid: Int? = null,
+    @SerialName("loan_frequency") val loanFrequency: String? = null,
 )
 
 @Serializable
@@ -414,4 +433,5 @@ private data class RemoteDebtInstallmentDto(
     @SerialName("deleted_at") val deletedAt: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("planned_interest_minor") val plannedInterestMinor: Long? = null,
 )

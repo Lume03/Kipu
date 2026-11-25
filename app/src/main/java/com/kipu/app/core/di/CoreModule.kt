@@ -71,6 +71,7 @@ object CoreModule {
                 com.kipu.app.core.database.MIGRATION_41_42,
                 com.kipu.app.core.database.MIGRATION_42_43,
                 com.kipu.app.core.database.MIGRATION_43_44,
+                com.kipu.app.core.database.MIGRATION_44_45,
             )
             .build()
 

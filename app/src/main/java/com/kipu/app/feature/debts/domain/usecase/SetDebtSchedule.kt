@@ -77,8 +77,8 @@ class SetDebtSchedule @Inject constructor() {
     private fun stableInstallmentId(operationId: String, installmentNumber: Int): String =
         UUID.nameUUIDFromBytes("kipu:debt-installment:$operationId:$installmentNumber".toByteArray(Charsets.UTF_8)).toString()
 
-    private companion object {
+    internal companion object {
         const val MAX_INSTALLMENTS = 120
-        const val MAX_INSTALLMENT_NUMBER = Short.MAX_VALUE.toInt()
+        private const val MAX_INSTALLMENT_NUMBER = Short.MAX_VALUE.toInt()
     }
 }

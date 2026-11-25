@@ -16,4 +16,11 @@ data class DebtSummaryRow(
     val status: String,
     val syncState: String,
     val revision: Long,
+    val originalLoanPrincipalMinor: Long? = null,
+    val fixedPaymentMinor: Long? = null,
+    val loanPeriodicRate: Double? = null,
+    val loanInstallmentCount: Int? = null,
+    val loanPreviouslyPaid: Int? = null,
+    val loanFrequency: String? = null,
 )
+

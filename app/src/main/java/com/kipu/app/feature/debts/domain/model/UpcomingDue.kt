@@ -99,7 +99,10 @@ fun buildUpcomingDues(
                     title = debt.counterpartyName, description = debt.notes, dueDate = due,
                     outstanding = Money(remaining, currency), total = Money(item.plannedMinor ?: 0L, currency),
                     status = status(remaining, due), obligationType = debt.obligationType,
-                    installmentNumber = item.installmentNumber, installmentCount = schedule.size, settledOn = settledOn,
+                    installmentNumber = item.installmentNumber,
+                    installmentCount = if (item.remainingPlannedInterestMinor != null) debt.loanInstallmentCount ?: schedule.size
+                        else schedule.size,
+                    settledOn = settledOn,
                     canSettle = debt.status == DebtLifecycleStatus.ACTIVE && remaining > 0,
                 )
             }

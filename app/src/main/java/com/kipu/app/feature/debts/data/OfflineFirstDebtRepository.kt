@@ -45,6 +45,7 @@ class OfflineFirstDebtRepository @Inject constructor(
                 dueDate = row.dueDate?.let(LocalDate::parse), plannedMinor = row.plannedMinor, remainingMinor = row.remainingMinor,
                 lastSettlementAt = row.lastSettlementAt?.let(java.time.Instant::ofEpochMilli),
                 lastGeneralSettlementAt = row.lastGeneralSettlementAt?.let(java.time.Instant::ofEpochMilli),
+                remainingPlannedInterestMinor = row.remainingPlannedInterestMinor,
             )
         } }
 
@@ -64,6 +65,7 @@ class OfflineFirstDebtRepository @Inject constructor(
                     principalMinor = item.amountMinor,
                     status = item.status,
                     revision = item.revision,
+                    plannedInterestMinor = item.plannedInterestMinor,
                 )
             }
         }
@@ -144,5 +146,12 @@ class OfflineFirstDebtRepository @Inject constructor(
         syncState = syncState,
         revision = revision,
         openingMode = DebtOpeningMode.valueOf(openingMode),
+        originalLoanPrincipalMinor = originalLoanPrincipalMinor,
+        fixedPaymentMinor = fixedPaymentMinor,
+        loanPeriodicRate = loanPeriodicRate,
+        loanInstallmentCount = loanInstallmentCount,
+        loanPreviouslyPaid = loanPreviouslyPaid,
+        loanFrequency = loanFrequency,
     )
 }
+

@@ -4,11 +4,13 @@
 
 **Created**: 2026-10-08
 
-**Status**: Draft
+**Status**: Refined
 
 **Input**: Sprint 5 scope for HU-26, HU-27, HU-28, and HU-29 from Kipu Product Backlog V4.2, supported by process P17 and Architecture and Data V4.2.
 
 **Refined**: 2026-11-23 — Decisión del Owner: «Editar deuda» permite corregir el principal original de una deuda o préstamo con una revisión auditable de la apertura. La amortización conserva su flujo de pago o cobro.
+
+**Refined**: 2026-11-25 — Decisión del Owner: alta de préstamos en cuotas fijas con amortización francesa y saldo inicial ajustado por las cuotas pagadas previamente.
 
 ## User Scenarios & Testing
 
@@ -88,6 +90,18 @@ Como persona usuaria, quiero planificar cuotas y vencimientos sin que se interpr
 6. **Given** a closed obligation's payment is voided and a balance returns, **When** the balance is recalculated, **Then** the obligation becomes active again and the restored balance is shown. *(Decisión Owner 2026-11-05: BUG-003 — anular liquidación reabre la deuda de SETTLED a ACTIVE)*.
 7. **Given** the due date changes or an installment is cancelled, **When** the schedule is updated, **Then** obsolete pending reminders are replaced or cancelled and a retry does not create duplicates.
 
+### User Story 5 — Registrar un préstamo de cuota fija en curso (Priority: P1)
+
+Como persona que paga un préstamo en cuotas fijas, quiero incorporar el préstamo con los pagos previos ya descontados para conocer el saldo de capital, consultar las próximas cuotas y registrar sus pagos con el desglose estimado.
+
+**Aceptación**
+
+1. Al registrar «Yo debo», puedo elegir «Préstamo en cuotas» e ingresar el principal original, el total de cuotas, la cuota fija con interés, las cuotas ya pagadas, la fecha del próximo cobro, la frecuencia y el acreedor. La frecuencia inicial es mensual.
+2. Las aperturas históricas usan «Ya estaba registrado previamente». Se abre la deuda por el capital pendiente y se generan las cuotas restantes con su numeración original. Si el préstamo es nuevo y se recibió el dinero ahora, se exige la cuenta receptora y se registra el desembolso por el principal original.
+3. En el detalle veo siempre el progreso por cuotas (`N de M cuotas pagadas`), el importe y la fecha de la próxima, y el capital e interés planificados de cada cuota. Si las cuotas pendientes quedaron canceladas o inconsistentes, el detalle mantiene el progreso por cuotas y muestra un aviso con la acción «Recalcular préstamo» en lugar de caer a la vista genérica por porcentaje de principal. «Registrar pago» propone el capital pendiente y el interés planificado de la próxima cuota (ambos editables) y ofrece un selector compacto de categoría para el interés (por defecto «Bancos») que abre el selector jerárquico de categorías de la app.
+4. Para S/ 2,000.00, 9 cuotas mensuales de S/ 268.44, 6 ya pagadas y próximo cobro el 15 dic. 2026, la apertura histórica deja S/ 745.57 de principal y cuotas 7–9. La cuota 7 propone S/ 238.95 de principal y S/ 29.49 de interés.
+5. En «Cuotas y cronograma» de un préstamo de cuota fija no se muestra el planificador genérico de reparto lineal ni se permite cancelar el cronograma por error. En su lugar se muestra un resumen del préstamo (progreso `Cuota N de M`, cuota fija, tasa periódica y TEA aproximada, capital pendiente, interés pendiente, total por pagar y próxima fecha), la lista completa de cuotas `1..M` (las cuotas `1..previouslyPaid` agrupadas/plegables como «Pagada antes de Kipu» con su capital e interés acumulado, las pagadas en Kipu como «Pagada», la siguiente como «Próxima» o «Vencida» con acceso directo a «Registrar pago», y el resto como «Pendiente»), y la acción secundaria «Recalcular préstamo» que permite regenerar atómicamente las cuotas pendientes (y reparar cronogramas cuyas cuotas hayan quedado canceladas).
+
 ### Edge Cases
 
 - A principal, account, and debt currency do not match; confirmation must stop without partial records.
@@ -129,6 +143,7 @@ Como persona usuaria, quiero planificar cuotas y vencimientos sin que se interpr
 - **FR-023**: Each obligation, installment, event, and related financial operation MUST be accessible only to its owner. Account ownership MUST be verified before any cash movement is confirmed.
 - **FR-024**: A conflict that could change financial truth, including a stale revision, MUST be surfaced for resolution rather than silently overwriting newer data.
 - **FR-025**: Sprint 5 delivery MUST cover only HU-26 through HU-29 for EP-DEU. HU-24 application of movements to obligations (Sprint 6), HU-40 calendar (Sprint 7), and HU-44 generalized reminders (Sprint 6) MUST remain separate follow-on scope.
+- **FR-026** (refinamiento aprobado 2026-11-25 de HU-26, HU-28 y HU-29): la apertura PAYABLE con cuota fija debe calcular la tasa por periodo a partir de la anualidad francesa y rechazar una suma nominal inferior al principal. Si coinciden, la tasa es cero. Se admite de 1 a 120 cuotas y de 0 a n−1 ya pagadas. Cada cuota debe tener capital positivo representable en céntimos. El ajuste de redondeo recae en el capital de la última cuota. La suma del capital pendiente debe ser exacta. La apertura, el cronograma, el recibo y su sincronización se aplican atómicamente, con propiedad y reintentos según FR-013, FR-022 y FR-023. El interés planificado solo es una propuesta hasta confirmar un pago real. En «Cuotas y cronograma», las deudas con préstamo fijo muestran una vista dedicada (sin el planificador genérico de reparto lineal) con todas las cuotas `1..n` y permiten «Recalcular préstamo» de forma atómica (`recalculate_fixed_debt_schedule_v1`) para actualizar o reparar las cuotas pendientes conservando su desglose de capital e interés. Los avisos usan la conciliación de cuotas existente.
 
 ### Key Entities
 

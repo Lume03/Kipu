@@ -241,3 +241,12 @@ Both depend on T001–T014; finish both before HU-28 settlement work.
 ### Seguimiento de aperturas desde Sprint 9 — 2026-11-03
 
 - [X] Contrastar dos desembolsos históricos locales con servidor y contrato OPEN_DEBT: recibos/outbox SYNCED, transacción/evento/ledger únicos y equivalentes; copia auxiliar local legítima, sin corrección de sincronización necesaria. [Evidencia y límites](../sprint-9-device-validation.md#procedencia-de-los-desembolsos-locales--2026-11-03).
+
+## Refinamiento 2026-11-25 — FR-026
+
+**Propagated**: 2026-11-25 — FR-026 y User Story 5.
+
+- [X] T053 [US5] Calcular amortización, vencimientos y capital restante. Cubrir el ejemplo de nueve cuotas, tasa cero y ajuste final con pruebas unitarias.
+- [X] T054 [US5] Persistir y sincronizar términos y cuotas como parte de la apertura. Validar migración, propiedad y reintentos con pgTAP (depende de T053).
+- [X] T055 [US5] Integrar captura, detalle y prellenado editable de pagos. Compilar las variantes y ejecutar las pruebas de deudas (depende de T054).
+- [X] T056 [US5] Separar la vista de «Cuotas y cronograma» para préstamos de cuota fija (resumen con tasa/TEA, cuotas `1..N` con «Pagada antes de Kipu» plegable, chips de estado y toque en próxima cuota para liquidar), añadir «Recalcular préstamo» atómico (`recalculate_fixed_debt_schedule_v1`) para actualizar o reparar cuotas canceladas, proteger el detalle de deuda con aviso de recálculo, y usar el selector jerárquico de categorías en «Registrar pago» (por defecto «Bancos»).

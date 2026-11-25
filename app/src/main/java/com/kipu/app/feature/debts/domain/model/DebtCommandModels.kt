@@ -1,5 +1,6 @@
 package com.kipu.app.feature.debts.domain.model
 
+import com.kipu.app.feature.debts.domain.FixedInstallmentLoan
 import java.time.LocalDate
 
 enum class DebtObligationType {
@@ -39,6 +40,7 @@ data class DebtScheduleItem(
     val principalMinor: Long,
     val status: String = "PENDING",
     val revision: Long = 1L,
+    val plannedInterestMinor: Long? = null,
 )
 
 data class DebtSchedulePlan(
@@ -58,6 +60,8 @@ data class SetDebtScheduleCommand(
     val installments: List<DebtScheduleItem>,
     val reminderLeadDays: Int?,
     val cancelSchedule: Boolean = false,
+    val fixedLoan: FixedInstallmentLoan? = null,
+    val nextDueDate: LocalDate? = null,
 )
 
 enum class CloseDebtAction { SETTLE, CANCEL, ADJUST, FORGIVE }
@@ -120,6 +124,7 @@ data class OpenDebtCommand(
     val dueDate: LocalDate? = null,
     val reminderLeadDays: Int? = null,
     val notes: String? = null,
+    val fixedLoan: FixedInstallmentLoan? = null,
 )
 
 data class SettleDebtCommand(
@@ -182,7 +187,14 @@ data class DebtSummary(
     val syncState: String,
     val revision: Long,
     val openingMode: DebtOpeningMode = DebtOpeningMode.HISTORICAL,
+    val originalLoanPrincipalMinor: Long? = null,
+    val fixedPaymentMinor: Long? = null,
+    val loanPeriodicRate: Double? = null,
+    val loanInstallmentCount: Int? = null,
+    val loanPreviouslyPaid: Int? = null,
+    val loanFrequency: String? = null,
 )
+
 
 data class DebtDescriptionState(
     val debtId: String,
