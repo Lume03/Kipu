@@ -17,11 +17,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.budgets.domain.Budget
 import com.kipu.app.feature.budgets.domain.BudgetPeriodType
 import com.kipu.app.feature.movements.presentation.resolveCatalogIcon
 import com.kipu.app.ui.component.KipuOptionalDateField
+import com.kipu.app.ui.component.LocalBalanceMasked
+import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.theme.rememberPlanningColors
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 @Composable
 internal fun BudgetIcon(iconId: String?, modifier: Modifier = Modifier, tint: Color = MaterialTheme.colorScheme.primary) {
@@ -133,54 +139,86 @@ internal fun BudgetPeriodSection(form: BudgetFormState, onChange: ((BudgetFormIn
 }
 
 @Composable
-internal fun BudgetThresholdEditor(raw: String, error: String?, onChange: (String) -> Unit) {
+internal fun BudgetThresholdEditor(
+    raw: String,
+    error: String?,
+    limitMinor: Long?,
+    currency: Currency,
+    onChange: (String) -> Unit,
+) {
     val colors = rememberPlanningColors()
+    val masked = LocalBalanceMasked.current
     val thresholds = (BudgetFormParser.parseThresholdsBps(raw) ?: Budget.DEFAULT_THRESHOLDS_BPS).sorted()
     val editable = thresholds.filter { it < 10000 }
+    val alertColors = editable.mapIndexed { index, _ ->
+        if (index == 0) colors.warningAmber else colors.nearLimitOrange
+    } + colors.expenseCoral
     Surface(shape = RoundedCornerShape(20.dp), color = colors.surfaceCard, border = BorderStroke(1.dp, colors.borderSubtle), modifier = Modifier.testTag("budget_thresholds")) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Avisarme al llegar a", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("Por defecto 50, 80 y 100 %. Los colores te ayudan a reconocer cada nivel.", style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
+            Text("Avisarme al llegar a", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() })
             Row(Modifier.fillMaxWidth().height(8.dp)) {
-                listOf(colors.primaryDeep, colors.warningAmber, colors.nearLimitOrange, colors.expenseCoral).forEach { color ->
+                alertColors.forEach { color ->
                     Surface(color = color, modifier = Modifier.weight(1f).fillMaxHeight()) {}
                 }
             }
-            editable.forEachIndexed { index, bps ->
-                val lower = if (index == 0) 1 else editable[index - 1] / 100 + 1
-                val upper = if (index == editable.lastIndex) 99 else editable[index + 1] / 100 - 1
+            (editable + 10000).forEachIndexed { index, bps ->
+                val fixed = index == editable.size
                 val percent = bps / 100
-                val label = if (index == 0) "Atención" else if (index == 1) "Casi al límite" else "Alerta ${index + 1}"
-                val tint = if (index == 0) colors.warningText else colors.nearLimitOrange
-                fun setPercent(value: Int) {
-                    val updated = editable.toMutableList().also { it[index] = value * 100 }
-                    onChange((updated + 10000).joinToString(", ") { (it / 100).toString() })
+                val label = when {
+                    fixed -> "Límite alcanzado"
+                    index == 0 -> "Primer aviso"
+                    index == editable.lastIndex -> "Cerca del límite"
+                    else -> "Aviso ${index + 1}"
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.Circle, null, Modifier.size(8.dp), tint = tint)
-                    Column(Modifier.weight(1f).padding(start = 6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Rounded.Circle, null, Modifier.size(8.dp), tint = alertColors[index])
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(label, fontWeight = FontWeight.SemiBold)
-                        Text(if (index == 0) "Vas rápido" else "Te queda poco", style = MaterialTheme.typography.labelSmall, color = colors.secondaryMuted)
+                        Text(
+                            if (fixed) "Te avisamos cuando alcances el límite."
+                            else "Te avisamos cuando gastes el $percent % del límite.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.secondaryMuted,
+                        )
+                        if (limitMinor != null && !masked && bps in 1..10000) {
+                            // Round up to the first whole cent that can trigger the alert.
+                            val amount = BigDecimal.valueOf(limitMinor).multiply(BigDecimal.valueOf(bps.toLong()))
+                                .movePointLeft(4).setScale(0, RoundingMode.CEILING).longValueExact()
+                            Text("${currency.symbol()} ${formatMinorUnits(amount)}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                    IconButton(onClick = { setPercent(percent - 1) }, enabled = percent > lower,
-                        modifier = Modifier.size(48.dp).testTag("budget_threshold_${index}_minus")) {
-                        Icon(Icons.Rounded.Remove, "Disminuir umbral de $label")
-                    }
-                    Text("$percent %", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = { setPercent(percent + 1) }, enabled = percent < upper,
-                        modifier = Modifier.size(48.dp).testTag("budget_threshold_${index}_plus")) {
-                        Icon(Icons.Rounded.Add, "Aumentar umbral de $label")
+                    if (fixed) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("100 %", fontWeight = FontWeight.Bold)
+                            Text("Fijo", style = MaterialTheme.typography.labelSmall, color = colors.secondaryMuted)
+                        }
+                    } else {
+                        val lower = if (index == 0) 1 else editable[index - 1] / 100 + 1
+                        val upper = if (index == editable.lastIndex) 99 else editable[index + 1] / 100 - 1
+                        fun setPercent(value: Int) {
+                            val updated = editable.toMutableList().also { it[index] = value * 100 }
+                            onChange((updated + 10000).joinToString(", ") { (it / 100).toString() })
+                        }
+                        Row {
+                            IconButton(onClick = { setPercent(percent - 1) }, enabled = percent > lower,
+                                modifier = Modifier.size(48.dp).testTag("budget_threshold_${index}_minus")) {
+                                Icon(Icons.Rounded.Remove, "Disminuir umbral de $label")
+                            }
+                            IconButton(onClick = { setPercent(percent + 1) }, enabled = percent < upper,
+                                modifier = Modifier.size(48.dp).testTag("budget_threshold_${index}_plus")) {
+                                Icon(Icons.Rounded.Add, "Aumentar umbral de $label")
+                            }
+                        }
                     }
                 }
-                HorizontalDivider(color = colors.borderSubtle)
-            }
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.Circle, null, Modifier.size(8.dp), tint = colors.expenseText)
-                Text("Al superar el límite", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                Text("100 %", fontWeight = FontWeight.Bold)
-                Surface(shape = RoundedCornerShape(8.dp), color = colors.pillTrack) {
-                    Text("Fijo", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, color = colors.secondaryMuted)
-                }
+                if (!fixed) HorizontalDivider(color = colors.borderSubtle)
             }
             error?.let { BudgetFormError(it) }
         }
