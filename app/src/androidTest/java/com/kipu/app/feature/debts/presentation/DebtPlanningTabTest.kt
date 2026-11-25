@@ -66,9 +66,18 @@ class DebtPlanningTabTest {
 
     @Test fun withoutRecordsTheEmptyStateOffersBothDirections() {
         var payable = 0
+        var receivable = 0
         compose.setContent {
             KipuTheme {
-                DebtListScreen(emptyList(), null, {}, {}, onAddPayable = { payable++ }, onAddReceivable = {}, embedded = true)
+                DebtListScreen(
+                    emptyList(),
+                    null,
+                    {},
+                    {},
+                    onAddPayable = { payable++ },
+                    onAddReceivable = { receivable++ },
+                    embedded = true,
+                )
             }
         }
 
@@ -76,8 +85,11 @@ class DebtPlanningTabTest {
         compose.onNodeWithTag("debt_filter_button").assertIsDisplayed()
         compose.onNodeWithTag("debt_shortcut_payable").performClick()
         compose.runOnIdle { assertEquals(1, payable) }
+        compose.onNodeWithTag("debt_shortcut_receivable").performClick()
+        compose.runOnIdle { assertEquals(1, receivable) }
         compose.onNodeWithTag("debt_empty_register").performClick()
-        compose.onNodeWithText("Agregar deuda o préstamo").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(2, payable) }
+        compose.onNodeWithText("Agregar deuda o préstamo").assertDoesNotExist()
     }
 
     @Test fun withRecordsTheListShowsTotalsCountsAndDueSoonInstallment() {

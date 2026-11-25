@@ -37,7 +37,7 @@ private fun DebtScheduleThemePreview() = KipuTheme {
 @KipuThemePreviews
 @Composable
 private fun DebtSettlementThemePreview() = KipuTheme {
-    DebtSettlementSheet(debtPreview(), DebtSettlementUiState(principalAmount = "100", isLoading = false),
+    DebtSettlementScreen(debtPreview(), DebtSettlementUiState(principalAmount = "100", isLoading = false),
         onPrincipalAmountChange = {}, onInterestAmountChange = {}, onAccountSelected = {},
-        onInterestCategorySelected = {}, onSave = {}, onDismiss = {})
+        onInterestCategorySelected = {}, onSave = {}, onNavigateBack = {})
 }

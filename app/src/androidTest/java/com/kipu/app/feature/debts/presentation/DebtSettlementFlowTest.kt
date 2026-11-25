@@ -43,7 +43,7 @@ class DebtSettlementFlowTest {
         )
         var submitted = false
         compose.setContent {
-            DebtSettlementSheet(
+            DebtSettlementScreen(
                 debt = debt(DebtObligationType.PAYABLE),
                 state = state.value,
                 onPrincipalAmountChange = { state.value = state.value.copy(principalAmount = it) },
@@ -51,11 +51,11 @@ class DebtSettlementFlowTest {
                 onAccountSelected = { state.value = state.value.copy(selectedAccountId = it) },
                 onInterestCategorySelected = { state.value = state.value.copy(selectedInterestCategoryId = it) },
                 onSave = { submitted = true },
-                onDismiss = {},
+                onNavigateBack = {},
             )
         }
 
-        compose.onNodeWithText("El interés se registra aparte como gasto o ingreso.", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Se registra aparte como gasto.", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("settlement-principal").performTextReplacement("35.00")
         compose.onNodeWithTag("settlement-interest").performTextReplacement("2.50")
         compose.onNodeWithTag("settlement-save").assertIsEnabled()
@@ -69,7 +69,7 @@ class DebtSettlementFlowTest {
     @Test
     fun principalAboveRemainingShowsErrorAndBlocksSubmission() {
         compose.setContent {
-            DebtSettlementSheet(
+            DebtSettlementScreen(
                 debt = debt(DebtObligationType.PAYABLE),
                 state = DebtSettlementUiState(
                     principalAmount = "81.00",
@@ -82,7 +82,7 @@ class DebtSettlementFlowTest {
                 onAccountSelected = {},
                 onInterestCategorySelected = {},
                 onSave = {},
-                onDismiss = {},
+                onNavigateBack = {},
             )
         }
 
@@ -93,7 +93,7 @@ class DebtSettlementFlowTest {
     @Test
     fun staleCommandConflictIsShownWithoutAllowingResubmission() {
         compose.setContent {
-            DebtSettlementSheet(
+            DebtSettlementScreen(
                 debt = debt(DebtObligationType.RECEIVABLE),
                 state = DebtSettlementUiState(
                     principalAmount = "10.00",
@@ -107,7 +107,7 @@ class DebtSettlementFlowTest {
                 onAccountSelected = {},
                 onInterestCategorySelected = {},
                 onSave = {},
-                onDismiss = {},
+                onNavigateBack = {},
             )
         }
 

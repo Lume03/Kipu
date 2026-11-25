@@ -16,7 +16,13 @@ import com.kipu.app.feature.debts.domain.model.DebtCommandResult
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.domain.model.DebtSummary
 import com.kipu.app.feature.debts.domain.model.SettleDebtCommand
+import com.kipu.app.feature.debts.domain.model.buildUpcomingDues
+import com.kipu.app.feature.categories.domain.model.CategoryType
+import com.kipu.app.feature.movements.presentation.CategoryOption
+import com.kipu.app.core.di.LIMA_BUSINESS_ZONE
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.channels.Channel
@@ -32,7 +38,21 @@ data class DebtCategoryOption(
     val id: String,
     val name: String,
     val categoryType: String = "EXPENSE",
-)
+    val icon: String = "account_balance",
+    val color: String? = null,
+    val parentCategoryId: String? = null,
+    val parentName: String? = null,
+) {
+    fun toCategoryOption(): CategoryOption = CategoryOption(
+        id = id,
+        name = name,
+        icon = icon,
+        categoryType = runCatching { CategoryType.valueOf(categoryType) }.getOrDefault(CategoryType.EXPENSE),
+        parentCategoryId = parentCategoryId,
+        parentName = parentName,
+        color = color,
+    )
+}
 
 data class DebtSettlementUiState(
     val debt: DebtSummary? = null,
@@ -42,15 +62,67 @@ data class DebtSettlementUiState(
     val selectedInterestCategoryId: String? = null,
     val availableAccounts: List<DebtAccountOption> = emptyList(),
     val availableInterestCategories: List<DebtCategoryOption> = emptyList(),
+    /** Payment instant; the screen only changes its Lima calendar date. */
+    val occurredAt: Long = System.currentTimeMillis(),
+    /** Oldest outstanding scheduled installment. */
+    val nextInstallment: DebtSettlementInstallmentShortcut? = null,
     val isLoading: Boolean = true,
     val isSaving: Boolean = false,
     val conflictMessage: String? = null,
     val errorMessage: String? = null,
+    val selectedInstallmentId: String? = null,
 )
+
+data class DebtSettlementInstallmentShortcut(
+    val installmentNumber: Int,
+    val remainingMinor: Long,
+    val installmentId: String? = null,
+    val suggestedInterestMinor: Long? = null,
+)
+
+internal fun DebtSettlementUiState.principalLimit(debt: DebtSummary): Long =
+    nextInstallment?.takeIf { selectedInstallmentId != null && selectedInstallmentId == it.installmentId }
+        ?.remainingMinor ?: debt.remainingPrincipalMinor
+
+/** Lima calendar date of [DebtSettlementUiState.occurredAt]. */
+internal fun DebtSettlementUiState.occurredOn(): LocalDate =
+    Instant.ofEpochMilli(occurredAt).atZone(LIMA_BUSINESS_ZONE).toLocalDate()
+
+/**
+ * Same read projection as "Próximos vencimientos": general payments cover the oldest installments
+ * FIFO, so the shortcut amount matches what that screen shows as outstanding.
+ */
+internal fun nextInstallmentShortcut(
+    debt: DebtSummary,
+    balances: List<com.kipu.app.feature.debts.domain.model.DebtDueBalance>,
+    today: LocalDate = LocalDate.now(LIMA_BUSINESS_ZONE),
+): DebtSettlementInstallmentShortcut? = runCatching {
+    buildUpcomingDues(listOf(debt), balances.filter { it.debtId == debt.debtId }, emptyList(), today).rows
+        .filter { it.installmentNumber != null && it.outstanding.minorUnits > 0L }
+        .minWithOrNull(compareBy({ it.dueDate }, { it.installmentNumber }))
+        ?.let { due ->
+            val fixed = balances.firstOrNull {
+                it.debtId == debt.debtId && it.installmentNumber == due.installmentNumber &&
+                    it.remainingPlannedInterestMinor != null
+            }
+            DebtSettlementInstallmentShortcut(
+                installmentNumber = requireNotNull(due.installmentNumber),
+                remainingMinor = minOf(due.outstanding.minorUnits, debt.remainingPrincipalMinor),
+                installmentId = fixed?.installmentId,
+                suggestedInterestMinor = fixed?.remainingPlannedInterestMinor,
+            )
+        }
+}.getOrNull()
 
 sealed interface DebtSettlementUiEvent {
     data object Settled : DebtSettlementUiEvent
 }
+
+// Interest defaults to "Bancos", then "Finanzas y seguros", as statement imports do.
+private val DEFAULT_INTEREST_CATEGORY_IDS = listOf(
+    "00000000-0000-0000-0000-000000000901",
+    "00000000-0000-0000-0000-000000000009",
+)
 
 @HiltViewModel
 class DebtSettlementViewModel @Inject constructor(
@@ -78,9 +150,12 @@ class DebtSettlementViewModel @Inject constructor(
                     combine(accountDao.observeActive(userId), movementDao.observeBalanceProjections(userId)) { entities, balances ->
                         entities to balances.associate { it.accountId to it.balanceMinor }
                     },
-                    categoryDao.observeCategoriesForUser(userId),
-                    categoryDao.observePresentationsForUser(userId),
-                ) { debt, (accountEntities, balanceByAccount), categories, presentations ->
+                    combine(
+                        categoryDao.observeCategoriesForUser(userId),
+                        categoryDao.observePresentationsForUser(userId),
+                    ) { categories, presentations -> categories to presentations },
+                    repository.observeDueBalances(userId).catch { emit(emptyList()) },
+                ) { debt, (accountEntities, balanceByAccount), (categories, presentations), dueBalances ->
                     val type = debt?.obligationType
                     val validTypes = if (type == DebtObligationType.PAYABLE) setOf("GENERAL", "EXPENSE")
                         else setOf("GENERAL", "INCOME")
@@ -91,25 +166,41 @@ class DebtSettlementViewModel @Inject constructor(
                         .filter { it.isActive && it.categoryType in validTypes }
                         .filter { it.userId == null || it.userId == userId }
                         .map { category ->
+                            val presentation = presentationById[category.id]
+                            val parentPresentation = category.parentId?.let { presentationById[it] }
                             DebtCategoryOption(
                                 id = category.id,
-                                name = presentationById[category.id]?.name ?: "Interés",
+                                name = presentation?.name ?: defaultInterestCategoryName(category.id),
                                 categoryType = category.categoryType,
+                                icon = presentation?.icon ?: defaultInterestCategoryIcon(category.id),
+                                color = presentation?.color,
+                                parentCategoryId = category.parentId,
+                                parentName = parentPresentation?.name,
                             )
                         }
-                    Triple(debt, accounts, interestCategories)
+                    val shortcut = debt?.let { nextInstallmentShortcut(it, dueBalances) }
+                    SettlementSources(debt, accounts, interestCategories, shortcut)
                 }.catch {
                     _state.update { it.copy(isLoading = false, errorMessage = "No se pudo cargar la liquidación.") }
-                }.collect { (debt, accounts, categories) ->
+                }.collect { (debt, accounts, categories, shortcut) ->
                     _state.update { current ->
+                        val prefill = shortcut?.takeIf {
+                            it.installmentId != null && current.nextInstallment?.installmentId == null &&
+                                current.principalAmount.isBlank() && current.interestAmount == "0"
+                        }
                         current.copy(
                             debt = debt,
+                            nextInstallment = shortcut,
+                            principalAmount = prefill?.remainingMinor?.toPaymentInput() ?: current.principalAmount,
+                            interestAmount = prefill?.suggestedInterestMinor?.toPaymentInput() ?: current.interestAmount,
+                            selectedInstallmentId = prefill?.installmentId ?: current.selectedInstallmentId,
                             availableAccounts = accounts,
                             availableInterestCategories = categories,
                             selectedAccountId = current.selectedAccountId?.takeIf { id -> accounts.any { it.id == id } }
                                 ?: accounts.firstOrNull()?.id,
                             selectedInterestCategoryId = current.selectedInterestCategoryId
                                 ?.takeIf { id -> categories.any { it.id == id } }
+                                ?: DEFAULT_INTEREST_CATEGORY_IDS.firstOrNull { id -> categories.any { it.id == id } }
                                 ?: categories.firstOrNull()?.id,
                             isLoading = false,
                         )
@@ -127,6 +218,28 @@ class DebtSettlementViewModel @Inject constructor(
         it.copy(interestAmount = value, errorMessage = null, conflictMessage = null)
     }
 
+    fun useNextInstallment() = _state.update { current ->
+        val installment = current.nextInstallment ?: return@update current
+        current.copy(
+            principalAmount = installment.remainingMinor.toPaymentInput(),
+            interestAmount = installment.suggestedInterestMinor?.toPaymentInput() ?: current.interestAmount,
+            selectedInstallmentId = installment.installmentId,
+            conflictMessage = null,
+            errorMessage = null,
+        )
+    }
+
+    fun useFullPrincipal() = _state.update { current ->
+        val debt = current.debt ?: return@update current
+        current.copy(
+            principalAmount = debt.remainingPrincipalMinor.toPaymentInput(),
+            interestAmount = if (current.selectedInstallmentId != null) "0" else current.interestAmount,
+            selectedInstallmentId = null,
+            conflictMessage = null,
+            errorMessage = null,
+        )
+    }
+
     fun onAccountSelected(accountId: String) = _state.update { current ->
         if (current.availableAccounts.any { it.id == accountId }) {
             current.copy(selectedAccountId = accountId, errorMessage = null)
@@ -139,8 +252,17 @@ class DebtSettlementViewModel @Inject constructor(
         } else current
     }
 
+    /** Keeps the current Lima time of day so the payment keeps a realistic instant. */
+    fun onOccurredDateChange(date: LocalDate) = _state.update { current ->
+        val today = LocalDate.now(LIMA_BUSINESS_ZONE)
+        val earliest = current.debt?.openedOn
+        if (date.isAfter(today) || (earliest != null && date.isBefore(earliest))) return@update current
+        val time = Instant.ofEpochMilli(current.occurredAt).atZone(LIMA_BUSINESS_ZONE).toLocalTime()
+        val instant = date.atTime(time).atZone(LIMA_BUSINESS_ZONE).toInstant().toEpochMilli()
+        current.copy(occurredAt = minOf(instant, System.currentTimeMillis()), errorMessage = null)
+    }
+
     private var draftOperationId = UUID.randomUUID().toString()
-    private var draftOccurredAt = System.currentTimeMillis()
 
     fun save() {
         val current = _state.value
@@ -156,6 +278,12 @@ class DebtSettlementViewModel @Inject constructor(
         }
         if (principal > debt.remainingPrincipalMinor) {
             _state.update { it.copy(errorMessage = PRINCIPAL_EXCEEDS_REMAINING) }
+            return
+        }
+        val installmentId = current.selectedInstallmentId
+        if (installmentId != null && (installmentId != current.nextInstallment?.installmentId ||
+                principal > current.principalLimit(debt))) {
+            _state.update { it.copy(errorMessage = "Revisa el saldo de la cuota seleccionada.") }
             return
         }
         val interest = DebtAmountParser.toNonNegativeMinorUnits(current.interestAmount) ?: run {
@@ -174,11 +302,17 @@ class DebtSettlementViewModel @Inject constructor(
             return
         }
 
+        val occurredOn = current.occurredOn()
+        if (occurredOn.isAfter(LocalDate.now(LIMA_BUSINESS_ZONE)) || occurredOn.isBefore(debt.openedOn)) {
+            _state.update { it.copy(errorMessage = "Elige una fecha entre el inicio de la deuda y hoy.") }
+            return
+        }
+
         val operationId = draftOperationId
-        val occurredAt = draftOccurredAt
+        val occurredAt = current.occurredAt
         val canonical = listOf(
             "SETTLE_DEBT_V1", userId, debt.debtId, debt.revision.toString(), accountId,
-            principal.toString(), interest.toString(), categoryId.orEmpty(), "", occurredAt.toString(),
+            principal.toString(), interest.toString(), categoryId.orEmpty(), installmentId.orEmpty(), occurredAt.toString(),
         ).joinToString("|")
         val command = SettleDebtCommand(
             identity = DebtCommandIdentity(operationId, DebtCommandHasher.sha256(canonical)),
@@ -188,6 +322,7 @@ class DebtSettlementViewModel @Inject constructor(
             principalMinor = principal,
             interestMinor = interest,
             interestCategoryId = categoryId.takeIf { interest > 0L },
+            installmentId = installmentId,
             occurredAt = occurredAt,
         )
         _state.update { it.copy(isSaving = true, errorMessage = null, conflictMessage = null) }
@@ -198,7 +333,7 @@ class DebtSettlementViewModel @Inject constructor(
             }) {
                 is DebtCommandResult.Applied, is DebtCommandResult.Duplicate -> {
                     draftOperationId = UUID.randomUUID().toString()
-                    draftOccurredAt = System.currentTimeMillis()
+                    _state.update { it.copy(occurredAt = System.currentTimeMillis()) }
                     _events.send(DebtSettlementUiEvent.Settled)
                 }
                 is DebtCommandResult.Conflict -> _state.update {
@@ -226,6 +361,13 @@ class DebtSettlementViewModel @Inject constructor(
         else -> "No se pudo registrar la liquidación ($code)."
     }
 
+    private data class SettlementSources(
+        val debt: DebtSummary?,
+        val accounts: List<DebtAccountOption>,
+        val categories: List<DebtCategoryOption>,
+        val shortcut: DebtSettlementInstallmentShortcut?,
+    )
+
     private fun activeUserId(): String? =
         (sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId
 
@@ -233,3 +375,19 @@ class DebtSettlementViewModel @Inject constructor(
         const val PRINCIPAL_EXCEEDS_REMAINING = "El principal supera el saldo pendiente."
     }
 }
+
+private fun Long.toPaymentInput(): String = java.math.BigDecimal.valueOf(this, 2).toPlainString()
+
+private fun defaultInterestCategoryName(id: String): String = when (id) {
+    "00000000-0000-0000-0000-000000000901" -> "Bancos"
+    "00000000-0000-0000-0000-000000000009" -> "Finanzas y seguros"
+    else -> "Interés"
+}
+
+private fun defaultInterestCategoryIcon(id: String): String = when (id) {
+    "00000000-0000-0000-0000-000000000901",
+    "00000000-0000-0000-0000-000000000009",
+    -> "account_balance"
+    else -> "category"
+}
+

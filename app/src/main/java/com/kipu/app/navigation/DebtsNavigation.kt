@@ -1,5 +1,6 @@
 package com.kipu.app.navigation
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,16 +33,16 @@ import com.kipu.app.feature.debts.presentation.DebtEditUiEvent
 import com.kipu.app.feature.debts.presentation.DebtEditViewModel
 import com.kipu.app.feature.debts.presentation.DebtOpeningUiEvent
 import com.kipu.app.feature.debts.presentation.DebtOpeningViewModel
-import com.kipu.app.feature.debts.presentation.DebtSettlementSheet
+import com.kipu.app.feature.debts.presentation.DebtSettlementScreen
 import com.kipu.app.feature.debts.presentation.DebtSettlementUiEvent
 import com.kipu.app.feature.debts.presentation.DebtSettlementViewModel
 import com.kipu.app.feature.debts.presentation.DebtScheduleScreen
 import com.kipu.app.feature.debts.presentation.DebtScheduleUiEvent
 import com.kipu.app.feature.debts.presentation.DebtScheduleViewModel
-import com.kipu.app.feature.debts.presentation.PayableDebtFormScreen
-import com.kipu.app.feature.debts.presentation.ReceivableDebtFormScreen
+import com.kipu.app.feature.debts.presentation.DebtOpeningFormScreen
 import com.kipu.app.feature.movements.presentation.MovementHistoryRoute
 import com.kipu.app.feature.movements.presentation.MovementHistoryViewModel
+import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 
 const val UPCOMING_DUES_ROUTE = "debts/upcoming-dues"
 
@@ -56,15 +57,8 @@ const val DEBT_SETTLE_ROUTE = "debts/detail/{debtId}/settle"
 const val DEBT_SCHEDULE_ROUTE = "debts/detail/{debtId}/schedule?close={close}"
 const val DEBT_REMINDER_DEEP_LINK = "kipu://debts/detail/{debtId}"
 
-fun NavController.navigateToDebtOpening(type: DebtObligationType) {
+fun NavController.navigateToDebtOpening(type: DebtObligationType = DebtObligationType.PAYABLE) {
     navigate("debts/open/${type.name}")
-}
-
-/** Swaps the open form for the other obligation type without stacking a second form. */
-private fun NavController.switchDebtOpening(type: DebtObligationType) {
-    navigate("debts/open/${type.name}") {
-        popUpTo(DEBT_OPENING_ROUTE) { inclusive = true }
-    }
 }
 
 fun NavController.navigateToDebtDetail(debtId: String) {
@@ -126,35 +120,23 @@ fun NavGraphBuilder.debtDestinations(navController: NavController) {
                 }
             }
         }
-        if (viewModel.obligationType == DebtObligationType.PAYABLE) {
-            PayableDebtFormScreen(
-                state = state,
-                onCounterpartyNameChange = viewModel::onCounterpartyNameChange,
-                onPrincipalAmountChange = viewModel::onPrincipalAmountChange,
-                onCurrencyChange = viewModel::onCurrencyChange,
-                onOpeningModeChange = viewModel::onOpeningModeChange,
-                onAccountSelected = viewModel::onAccountSelected,
-                onDueDateChange = viewModel::onDueDateChange,
-                onNotesChange = viewModel::onNotesChange,
-                onSave = viewModel::save,
-                onNavigateBack = navController::popBackStack,
-                onSwitchType = { navController.switchDebtOpening(DebtObligationType.RECEIVABLE) },
-            )
-        } else {
-            ReceivableDebtFormScreen(
-                state = state,
-                onCounterpartyNameChange = viewModel::onCounterpartyNameChange,
-                onPrincipalAmountChange = viewModel::onPrincipalAmountChange,
-                onCurrencyChange = viewModel::onCurrencyChange,
-                onOpeningModeChange = viewModel::onOpeningModeChange,
-                onAccountSelected = viewModel::onAccountSelected,
-                onDueDateChange = viewModel::onDueDateChange,
-                onNotesChange = viewModel::onNotesChange,
-                onSave = viewModel::save,
-                onNavigateBack = navController::popBackStack,
-                onSwitchType = { navController.switchDebtOpening(DebtObligationType.PAYABLE) },
-            )
-        }
+        DebtOpeningFormScreen(
+            obligationType = state.obligationType,
+            state = state,
+            onObligationTypeChange = viewModel::onObligationTypeChange,
+            onCounterpartyNameChange = viewModel::onCounterpartyNameChange,
+            onPrincipalAmountChange = viewModel::onPrincipalAmountChange,
+            onCurrencyChange = viewModel::onCurrencyChange,
+            onOpeningModeChange = viewModel::onOpeningModeChange,
+            onAccountSelected = viewModel::onAccountSelected,
+            onDueDateChange = viewModel::onDueDateChange,
+            onNotesChange = viewModel::onNotesChange,
+            onFixedLoanChange = viewModel::onFixedLoanChange,
+            onLoanReminderChange = viewModel::onLoanReminderChange,
+            onSave = viewModel::save,
+            onNavigateBack = navController::popBackStack,
+            onCreateAccount = navController::navigateToAccountForm,
+        )
     }
     composable(
         DEBT_DETAIL_ROUTE,
@@ -230,6 +212,16 @@ fun NavGraphBuilder.debtDestinations(navController: NavController) {
             onAdjustmentAmountChange = viewModel::onAdjustmentAmountChange,
             onForgivenessAmountChange = viewModel::onForgivenessAmountChange,
             onClosureReasonChange = viewModel::onClosureReasonChange,
+            onSettleInstallment = { navController.navigateToDebtSettlement(viewModel.debtId) },
+            onOpenRecalculateLoan = viewModel::openRecalculateLoan,
+            onDismissRecalculateLoan = viewModel::dismissRecalculateLoan,
+            onRecalcOriginalPrincipalChange = viewModel::onRecalcOriginalPrincipalChange,
+            onRecalcFixedPaymentChange = viewModel::onRecalcFixedPaymentChange,
+            onRecalcInstallmentCountChange = viewModel::onRecalcInstallmentCountChange,
+            onRecalcPreviouslyPaidChange = viewModel::onRecalcPreviouslyPaidChange,
+            onRecalcNextDueDateChange = viewModel::onRecalcNextDueDateChange,
+            onRecalcFrequencyChange = viewModel::onRecalcFrequencyChange,
+            onConfirmRecalculateLoan = viewModel::recalculateFixedLoan,
         )
     }
     composable(
@@ -245,20 +237,20 @@ fun NavGraphBuilder.debtDestinations(navController: NavController) {
         }
         when {
             state.isLoading -> CenteredDebtLoading()
-            state.debt == null -> Text(
-                state.errorMessage ?: "No se encontró esta deuda.",
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(24.dp),
-            )
-            else -> DebtSettlementSheet(
+            state.debt == null -> DebtRouteMessage(state.errorMessage ?: "No se encontró esta deuda.")
+            else -> DebtSettlementScreen(
                 debt = state.debt!!,
                 state = state,
                 onPrincipalAmountChange = viewModel::onPrincipalAmountChange,
                 onInterestAmountChange = viewModel::onInterestAmountChange,
                 onAccountSelected = viewModel::onAccountSelected,
                 onInterestCategorySelected = viewModel::onInterestCategorySelected,
+                onOccurredDateChange = viewModel::onOccurredDateChange,
+                onUseNextInstallment = viewModel::useNextInstallment,
+                onUseFullPrincipal = viewModel::useFullPrincipal,
                 onSave = viewModel::save,
-                onDismiss = navController::popBackStack,
+                onNavigateBack = navController::popBackStack,
+                onCreateAccount = navController::navigateToAccountForm,
             )
         }
     }
@@ -285,11 +277,19 @@ fun NavGraphBuilder.debtDestinations(navController: NavController) {
     }
 }
 
+/** Paints the screen background so route transitions never reveal the bare window. */
 @Composable
 private fun CenteredDebtLoading() {
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().background(rememberCalmEmeraldColors().background),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) { CircularProgressIndicator() }
+}
+
+@Composable
+private fun DebtRouteMessage(message: String) {
+    Column(Modifier.fillMaxSize().background(rememberCalmEmeraldColors().background)) {
+        Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(24.dp))
+    }
 }

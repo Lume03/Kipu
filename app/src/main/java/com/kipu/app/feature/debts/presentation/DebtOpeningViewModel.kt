@@ -45,19 +45,32 @@ class DebtOpeningViewModel @Inject constructor(
     private val featureAccessCacheDao: FeatureAccessCacheDao,
     private val entitlementEvaluator: EffectiveEntitlementEvaluator,
 ) : ViewModel() {
-    val obligationType: DebtObligationType = runCatching {
+    private val initialObligationType: DebtObligationType = runCatching {
         DebtObligationType.valueOf(savedStateHandle.get<String>("obligationType") ?: "PAYABLE")
     }.getOrDefault(DebtObligationType.PAYABLE)
 
+    val obligationType: DebtObligationType
+        get() = _state.value.obligationType
+
     private var draftOperationId = UUID.randomUUID().toString()
     private var draftDebtId = UUID.randomUUID().toString()
-    private val _state = MutableStateFlow(DebtFormUiState())
+    private val _state = MutableStateFlow(DebtFormUiState(obligationType = initialObligationType))
     val state = _state.asStateFlow()
     private val _events = Channel<DebtOpeningUiEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
 
     init {
         activeUserId()?.let(::observeAccounts)
+    }
+
+    fun onObligationTypeChange(value: DebtObligationType) {
+        _state.update { current ->
+            if (current.obligationType == value) current
+            else {
+                draftOperationId = UUID.randomUUID().toString()
+                current.copy(obligationType = value, fixedLoan = null, reminderLeadDays = null, errorMessage = null)
+            }
+        }
     }
 
     fun onCounterpartyNameChange(value: String) = _state.update { it.copy(counterpartyName = value, errorMessage = null) }
@@ -73,6 +86,16 @@ class DebtOpeningViewModel @Inject constructor(
         )
     }
     fun onNotesChange(value: String) = _state.update { it.copy(notes = value, errorMessage = null) }
+    fun onFixedLoanChange(value: FixedLoanDraft?) = _state.update {
+        it.copy(
+            fixedLoan = value,
+            openingMode = if ((value?.previouslyPaid?.toIntOrNull() ?: 0) > 0) DebtOpeningMode.HISTORICAL else it.openingMode,
+            reminderLeadDays = it.reminderLeadDays.takeIf { value != null },
+            errorMessage = null,
+        )
+    }
+
+    fun onLoanReminderChange(enabled: Boolean) = _state.update { it.copy(reminderLeadDays = if (enabled) 1 else null) }
 
     fun onCurrencyChange(currencyCode: String) {
         if (currencyCode !in SUPPORTED_CURRENCIES) return
@@ -100,7 +123,8 @@ class DebtOpeningViewModel @Inject constructor(
             _state.update { it.copy(errorMessage = "Inicia sesión para guardar esta deuda.") }
             return
         }
-        val principalMinor = DebtAmountParser.toMinorUnits(current.principalAmount) ?: run {
+        val fixedLoan = current.fixedLoanPlan()
+        val principalMinor = fixedLoan?.remainingPrincipalMinor ?: DebtAmountParser.toMinorUnits(current.principalAmount) ?: run {
             _state.update { it.copy(errorMessage = "Ingresa un monto mayor que cero con hasta dos decimales.") }
             return
         }
@@ -108,32 +132,37 @@ class DebtOpeningViewModel @Inject constructor(
         viewModelScope.launch {
             val operationId = draftOperationId
             val debtId = draftDebtId
-            val effectiveAccountId = current.availableAccounts.firstOrNull { it.id == current.selectedAccountId }?.effectiveAccountId
+            val effectiveAccountId = current.availableAccounts.firstOrNull { it.id == current.selectedAccountId }
+                ?.effectiveAccountId.takeIf { fixedLoan == null || current.openingMode == DebtOpeningMode.NEW_CASH_FLOW }
+            val openedOn = if (fixedLoan != null && current.openingMode == DebtOpeningMode.HISTORICAL) {
+                minOf(current.openedOn, fixedLoan.pending.first().dueDate)
+            } else current.openedOn
             val canonical = listOf(
-                obligationType.name,
+                current.obligationType.name,
                 current.counterpartyName.trim().replace(WHITESPACE, " "),
                 principalMinor.toString(),
                 current.currencyCode,
-                current.openedOn.toString(),
+                openedOn.toString(),
                 current.openingMode.name,
                 effectiveAccountId.orEmpty(),
                 current.dueDate?.toString().orEmpty(),
                 current.reminderLeadDays?.toString().orEmpty(),
                 current.notes.trim(),
-            ).joinToString("|")
+            ).joinToString("|") + (fixedLoan?.let { "|$it" } ?: "")
             val command = OpenDebtCommand(
                 identity = DebtCommandIdentity(operationId, DebtCommandHasher.sha256(canonical)),
                 debtId = debtId,
-                obligationType = obligationType,
+                obligationType = current.obligationType,
                 counterpartyName = current.counterpartyName,
                 principalMinor = principalMinor,
                 currencyCode = current.currencyCode,
-                openedOn = current.openedOn,
+                openedOn = openedOn,
                 openingMode = current.openingMode,
                 accountId = effectiveAccountId,
                 dueDate = current.dueDate,
                 reminderLeadDays = current.reminderLeadDays,
                 notes = current.notes,
+                fixedLoan = fixedLoan,
             )
             val result = runCatching {
                 repository.openDebt(ownerId, command, hasVerifiedPremium(ownerId))
@@ -181,6 +210,7 @@ class DebtOpeningViewModel @Inject constructor(
         draftDebtId = UUID.randomUUID().toString()
         _state.update { current ->
             DebtFormUiState(
+                obligationType = current.obligationType,
                 currencyCode = current.currencyCode,
                 availableAccounts = current.availableAccounts,
                 selectedAccountId = current.selectedAccountId,
@@ -204,6 +234,7 @@ class DebtOpeningViewModel @Inject constructor(
         "ACCOUNT_REQUIRED", "ACCOUNT_NOT_ELIGIBLE", "ACCOUNT_NOT_FOUND" -> "Elige una cuenta activa de la misma moneda."
         "INVALID_AMOUNT_OR_CURRENCY" -> "Revisa el monto y la moneda seleccionada."
         "COUNTERPARTY_REQUIRED" -> "Indica el nombre de la otra persona."
+        "INVALID_FIXED_LOAN" -> "Revisa el monto, las cuotas y la fecha del próximo cobro."
         else -> "No se pudo registrar la deuda ($code)."
     }
 

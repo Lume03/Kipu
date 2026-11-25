@@ -70,7 +70,7 @@ class ThemeScreenEvidenceTest {
                         "debt-detail" -> DebtDetailScreen(debt, true, {}, {}, {})
                         "schedule" -> DebtScheduleScreen(DebtScheduleUiState(debt = debt, isLoading = false),
                             {}, {}, {}, {}, {}, { _, _ -> }, {})
-                        "settlement" -> DebtSettlementSheet(debt, DebtSettlementUiState(principalAmount = "100", isLoading = false),
+                        "settlement" -> DebtSettlementScreen(debt, DebtSettlementUiState(principalAmount = "100", isLoading = false),
                             {}, {}, {}, {}, {}, {})
                         "rates" -> RateCatalogScreen(card, emptyList(), null, false, false, emptyFlow(), {}, { _, _ -> }, {})
                         "categories-permissions" -> Column {
@@ -105,8 +105,7 @@ class ThemeScreenEvidenceTest {
                     "account-selector" -> compose.onNodeWithTag("account_selector_sheet")
                     "movement-detail" -> compose.onNodeWithTag("movement_detail_sheet")
                     "free-filters" -> compose.onNodeWithTag("panel_advanced_filters")
-                    "settlement" -> compose.onNode(isDialog() and hasAnyDescendant(hasTestTag("settlement-save")))
-                    "color-picker" -> compose.onNode(isDialog() and hasAnyDescendant(hasTestTag("color_modal_hex_input")))
+                                        "color-picker" -> compose.onNode(isDialog() and hasAnyDescendant(hasTestTag("color_modal_hex_input")))
                     "icon-picker" -> compose.onNode(isDialog() and hasAnyDescendant(hasTestTag("icon_catalog_search_input")))
                     else -> compose.onNodeWithTag("theme_evidence_root")
                 }

@@ -286,13 +286,30 @@ private fun ActiveDebtDetailView(
     val payable = debt.obligationType.name == "PAYABLE"
     val isMasked = LocalBalanceMasked.current
     val currency = KipuCurrency.fromCode(debt.currencyCode)
-    val amortizedMinor = (debt.principalMinor - debt.remainingPrincipalMinor).coerceAtLeast(0L)
-    val amortizedFraction = if (debt.principalMinor > 0L) {
-        (amortizedMinor.toFloat() / debt.principalMinor).coerceIn(0f, 1f)
+    val originalPrincipal = debt.originalLoanPrincipalMinor ?: debt.principalMinor
+    val amortizedMinor = (originalPrincipal - debt.remainingPrincipalMinor).coerceAtLeast(0L)
+    val amortizedFraction = if (originalPrincipal > 0L) {
+        (amortizedMinor.toFloat() / originalPrincipal).coerceIn(0f, 1f)
     } else 1f
     val amortizedPercent = (amortizedFraction * 100).toInt()
     val orderedInstallments = installments.sortedBy(DebtScheduleItem::installmentNumber)
-    val nextInstallment = orderedInstallments.firstOrNull { it.status == "PENDING" || it.status == "PARTIAL" }
+    val loanInstallmentCount = debt.loanInstallmentCount
+    val isFixedLoan = loanInstallmentCount != null
+    val nextInstallment = if (isFixedLoan) {
+        orderedInstallments.firstOrNull {
+            it.plannedInterestMinor != null && it.status in setOf("PENDING", "PARTIAL", "PLANNED")
+        }
+    } else {
+        orderedInstallments.firstOrNull { it.status in setOf("PENDING", "PARTIAL", "PLANNED") }
+    }
+    val paidLoanInstallments = ((debt.loanPreviouslyPaid ?: 0) + orderedInstallments.count {
+        it.plannedInterestMinor != null && it.status == "PAID"
+    }).coerceAtMost(loanInstallmentCount ?: Int.MAX_VALUE)
+    val progressByInstallment = isFixedLoan
+    val fixedLoanInconsistent = isFixedLoan &&
+        debt.remainingPrincipalMinor > 0L &&
+        paidLoanInstallments < requireNotNull(loanInstallmentCount) &&
+        nextInstallment == null
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(color = emeraldColors.incomeBg, shape = RoundedCornerShape(16.dp)) {
@@ -328,15 +345,25 @@ private fun ActiveDebtDetailView(
                 )
             }
             LinearProgressIndicator(
-                progress = { if (isMasked) 0f else amortizedFraction },
+                progress = {
+                    when {
+                        progressByInstallment -> (paidLoanInstallments.toFloat() / requireNotNull(loanInstallmentCount)).coerceIn(0f, 1f)
+                        isMasked -> 0f
+                        else -> amortizedFraction
+                    }
+                },
                 modifier = Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).semantics {
-                    if (isMasked) contentDescription = "Progreso del principal oculto"
+                    if (isMasked && !progressByInstallment) contentDescription = "Progreso del principal oculto"
                 },
                 color = emeraldColors.incomeEmerald,
                 trackColor = emeraldColors.incomeBg,
             )
             Text(
-                if (isMasked) "Principal resuelto" else "$amortizedPercent% del principal resuelto",
+                when {
+                    progressByInstallment -> "$paidLoanInstallments de $loanInstallmentCount cuotas pagadas"
+                    isMasked -> "Principal resuelto"
+                    else -> "$amortizedPercent% del principal resuelto"
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = emeraldColors.primaryDeep,
             )
@@ -345,7 +372,7 @@ private fun ActiveDebtDetailView(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Monto original", style = MaterialTheme.typography.bodySmall, color = emeraldColors.secondaryMuted)
                     MoneyText(
-                        minorUnits = debt.principalMinor,
+                        minorUnits = originalPrincipal,
                         currency = currency,
                         fontWeight = FontWeight.Bold,
                         color = emeraldColors.primaryText,
@@ -368,86 +395,138 @@ private fun ActiveDebtDetailView(
     }
     errorMessage?.let { PlanningNotice("No se pudo completar la acción", it, isError = true) }
 
-    // Next installment, or the due date when there is no schedule.
-    val dueDate = nextInstallment?.dueDate ?: debt.dueDate
-    if (dueDate != null && debt.remainingPrincipalMinor > 0L) {
-        val days = ChronoUnit.DAYS.between(LocalDate.now(), dueDate)
-        val overdue = days < 0
-        val soon = !overdue && days <= 7
-        val background = when {
-            overdue -> emeraldColors.expenseBg
-            soon -> emeraldColors.warningBg
-            else -> emeraldColors.surfaceCard
-        }
-        val accent = when {
-            overdue -> emeraldColors.expenseText
-            soon -> emeraldColors.warningText
-            else -> emeraldColors.primaryDeep
-        }
-        val whenText = when {
-            overdue -> "venció hace ${-days} ${if (days == -1L) "día" else "días"}"
-            days == 0L -> "vence hoy"
-            else -> "vence en $days ${if (days == 1L) "día" else "días"}"
-        }
+    if (fixedLoanInconsistent) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("fixed-loan-inconsistent-warning"),
             shape = RoundedCornerShape(18.dp),
-            color = background,
-            border = if (soon || overdue) null else BorderStroke(1.dp, emeraldColors.borderSubtle),
+            color = emeraldColors.warningBg,
+            border = BorderStroke(1.dp, emeraldColors.warningAmber),
         ) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(
-                    Modifier
-                        .size(48.dp)
-                        .background(if (soon) emeraldColors.warningAmber else accent.copy(alpha = 0.12f), RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center,
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "PRÓXIMA CUOTA · CRONOGRAMA POR RECALCULAR",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = emeraldColors.warningText,
+                )
+                Text(
+                    "Las cuotas pendientes de este préstamo fueron canceladas o modificadas. Recalcula el préstamo para restaurar las cuotas con su capital e interés.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = emeraldColors.warningText,
+                )
+                Button(
+                    onClick = onSchedule,
+                    modifier = Modifier.fillMaxWidth().testTag("detail-recalculate-loan"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = emeraldColors.primaryDeep),
                 ) {
-                    Icon(
-                        Icons.Rounded.Event,
-                        contentDescription = null,
-                        tint = if (soon) emeraldColors.primaryText else accent,
-                        modifier = Modifier.size(24.dp),
-                    )
+                    Text("Recalcular préstamo", fontWeight = FontWeight.Bold)
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        if (nextInstallment != null) {
-                            "PRÓXIMA CUOTA · ${nextInstallment.installmentNumber} de ${orderedInstallments.size}"
-                        } else {
-                            "VENCIMIENTO"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = accent,
-                    )
-                    val nextAmt = formatMoneyTextDisplay(
-                        amount = formatMinorUnits(nextInstallment?.principalMinor ?: 0L),
-                        currencySymbol = currency.symbol(),
-                        isMasked = isMasked,
-                    )
-                    Text(
-                        if (nextInstallment != null) {
-                            "$nextAmt · $whenText"
-                        } else {
-                            whenText.replaceFirstChar { it.uppercase() }
-                        },
-                        modifier = Modifier.semantics {
-                            if (isMasked && nextInstallment != null) {
-                                contentDescription = "Próxima cuota oculta · $whenText"
-                            }
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(formatSpanishDate(dueDate), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    } else {
+        // Next installment, or the due date when there is no schedule.
+        val dueDate = nextInstallment?.dueDate ?: if (!isFixedLoan) debt.dueDate else null
+        if (dueDate != null && debt.remainingPrincipalMinor > 0L) {
+            val days = ChronoUnit.DAYS.between(LocalDate.now(), dueDate)
+            val overdue = days < 0
+            val soon = !overdue && days <= 7
+            val background = when {
+                overdue -> emeraldColors.expenseBg
+                soon -> emeraldColors.warningBg
+                else -> emeraldColors.surfaceCard
+            }
+            val accent = when {
+                overdue -> emeraldColors.expenseText
+                soon -> emeraldColors.warningText
+                else -> emeraldColors.primaryDeep
+            }
+            val whenText = when {
+                overdue -> "venció hace ${-days} ${if (days == -1L) "día" else "días"}"
+                days == 0L -> "vence hoy"
+                else -> "vence en $days ${if (days == 1L) "día" else "días"}"
+            }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (nextInstallment != null) Modifier.clickable(onClick = onSettle) else Modifier),
+                shape = RoundedCornerShape(18.dp),
+                color = background,
+                border = if (soon || overdue) null else BorderStroke(1.dp, emeraldColors.borderSubtle),
+            ) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .background(if (soon) emeraldColors.warningAmber else accent.copy(alpha = 0.12f), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Event,
+                            contentDescription = null,
+                            tint = if (soon) emeraldColors.primaryText else accent,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val plannedInterest = nextInstallment?.plannedInterestMinor
+                        val fixedNext = nextInstallment != null && plannedInterest != null && loanInstallmentCount != null
+                        Text(
+                            if (fixedNext) {
+                                "PRÓXIMA CUOTA"
+                            } else if (nextInstallment != null) {
+                                "PRÓXIMA CUOTA · ${nextInstallment.installmentNumber} de ${orderedInstallments.size}"
+                            } else {
+                                "VENCIMIENTO"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = accent,
+                        )
+                        val nextAmt = formatMoneyTextDisplay(
+                            amount = formatMinorUnits((nextInstallment?.principalMinor ?: 0L) + (plannedInterest ?: 0L)),
+                            currencySymbol = currency.symbol(),
+                            isMasked = isMasked,
+                        )
+                        Text(
+                            if (fixedNext) {
+                                "Cuota ${nextInstallment.installmentNumber} de $loanInstallmentCount · $nextAmt · ${formatSpanishDate(dueDate, includeYear = false)}"
+                            } else if (nextInstallment != null) {
+                                "$nextAmt · $whenText"
+                            } else {
+                                whenText.replaceFirstChar { it.uppercase() }
+                            },
+                            modifier = Modifier.semantics {
+                                if (isMasked && nextInstallment != null && !fixedNext) {
+                                    contentDescription = "Próxima cuota oculta · $whenText"
+                                }
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            if (fixedNext) whenText.replaceFirstChar { it.uppercase() } else formatSpanishDate(dueDate),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
         }
     }
 
     // Installment plan: a planned installment is never a payment.
-    if (orderedInstallments.isNotEmpty()) {
+    val visibleInstallments = if (isFixedLoan) {
+        val activeOrPaid = orderedInstallments.filter { it.status != "CANCELLED" }
+        if (activeOrPaid.isNotEmpty()) activeOrPaid else orderedInstallments
+    } else {
+        orderedInstallments
+    }
+    if (visibleInstallments.isNotEmpty()) {
         Surface(
             modifier = Modifier.fillMaxWidth().animateContentSize().testTag("debt-installment-plan"),
             color = emeraldColors.surfaceCard,
@@ -455,23 +534,56 @@ private fun ActiveDebtDetailView(
             shape = RoundedCornerShape(18.dp),
         ) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Cuotas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("Plan de cuotas (no son pagos)", style = MaterialTheme.typography.bodySmall, color = emeraldColors.secondaryMuted)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Cuotas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (isFixedLoan && (debt.loanPreviouslyPaid ?: 0) > 0) {
+                                val prev = debt.loanPreviouslyPaid ?: 0
+                                if (prev == 1) "Cuota 1 pagada antes de Kipu" else "Cuotas 1–$prev pagadas antes de Kipu"
+                            } else {
+                                "Plan de cuotas (no son pagos)"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = emeraldColors.secondaryMuted,
+                        )
+                    }
+                    TextButton(onClick = onSchedule) {
+                        Text("Ver cronograma", color = emeraldColors.primaryDeep)
+                    }
+                }
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 6) {
-                    orderedInstallments.take(MAX_INSTALLMENT_CELLS).forEach { installment ->
+                    visibleInstallments.take(MAX_INSTALLMENT_CELLS).forEach { installment ->
                         val paid = installment.status == "PAID"
+                        val cancelled = installment.status == "CANCELLED"
                         val next = installment == nextInstallment
                         val background = when {
                             paid -> emeraldColors.incomeBg
                             next -> emeraldColors.warningBg
+                            cancelled -> emeraldColors.expenseBg
                             else -> emeraldColors.pillTrack
                         }
                         val foreground = when {
                             paid -> emeraldColors.primaryDeep
                             next -> emeraldColors.warningText
+                            cancelled -> emeraldColors.expenseText
                             else -> emeraldColors.secondaryMuted
                         }
-                        Surface(color = background, shape = RoundedCornerShape(12.dp), modifier = Modifier.size(44.dp)) {
+                        val borderStroke = when {
+                            next -> BorderStroke(1.5.dp, emeraldColors.warningAmber)
+                            paid -> BorderStroke(1.dp, emeraldColors.incomeEmerald)
+                            else -> null
+                        }
+                        Surface(
+                            color = background,
+                            shape = RoundedCornerShape(12.dp),
+                            border = borderStroke,
+                            modifier = Modifier.size(44.dp),
+                        ) {
                             Box(contentAlignment = Alignment.Center) {
                                 if (paid) Icon(Icons.Rounded.Check, "Cuota ${installment.installmentNumber}: pagada", tint = foreground, modifier = Modifier.size(20.dp))
                                 else Text(installment.installmentNumber.toString(), color = foreground, fontWeight = FontWeight.Bold)
@@ -485,23 +597,13 @@ private fun ActiveDebtDetailView(
                     LegendDot(emeraldColors.borderSubtle, "Pendiente")
                 }
                 HorizontalDivider(color = emeraldColors.borderSubtle)
-                orderedInstallments.take(3).forEach { installment ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Cuota ${installment.installmentNumber} · ${formatSpanishDate(installment.dueDate)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                            Text(installmentStatusLabel(installment.status), style = MaterialTheme.typography.labelSmall, color = emeraldColors.secondaryMuted)
-                        }
-                        MoneyText(
-                            minorUnits = installment.principalMinor,
-                            currency = currency,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
+                visibleInstallments.take(3).forEach { installment ->
+                    DebtInstallmentRow(
+                        installment = installment,
+                        currencyCode = debt.currencyCode,
+                        isNext = installment == nextInstallment,
+                        onClick = if (installment == nextInstallment && debt.remainingPrincipalMinor > 0L) onSettle else null,
+                    )
                 }
             }
         }
@@ -603,6 +705,71 @@ private fun ActiveDebtDetailView(
 }
 
 @Composable
+internal fun DebtInstallmentRow(
+    installment: DebtScheduleItem,
+    currencyCode: String,
+    isNext: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
+    val colors = rememberPlanningColors()
+    val interest = installment.plannedInterestMinor
+    val isOverdue = installment.status in setOf("PENDING", "PARTIAL", "PLANNED") && installment.dueDate.isBefore(LocalDate.now())
+    val (badgeLabel, badgeBg, badgeFg) = when {
+        installment.status == "PAID" -> Triple("Pagada", colors.incomeBg, colors.primaryDeep)
+        installment.status == "CANCELLED" -> Triple("Cuota cancelada", colors.expenseBg, colors.expenseText)
+        installment.status == "PARTIAL" -> Triple("Pago parcial", colors.warningBg, colors.warningText)
+        isOverdue -> Triple("Vencida", colors.expenseBg, colors.expenseText)
+        isNext -> Triple("Próxima", colors.warningBg, colors.warningText)
+        else -> Triple(installmentStatusLabel(installment.status), colors.pillTrack, colors.secondaryMuted)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Cuota ${installment.installmentNumber} · ${formatSpanishDate(installment.dueDate)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = badgeBg,
+                ) {
+                    Text(
+                        badgeLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = badgeFg,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            if (interest != null) {
+                Text(
+                    "Capital ${debtMoney(currencyCode, installment.principalMinor)} · Interés ${debtMoney(currencyCode, interest)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.secondaryMuted,
+                )
+            }
+        }
+        MoneyText(
+            minorUnits = installment.principalMinor + (interest ?: 0L),
+            currency = KipuCurrency.fromCode(currencyCode),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+@Composable
 private fun DetailPill(text: String, textColor: Color, background: Color) {
     Surface(shape = RoundedCornerShape(20.dp), color = background) {
         Text(
@@ -648,7 +815,7 @@ private fun LiquidatedDebtSuccessView(
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Deuda liquidada", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center, color = emeraldColors.primaryText)
-            Text(listOfNotNull(debt.counterpartyName, closedOn?.let(::formatSpanishDate)).joinToString(" · "),
+            Text(listOfNotNull(debt.counterpartyName, closedOn?.let { formatSpanishDate(it) }).joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium, color = emeraldColors.secondaryMuted, textAlign = TextAlign.Center)
         }
         Surface(
@@ -661,8 +828,13 @@ private fun LiquidatedDebtSuccessView(
                 formatMoneyTextDisplay(formatMinorUnits(minor), currency.symbol(), isMasked)
 
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettlementRow("Monto original", formatSettlement(debt.principalMinor))
-                SettlementRow(if (payable) "Pagado" else "Cobrado", formatSettlement(closure.paidMinor))
+                SettlementRow("Monto original", formatSettlement(debt.originalLoanPrincipalMinor ?: debt.principalMinor))
+                val paidLabel = when {
+                    debt.originalLoanPrincipalMinor != null -> "Capital pagado en Kipu"
+                    payable -> "Pagado"
+                    else -> "Cobrado"
+                }
+                SettlementRow(paidLabel, formatSettlement(closure.paidMinor))
                 if (closure.forgivenMinor != 0L) SettlementRow("Condonado", formatSettlement(closure.forgivenMinor))
                 if (closure.adjustedMinor != 0L) SettlementRow("Ajustado", formatSettlement(closure.adjustedMinor))
                 LinearProgressIndicator(progress = { if (isMasked) 0f else 1f }, modifier = Modifier.fillMaxWidth().height(10.dp).clip(CircleShape),
@@ -735,9 +907,10 @@ private fun SettlementRow(label: String, value: String, valueColor: Color = Colo
     }
 }
 
-private fun formatSpanishDate(date: LocalDate): String {
+private fun formatSpanishDate(date: LocalDate, includeYear: Boolean = true): String {
     val months = listOf("ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "set.", "oct.", "nov.", "dic.")
-    return "${date.dayOfMonth} ${months[date.monthValue - 1]} ${date.year}"
+    val day = "${date.dayOfMonth} ${months[date.monthValue - 1]}"
+    return if (includeYear) "$day ${date.year}" else day
 }
 
 private fun installmentStatusLabel(status: String): String = when (status) {

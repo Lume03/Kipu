@@ -51,11 +51,47 @@ class PayableDebtFlowTest {
 
         compose.onNodeWithText("Me prestaron").assertIsDisplayed()
         compose.onNodeWithText("El saldo de la cuenta aumenta por el principal recibido.").assertIsDisplayed()
-        compose.onNodeWithTag("opening-historical").performClick()
+        compose.onNodeWithTag("debt-opening-mode-row").performScrollTo().performClick()
+        compose.onNodeWithTag("opening-historical").performScrollTo().performClick()
         compose.onNodeWithText("El saldo ya lo refleja en tus cuentas; no se registrará un segundo movimiento.").assertIsDisplayed()
         compose.onNodeWithTag("save-debt").performClick()
 
         assertEquals(DebtOpeningMode.HISTORICAL, submittedMode)
+    }
+
+    @Test
+    fun switchingBetweenPayableAndReceivablePreservesTypedAmountAndCounterparty() {
+        val state = mutableStateOf(
+            DebtFormUiState(
+                obligationType = DebtObligationType.PAYABLE,
+                counterpartyName = "Carlos R.",
+                principalAmount = "125.50",
+                openingMode = DebtOpeningMode.HISTORICAL,
+            ),
+        )
+        compose.setContent {
+            DebtOpeningFormScreen(
+                obligationType = state.value.obligationType,
+                state = state.value,
+                onObligationTypeChange = { state.value = state.value.copy(obligationType = it) },
+                onCounterpartyNameChange = { state.value = state.value.copy(counterpartyName = it) },
+                onPrincipalAmountChange = { state.value = state.value.copy(principalAmount = it) },
+                onCurrencyChange = { state.value = state.value.copy(currencyCode = it) },
+                onOpeningModeChange = { state.value = state.value.copy(openingMode = it) },
+                onAccountSelected = { state.value = state.value.copy(selectedAccountId = it) },
+                onDueDateChange = {},
+                onNotesChange = {},
+                onSave = {},
+                onNavigateBack = {},
+            )
+        }
+
+        compose.onNodeWithText("A quién le debes").assertIsDisplayed()
+        compose.onNodeWithTag("debt-type-receivable").performClick()
+        compose.onNodeWithText("Quién te debe").assertIsDisplayed()
+        assertEquals(DebtObligationType.RECEIVABLE, state.value.obligationType)
+        assertEquals("Carlos R.", state.value.counterpartyName)
+        assertEquals("125.50", state.value.principalAmount)
     }
 
     @Test
@@ -87,6 +123,7 @@ class PayableDebtFlowTest {
             )
         }
 
+        compose.onNodeWithTag("debt-optional-section-row").performScrollTo().performClick()
         compose.onNodeWithTag("debt-due-date-calendar").performScrollTo().performClick()
         compose.onNode(androidx.compose.ui.test.hasText("15", substring = true) and androidx.compose.ui.test.hasClickAction()).performClick()
         compose.onNodeWithTag("debt-due-date-confirm").performClick()

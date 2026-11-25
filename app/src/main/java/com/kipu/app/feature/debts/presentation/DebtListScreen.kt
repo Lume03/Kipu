@@ -54,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -122,22 +123,22 @@ fun DebtListScreen(
     val filtered = remember(debts, selectedType) {
         debts.filter { selectedType == null || it.obligationType == selectedType }
     }
-    var showRegisterTypeSheet by rememberSaveable { mutableStateOf(false) }
     var showLimitSheet by rememberSaveable { mutableStateOf(false) }
-    // Every entry point (root + and empty state) passes through the Basic plan check first.
+    // Every entry point (root + and empty state) passes through the Free plan check first; default opens "Yo debo".
     val requestCreate: (DebtObligationType?) -> Unit = { type ->
         when {
             freeLimitReached -> showLimitSheet = true
-            type == DebtObligationType.PAYABLE -> onAddPayable()
             type == DebtObligationType.RECEIVABLE -> onAddReceivable()
-            else -> showRegisterTypeSheet = true
+            else -> onAddPayable()
         }
     }
+    val currentRequestCreate by rememberUpdatedState(requestCreate)
+    val currentConsumeRegister by rememberUpdatedState(onConsumeRegisterDebt)
 
     LaunchedEffect(openRegisterDebt) {
         if (openRegisterDebt) {
-            onConsumeRegisterDebt()
-            requestCreate(null)
+            currentConsumeRegister()
+            currentRequestCreate(DebtObligationType.PAYABLE)
         }
     }
 
@@ -258,15 +259,6 @@ fun DebtListScreen(
             { onDebtAction(debt.debtId, "settle") }, { onDebtAction(debt.debtId, "history") },
             { onDebtAction(debt.debtId, "edit") }, { onDebtAction(debt.debtId, "close") },
             { onDebtAction(debt.debtId, "manage") })
-    }
-    if (showRegisterTypeSheet) {
-        DebtCreationTypeSheet(
-            onDismissRequest = { showRegisterTypeSheet = false },
-            onTypeSelected = { type ->
-                showRegisterTypeSheet = false
-                if (type == DebtObligationType.PAYABLE) onAddPayable() else onAddReceivable()
-            },
-        )
     }
     if (showLimitSheet) {
         DebtPlanLimitSheet(

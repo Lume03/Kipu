@@ -110,7 +110,16 @@ import java.time.ZoneId
 import java.util.Currency
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.FilterChip
+import com.kipu.app.feature.debts.domain.LoanFrequency
+import com.kipu.app.feature.debts.domain.approximateLoanTeaPercent
+import com.kipu.app.ui.component.KipuOptionalDateField
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DebtScheduleScreen(
     state: DebtScheduleUiState,
@@ -124,6 +133,16 @@ fun DebtScheduleScreen(
     onAdjustmentAmountChange: (String) -> Unit = {},
     onForgivenessAmountChange: (String) -> Unit = {},
     onClosureReasonChange: (String) -> Unit = {},
+    onSettleInstallment: () -> Unit = {},
+    onOpenRecalculateLoan: () -> Unit = {},
+    onDismissRecalculateLoan: () -> Unit = {},
+    onRecalcOriginalPrincipalChange: (String) -> Unit = {},
+    onRecalcFixedPaymentChange: (String) -> Unit = {},
+    onRecalcInstallmentCountChange: (String) -> Unit = {},
+    onRecalcPreviouslyPaidChange: (String) -> Unit = {},
+    onRecalcNextDueDateChange: (String) -> Unit = {},
+    onRecalcFrequencyChange: (LoanFrequency) -> Unit = {},
+    onConfirmRecalculateLoan: () -> Unit = {},
     startWithClosure: Boolean = false,
 ) {
     val debt = state.debt
@@ -268,26 +287,37 @@ fun DebtScheduleScreen(
                 }
             } else {
                 if (selectedTab == 0) {
-                    // ==========================================
-                    // TAB 0: CUOTAS Y CRONOGRAMA
-                    // ==========================================
-                    ScheduleProjectionTab(
-                        debt = debt,
-                        state = state,
-                        emeraldColors = emeraldColors,
-                        reducedMotion = reducedMotion,
-                        onInstallmentCountChange = onInstallmentCountChange,
-                        onFirstDueDateChange = onFirstDueDateChange,
-                        onReminderLeadDaysChange = onReminderLeadDaysChange,
-                        onSchedule = {
-                            if (state.installments.any { it.status == "PENDING" || it.status == "PARTIAL" }) {
-                                showScheduleReplacementConfirmation = true
-                            } else {
-                                onSchedule()
-                            }
-                        },
-                        onCancelSchedule = onCancelSchedule,
-                    )
+                    if (debt.loanInstallmentCount != null) {
+                        FixedLoanScheduleTab(
+                            debt = debt,
+                            state = state,
+                            emeraldColors = emeraldColors,
+                            reducedMotion = reducedMotion,
+                            onSettleInstallment = onSettleInstallment,
+                            onOpenRecalculateLoan = onOpenRecalculateLoan,
+                        )
+                    } else {
+                        // ==========================================
+                        // TAB 0: CUOTAS Y CRONOGRAMA (GENÉRICO)
+                        // ==========================================
+                        ScheduleProjectionTab(
+                            debt = debt,
+                            state = state,
+                            emeraldColors = emeraldColors,
+                            reducedMotion = reducedMotion,
+                            onInstallmentCountChange = onInstallmentCountChange,
+                            onFirstDueDateChange = onFirstDueDateChange,
+                            onReminderLeadDaysChange = onReminderLeadDaysChange,
+                            onSchedule = {
+                                if (state.installments.any { it.status == "PENDING" || it.status == "PARTIAL" }) {
+                                    showScheduleReplacementConfirmation = true
+                                } else {
+                                    onSchedule()
+                                }
+                            },
+                            onCancelSchedule = onCancelSchedule,
+                        )
+                    }
                 } else {
                     // ==========================================
                     // TAB 1: AJUSTES Y CIERRE CONTABLE
@@ -307,6 +337,22 @@ fun DebtScheduleScreen(
         }
     }
 
+    if (state.isRecalculatingLoan && debt != null) {
+        RecalculateFixedLoanDialog(
+            debt = debt,
+            state = state,
+            emeraldColors = emeraldColors,
+            onDismiss = onDismissRecalculateLoan,
+            onOriginalPrincipalChange = onRecalcOriginalPrincipalChange,
+            onFixedPaymentChange = onRecalcFixedPaymentChange,
+            onInstallmentCountChange = onRecalcInstallmentCountChange,
+            onPreviouslyPaidChange = onRecalcPreviouslyPaidChange,
+            onNextDueDateChange = onRecalcNextDueDateChange,
+            onFrequencyChange = onRecalcFrequencyChange,
+            onConfirm = onConfirmRecalculateLoan,
+        )
+    }
+
     if (showContextualHelp) {
         val isScheduleHelp = selectedTab == 0
         AlertDialog(
@@ -317,7 +363,11 @@ fun DebtScheduleScreen(
             text = {
                 Text(
                     if (isScheduleHelp) {
-                        "Las cuotas organizan el saldo en fechas. No registran pagos ni reducen el saldo."
+                        if (debt?.loanInstallmentCount != null) {
+                            "El cronograma muestra el desglose de capital e interés de cada cuota fija. Toca la próxima cuota para registrar su pago o usa «Recalcular préstamo» si necesitas corregir los datos."
+                        } else {
+                            "Las cuotas organizan el saldo en fechas. No registran pagos ni reducen el saldo."
+                        }
                     } else {
                         "Un ajuste cambia el saldo y queda en el historial con su motivo."
                     },
@@ -368,6 +418,7 @@ fun DebtScheduleScreen(
     }
 }
 
+
 @Composable
 private fun ScheduleHelpButton(
     selectedTab: Int,
@@ -394,6 +445,772 @@ private fun ScheduleHelpButton(
 // =========================================================================
 // TAB 0: CUOTAS Y CRONOGRAMA IMPLEMENTATION
 // =========================================================================
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun FixedLoanScheduleTab(
+    debt: DebtSummary,
+    state: DebtScheduleUiState,
+    emeraldColors: com.kipu.app.ui.theme.CalmEmeraldColors,
+    reducedMotion: Boolean,
+    onSettleInstallment: () -> Unit,
+    onOpenRecalculateLoan: () -> Unit,
+) {
+    val themeColors = rememberKipuColors()
+    val semanticColors = rememberPlanningColors()
+    val kipuCurrency = KipuCurrency.fromCode(debt.currencyCode)
+    val isMasked = LocalBalanceMasked.current
+    val projection = remember(debt, state.installments) {
+        buildFixedLoanScheduleProjection(debt, state.installments)
+    }
+    var showPreKipu by remember(debt.debtId) { mutableStateOf(false) }
+
+    fun money(minor: Long): String = formatMoneyTextDisplay(
+        amount = formatMinorUnits(minor),
+        currencySymbol = kipuCurrency.symbol(),
+        isMasked = isMasked,
+    )
+
+    if (projection == null) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().testTag("fixed-loan-repair-banner"),
+            color = semanticColors.warningBg,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, semanticColors.warningAmber),
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    "Cronograma pendiente de recalcular",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = semanticColors.warningText,
+                )
+                Text(
+                    "Faltan datos del cronograma fijo o las cuotas quedaron inconsistentes. Usa «Recalcular préstamo» para regenerar el plan con su desglose de capital e interés.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semanticColors.warningText,
+                )
+                Button(
+                    onClick = onOpenRecalculateLoan,
+                    modifier = Modifier.fillMaxWidth().testTag("fixed-loan-repair-button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = emeraldColors.primaryDeep),
+                ) {
+                    Text("Recalcular préstamo", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        return
+    }
+
+    if (projection.hasInconsistentSchedule) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().testTag("fixed-loan-repair-banner"),
+            color = semanticColors.warningBg,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, semanticColors.warningAmber),
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.PriorityHigh,
+                        contentDescription = null,
+                        tint = semanticColors.warningText,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        "Cuotas pendientes canceladas o desactualizadas",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = semanticColors.warningText,
+                    )
+                }
+                Text(
+                    "Las cuotas pendientes de este préstamo fueron canceladas o reemplazadas. Recalcula el préstamo para restaurar las cuotas con su capital e interés reales.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semanticColors.warningText,
+                )
+                Button(
+                    onClick = onOpenRecalculateLoan,
+                    modifier = Modifier.fillMaxWidth().testTag("fixed-loan-repair-button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = emeraldColors.primaryDeep),
+                ) {
+                    Text("Recalcular préstamo", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    val nextRow = projection.nextRow
+    val ratePercent = String.format(Locale.US, "%.2f%%", projection.loan.periodicRate * 100.0)
+    val teaPercent = String.format(Locale.US, "%.1f%%", projection.loan.approximateTeaPercent)
+    val freqPeriodLabel = when (projection.loan.frequency) {
+        LoanFrequency.MONTHLY -> "mensual"
+        LoanFrequency.EVERY_TWO_WEEKS -> "quincenal"
+        LoanFrequency.WEEKLY -> "semanal"
+    }
+
+    // Top Summary Card
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag("fixed-loan-summary-card"),
+        color = emeraldColors.surfaceCard,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, emeraldColors.borderSubtle),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .background(semanticColors.incomeBg, RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.ReceiptLong,
+                        contentDescription = null,
+                        tint = emeraldColors.primaryDeep,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        debt.counterpartyName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        if (nextRow != null) {
+                            "Cuota ${nextRow.number} de ${projection.totalCount} · ${projection.paidCount} de ${projection.totalCount} pagadas"
+                        } else {
+                            "${projection.paidCount} de ${projection.totalCount} cuotas pagadas"
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = emeraldColors.primaryDeep,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = emeraldColors.borderSubtle)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Cuota fija (${projection.loan.frequency.label.lowercase()})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = emeraldColors.secondaryMuted,
+                    )
+                    Text(
+                        money(projection.loan.fixedPaymentMinor),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = emeraldColors.primaryText,
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Tasa $freqPeriodLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = emeraldColors.secondaryMuted,
+                    )
+                    Text(
+                        "$ratePercent (TEA aprox. $teaPercent)",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                        color = emeraldColors.primaryDeep,
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = themeColors.surfaceSubtle,
+                border = BorderStroke(1.dp, themeColors.border),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Capital pendiente", style = MaterialTheme.typography.bodySmall, color = themeColors.inkSecondary)
+                        Text(
+                            money(projection.pendingPrincipalMinor),
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                            color = themeColors.inkPrimary,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Interés pendiente", style = MaterialTheme.typography.bodySmall, color = themeColors.inkSecondary)
+                        Text(
+                            money(projection.pendingInterestMinor),
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                            color = themeColors.inkPrimary,
+                        )
+                    }
+                    HorizontalDivider(color = themeColors.border)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Total por pagar", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = themeColors.inkPrimary)
+                        Text(
+                            money(projection.pendingTotalMinor),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = emeraldColors.primaryDeep,
+                        )
+                    }
+                    if (nextRow != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Próxima fecha", style = MaterialTheme.typography.labelSmall, color = themeColors.inkSecondary)
+                            Text(
+                                formatShortSpanishDate(nextRow.dueDate),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = emeraldColors.primaryDeep,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    AnimatedVisibility(
+        visible = state.errorMessage != null || state.successMessage != null,
+        enter = reducedMotionEnterTransition(reducedMotion),
+        exit = reducedMotionExitTransition(reducedMotion),
+    ) {
+        val feedback = state.errorMessage ?: state.successMessage.orEmpty()
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (state.errorMessage != null) semanticColors.expenseBg else emeraldColors.pillTrack,
+            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        ) {
+            Text(
+                feedback,
+                color = if (state.errorMessage != null) semanticColors.expenseText else emeraldColors.primaryDeep,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                modifier = Modifier.padding(14.dp),
+            )
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Cuotas del préstamo",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+        )
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = semanticColors.incomeBg,
+        ) {
+            Text(
+                "${projection.paidCount} de ${projection.totalCount} pagadas",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = emeraldColors.primaryDeep,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+    }
+
+    // Pre-Kipu collapsible summary row (1..previouslyPaid)
+    if (projection.preKipuRows.isNotEmpty()) {
+        val countPre = projection.preKipuRows.size
+        val rangeLabel = if (countPre == 1) {
+            "Cuota 1 pagada antes de Kipu"
+        } else {
+            "Cuotas 1–$countPre pagadas antes de Kipu"
+        }
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("fixed-loan-pre-kipu-summary")
+                .clickable { showPreKipu = !showPreKipu },
+            shape = RoundedCornerShape(16.dp),
+            color = themeColors.surfaceSubtle,
+            border = BorderStroke(1.dp, themeColors.border),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = themeColors.inkSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            rangeLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                            color = themeColors.inkPrimary,
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = themeColors.surfaceVariant,
+                    ) {
+                        Text(
+                            "Pagada antes de Kipu",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = themeColors.inkSecondary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    Icon(
+                        if (showPreKipu) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (showPreKipu) "Ocultar cuotas previas" else "Ver cuotas previas",
+                        tint = themeColors.inkSecondary,
+                    )
+                }
+                Text(
+                    "Capital ${money(projection.loan.preKipuPrincipalMinor)} · Interés ${money(projection.loan.preKipuInterestMinor)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = themeColors.inkSecondary,
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = showPreKipu) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                projection.preKipuRows.forEach { row ->
+                    FixedLoanInstallmentCard(
+                        row = row,
+                        currencyCode = debt.currencyCode,
+                        emeraldColors = emeraldColors,
+                        onClick = null,
+                    )
+                }
+            }
+        }
+    }
+
+    // Kipu rows (previouslyPaid + 1 .. totalInstallments)
+    projection.kipuRows.forEach { row ->
+        val isActionable = row.isNextActionable && debt.remainingPrincipalMinor > 0L
+        FixedLoanInstallmentCard(
+            row = row,
+            currencyCode = debt.currencyCode,
+            emeraldColors = emeraldColors,
+            onClick = if (isActionable) onSettleInstallment else null,
+        )
+    }
+
+    // Secondary CTA: Recalcular préstamo
+    OutlinedButton(
+        onClick = onOpenRecalculateLoan,
+        enabled = !state.isSaving,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("fixed-loan-recalculate-button"),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, emeraldColors.primaryDeep),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = emeraldColors.primaryDeep),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text("Recalcular préstamo", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun FixedLoanInstallmentCard(
+    row: FixedLoanInstallmentUiRow,
+    currencyCode: String,
+    emeraldColors: com.kipu.app.ui.theme.CalmEmeraldColors,
+    onClick: (() -> Unit)?,
+) {
+    val themeColors = rememberKipuColors()
+    val semanticColors = rememberPlanningColors()
+    val kipuCurrency = KipuCurrency.fromCode(currencyCode)
+    val isMasked = LocalBalanceMasked.current
+
+    fun money(minor: Long): String = formatMoneyTextDisplay(
+        amount = formatMinorUnits(minor),
+        currencySymbol = kipuCurrency.symbol(),
+        isMasked = isMasked,
+    )
+
+    val (chipLabel, chipBg, chipFg) = when (row.status) {
+        FixedLoanInstallmentRowStatus.PAID_BEFORE_KIPU -> Triple(
+            "Pagada antes de Kipu",
+            themeColors.surfaceVariant,
+            themeColors.inkSecondary,
+        )
+        FixedLoanInstallmentRowStatus.PAID -> Triple(
+            "Pagada",
+            semanticColors.incomeBg,
+            semanticColors.incomeText,
+        )
+        FixedLoanInstallmentRowStatus.NEXT -> Triple(
+            "Próxima",
+            semanticColors.warningBg,
+            semanticColors.warningText,
+        )
+        FixedLoanInstallmentRowStatus.PARTIAL -> Triple(
+            "Pago parcial",
+            semanticColors.warningBg,
+            semanticColors.warningText,
+        )
+        FixedLoanInstallmentRowStatus.OVERDUE -> Triple(
+            "Vencida",
+            semanticColors.expenseBg,
+            semanticColors.expenseText,
+        )
+        FixedLoanInstallmentRowStatus.PENDING -> Triple(
+            "Pendiente",
+            themeColors.surfaceVariant,
+            themeColors.inkSecondary,
+        )
+        FixedLoanInstallmentRowStatus.CANCELLED -> Triple(
+            "Cancelada",
+            semanticColors.expenseBg,
+            semanticColors.expenseText,
+        )
+    }
+
+    val isHighlighted = row.isNextActionable
+    val isMuted = row.status == FixedLoanInstallmentRowStatus.PAID_BEFORE_KIPU ||
+        row.status == FixedLoanInstallmentRowStatus.CANCELLED
+    val borderColor = when {
+        row.status == FixedLoanInstallmentRowStatus.OVERDUE && isHighlighted -> semanticColors.expenseText
+        isHighlighted -> semanticColors.warningAmber
+        row.status == FixedLoanInstallmentRowStatus.PAID -> semanticColors.incomeBorder
+        else -> emeraldColors.borderSubtle
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isHighlighted) Modifier.testTag("fixed-loan-next-installment")
+                else Modifier.testTag("fixed-loan-installment-${row.number}")
+            )
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        shape = RoundedCornerShape(16.dp),
+        color = if (isMuted) themeColors.surfaceSubtle else emeraldColors.surfaceCard,
+        border = BorderStroke(if (isHighlighted) 1.5.dp else 1.dp, borderColor),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .background(chipBg, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (row.status == FixedLoanInstallmentRowStatus.PAID ||
+                            row.status == FixedLoanInstallmentRowStatus.PAID_BEFORE_KIPU
+                        ) {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = chipFg,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Text(
+                                row.number.toString(),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                color = chipFg,
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                "Cuota ${row.number}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (isMuted) themeColors.inkSecondary else themeColors.inkPrimary,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = chipBg,
+                            ) {
+                                Text(
+                                    chipLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = chipFg,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            formatShortSpanishDate(row.dueDate),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = themeColors.inkSecondary,
+                        )
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    MoneyText(
+                        minorUnits = row.totalMinor,
+                        currency = kipuCurrency,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                        color = if (isMuted) themeColors.inkSecondary else themeColors.inkPrimary,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Capital ${money(row.principalMinor)} · Interés ${money(row.interestMinor)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = themeColors.inkSecondary,
+                )
+                if (onClick != null) {
+                    Text(
+                        "Toca para registrar pago →",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = emeraldColors.primaryDeep,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun RecalculateFixedLoanDialog(
+    debt: DebtSummary,
+    state: DebtScheduleUiState,
+    emeraldColors: com.kipu.app.ui.theme.CalmEmeraldColors,
+    onDismiss: () -> Unit,
+    onOriginalPrincipalChange: (String) -> Unit,
+    onFixedPaymentChange: (String) -> Unit,
+    onInstallmentCountChange: (String) -> Unit,
+    onPreviouslyPaidChange: (String) -> Unit,
+    onNextDueDateChange: (String) -> Unit,
+    onFrequencyChange: (LoanFrequency) -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val semanticColors = rememberPlanningColors()
+    val kipuCurrency = KipuCurrency.fromCode(debt.currencyCode)
+    val isMasked = LocalBalanceMasked.current
+    val preview = remember(
+        state.recalcOriginalPrincipal,
+        state.recalcFixedPayment,
+        state.recalcInstallmentCount,
+        state.recalcPreviouslyPaid,
+        state.recalcNextDueDate,
+        state.recalcFrequency,
+        debt,
+        state.installments,
+    ) {
+        state.previewRecalculatedFixedLoan()
+    }
+    val paidInKipuCount = state.installments.count { it.plannedInterestMinor != null && it.status == "PAID" }
+    val isHistorical = debt.openingMode.name == "HISTORICAL"
+
+    fun money(minor: Long): String = formatMoneyTextDisplay(
+        amount = formatMinorUnits(minor),
+        currencySymbol = kipuCurrency.symbol(),
+        isMasked = isMasked,
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text("Recalcular préstamo", fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    "Actualiza los datos del préstamo para regenerar las cuotas pendientes de forma atómica.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = emeraldColors.secondaryMuted,
+                )
+                if (isHistorical && paidInKipuCount == 0) {
+                    OutlinedTextField(
+                        value = state.recalcOriginalPrincipal,
+                        onValueChange = onOriginalPrincipalChange,
+                        modifier = Modifier.fillMaxWidth().testTag("recalc-original-principal"),
+                        label = { Text("Monto prestado original") },
+                        prefix = { Text("${currencyLabel(debt.currencyCode)} ") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                    )
+                }
+                OutlinedTextField(
+                    value = state.recalcFixedPayment,
+                    onValueChange = onFixedPaymentChange,
+                    modifier = Modifier.fillMaxWidth().testTag("recalc-fixed-payment"),
+                    label = { Text("Cuota fija") },
+                    prefix = { Text("${currencyLabel(debt.currencyCode)} ") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = state.recalcInstallmentCount,
+                        onValueChange = onInstallmentCountChange,
+                        modifier = Modifier.weight(1f).testTag("recalc-installment-count"),
+                        label = { Text("Total cuotas") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                    )
+                    if (isHistorical && paidInKipuCount == 0) {
+                        OutlinedTextField(
+                            value = state.recalcPreviouslyPaid,
+                            onValueChange = onPreviouslyPaidChange,
+                            modifier = Modifier.weight(1f).testTag("recalc-previously-paid"),
+                            label = { Text("Ya pagadas") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                        )
+                    }
+                }
+                KipuOptionalDateField(
+                    value = state.recalcNextDueDate,
+                    onValueChange = onNextDueDateChange,
+                    label = "Próximo cobro",
+                    calendarContentDescription = "Seleccionar fecha del próximo cobro",
+                    tag = "recalc-next-due",
+                    calendarOnly = true,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    LoanFrequency.entries.forEach { freq ->
+                        FilterChip(
+                            selected = state.recalcFrequency == freq,
+                            onClick = { onFrequencyChange(freq) },
+                            label = { Text(freq.label) },
+                        )
+                    }
+                }
+
+                if (preview != null) {
+                    val ratePct = String.format(Locale.US, "%.2f%%", preview.periodicRate * 100.0)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = semanticColors.incomeBg,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                "${preview.pending.size} cuotas pendientes · Tasa $ratePct",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = emeraldColors.primaryDeep,
+                            )
+                            Text(
+                                "Capital pendiente: ${money(preview.remainingPrincipalMinor)} · Interés pendiente: ${money(preview.pendingInterestMinor)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = emeraldColors.primaryDeep,
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        "Verifica que el total de las cuotas supere el monto prestado y la fecha sea válida.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semanticColors.expenseText,
+                    )
+                }
+
+                state.errorMessage?.let { err ->
+                    Text(
+                        err,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semanticColors.expenseText,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = preview != null && !state.isSaving,
+                modifier = Modifier.testTag("recalc-confirm"),
+                colors = ButtonDefaults.buttonColors(containerColor = emeraldColors.primaryDeep),
+            ) {
+                Text(if (state.isSaving) "Recalculando…" else "Recalcular cuotas")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        },
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
