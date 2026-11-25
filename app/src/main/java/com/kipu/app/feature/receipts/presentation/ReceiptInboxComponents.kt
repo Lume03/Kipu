@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -42,11 +41,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -65,6 +64,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kipu.app.R
+import com.kipu.app.feature.auth.presentation.drawHeroCords
+import com.kipu.app.feature.auth.presentation.rememberSceneClock
 import com.kipu.app.ui.theme.CalmEmeraldColors
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 
@@ -84,12 +85,16 @@ internal fun ReceiptSectionLabel(text: String, modifier: Modifier = Modifier) {
         letterSpacing = .6.sp, color = rememberCalmEmeraldColors().secondaryMuted)
 }
 
-/** The portada of the empty state: a receipt travels to Kipu, one clear button teaches how. */
+/**
+ * The portada of the inbox, shown with or without history: a receipt travels to Kipu, one clear button teaches how.
+ * Behind it the sign-in header's quipu cords sway softly; with animations off they stay still.
+ */
 @Composable
-internal fun ReceiptEmptyHero(onHowToShare: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ReceiptHero(onHowToShare: () -> Unit, modifier: Modifier = Modifier) {
+    val clock = rememberSceneClock(active = true)
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
         .background(Brush.linearGradient(listOf(ReceiptHeroTop, Color(0xFF0B5F58), ReceiptHeroBottom)))) {
-        QuipuCords(Modifier.align(Alignment.TopEnd).size(210.dp, 190.dp))
+        Canvas(Modifier.matchParentSize().alpha(.45f)) { drawHeroCords(clock()) }
         Column(Modifier.padding(20.dp)) {
             ReceiptTravelArt(Modifier.fillMaxWidth().height(132.dp))
             Text("Pasa tus Yapes a Kipu en 3 toques", Modifier.padding(top = 16.dp), color = Color.White,
@@ -104,28 +109,6 @@ internal fun ReceiptEmptyHero(onHowToShare: () -> Unit, modifier: Modifier = Mod
                     Text("Ver cómo compartir", fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium)
                 }
             }
-        }
-    }
-}
-
-/** Faint hanging cords: the quipu motif of the brand, kept very low contrast behind the copy. */
-@Composable
-private fun QuipuCords(modifier: Modifier) {
-    Canvas(modifier) {
-        val u = size.width / 210f
-        val cord = Color.White.copy(alpha = .16f)
-        val bead = Color.White.copy(alpha = .22f)
-        val stroke = Stroke(2.4f * u, cap = StrokeCap.Round)
-        fun cordPath(x0: Float, c1: Offset, c2: Offset, end: Offset) = Path().apply {
-            moveTo(x0 * u, 0f); cubicTo(c1.x * u, c1.y * u, c2.x * u, c2.y * u, end.x * u, end.y * u)
-        }
-        drawPath(cordPath(38f, Offset(38f, 42f), Offset(60f, 62f), Offset(54f, 118f)), cord, style = stroke)
-        drawPath(cordPath(92f, Offset(92f, 34f), Offset(80f, 74f), Offset(98f, 126f)), cord, style = stroke)
-        drawPath(cordPath(146f, Offset(146f, 52f), Offset(166f, 74f), Offset(154f, 160f)), cord, style = stroke)
-        drawPath(cordPath(190f, Offset(190f, 30f), Offset(178f, 62f), Offset(184f, 96f)), cord, style = stroke)
-        listOf(Triple(54f, 118f, 4.5f), Triple(98f, 126f, 5f), Triple(154f, 160f, 4.5f), Triple(184f, 96f, 3.8f),
-            Triple(41f, 52f, 3f), Triple(90f, 58f, 3f), Triple(149f, 64f, 3f)).forEach { (x, y, r) ->
-            drawCircle(bead, r * u, Offset(x * u, y * u))
         }
     }
 }
@@ -214,11 +197,6 @@ internal fun ReceiptActionRow(icon: ImageVector, title: String, subtitle: String
 internal fun ReceiptUploadRow(onClick: () -> Unit, enabled: Boolean) =
     ReceiptActionRow(Icons.Filled.PhotoLibrary, "Subir una imagen", "Una captura o foto del comprobante", onClick, enabled,
         Modifier.testTag("receipt_upload"))
-
-@Composable
-internal fun ReceiptShareNudge(onClick: () -> Unit) =
-    ReceiptActionRow(Icons.Filled.Share, "¿Otro pago por Yape?", "Toca Compartir en Yape y elige Kipu.", onClick, dashed = true,
-        modifier = Modifier.testTag("receipt_share_nudge"))
 
 /** Count pill used next to "Por revisar"; solid teal. */
 @Composable

@@ -95,7 +95,8 @@ class ReceiptExperienceTest {
     @Test fun pendingInboxStartsQueueAndShowsExactBalanceEffect() {
         var started = false
         compose.setContent { KipuTheme { ReceiptReviewScreen(listOf(candidate), {}, { _, _ -> }, {}, {}, onStartReview = { started = true }) } }
-        compose.onNodeWithText("Por revisar").assertIsDisplayed()
+        compose.onNodeWithText("Pasa tus Yapes a Kipu en 3 toques").assertExists()
+        compose.onNodeWithText("Por revisar").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Si confirmas los 1 listos").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("tu saldo cambiaría en").assertIsDisplayed()
         compose.onAllNodesWithText("−S/ 25.00").assertCountEquals(2)
@@ -108,7 +109,8 @@ class ReceiptExperienceTest {
     @Test fun caughtUpInboxShowsReceiptOriginsAndUpload() {
         compose.setContent { KipuTheme { ReceiptReviewScreen(emptyList(), {}, { _, _ -> }, {}, {},
             registered = listOf(RegisteredYapeReceipt(candidate.copy(status = ReceiptCandidateStatus.CONFIRMED), "movement"))) } }
-        compose.onNodeWithText("Estás al día").assertIsDisplayed()
+        compose.onNodeWithText("Pasa tus Yapes a Kipu en 3 toques").assertExists()
+        compose.onNodeWithText("Estás al día").assertDoesNotExist()
         compose.onNodeWithText("REGISTRADOS DESDE YAPE").assertExists()
         compose.onNodeWithText("Subir una imagen").assertIsDisplayed()
         assertRemovedActions()

@@ -53,7 +53,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -91,7 +90,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 
-/** Receipt inbox in its three states (empty, pending, caught up); the financial editor remains the only place that records a movement. */
+/** Receipt inbox: the hero always on top, then pending receipts and the latest registered ones; the financial editor remains the only place that records a movement. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("UNUSED_PARAMETER")
 @Composable
@@ -116,15 +115,18 @@ fun ReceiptReviewScreen(
     val pending = pendingReceipts(candidates)
     var candidateToDiscard by remember { mutableStateOf<ReceiptCandidate?>(null) }
     Column(modifier.fillMaxSize()) {
-        when {
-            pending.isNotEmpty() -> {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            // The portada always teaches how to share; the guarantees only matter before the first receipt.
+            ReceiptHero(onHowToShare)
+            if (pending.isEmpty() && registered.isEmpty()) ReceiptTrustCard()
+            if (pending.isNotEmpty()) {
                 val ready = pending.count { it.missingDataCount == 0 }
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Por revisar", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold,
-                                color = palette.primaryText, letterSpacing = (-.5).sp)
+                            Text("Por revisar", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold,
+                                color = palette.primaryText, letterSpacing = (-.3).sp)
                             ReceiptCountBadge(pending.size)
                         }
                         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -159,77 +161,54 @@ fun ReceiptReviewScreen(
                         Text("Desliza a la izquierda para descartar.", style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
                     }
                     if (ready > 0) ReceiptBalanceCard(ready, receiptBalanceEffect(pending))
-                    Spacer(Modifier.height(4.dp))
                 }
-                Surface(modifier = Modifier.onSizeChanged { onBottomBarHeightChanged(with(density) { it.height.toDp() }) },
-                    color = palette.surfaceCard, shadowElevation = 8.dp) {
-                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Button(onClick = onStartReview, enabled = !isBusy, shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryDeep, contentColor = palette.onPrimaryDeep),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("receipt_start_review")) {
-                            Text("Empezar a revisar", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.width(10.dp))
-                            Box(Modifier.defaultMinSize(minWidth = 24.dp, minHeight = 24.dp).clip(CircleShape).background(palette.onPrimaryDeep.copy(alpha = .22f)).padding(horizontal = 7.dp),
-                                contentAlignment = Alignment.Center) {
-                                Text(pending.size.toString(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
-                            }
+            }
+            if (registered.isNotEmpty()) {
+                Column {
+                    Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ReceiptSectionLabel("REGISTRADOS DESDE YAPE", Modifier.weight(1f))
+                        TextButton(onClick = onHistory, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Ver todos", fontWeight = FontWeight.Bold)
+                            Icon(Icons.Filled.ChevronRight, null, Modifier.size(18.dp))
                         }
-                        TextButton(onClick = onUpload, enabled = !isBusy, modifier = Modifier.heightIn(min = 48.dp).testTag("receipt_upload_link")) {
-                            Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(19.dp)); Spacer(Modifier.width(8.dp))
-                            Text("Subir una imagen", fontWeight = FontWeight.Bold)
+                    }
+                    Column(Modifier.fillMaxWidth().shadow(1.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp)).background(palette.surfaceCard)
+                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(20.dp))) {
+                        val shown = registered.take(3)
+                        shown.forEachIndexed { index, receipt ->
+                            ReceiptInboxRow(receipt.candidate, false, { onMovement(receipt.transactionId) }, registered = true)
+                            if (index < shown.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(palette.borderSubtle))
                         }
                     }
                 }
             }
-            registered.isEmpty() -> {
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    ReceiptEmptyHero(onHowToShare)
-                    ReceiptTrustCard()
-                }
-                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ReceiptSectionLabel("¿TIENES UNA CAPTURA?", Modifier.padding(horizontal = 4.dp))
-                    ReceiptUploadRow(onUpload, !isBusy)
-                }
-            }
-            else -> {
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                        .background(Brush.linearGradient(listOf(palette.tealTint(.16f), palette.tealTint(.06f))))
-                        .border(1.dp, palette.tealTint(.3f), RoundedCornerShape(24.dp)).padding(20.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Box(Modifier.size(56.dp).shadow(8.dp, CircleShape, spotColor = palette.primaryDeep).clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(palette.primaryDeep, palette.incomeEmerald))), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.CheckCircle, null, Modifier.size(30.dp), tint = Color.White)
-                        }
-                        Column {
-                            Text("Estás al día", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = palette.primaryText)
-                            Text("No tienes comprobantes por revisar.", style = MaterialTheme.typography.bodyMedium, color = palette.secondaryMuted,
-                                modifier = Modifier.padding(top = 3.dp))
+            Spacer(Modifier.height(4.dp))
+        }
+        when {
+            pending.isNotEmpty() -> Surface(modifier = Modifier.onSizeChanged { onBottomBarHeightChanged(with(density) { it.height.toDp() }) },
+                color = palette.surfaceCard, shadowElevation = 8.dp) {
+                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Button(onClick = onStartReview, enabled = !isBusy, shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryDeep, contentColor = palette.onPrimaryDeep),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("receipt_start_review")) {
+                        Text("Empezar a revisar", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(10.dp))
+                        Box(Modifier.defaultMinSize(minWidth = 24.dp, minHeight = 24.dp).clip(CircleShape).background(palette.onPrimaryDeep.copy(alpha = .22f)).padding(horizontal = 7.dp),
+                            contentAlignment = Alignment.Center) {
+                            Text(pending.size.toString(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
                         }
                     }
-                    Column {
-                        Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            ReceiptSectionLabel("REGISTRADOS DESDE YAPE", Modifier.weight(1f))
-                            TextButton(onClick = onHistory, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text("Ver todos", fontWeight = FontWeight.Bold)
-                                Icon(Icons.Filled.ChevronRight, null, Modifier.size(18.dp))
-                            }
-                        }
-                        Column(Modifier.fillMaxWidth().shadow(1.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp)).background(palette.surfaceCard)
-                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(20.dp))) {
-                            val shown = registered.take(3)
-                            shown.forEachIndexed { index, receipt ->
-                                ReceiptInboxRow(receipt.candidate, false, { onMovement(receipt.transactionId) }, registered = true)
-                                if (index < shown.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(palette.borderSubtle))
-                            }
-                        }
+                    TextButton(onClick = onUpload, enabled = !isBusy, modifier = Modifier.heightIn(min = 48.dp).testTag("receipt_upload_link")) {
+                        Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(19.dp)); Spacer(Modifier.width(8.dp))
+                        Text("Subir una imagen", fontWeight = FontWeight.Bold)
                     }
-                    ReceiptShareNudge(onHowToShare)
                 }
-                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) { ReceiptUploadRow(onUpload, !isBusy) }
             }
+            registered.isEmpty() -> Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReceiptSectionLabel("¿TIENES UNA CAPTURA?", Modifier.padding(horizontal = 4.dp))
+                ReceiptUploadRow(onUpload, !isBusy)
+            }
+            else -> Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) { ReceiptUploadRow(onUpload, !isBusy) }
         }
     }
     candidateToDiscard?.let { candidate ->
@@ -399,7 +378,7 @@ internal fun ReceiptInboxRow(candidate: ReceiptCandidate, isNew: Boolean, onClic
 }
 
 @Composable
-private fun ReceiptDiscardConfirmationDialog(
+internal fun ReceiptDiscardConfirmationDialog(
     candidate: ReceiptCandidate,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
