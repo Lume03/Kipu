@@ -51,7 +51,9 @@ Se aceptan hasta cinco sugerencias. El tipo puede ser `gasto` o `ingreso`. El mo
 en unidades de la moneda indicada y admite hasta dos decimales. La confianza va de 0 a 1.
 Monto, categoría, cuenta, fecha, nota, comercio y producto pueden ser `null`. El servidor
 descarta categorías y cuentas ajenas a los catálogos enviados. Comprueba que el comercio
-(hasta 60 caracteres) y el producto (hasta 120) aparezcan como palabras de la frase.
+(hasta 60 caracteres) y el producto (hasta 120) aparezcan como palabras de la frase. El
+comercio admite además la corrección de una errata por palabra de tres o más letras (una
+letra cambiada, añadida, quitada o dos letras contiguas intercambiadas, p. ej. "tlc" → TCL).
 Si se nombran una tienda y la marca del producto, la tienda identifica el comercio.
 La categoría se elige por el artículo y puede apoyarse en el rubro de la marca.
 
@@ -95,9 +97,11 @@ datos durante un plazo limitado por motivos de seguridad y cumplimiento. [Térmi
 
 ## Operación
 
-- Para QA, configurar `GEMINI_QA_USER_ID` con el UUID verificado de la cuenta de pruebas. El
+- Para QA, configurar `GEMINI_QA_USER_ID` con los UUID verificados de las cuentas de pruebas,
+  separados por comas. El
   acceso general sigue desactivado hasta establecer `GEMINI_PRODUCTION_ENABLED=true`. Cambiarlo
-  tras validar las condiciones de producción.
+  tras validar las condiciones de producción. Activado el 25 de noviembre de 2026 tras pasar
+  `GEMINI_API_KEY` a una clave de la modalidad de pago.
 - `GEMINI_MODEL` permite cambiar el modelo desde los secretos de Supabase. El valor de respaldo
   es `gemini-3.5-flash-lite`, un modelo estable con salida estructurada y capa gratuita según
   la documentación consultada el 21 de noviembre de 2026. Probar cada cambio con datos

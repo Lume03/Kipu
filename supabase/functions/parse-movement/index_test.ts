@@ -67,6 +67,23 @@ Deno.test("separates product and merchant and discards names absent from the phr
   assertEquals([rejected.comercio, rejected.producto], [null, null]);
 });
 
+Deno.test("accepts a merchant that corrects a one-letter typo in the phrase", async () => {
+  const phrase = { ...input, texto: "gasté 300 soles en un televisor tlc" };
+  const app = harness([JSON.stringify({
+    movimientos: [{ ...movement, comercio: "TCL", producto: "Televisor" }],
+  })]);
+  const corrected =
+    (await (await app.request("POST", phrase)).json()).movimientos[0];
+  assertEquals([corrected.comercio, corrected.producto], ["TCL", "Televisor"]);
+
+  const far = harness([JSON.stringify({
+    movimientos: [{ ...movement, comercio: "LG", producto: "Televisores" }],
+  })]);
+  const rejected =
+    (await (await far.request("POST", phrase)).json()).movimientos[0];
+  assertEquals([rejected.comercio, rejected.producto], [null, null]);
+});
+
 type Deps = Parameters<typeof createParseMovementHandler>[0];
 type ProviderBody = {
   generationConfig: {

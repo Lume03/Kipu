@@ -150,6 +150,12 @@ const instruction = "Extrae movimientos financieros de una frase en español. " 
   "cuando ayude. Para una mochila prefiere moda o accesorios y luego la categoría general " +
   "de compras disponible. Para un celular prefiere electrónica y luego compras. " +
   "Si solo se menciona la tienda, clasifica por su rubro. " +
+  "Si la frase solo nombra una marca, app, plataforma o servicio digital sin artículo, " +
+  "como 'cursor', 'netflix' o 'chatgpt', es el comercio, no el producto: devuélvelo como " +
+  "comercio con su nombre propio, deja producto en null y clasifica por su rubro, p. ej. " +
+  "Cursor es un editor de código con IA, Netflix streaming de video. " +
+  "Si una marca conocida aparece mal escrita, devuelve el comercio con su nombre correcto " +
+  "(p. ej. 'tlc' es TCL, 'samgsung' es Samsung), solo si la corrección es evidente. " +
   "Prioriza el contexto peruano si la moneda es PEN. " +
   "Por ejemplo, para Yopo en Perú el rubro es comida rápida, aunque la frase solo diga Yopo. " +
   "Elige la categoría más específica de la lista que encaje, o su categoría general disponible. " +
@@ -169,7 +175,55 @@ const labelWords = (value: string) =>
   value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
     .match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
 
-function groundedLabel(value: unknown, phrase: string, maxLength: number) {
+// Optimal string alignment distance: counts one adjacent swap as one edit.
+function editDistance(a: string, b: string) {
+  const d = Array.from(
+    { length: a.length + 1 },
+    (_, i) =>
+      Array.from(
+        { length: b.length + 1 },
+        (_, j) => i === 0 ? j : j === 0 ? i : 0,
+      ),
+  );
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(
+        d[i - 1][j] + 1,
+        d[i][j - 1] + 1,
+        d[i - 1][j - 1] + cost,
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return d[a.length][b.length];
+}
+
+// A corrected brand matches a misspelled phrase word: one edit for words of
+// three or more characters, so "TCL" accepts "tlc" but short words stay exact.
+function nearWord(label: string, word: string) {
+  if (label === word) return true;
+  return label.length >= 3 && word.length >= 3 &&
+    editDistance(label, word) <= 1;
+}
+
+function containsNear(phrase: string, words: string) {
+  const target = words.split(" ");
+  const source = phrase.trim().split(" ");
+  return source.some((_, start) =>
+    start + target.length <= source.length &&
+    target.every((word, offset) => nearWord(word, source[start + offset]))
+  );
+}
+
+function groundedLabel(
+  value: unknown,
+  phrase: string,
+  maxLength: number,
+  allowTypos = false,
+) {
   if (value === null) return null;
   if (typeof value !== "string" || [...value].length > maxLength) {
     throw new InvalidModelOutput();
@@ -178,7 +232,8 @@ function groundedLabel(value: unknown, phrase: string, maxLength: number) {
   if (!words || identifier.test(value) || /[\p{Cc}\p{Cf}]/u.test(value)) {
     return null;
   }
-  return phrase.includes(` ${words} `) ? value.trim() : null;
+  if (phrase.includes(` ${words} `)) return value.trim();
+  return allowTypos && containsNear(phrase, words) ? value.trim() : null;
 }
 
 function validated(value: unknown, payload: Input) {
@@ -219,7 +274,7 @@ function validated(value: unknown, payload: Input) {
       nota: typeof m.nota === "string" && !identifier.test(m.nota)
         ? m.nota
         : null,
-      comercio: groundedLabel(m.comercio, phrase, 60),
+      comercio: groundedLabel(m.comercio, phrase, 60, true),
       producto: groundedLabel(m.producto, phrase, 120),
       confianza: m.confianza,
     };
@@ -367,9 +422,11 @@ function dependencies(env: typeof Deno.env): Dependencies {
     throw new Error("Missing Supabase configuration");
   }
   const production = env.get("GEMINI_PRODUCTION_ENABLED") === "true";
-  const qa = env.get("GEMINI_QA_USER_ID");
+  const qa = (env.get("GEMINI_QA_USER_ID") ?? "").split(",").map((id) =>
+    id.trim()
+  ).filter(Boolean);
   return {
-    canUseProvider: (user) => production || user === qa,
+    canUseProvider: (user) => production || qa.includes(user),
     key: env.get("GEMINI_API_KEY") ?? "",
     model: env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite",
     reportProvider: (event) =>

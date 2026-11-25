@@ -93,7 +93,12 @@ class MovementInterpretation @Inject constructor(
                     val base = known ?: MovementDraft(type = type, date = context.today, typeIdentified = false)
                     val product = suggestion.producto?.takeIf { type == MovementType.EXPENSE }
                     val merchantName = suggestion.comercio?.takeIf { type == MovementType.EXPENSE && base.merchantId == null }
-                    val merchantId = base.merchantId ?: merchantName?.let { context.resolveMerchant(it, type)?.id }
+                    val resolvedMerchant = merchantName?.takeIf { base.merchantId == null }
+                        ?.let { context.resolveMerchant(it, type) }
+                    val merchantId = base.merchantId ?: resolvedMerchant?.id
+                    val merchantCategory = resolvedMerchant?.categoryId?.let { id ->
+                        context.categories.singleOrNull { it.id == id && (it.type == null || it.type == type) }
+                    }
                     val provisional = merchantName ?: base.merchantProvisionalText?.takeUnless {
                         product != null && MerchantAliasRules.normalize(it) == MerchantAliasRules.normalize(product)
                     }
@@ -101,7 +106,8 @@ class MovementInterpretation @Inject constructor(
                         type = type,
                         typeIdentified = base.typeIdentified || suggestedType != null,
                         amountMinor = base.amountMinor ?: suggestedAmount,
-                        categoryId = base.categoryId ?: category?.id.takeIf { base.categoryAlternatives.isEmpty() },
+                        categoryId = base.categoryId ?: (merchantCategory ?: category)?.id
+                            .takeIf { base.categoryAlternatives.isEmpty() },
                         accountId = base.accountId ?: account?.id.takeIf { base.accountAlternatives.isEmpty() },
                         currency = base.currency ?: account?.currency ?: currency.takeIf { known == null },
                         date = if (known != null && (local.size > 1 || parser.explicitDate(phrase, context.today) != null)) known.date
