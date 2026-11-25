@@ -1,6 +1,7 @@
 package com.kipu.app.feature.calendar.domain
 
 import com.kipu.app.feature.accounts.domain.FinancialInstrumentsRepository
+import com.kipu.app.feature.categories.domain.CategoriesRepository
 import com.kipu.app.feature.debts.domain.DebtRepository
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtScheduleItem
@@ -14,6 +15,7 @@ import java.time.ZoneId
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -32,6 +34,7 @@ class ObserveCalendarMonth @Inject constructor(
     private val instruments: FinancialInstrumentsRepository,
     private val debtRepository: DebtRepository,
     private val recurrenceRepository: RecurrenceRepository,
+    private val categories: CategoriesRepository,
     private val expectedPayments: com.kipu.app.feature.capture.domain.ExpectedPaymentStore? = null,
 ) {
     operator fun invoke(
@@ -42,16 +45,26 @@ class ObserveCalendarMonth @Inject constructor(
         movements(userId, month, zone),
         instruments.observeCards(activeOnly = false),
         debtsWithInstallments(userId),
-        recurrenceRepository.observeAll(userId),
-        expectedPayments?.observeByOwner(userId) ?: flowOf(emptyList()),
-    ) { movements, cards, (debts, installments), rules, payments ->
+        recurrenceEvents(userId, month),
+    ) { movements, cards, (debts, installments), recurrences ->
         CalendarEventProjector.buildMonth(
             month,
             CalendarEventProjector.fromMovements(movements.first, month, zone) +
                 CalendarEventProjector.fromCards(cards, month) +
                 CalendarEventProjector.fromDebts(debts, installments, month) +
-                CalendarEventProjector.fromRecurrences(rules, month, payments),
+                recurrences,
         ).copy(movementsTruncated = movements.second)
+    }
+
+    private fun recurrenceEvents(userId: String, month: YearMonth): Flow<List<CalendarEvent>> = combine(
+        recurrenceRepository.observeAll(userId),
+        expectedPayments?.observeByOwner(userId) ?: flowOf(emptyList()),
+        categories.observeMerchantCatalog()
+            .map { entries -> entries.associateBy { it.id.value } }
+            .onStart { emit(emptyMap()) }
+            .catch { emit(emptyMap()) },
+    ) { rules, payments, merchants ->
+        CalendarEventProjector.fromRecurrences(rules, month, payments, merchants)
     }
 
     private fun movements(userId: String, month: YearMonth, zone: ZoneId): Flow<Pair<List<TransactionItem>, Boolean>> =

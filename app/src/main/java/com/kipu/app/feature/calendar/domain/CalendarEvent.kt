@@ -37,7 +37,10 @@ data class CalendarEvent(
     val moneyDirection: MovementType? = null,
     /** Emisor de la tarjeta fuente, para mostrar su marca; solo presentación. */
     val institution: String? = null,
+    val merchantLogo: CalendarMerchantLogo? = null,
 )
+
+data class CalendarMerchantLogo(val key: String?, val url: String?, val darkUrl: String?)
 
 data class CalendarDay(val date: LocalDate, val events: List<CalendarEvent>)
 

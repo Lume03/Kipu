@@ -81,6 +81,9 @@ import com.kipu.app.feature.calendar.domain.CalendarDay
 import com.kipu.app.feature.calendar.domain.CalendarEvent
 import com.kipu.app.feature.calendar.domain.CalendarEventKind
 import com.kipu.app.feature.calendar.domain.CalendarEventStatus
+import com.kipu.app.feature.categories.presentation.components.MerchantAvatar
+import com.kipu.app.feature.categories.presentation.components.MerchantLogoDrawables
+import com.kipu.app.feature.categories.presentation.components.getMerchantVisualProfile
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.ui.component.BrandLogo
 import com.kipu.app.ui.component.KipuBottomSheet
@@ -552,13 +555,33 @@ private fun EventAmount(event: CalendarEvent, style: androidx.compose.ui.text.Te
 
 @Composable
 private fun EventIcon(event: CalendarEvent, size: Int) {
-    val colors = rememberCalmEmeraldColors()
     val institution = event.institution
     if (institution != null && (event.kind == CalendarEventKind.CARD_CLOSING || event.kind == CalendarEventKind.CARD_DUE)) {
         val brand = KipuBrand.from(institution) ?: KipuBrand.from(institution.substringBefore(' '))
         BrandLogo(brand = brand, fallbackName = institution, contentDescription = null, size = size.dp)
         return
     }
+    val logo = event.merchantLogo
+    val drawableId = MerchantLogoDrawables.resolve(logo?.key)
+    val logoUrl = logo?.url?.takeIf(String::isNotBlank)
+    val darkLogoUrl = logo?.darkUrl?.takeIf(String::isNotBlank)
+    if (drawableId != 0 || logoUrl != null || darkLogoUrl != null) {
+        MerchantAvatar(
+            drawableId = drawableId,
+            remoteLogoUrl = logoUrl,
+            remoteDarkLogoUrl = darkLogoUrl,
+            profile = getMerchantVisualProfile(event.title, null),
+            size = size.dp,
+            fallbackContent = { EventKindIcon(event, size) },
+        )
+    } else {
+        EventKindIcon(event, size)
+    }
+}
+
+@Composable
+private fun EventKindIcon(event: CalendarEvent, size: Int) {
+    val colors = rememberCalmEmeraldColors()
     val (icon, tint, background) = when (event.kind) {
         CalendarEventKind.MOVEMENT -> when (event.moneyDirection) {
             MovementType.INCOME -> Triple(Icons.Outlined.SouthWest, colors.incomeText, colors.incomeBg)

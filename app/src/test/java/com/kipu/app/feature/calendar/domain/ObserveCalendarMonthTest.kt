@@ -7,6 +7,7 @@ import com.kipu.app.feature.accounts.domain.FakeFinancialInstrumentsRepository
 import com.kipu.app.feature.accounts.domain.model.Card
 import com.kipu.app.feature.accounts.domain.model.CardNetwork
 import com.kipu.app.feature.accounts.domain.model.CreditCard
+import com.kipu.app.feature.categories.domain.CategoriesRepository
 import com.kipu.app.feature.debts.domain.DebtRepository
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
@@ -85,7 +86,8 @@ class ObserveCalendarMonthTest {
             },
         )
         val recurrences = readOnly<RecurrenceRepository>(RecurrenceRepository::class.java, "observeAll" to { flowOf(emptyList<Any>()) })
-        return ObserveCalendarMonth(QueryMovementHistory(movements), instruments, debts, recurrences)
+        val categories = readOnly(CategoriesRepository::class.java, "observeMerchantCatalog" to { flowOf(emptyList<Any>()) })
+        return ObserveCalendarMonth(QueryMovementHistory(movements), instruments, debts, recurrences, categories)
     }
 
     @Test fun `indica cuando quedan movimientos despues de cinco mil`() = runTest {

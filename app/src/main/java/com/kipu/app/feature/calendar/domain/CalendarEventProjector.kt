@@ -5,6 +5,7 @@ import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.accounts.domain.model.Card
 import com.kipu.app.feature.accounts.domain.model.CreditCard
+import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.domain.model.DebtScheduleItem
@@ -14,6 +15,7 @@ import com.kipu.app.feature.movements.domain.model.TransactionItem
 import com.kipu.app.feature.movements.domain.model.TransactionStatus
 import com.kipu.app.feature.recurrences.domain.model.RecurrenceRule
 import com.kipu.app.feature.recurrences.domain.model.RecurrenceStatus
+import com.kipu.app.feature.recurrences.domain.paymentTemplateValue
 import com.kipu.app.feature.recurrences.domain.schedule.RecurrenceScheduleCalculator
 import java.time.Instant
 import java.time.LocalDate
@@ -52,6 +54,9 @@ object CalendarEventProjector {
                 amount = currencyOrNull(tx.currency)?.let { Money(tx.amountMinor, it) },
                 source = CalendarEventSource.Movement(tx.id),
                 moneyDirection = tx.type,
+                merchantLogo = tx.merchantId?.let {
+                    CalendarMerchantLogo(item.merchantLogoKey, item.merchantLogoUrl, item.merchantLogoDarkUrl)
+                },
             )
         }
 
@@ -141,8 +146,12 @@ object CalendarEventProjector {
         rules: List<RecurrenceRule>,
         month: YearMonth,
         payments: List<com.kipu.app.feature.capture.domain.ExpectedPayment> = emptyList(),
+        merchants: Map<String, MerchantCatalogEntry> = emptyMap(),
     ): List<CalendarEvent> =
         rules.filter { it.status == RecurrenceStatus.ACTIVE }.flatMap { rule ->
+            val merchantLogo = rule.templateTransaction.paymentTemplateValue("merchant_id")
+                ?.let(merchants::get)
+                ?.let { CalendarMerchantLogo(it.logoKey, it.logoUrl, it.logoDarkUrl) }
             val title = (rule.templateTransaction["concept"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
                 ?: "Obligación recurrente"
             val amountMinor = (rule.templateTransaction["amount_minor"] as? JsonPrimitive)?.content?.toLongOrNull()
@@ -161,9 +170,10 @@ object CalendarEventProjector {
                         kind = CalendarEventKind.RECURRENCE,
                         status = CalendarEventStatus.PLANNED,
                         title = if (byDate[day] != null && !today.isBefore(day.minusDays(rule.reminderLeadDays.toLong())))
-                            "$title ? Pago pendiente" else title,
+                            "$title · Pago pendiente" else title,
                         amount = amount,
                         source = CalendarEventSource.Recurrence(rule.id),
+                        merchantLogo = merchantLogo,
                     )
                 }
         }

@@ -7,6 +7,7 @@ import com.kipu.app.core.session.RemoteSession
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.accounts.domain.FakeFinancialInstrumentsRepository
 import com.kipu.app.feature.calendar.domain.ObserveCalendarMonth
+import com.kipu.app.feature.categories.domain.CategoriesRepository
 import com.kipu.app.feature.debts.domain.DebtRepository
 import com.kipu.app.feature.movements.domain.MovementHistoryQueryRepository
 import com.kipu.app.feature.movements.domain.QueryMovementHistory
@@ -76,6 +77,7 @@ class CalendarViewModelTest {
             FakeFinancialInstrumentsRepository(),
             reader(DebtRepository::class.java, "observeDebts" to debts),
             reader(RecurrenceRepository::class.java, "observeAll" to { flowOf(emptyList<Any>()) }),
+            reader(CategoriesRepository::class.java, "observeMerchantCatalog" to { flowOf(emptyList<Any>()) }),
         )
         return CalendarViewModel(useCase, session, clock)
     }
