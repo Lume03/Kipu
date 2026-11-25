@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,7 @@ fun PlanningCreateSheet(
     barHeight: Dp,
     onDismiss: () -> Unit,
     onSelect: (PlanningTab) -> Unit,
+    onCreateRecurrence: (() -> Unit)? = null,
 ) {
     KipuAnchoredMenu(onDismiss = onDismiss, barHeight = barHeight) {
         Column(
@@ -53,14 +55,35 @@ fun PlanningCreateSheet(
                 modifier = Modifier.semantics { heading() },
             )
             listOf(PlanningTab.GOALS, PlanningTab.BUDGETS, PlanningTab.DEBTS).forEach { tab ->
-                PlanningCreateRow(tab = tab, onClick = { onSelect(tab) })
+                PlanningCreateRow(
+                    icon = tab.createIcon(),
+                    title = tab.createTitle(),
+                    subtitle = tab.createSubtitle(),
+                    tag = "planning_create_${tab.name.lowercase()}",
+                    onClick = { onSelect(tab) },
+                )
+            }
+            onCreateRecurrence?.let { createRecurrence ->
+                PlanningCreateRow(
+                    icon = Icons.Default.Autorenew,
+                    title = "Suscripción",
+                    subtitle = "Un pago periódico como streaming, internet o alquiler",
+                    tag = "planning_create_recurrence",
+                    onClick = createRecurrence,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun PlanningCreateRow(tab: PlanningTab, onClick: () -> Unit) {
+private fun PlanningCreateRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    tag: String,
+    onClick: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -74,20 +97,20 @@ private fun PlanningCreateRow(tab: PlanningTab, onClick: () -> Unit) {
                 .heightIn(min = 64.dp)
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(12.dp)
-                .testTag("planning_create_${tab.name.lowercase()}"),
+                .testTag(tag),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             KipuIconTile(
-                icon = tab.createIcon(),
+                icon = icon,
                 background = scheme.surfaceVariant,
                 tint = scheme.onSurfaceVariant,
                 size = 44.dp,
             )
             Column(Modifier.weight(1f)) {
-                Text(tab.createTitle(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    tab.createSubtitle(),
+                    subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )

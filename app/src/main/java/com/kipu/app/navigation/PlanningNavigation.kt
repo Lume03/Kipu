@@ -2,6 +2,7 @@ package com.kipu.app.navigation
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,7 +32,6 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -164,14 +164,10 @@ internal fun PlanningRootContent(navController: NavController, backStackEntry: N
                 KipuMainTopBarAction(
                     icon = Icons.Outlined.Settings,
                     onClick = { navController.navigate(PROFILE_SETTINGS_ROUTE) },
-                    contentDescription = "Configuraci?n",
+                    contentDescription = "Configuración",
                 )
             }
         }
-        androidx.compose.material3.TextButton(
-            onClick = { navController.navigate("recurrences") },
-            modifier = Modifier.padding(horizontal = 16.dp),
-        ) { Text("Suscripciones y pagos recurrentes") }
         PlanningSegmentedTabs(
             selected = selectedTab,
             onSelect = { tab -> handle[PLANNING_TAB_KEY] = tab.ordinal },

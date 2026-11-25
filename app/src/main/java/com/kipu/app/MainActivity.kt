@@ -48,6 +48,8 @@ import androidx.compose.animation.fadeOut
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import com.kipu.app.feature.recurrences.presentation.RecurrenceRegistrationSheet
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -430,6 +432,7 @@ class MainActivity : FragmentActivity() {
 
                             var showMovementEntry by rememberSaveable { mutableStateOf(false) }
                             var showPlanningCreate by rememberSaveable { mutableStateOf(false) }
+                            var showRecurrenceForm by rememberSaveable(navBackStackEntry) { mutableStateOf(false) }
                             val movementSnackbar = remember { SnackbarHostState() }
                             val undoTextMovement by textMovementViewModel.undo.collectAsStateWithLifecycle()
                             val undoTextMovementFailed by textMovementViewModel.undoFailed.collectAsStateWithLifecycle()
@@ -658,7 +661,7 @@ class MainActivity : FragmentActivity() {
                                     onWrite = { openMovementEntry(false) },
                                     onRecurrence = {
                                         showMovementEntry = false
-                                        navController.navigate("recurrences/new")
+                                        showRecurrenceForm = true
                                     },
                                     onForm = {
                                         showMovementEntry = false
@@ -676,6 +679,36 @@ class MainActivity : FragmentActivity() {
                                         navController.currentBackStackEntry?.savedStateHandle?.let { handle ->
                                             handle[PLANNING_TAB_KEY] = tab.ordinal
                                             handle[PLANNING_CREATE_REQUEST_KEY] = true
+                                        }
+                                    },
+                                    onCreateRecurrence = {
+                                        showPlanningCreate = false
+                                        showRecurrenceForm = true
+                                    },
+                                )
+                            }
+
+                            val recurrenceSource = navBackStackEntry
+                            if (showRecurrenceForm && recurrenceSource != null && shouldShowBottomBar &&
+                                accessState is LocalAccess.Available && lockState != LocalLockState.LOCKED
+                            ) {
+                                RecurrenceRegistrationSheet(
+                                    viewModel = hiltViewModel(recurrenceSource, key = "recurrence-registration"),
+                                    formOptions = hiltViewModel(recurrenceSource, key = "recurrence-form-options"),
+                                    onDismiss = { showRecurrenceForm = false },
+                                    onSaved = {
+                                        showRecurrenceForm = false
+                                        scope.launch {
+                                            val result = movementSnackbar.showSnackbar(
+                                                "Suscripción guardada",
+                                                actionLabel = "Ver",
+                                                duration = SnackbarDuration.Short,
+                                            )
+                                            if (result == SnackbarResult.ActionPerformed &&
+                                                navController.currentBackStackEntry == recurrenceSource
+                                            ) {
+                                                navController.navigate("recurrences") { launchSingleTop = true }
+                                            }
                                         }
                                     },
                                 )

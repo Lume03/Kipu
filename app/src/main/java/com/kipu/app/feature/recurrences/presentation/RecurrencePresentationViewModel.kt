@@ -2,10 +2,16 @@ package com.kipu.app.feature.recurrences.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.capture.domain.ExpectedPayment
 import com.kipu.app.feature.capture.domain.ExpectedPaymentStore
+import com.kipu.app.feature.categories.domain.MerchantPreferenceResolution
+import com.kipu.app.feature.categories.domain.model.CategoryId
+import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
+import com.kipu.app.feature.categories.domain.usecase.ResolvePreferredCategory
+import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.recurrences.domain.RecurrenceDraft
 import com.kipu.app.feature.recurrences.domain.RecurrenceUpdate
 import com.kipu.app.feature.recurrences.domain.ResolveExpectedPayment
@@ -174,3 +180,38 @@ class RecurrencePresentationViewModel @Inject constructor(
         is RecurrenceCommandResult.Pending, is RecurrenceCommandResult.Synced -> null
     }
 }
+
+@HiltViewModel
+class RecurrenceCategoryResolverViewModel @Inject constructor(
+    private val sessionCoordinator: SessionCoordinator,
+    private val resolvePreferredCategory: ResolvePreferredCategory,
+) : ViewModel() {
+    suspend fun resolveExpenseCategoryId(
+        merchant: MerchantCatalogEntry,
+        availableCategoryIds: Set<String>,
+    ): String? {
+        val generalSuggestion = merchant.defaultCategoryId?.takeIf { it.value in availableCategoryIds }
+        val userId = (sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId
+            ?: return generalSuggestion?.value
+        val resolution = try {
+            resolvePreferredCategory(
+                ownerId = UserId(userId),
+                merchantId = merchant.id,
+                movementType = MovementType.EXPENSE,
+                generalSuggestion = generalSuggestion,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return generalSuggestion?.value
+        }
+        val resolvedId = when (resolution) {
+            is MerchantPreferenceResolution.Preferred -> resolution.categoryId.value
+            is MerchantPreferenceResolution.Suggested -> resolution.categoryId.value
+            MerchantPreferenceResolution.NeedsNewChoice,
+            MerchantPreferenceResolution.Unclassified -> null
+        }
+        return resolvedId?.takeIf { it in availableCategoryIds }
+    }
+}
+

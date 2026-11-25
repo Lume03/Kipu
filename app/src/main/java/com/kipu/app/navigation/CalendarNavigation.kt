@@ -75,9 +75,4 @@ fun NavGraphBuilder.calendarRecurrenceDestination(
             viewModel = viewModelProvider(), onBack = { navController.popBackStack() },
         )
     }
-    composable("recurrences/new") {
-        com.kipu.app.feature.recurrences.presentation.RecurrenceManagementRoute(
-            viewModel = viewModelProvider(), onBack = { navController.popBackStack() }, createInitially = true,
-        )
-    }
 }
