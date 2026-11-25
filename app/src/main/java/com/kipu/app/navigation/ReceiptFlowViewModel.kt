@@ -42,6 +42,10 @@ data class ReceiptFlowState(
     val fileName: String? = null,
     val fileSize: Long? = null,
     val requiresOcrConsent: Boolean = false,
+    /** Images picked together from the gallery and their reading progress. */
+    val batch: ReceiptBatch? = null,
+    /** Picked images waiting for OCR consent before the batch starts. */
+    val pendingBatchUris: List<String> = emptyList(),
 )
 
 @HiltViewModel
@@ -165,6 +169,78 @@ class ReceiptFlowViewModel @Inject constructor(
             sharedImportUri = null
             requestImport(uri, null, null)
         }
+    }
+
+    /** Reads up to [RECEIPT_BATCH_MAX] gallery images one after another; the screen animates each outcome. */
+    fun importBatch(uris: List<String>) {
+        val picked = uris.distinct().take(RECEIPT_BATCH_MAX)
+        if (picked.isEmpty()) return
+        work {
+            val granted = ocrConsent.isGranted(requireNotNull(owner))
+            if (!hasAccess()) return@work
+            if (!granted) {
+                closeEditor()
+                _state.update { it.copy(pendingBatchUris = picked, requiresOcrConsent = true, notice = null, message = null) }
+                return@work
+            }
+            runBatch(picked)
+        }
+    }
+
+    fun authorizeBatch() = work {
+        val uris = _state.value.pendingBatchUris
+        if (uris.isEmpty()) return@work
+        ocrConsent.grant(requireNotNull(owner))
+        if (!hasAccess()) return@work
+        _state.update { it.copy(requiresOcrConsent = false, pendingBatchUris = emptyList()) }
+        runBatch(uris)
+    }
+
+    fun cancelBatch() { _state.update { it.copy(pendingBatchUris = emptyList(), requiresOcrConsent = false) } }
+
+    private suspend fun runBatch(uris: List<String>) {
+        closeEditor()
+        _state.update { it.copy(batch = ReceiptBatch.of(uris), notice = null, message = null) }
+        uris.forEachIndexed { index, uri ->
+            val outcome = try {
+                when (val result = importer(requireNotNull(owner), Uri.parse(uri), userConsented = true)) {
+                    // A repeated image tells apart «ya por revisar», «lo descartaste» and «ya registrado».
+                    is ReceiptImportResult.Duplicate -> {
+                        val existing = store.get(requireNotNull(owner), result.existingCandidateId)
+                        val movement = existing?.takeIf { it.status == ReceiptCandidateStatus.CONFIRMED }
+                            ?.let { store.registeredMovementId(requireNotNull(owner), it.id) }
+                        duplicateBatchOutcome(existing, movement)
+                    }
+                    else -> result.toBatchOutcome()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ReceiptBatchOutcome.Failed
+            }
+            if (!hasAccess()) return
+            _state.update { current -> current.copy(batch = current.batch?.withOutcome(index, outcome)) }
+        }
+    }
+
+    fun closeBatch() { _state.update { it.copy(batch = null) } }
+
+    /** Brings discarded receipts from the batch back to the inbox, one by one, without reading the images again. */
+    fun recoverFromBatch(ids: List<String>) = work {
+        var failed = false
+        for (id in ids) {
+            val restored = store.restore(requireNotNull(owner), id)
+            if (!hasAccess()) return@work
+            if (restored) _state.update { it.copy(batch = it.batch?.withRecovered(id)) } else failed = true
+        }
+        if (failed) message("No se pudo recuperar uno de los comprobantes. Puedes intentarlo otra vez.")
+    }
+
+    /** Leaves the reading screen and opens the first receipt it queued, together with the rest of the inbox. */
+    fun reviewBatch() {
+        val first = _state.value.batch?.inQueue?.firstOrNull()?.id
+        closeBatch()
+        if (first != null) select(first)
     }
 
     fun cancelImport() { consumeImport(); _state.update { it.copy(pendingImportUri = null) } }

@@ -147,6 +147,80 @@ class ReceiptFlowViewModelTest {
         coVerify(exactly = 0) { importer(any(), any(), any()) }
     }
 
+    @Test fun `batch reads up to five images in order and keeps each outcome`() = runTest {
+        val uris = (1..6).map { "content://picker/$it" }
+        coEvery { importer("owner", any(), true) } returnsMany listOf(
+            ReceiptImportResult.CandidateCreated(candidate),
+            ReceiptImportResult.NotYape,
+            ReceiptImportResult.Duplicate("discarded"),
+            ReceiptImportResult.Duplicate("registered"),
+            ReceiptImportResult.CandidateCreated(candidate.copy(id = "second", isIncome = true)),
+        )
+        val discarded = candidate.copy(id = "discarded", status = ReceiptCandidateStatus.DISCARDED)
+        val registered = candidate.copy(id = "registered", status = ReceiptCandidateStatus.CONFIRMED)
+        coEvery { store.get("owner", "discarded") } returns discarded
+        coEvery { store.get("owner", "registered") } returns registered
+        coEvery { store.registeredMovementId("owner", "registered") } returns "movement-1"
+        val vm = viewModel()
+        vm.importBatch(uris)
+        advanceUntilIdle()
+        val batch = requireNotNull(vm.state.value.batch)
+        assertEquals(RECEIPT_BATCH_MAX, batch.items.size)
+        assertTrue(batch.finished)
+        assertEquals(listOf("candidate", "second"), batch.inQueue.map { it.id })
+        assertEquals(ReceiptBatchOutcome.NotYape, batch.items[1].outcome)
+        assertEquals(ReceiptBatchOutcome.Discarded(discarded), batch.items[2].outcome)
+        assertEquals(ReceiptBatchOutcome.Registered(registered, "movement-1"), batch.items[3].outcome)
+        assertEquals(listOf("1 gasto", "1 ingreso", "1 imagen no era de Yape", "1 descartado antes", "1 ya registrado"),
+            batch.summaryChips().map { it.label })
+        coVerify(exactly = 5) { importer("owner", any(), true) }
+        coVerify(exactly = 0) { confirmer(any(), any(), any()) }
+
+        // Recovering the discarded receipt brings it back to the queue without reading the image again.
+        coEvery { store.restore("owner", "discarded") } returns true
+        vm.recoverFromBatch(listOf("discarded"))
+        advanceUntilIdle()
+        val recovered = requireNotNull(vm.state.value.batch)
+        assertEquals(listOf("candidate", "second", "discarded"), recovered.inQueue.map { it.id })
+        assertTrue(recovered.discardedLeft.isEmpty())
+        assertEquals(listOf("2 gastos", "1 ingreso", "1 imagen no era de Yape", "1 ya registrado"), recovered.summaryChips().map { it.label })
+        coVerify(exactly = 5) { importer(any(), any(), any()) }
+        vm.closeBatch()
+        assertNull(vm.state.value.batch)
+    }
+
+    @Test fun `batch keeps an already pending receipt in the queue without a copy`() = runTest {
+        coEvery { importer("owner", any(), true) } returns ReceiptImportResult.Duplicate(candidate.id)
+        val vm = viewModel()
+        vm.importBatch(listOf("content://picker/again"))
+        advanceUntilIdle()
+        val batch = requireNotNull(vm.state.value.batch)
+        assertEquals(ReceiptBatchOutcome.AlreadyPending(candidate), batch.items.single().outcome)
+        assertEquals(listOf(candidate.id), batch.inQueue.map { it.id })
+        assertFalse(batch.hasDecisions)
+    }
+
+    @Test fun `batch without consent waits for authorization and cancel reads nothing`() = runTest {
+        consent.revoke("owner")
+        val vm = viewModel()
+        vm.importBatch(listOf("content://picker/a", "content://picker/b"))
+        advanceUntilIdle()
+        assertTrue(vm.state.value.requiresOcrConsent)
+        assertEquals(2, vm.state.value.pendingBatchUris.size)
+        assertNull(vm.state.value.batch)
+        vm.cancelBatch()
+        assertTrue(vm.state.value.pendingBatchUris.isEmpty())
+        coVerify(exactly = 0) { importer(any(), any(), any()) }
+
+        coEvery { importer("owner", any(), true) } returns ReceiptImportResult.CandidateCreated(candidate)
+        vm.importBatch(listOf("content://picker/a"))
+        advanceUntilIdle()
+        vm.authorizeBatch()
+        advanceUntilIdle()
+        assertTrue(consent.isGranted("owner"))
+        assertEquals(listOf("candidate"), vm.state.value.batch?.inQueue?.map { it.id })
+    }
+
     @Test fun `persisted consent skips authorization for consecutive imports`() = runTest {
         coEvery { importer("owner", any(), true) } returns ReceiptImportResult.CandidateCreated(candidate)
         val vm = viewModel()
