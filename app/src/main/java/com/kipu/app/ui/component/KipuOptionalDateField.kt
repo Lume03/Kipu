@@ -35,10 +35,12 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isEditable
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.kipu.app.R
+import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -58,6 +60,7 @@ internal fun KipuOptionalDateField(
     isError: Boolean = false,
     shape: Shape = RoundedCornerShape(14.dp),
     calendarOnly: Boolean = false,
+    compactEmptyValue: String? = null,
 ) {
     var showPicker by rememberSaveable(tag) { mutableStateOf(false) }
     var restoreCalendarFocus by remember(tag) { mutableStateOf(false) }
@@ -65,7 +68,7 @@ internal fun KipuOptionalDateField(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val windowFocused = LocalWindowInfo.current.isWindowFocused
-    val displayedDate = if (calendarOnly) runCatching {
+    val displayedDate = if (calendarOnly || compactEmptyValue != null) runCatching {
         LocalDate.parse(value).format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
     }.getOrDefault(value) else value
 
@@ -96,7 +99,26 @@ internal fun KipuOptionalDateField(
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Box {
+        if (compactEmptyValue != null) {
+            val colors = rememberCalmEmeraldColors()
+            val dateLabel = displayedDate.ifBlank { compactEmptyValue }
+            Box(Modifier.testTag(tag).semantics { isEditable = false }) {
+                KipuFieldRow(
+                    icon = Icons.Rounded.CalendarMonth,
+                    iconBg = colors.incomeBg,
+                    iconTint = colors.primaryDeep,
+                    label = label,
+                    value = dateLabel,
+                    valueMuted = value.isBlank(),
+                    onClick = ::openPicker,
+                    tag = "$tag-calendar",
+                    modifier = Modifier.focusRequester(calendarFocus),
+                    enabled = enabled,
+                    error = if (isError) stringResource(R.string.optional_date_invalid) else null,
+                    description = "$calendarContentDescription. $dateLabel",
+                )
+            }
+        } else Box {
             OutlinedTextField(
                 value = displayedDate,
                 onValueChange = onValueChange,

@@ -8,9 +8,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,21 +18,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,29 +58,36 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.kipu.app.ui.component.LocalBalanceMasked
-import com.kipu.app.ui.component.formatMoneyTextDisplay
 import com.kipu.app.R
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.goals.domain.model.Goal
 import com.kipu.app.feature.goals.domain.model.GoalBackingAccount
 import com.kipu.app.feature.goals.domain.model.GoalStatus
+import com.kipu.app.feature.movements.presentation.AccountBadge
+import com.kipu.app.ui.component.KipuAmountCard
+import com.kipu.app.ui.component.KipuFieldGroup
+import com.kipu.app.ui.component.KipuFieldRow
+import com.kipu.app.ui.component.KipuFieldRowDivider
 import com.kipu.app.ui.component.KipuOptionalDateField
+import com.kipu.app.ui.component.KipuSegmentedControl
+import com.kipu.app.ui.component.LocalBalanceMasked
+import com.kipu.app.ui.component.formatMoneyTextDisplay
 import com.kipu.app.ui.theme.rememberKipuColors
+import com.kipu.app.ui.theme.rememberPlanningColors
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -138,6 +141,7 @@ fun GoalFormScreen(
         !hasPremiumAccess && replacementCandidates.count { it.status == GoalStatus.ACTIVE } >= 2
     val canSave = !isSaving && name.isNotBlank() && parsedTarget != null && !dateError
     val kipuColors = rememberKipuColors()
+    val planningColors = rememberPlanningColors()
 
     Scaffold(
         topBar = {
@@ -191,200 +195,136 @@ fun GoalFormScreen(
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Surface(
-                color = com.kipu.app.ui.theme.rememberPlanningColors().incomeBg,
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, kipuColors.border),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Top,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Default.Flag, contentDescription = null, tint = kipuColors.primary)
-                    Text(
-                        "Define tu objetivo. Crear o editar una meta organiza tu ahorro y no debita dinero de tus cuentas asociadas.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { iconSheetVisible = true }, shape = RoundedCornerShape(16.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp),
-                    modifier = Modifier.size(56.dp).testTag("goal_icon_picker").semantics { contentDescription = "Cambiar icono de la meta" }) {
-                    Icon(goalIcon(iconKey).image, null, tint = kipuColors.primary)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FieldLabel("NOMBRE DE LA META", required = true)
+                    OutlinedButton(
+                        onClick = { iconSheetVisible = true },
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, planningColors.borderSubtle),
+                        contentPadding = PaddingValues(12.dp),
+                        modifier = Modifier.padding(top = 8.dp).size(56.dp)
+                            .testTag("goal_icon_picker")
+                            .semantics { contentDescription = "Cambiar icono de la meta" },
+                    ) {
+                        Icon(goalIcon(iconKey).image, null, Modifier.size(28.dp), tint = planningColors.primaryDeep)
+                    }
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it; nameEdited = true },
-                        placeholder = { Text("Ej. Comprar laptop, Fondo de viaje") },
+                        label = { Text("Nombre de la meta") },
+                        placeholder = { Text("Ej. Fondo de viaje") },
                         singleLine = true,
                         isError = nameError,
-                        modifier = Modifier.fillMaxWidth().testTag("goal_form_name"),
+                        modifier = Modifier.weight(1f).testTag("goal_form_name"),
                         shape = RoundedCornerShape(16.dp),
-                        supportingText = if (nameError) ({ Text("Ingresa un nombre para tu meta de ahorro") }) else null,
+                    )
+                }
+                if (nameError) {
+                    Text(
+                        "Ingresa un nombre para tu meta de ahorro",
+                        Modifier.padding(start = 68.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
                     )
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, if (amountError) MaterialTheme.colorScheme.error else kipuColors.border, RoundedCornerShape(20.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("MONTO\nOBJETIVO", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                    CurrencySegment(
-                        currency = selectedCurrency,
-                        modifier = Modifier.width(168.dp),
+            val amountErrorText = if (amountError) "El monto objetivo debe ser mayor a 0.00" else null
+            KipuAmountCard(
+                label = "Monto objetivo",
+                symbol = selectedCurrency.symbol(),
+                amountText = amount,
+                onAmountChanged = { value ->
+                    amount = value.filter { it.isDigit() || it == '.' || it == ',' }
+                    amountEdited = true
+                },
+                amountColor = planningColors.primaryText,
+                inputTag = "goal_form_target",
+                accent = amountErrorText?.let { MaterialTheme.colorScheme.error },
+                inputModifier = Modifier.semantics {
+                    contentDescription = "Monto objetivo en ${selectedCurrency.name}"
+                    amountErrorText?.let { error(it) }
+                },
+                footer = {
+                    KipuSegmentedControl(
+                        options = listOf(Currency.PEN, Currency.USD),
+                        selected = selectedCurrency,
                         onSelect = { selected ->
                             currency = selected.name
                             if (accounts.none { it.id == linkedAccount && it.currency == selected }) linkedAccount = null
                         },
+                        label = { it.name },
                     )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        if (selectedCurrency == Currency.PEN) "S/" else "$",
-                        color = kipuColors.primary,
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    BasicTextField(
-                        value = amount,
-                        onValueChange = { amount = it.filter { char -> char.isDigit() || char == '.' || char == ',' }; amountEdited = true },
-                        modifier = Modifier.weight(1f).testTag("goal_form_target"),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        textStyle = MaterialTheme.typography.headlineSmall.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        cursorBrush = SolidColor(kipuColors.primary),
-                        decorationBox = { innerTextField ->
-                            Box(contentAlignment = Alignment.CenterStart) {
-                                if (amount.isEmpty()) {
-                                    Text(
-                                        "0.00",
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                    )
-                                }
-                                innerTextField()
-                            }
-                        },
-                    )
-                }
-                Box(
-                    Modifier.fillMaxWidth().height(1.dp)
-                        .background(if (amountError) MaterialTheme.colorScheme.error else kipuColors.border),
-                )
-                Text(
-                    if (amountError) "El monto objetivo debe ser mayor a 0.00" else "Puedes ingresar la cantidad exacta que necesitas acumular.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (amountError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+                    if (amountErrorText != null) {
+                        Text(
+                            amountErrorText,
+                            Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                },
+            )
+            Text(
+                "Guardar la meta no mueve dinero de tus cuentas.",
+                style = MaterialTheme.typography.bodySmall,
+                color = planningColors.secondaryMuted,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FieldLabel("FECHA OBJETIVO", suffix = "(opcional)")
+            KipuFieldGroup {
                 KipuOptionalDateField(
                     value = dateText,
                     onValueChange = { dateText = it.take(10) },
-                    label = stringResource(R.string.optional_date_goal_label),
+                    label = "Fecha objetivo",
                     calendarContentDescription = stringResource(R.string.optional_date_goal_calendar),
                     tag = "goal_form_date",
-                    calendarOnly = true,
                     enabled = !isSaving,
                     isError = dateError,
-                    shape = RoundedCornerShape(16.dp),
+                    compactEmptyValue = "Sin fecha",
                 )
-            }
+                KipuFieldRowDivider()
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FieldLabel("CUENTA VINCULADA", suffix = "(opcional)")
                 val selectedAccount = compatibleAccounts.firstOrNull { it.id == linkedAccount }
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 68.dp)
-                        .clickable(role = Role.Button) {
-                            pendingAccountId = linkedAccount
-                            accountSheetVisible = true
-                        }
-                        .testTag("goal_form_account"),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, kipuColors.border),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(kipuColors.surfaceSubtle),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val visual = accountOptions.firstOrNull { it.id.value == linkedAccount }
-                            if (visual != null) com.kipu.app.feature.movements.presentation.AccountBadge(visual)
-                            else Icon(
-                                if (selectedAccount == null) Icons.Default.Savings else Icons.Default.AccountBalance,
-                                contentDescription = null,
-                                tint = kipuColors.primary,
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                selectedAccount?.name ?: "Sin cuenta vinculada",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val isMasked = LocalBalanceMasked.current
-                            val freeBalanceText = selectedAccount?.let {
-                                val amountDisplay = formatMoneyTextDisplay(
-                                    amount = it.available.minorUnits.formatAsMoney(),
-                                    currencySymbol = it.available.currency.symbol(),
-                                    isMasked = isMasked,
-                                )
-                                "${it.currency.name} · Saldo libre: $amountDisplay"
-                            } ?: "Meta virtual independiente"
-                            Text(
-                                freeBalanceText,
-                                modifier = Modifier.semantics {
-                                    if (isMasked && selectedAccount != null) {
-                                        contentDescription = "${selectedAccount.currency.name} · Saldo libre oculto"
-                                    }
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Text("›", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val visual = accountOptions.firstOrNull { it.id.value == selectedAccount?.id }
+                val isMasked = LocalBalanceMasked.current
+                val balanceHint = selectedAccount?.let {
+                    val balance = if (isMasked) {
+                        "Saldo libre oculto"
+                    } else {
+                        val display = formatMoneyTextDisplay(
+                            amount = it.available.minorUnits.formatAsMoney(),
+                            currencySymbol = it.available.currency.symbol(),
+                            isMasked = false,
+                        )
+                        "Saldo libre: $display"
+                    }
+                    "${it.currency.name} · $balance"
+                }
+                KipuFieldRow(
+                    icon = if (selectedAccount == null) Icons.Default.Savings else Icons.Default.AccountBalance,
+                    iconBg = planningColors.incomeBg,
+                    iconTint = planningColors.primaryDeep,
+                    label = "Cuenta vinculada",
+                    value = selectedAccount?.name ?: "Sin cuenta vinculada",
+                    valueMuted = selectedAccount == null,
+                    onClick = {
+                        pendingAccountId = linkedAccount
+                        accountSheetVisible = true
+                    },
+                    tag = "goal_form_account",
+                    hint = balanceHint,
+                    leading = visual?.let { account -> { AccountBadge(account) } },
+                )
+                if (linkedAccount != null) {
+                    TextButton(onClick = { linkedAccount = null }, modifier = Modifier.padding(start = 6.dp)) {
+                        Text("Quitar cuenta vinculada")
                     }
                 }
-                if (linkedAccount != null) TextButton(onClick = { linkedAccount = null }) { Text("Quitar cuenta vinculada") }
-                Text(
-                    "La cuenta real es solo una referencia; la reserva se elige al aportar.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
             }
 
             if (errorMessage != null) {
@@ -407,7 +347,7 @@ fun GoalFormScreen(
                         options.forEach { option ->
                             Column(
                                 Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                                    .background(if (iconKey == option.key) com.kipu.app.ui.theme.rememberPlanningColors().incomeBg else MaterialTheme.colorScheme.surface)
+                                    .background(if (iconKey == option.key) planningColors.incomeBg else MaterialTheme.colorScheme.surface)
                                     .clickable(role = Role.RadioButton) { iconKey = option.key; iconSheetVisible = false }
                                     .semantics { selected = iconKey == option.key }
                                     .testTag("goal_icon_${option.key}").padding(vertical = 12.dp),
@@ -554,49 +494,6 @@ fun GoalFormScreen(
 }
 
 @Composable
-private fun FieldLabel(label: String, suffix: String? = null, required: Boolean = false) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-        suffix?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (required) Text("*", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
-    }
-}
-
-@Composable
-private fun CurrencySegment(currency: Currency, modifier: Modifier = Modifier, onSelect: (Currency) -> Unit) {
-    val colors = rememberKipuColors()
-    Row(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(colors.surfaceSubtle)
-            .padding(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        listOf(Currency.PEN, Currency.USD).forEach { option ->
-            val selected = currency == option
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 48.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) colors.primary else colors.surfaceSubtle)
-                    .clickable(role = Role.RadioButton) { onSelect(option) }
-                    .semantics { role = Role.RadioButton; contentDescription = option.label() }
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    if (option == Currency.PEN) "Soles\n(PEN)" else "Dólares\n(USD)",
-                    color = if (selected) colors.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun AccountChoice(
     title: String,
     subtitle: String,
@@ -648,8 +545,6 @@ private fun parseGoalTarget(raw: String, currency: Currency): Money? = runCatchi
     val minor = decimal.movePointRight(2).longValueExact()
     Money(minor, currency).takeIf { it.minorUnits > 0L }
 }.getOrNull()
-
-private fun Currency.label(): String = if (this == Currency.PEN) "Soles (PEN)" else "Dólares (USD)"
 
 private fun Currency.symbol(): String = if (this == Currency.PEN) "S/" else "$"
 

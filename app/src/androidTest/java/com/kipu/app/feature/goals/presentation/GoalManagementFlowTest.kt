@@ -2,6 +2,7 @@ package com.kipu.app.feature.goals.presentation
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import com.kipu.app.testing.createSyncNoticeComposeRule as createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -74,7 +75,7 @@ class GoalManagementFlowTest {
         compose.onNodeWithText("Ingresa un nombre para tu meta de ahorro").assertDoesNotExist()
         compose.onNodeWithText("El monto objetivo debe ser mayor a 0.00").assertDoesNotExist()
         compose.onNodeWithText("Sin cuenta vinculada").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Meta virtual independiente").assertIsDisplayed()
+        compose.onNodeWithTag("goal_form_account").assertTextContains("Cuenta vinculada")
         compose.onNodeWithTag("goal_form_name").performScrollTo().performTextInput("Fondo de viaje")
         compose.onNodeWithTag("goal_form_target").performScrollTo().performTextInput("120.50")
         compose.onNodeWithTag("goal_save_button").performClick()
