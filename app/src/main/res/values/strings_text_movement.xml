@@ -98,6 +98,10 @@
     <string name="text_movement_search_logo">Buscar logo</string>
     <string name="text_movement_searching_logo">Buscando logo</string>
     <string name="text_movement_confirm_merchant">Confirma el comercio</string>
+    <string name="text_movement_merchant_suggestion">Dijiste «%1$s». ¿Es %2$s?</string>
+    <string name="text_movement_use_suggested_merchant">Usar %1$s</string>
+    <string name="text_movement_keep_merchant">Mantener «%1$s»</string>
+    <string name="text_movement_remember_merchant_alias">Recordar «%1$s» como %2$s</string>
     <string name="text_movement_private_merchant">Solo para mí</string>
     <string name="text_movement_remember_category">Recordar %1$s para %2$s</string>
     <string name="text_movement_note_placeholder">Agregar una nota</string>

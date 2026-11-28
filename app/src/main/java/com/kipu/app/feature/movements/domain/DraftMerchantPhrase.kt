@@ -1,6 +1,8 @@
 package com.kipu.app.feature.movements.domain
 
 import com.kipu.app.feature.categories.domain.MerchantAliasRules
+import com.kipu.app.feature.categories.domain.CategoryRules
+import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
 
 internal object DraftMerchantPhrase {
     private val location = Regex("""\ben (?![\d$])(.+)""", RegexOption.IGNORE_CASE)
@@ -17,6 +19,15 @@ internal object DraftMerchantPhrase {
     fun location(text: String): String? = extract(text, location)
 
     fun payment(text: String): String? = extract(text, payment)
+
+    fun suggest(spoken: String, catalog: List<MerchantCatalogEntry>): DraftMerchantSuggestion? {
+        val normalized = CategoryRules.normalizeText(spoken)
+        if (catalog.any { it.isActive && CategoryRules.normalizeText(it.name) == normalized }) return null
+        return catalog.asSequence()
+            .filter { it.isActive && MerchantPhonetics.plausible(spoken, it.name) }
+            .take(2).toList().singleOrNull()
+            ?.let { DraftMerchantSuggestion(spoken, it.name, catalogEntry = it) }
+    }
 
     fun aliasCandidates(text: String): Sequence<String> {
         val named = (location.find(text) ?: payment.find(text))?.groupValues?.get(1)

@@ -5,6 +5,7 @@ import com.kipu.app.feature.auth.data.AuthSessionVerifier
 import com.kipu.app.feature.categories.domain.MerchantAliasRules
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.DraftField
+import com.kipu.app.feature.movements.domain.DraftMerchantSuggestion
 import com.kipu.app.feature.movements.domain.DraftStatus
 import com.kipu.app.feature.movements.domain.MovementDraft
 import com.kipu.app.feature.movements.domain.MovementDraftContext
@@ -92,10 +93,18 @@ class MovementInterpretation @Inject constructor(
                     }
                     val base = known ?: MovementDraft(type = type, date = context.today, typeIdentified = false)
                     val product = suggestion.producto?.takeIf { type == MovementType.EXPENSE }
-                    val merchantName = suggestion.comercio?.takeIf { type == MovementType.EXPENSE && base.merchantId == null }
-                    val resolvedMerchant = merchantName?.takeIf { base.merchantId == null }
-                        ?.let { context.resolveMerchant(it, type) }
+                    val useAiMerchant = type == MovementType.EXPENSE && base.merchantId == null
+                    val merchantName = suggestion.comercio?.takeIf { useAiMerchant }
+                    val resolvedMerchant = merchantName?.let { context.resolveMerchant(it, type) }
                     val merchantId = base.merchantId ?: resolvedMerchant?.id
+                    val merchantSuggestion = if (merchantId == null && useAiMerchant) {
+                        val spoken = suggestion.comercio_dicho
+                        val canonical = suggestion.comercio_sugerido
+                        if (spoken != null && canonical != null) DraftMerchantSuggestion(spoken, canonical)
+                        else base.merchantSuggestion?.takeIf {
+                            merchantName == null || MerchantAliasRules.normalize(merchantName) == MerchantAliasRules.normalize(it.spoken)
+                        }
+                    } else null
                     val merchantCategory = resolvedMerchant?.categoryId?.let { id ->
                         context.categories.singleOrNull { it.id == id && (it.type == null || it.type == type) }
                     }
@@ -114,7 +123,8 @@ class MovementInterpretation @Inject constructor(
                             else suggestion.fecha?.let(LocalDate::parse) ?: base.date,
                         note = product?.replaceFirstChar(Char::uppercaseChar) ?: base.note.ifBlank { suggestion.nota.orEmpty() },
                         merchantId = merchantId,
-                        merchantProvisionalText = provisional.takeIf { merchantId == null },
+                        merchantProvisionalText = (merchantSuggestion?.spoken ?: provisional).takeIf { merchantId == null },
+                        merchantSuggestion = merchantSuggestion,
                     )
                 }.filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() ||
                     it.accountId != null || it.accountAlternatives.isNotEmpty() }

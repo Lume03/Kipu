@@ -14,6 +14,7 @@ internal data class DraftProductPhrase(
             "zapatillas?|zapatos?" to listOf("calzado") + clothes,
             "perfumes?" to listOf("perfumeria", "belleza", "compras"),
             "aud[ií]fonos?|celular(?:es)?" to listOf("electronica", "tecnologia", "compras"),
+            "teles?|televisor(?:es)?" to emptyList(),
             "cuadernos?" to listOf("utiles escolares", "papeleria", "educacion", "compras"),
             "pizzas?" to listOf("pizzerias", "fast food", "alimentacion"),
             "caf[eé]s?" to listOf("cafeterias", "alimentacion"),

@@ -13,6 +13,7 @@ import com.kipu.app.feature.categories.domain.model.CategoryId
 import com.kipu.app.feature.categories.domain.model.CategoryOrigin
 import com.kipu.app.feature.categories.domain.model.MerchantId
 import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
+import com.kipu.app.feature.categories.domain.usecase.SaveMerchantAliasRule
 import com.kipu.app.feature.categories.domain.usecase.SetMerchantCategoryPreference
 import com.kipu.app.feature.movements.data.InterpretationStatus
 import com.kipu.app.feature.movements.data.MovementAiQuota
@@ -73,7 +74,7 @@ class TextMovementViewModelTest {
             MovementInterpretationResult(parser.parse(secondArg(), thirdArg()))
         }
         viewModel = TextMovementViewModel(session, store, parser, interpretation,
-            categories, SetMerchantCategoryPreference(categories), discovery)
+            categories, SetMerchantCategoryPreference(categories), discovery, SaveMerchantAliasRule(categories))
     }
 
     @After

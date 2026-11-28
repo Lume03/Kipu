@@ -25,6 +25,7 @@ const movement = {
   fecha: null,
   nota: "Cebiche",
   comercio: null,
+  comercio_dicho: null,
   producto: null,
   confianza: 0.9,
 };
@@ -162,7 +163,7 @@ Deno.test("valid structured Gemini output and quota", async () => {
   const response = await app.request();
   assertEquals(response.status, 200);
   assertEquals(await response.json(), {
-    movimientos: [movement],
+    movimientos: [{ ...movement, comercio_sugerido: null }],
     quota: { code: null, used: 1, limit: 20, reset_on: "2026-12-01" },
   });
   assertEquals(app.actions, ["consume"]);
@@ -208,6 +209,7 @@ Deno.test("unknown category and account are discarded without another provider c
     ...movement,
     categoria: null,
     cuenta: null,
+    comercio_sugerido: null,
   }]);
   assertEquals(app.calls.length, 1);
 });

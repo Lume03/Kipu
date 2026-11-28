@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,6 +79,7 @@ import com.kipu.app.feature.categories.presentation.components.getMerchantVisual
 import com.kipu.app.feature.categories.presentation.components.rememberMerchantDiscovery
 import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.DraftMerchantDiscovery
+import com.kipu.app.feature.movements.domain.DraftMerchantSuggestion
 import com.kipu.app.feature.movements.domain.DraftStatus
 import com.kipu.app.feature.movements.domain.MovementDraft
 import com.kipu.app.feature.movements.domain.MovementDraftContext
@@ -118,10 +120,12 @@ internal fun TextMovementDraftCard(
     val merchantPicker: MerchantPickerViewModel = hiltViewModel()
     val merchantState by merchantPicker.uiState.collectAsStateWithLifecycle()
     val merchant = merchantState.catalogEntries.firstOrNull { it.id.value == draft.merchantId }
+        ?: context.merchantCatalog.firstOrNull { it.id.value == draft.merchantId }
     val candidate = (draft.merchantDiscovery as? DraftMerchantDiscovery.Selected)?.candidate
     val merchantLabel = merchant?.name ?: candidate?.name ?: draft.merchantProvisionalText
     val category = categories.firstOrNull { it.id == draft.categoryId }
-    val canRemember by produceState(false, draft.merchantId, draft.categoryId, draft.type, merchantLabel, draft.merchantDiscovery) {
+    val alias = draft.confirmedMerchantAlias
+    val canRemember by produceState(false, draft.merchantId, draft.categoryId, draft.type, merchantLabel, draft.merchantDiscovery, alias) {
         value = false
         value = viewModel.canRemember(draft, merchantLabel, category?.name)
     }
@@ -207,7 +211,14 @@ internal fun TextMovementDraftCard(
                     else -> null
                 },
             )
-            if (canRemember && category != null && merchantLabel != null) {
+            draft.merchantSuggestion?.takeIf { it.verified }?.let { suggestion ->
+                MerchantSuggestionRow(
+                    suggestion, busy,
+                    onAccept = { viewModel.chooseMerchantSuggestion(index) },
+                    onKeep = { viewModel.keepMerchantSuggestion(index) },
+                )
+            }
+            if (canRemember && merchantLabel != null && (alias != null || category != null)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .toggleable(draft.rememberCategory, enabled = !busy, role = Role.Checkbox) { checked ->
@@ -218,7 +229,8 @@ internal fun TextMovementDraftCard(
                 ) {
                     Checkbox(checked = draft.rememberCategory, onCheckedChange = null, enabled = !busy)
                     Text(
-                        stringResource(R.string.text_movement_remember_category, category.name, merchantLabel),
+                        if (alias != null) stringResource(R.string.text_movement_remember_merchant_alias, alias, merchantLabel)
+                        else stringResource(R.string.text_movement_remember_category, requireNotNull(category).name, merchantLabel),
                         style = MaterialTheme.typography.bodySmall, color = colors.primaryText,
                     )
                 }
@@ -327,6 +339,51 @@ internal fun TextMovementDraftCard(
             picker = null
         }
         null -> Unit
+    }
+}
+
+@Composable
+private fun MerchantSuggestionRow(
+    suggestion: DraftMerchantSuggestion,
+    busy: Boolean,
+    onAccept: () -> Unit,
+    onKeep: () -> Unit,
+) {
+    val colors = rememberCalmEmeraldColors()
+    val acceptLabel = stringResource(R.string.text_movement_use_suggested_merchant, suggestion.name)
+    val keepLabel = stringResource(R.string.text_movement_keep_merchant, suggestion.spoken)
+    val merchant = suggestion.catalogEntry
+    val drawable = MerchantLogoDrawables.resolve(merchant?.logoKey)
+    val logo = merchant?.logoUrl ?: suggestion.candidate?.logoUrl
+    val darkLogo = merchant?.logoDarkUrl
+    Column(Modifier.padding(start = 68.dp, end = 16.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            stringResource(R.string.text_movement_merchant_suggestion, suggestion.spoken, suggestion.name),
+            style = MaterialTheme.typography.labelMedium, color = colors.secondaryMuted,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = onAccept, enabled = !busy,
+                shape = RoundedCornerShape(50), border = BorderStroke(1.dp, colors.borderSubtle),
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics { contentDescription = acceptLabel },
+            ) {
+                if (drawable != 0 || logo != null || darkLogo != null) {
+                    MerchantAvatar(
+                        drawableId = drawable, remoteLogoUrl = logo, remoteDarkLogoUrl = darkLogo,
+                        profile = getMerchantVisualProfile(suggestion.name, merchant?.brandColor), size = 20.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(suggestion.name, color = colors.primaryText)
+            }
+            OutlinedButton(
+                onClick = onKeep, enabled = !busy,
+                shape = RoundedCornerShape(50), border = BorderStroke(1.dp, colors.borderSubtle),
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics { contentDescription = keepLabel },
+            ) { Text(keepLabel, color = colors.primaryText) }
+        }
     }
 }
 

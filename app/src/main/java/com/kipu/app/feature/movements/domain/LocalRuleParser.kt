@@ -77,6 +77,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         } }
         val replacingCategory = value.categoryId != null || value.alternatives.isNotEmpty()
         val replacingAccount = value.account != null || value.accountAlternatives.isNotEmpty()
+        val replacingMerchant = value.merchantId != null || value.merchantProvisionalText != null
         return draft.copy(
             type = type,
             typeIdentified = draft.typeIdentified || value.typeIdentified,
@@ -95,6 +96,8 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             },
             merchantProvisionalText = if (value.merchantId != null) null
                 else value.merchantProvisionalText ?: draft.merchantProvisionalText,
+            merchantSuggestion = if (replacingMerchant) value.merchantSuggestion else draft.merchantSuggestion,
+            confirmedMerchantAlias = draft.confirmedMerchantAlias.takeUnless { replacingMerchant },
         )
     }
 
@@ -127,14 +130,16 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val rule = dictionary.firstNotNullOfOrNull { (names, keywords) ->
             keywords.find(text)?.value?.let { names to it }
         }
-        val provisional = if (merchant == null && effectiveType == MovementType.EXPENSE) {
-            (if (product == null) DraftMerchantPhrase.location(raw) else product.merchant)?.takeUnless { candidate ->
+        val namedMerchant = if (product == null) DraftMerchantPhrase.location(raw) else product.merchant
+        val literal = if (merchant == null && effectiveType == MovementType.EXPENSE) {
+            (namedMerchant ?: DraftMerchantPhrase.payment(raw).takeIf { product == null })?.takeUnless { candidate ->
                 val name = normalize(candidate)
                 categories.any { normalize(it.name) == name } ||
                     context.accounts.any { account -> (account.aliases + account.name).any { normalize(it) == name } } ||
                     dictionary.any { (_, keywords) -> keywords.matches(name) }
             }
         } else null
+        val merchantSuggestion = literal?.let { DraftMerchantPhrase.suggest(it, context.merchantCatalog) }
         val alternatives = when {
             category != null -> emptyList()
             preferred.size > 1 -> preferred.map { it.id }
@@ -162,7 +167,8 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             note = product?.note ?: merchant?.name ?: ambiguousShop?.replaceFirstChar(Char::uppercaseChar)
                 ?: preferred.singleOrNull()?.name ?: rule?.second?.replaceFirstChar(Char::uppercaseChar).orEmpty(),
             merchantId = merchant?.id,
-            merchantProvisionalText = provisional,
+            merchantProvisionalText = literal.takeIf { namedMerchant != null || merchantSuggestion != null },
+            merchantSuggestion = merchantSuggestion,
             productNote = product?.note,
         )
     }
@@ -183,6 +189,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val note: String,
         val merchantId: String?,
         val merchantProvisionalText: String?,
+        val merchantSuggestion: DraftMerchantSuggestion?,
         val productNote: String?,
     ) {
         fun toDraft(today: LocalDate) = MovementDraft(
@@ -196,6 +203,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             note = note,
             merchantId = merchantId,
             merchantProvisionalText = merchantProvisionalText,
+            merchantSuggestion = merchantSuggestion,
             categoryAlternatives = alternatives,
             accountAlternatives = accountAlternatives,
         )

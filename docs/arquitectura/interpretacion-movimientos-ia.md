@@ -39,8 +39,10 @@ de 120 caracteres. La fecha usa ISO `AAAA-MM-DD`. Una interpretación aceptada d
       "fecha": "2026-11-20",
       "nota": null,
       "comercio": null,
+      "comercio_dicho": null,
       "producto": "Cebiche",
-      "confianza": 0.9
+      "confianza": 0.9,
+      "comercio_sugerido": null
     }
   ],
   "quota": { "code": null, "used": 1, "limit": 20, "reset_on": "2026-12-01" }
@@ -49,17 +51,46 @@ de 120 caracteres. La fecha usa ISO `AAAA-MM-DD`. Una interpretación aceptada d
 
 Se aceptan hasta cinco sugerencias. El tipo puede ser `gasto` o `ingreso`. El monto está expresado
 en unidades de la moneda indicada y admite hasta dos decimales. La confianza va de 0 a 1.
-Monto, categoría, cuenta, fecha, nota, comercio y producto pueden ser `null`. El servidor
-descarta categorías y cuentas ajenas a los catálogos enviados. Comprueba que el comercio
-(hasta 60 caracteres) y el producto (hasta 120) aparezcan como palabras de la frase. El
-comercio admite además la corrección de una errata por palabra de tres o más letras (una
-letra cambiada, añadida, quitada o dos letras contiguas intercambiadas, p. ej. "tlc" → TCL).
+Monto, categoría, cuenta, fecha, nota, comercio, comercio dicho, comercio sugerido y producto
+pueden ser `null`. El servidor descarta categorías y cuentas ajenas a los catálogos enviados.
+Comprueba que el producto (hasta 120 caracteres) y `comercio_dicho` (hasta 60) aparezcan como
+palabras completas de la frase, ignorando mayúsculas y acentos. Gemini envía en `comercio` el
+nombre canónico, de hasta 60 caracteres, y en `comercio_dicho` el fragmento que lo originó.
 Si se nombran una tienda y la marca del producto, la tienda identifica el comercio.
-La categoría se elige por el artículo y puede apoyarse en el rubro de la marca.
+La categoría se elige por el artículo y puede apoyarse en el rubro de la marca. Cuando el nombre
+parece mal transcrito, Gemini propone una marca real cercana que tenga relación con el artículo.
 
-Android resuelve el comercio contra el catálogo visible y propone el nombre para buscar
-logo si aún no figura allí. La nota de revisión muestra el producto cuando está identificado.
-Las respuestas anteriores que omiten ambos campos se siguen leyendo con valores `null`.
+La validación del comercio tiene tres niveles.
+
+- **Directo.** El nombre canónico coincide o corrige una errata por palabra de tres o más
+  letras (una letra cambiada, añadida, quitada o dos letras contiguas intercambiadas, p. ej.
+  «tlc» → TCL). Se devuelve en `comercio`. Si falta un fragmento literal válido, el servidor
+  puede validar el nombre directamente contra la frase con el mismo criterio.
+- **Sugerido.** Si requiere más cambios, el nombre canónico solo se devuelve en
+  `comercio_sugerido` cuando suena parecido al fragmento literal validado. Por ejemplo, en
+  «tele JSB» se devuelve `comercio` y `comercio_dicho` con «JSB», y
+  `comercio_sugerido` con «JVC». Los clientes anteriores reciben el comercio literal.
+- **Rechazado.** Si el nombre no cumple los criterios anteriores, `comercio` conserva el
+  fragmento literal validado o toma el valor `null` si no lo hay. Solo el nivel sugerido
+  rellena `comercio_sugerido`.
+
+La clave fonética se calcula igual en Android y en la función. Elimina acentos y separadores,
+convierte secuencias de nombres de letras en siglas («jota ese be» → JSB), aplica equivalencias
+del español como b/v, c/s/z, ll/y y qu/k, y colapsa letras repetidas. Las claves deben empezar
+por la misma letra y sus longitudes pueden diferir hasta en dos caracteres. La distancia OSA
+puede ser de hasta dos ediciones para claves cortas o de hasta un tercio de la longitud de la
+clave mayor, redondeado hacia arriba, si ese límite supera dos.
+
+Android comprueba primero el nombre sugerido contra el catálogo visible, que incluye comercios
+globales y privados. Si no aparece, usa `merchant-search` con sus límites y su caché habituales.
+Se exige una coincidencia inequívoca del nombre normalizado. Si no existe, la revisión conserva
+el comercio literal. En local, cuando el reconocimiento habitual no resuelve el comercio, una
+única coincidencia fonética del catálogo visible puede generar la misma sugerencia.
+El usuario elige la marca o mantiene el nombre dicho antes de guardar. Si acepta la marca,
+solo se guarda un alias al marcar «Recordar» y confirmar el movimiento, según las reglas de
+alias vigentes. La casilla empieza desmarcada. La nota de revisión muestra el producto cuando
+está identificado. Las respuestas anteriores que omiten los campos nuevos se siguen leyendo
+con valores `null`.
 
 | HTTP | Código | Significado |
 | --- | --- | --- |

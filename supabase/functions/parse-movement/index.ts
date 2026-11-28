@@ -116,6 +116,7 @@ const fields = {
   fecha: { ...label, format: "date" },
   nota: { ...label, maxLength: 300 },
   comercio: { ...label, maxLength: 60 },
+  comercio_dicho: { ...label, maxLength: 60 },
   producto: { ...label, maxLength: 120 },
   confianza: { type: "NUMBER", minimum: 0, maximum: 1 },
 };
@@ -141,7 +142,8 @@ const instruction = "Extrae movimientos financieros de una frase en español. " 
   "Devuelve monto en unidades de moneda, con hasta dos decimales. Usa null si falta un dato. " +
   "Resuelve fechas relativas respecto a fecha_hoy; si no se menciona fecha, usa null. " +
   "Distingue el artículo o servicio comprado (producto) de la tienda o marca (comercio). " +
-  "Usa palabras de la frase para ambos y null si no se mencionan. Si aparecen tienda y marca " +
+  "Copia en comercio_dicho el fragmento literal que identifica el comercio, incluso si está " +
+  "mal escrito o deletreado. Usa palabras de la frase para producto y null si no se mencionan. Si aparecen tienda y marca " +
   "del artículo, devuelve la tienda. Describe el producto con su tipo y detalles de material o " +
   "sabor, omitiendo marcas, tiendas, precios y medios de pago. Ejemplos: 'mochila Crepier' tiene " +
   "producto Mochila y comercio Crepier, 'celular Samsung en Ripley' tiene producto Celular y " +
@@ -154,8 +156,10 @@ const instruction = "Extrae movimientos financieros de una frase en español. " 
   "como 'cursor', 'netflix' o 'chatgpt', es el comercio, no el producto: devuélvelo como " +
   "comercio con su nombre propio, deja producto en null y clasifica por su rubro, p. ej. " +
   "Cursor es un editor de código con IA, Netflix streaming de video. " +
-  "Si una marca conocida aparece mal escrita, devuelve el comercio con su nombre correcto " +
-  "(p. ej. 'tlc' es TCL, 'samgsung' es Samsung), solo si la corrección es evidente. " +
+  "Si el nombre parece mal escrito o mal transcrito, devuelve en comercio la marca real " +
+  "más cercana que sea coherente con el artículo: 'tele JSB' sugiere JVC, que fabrica " +
+  "televisores, 'celular xiomi' sugiere Xiaomi y 'tlc' sugiere TCL. Si no hay una " +
+  "marca real razonablemente cercana y coherente, usa el texto de comercio_dicho en comercio. " +
   "Prioriza el contexto peruano si la moneda es PEN. " +
   "Por ejemplo, para Yopo en Perú el rubro es comida rápida, aunque la frase solo diga Yopo. " +
   "Elige la categoría más específica de la lista que encaje, o su categoría general disponible. " +
@@ -174,6 +178,60 @@ class ProviderHttpError extends Error {
 const labelWords = (value: string) =>
   value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
     .match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
+
+const letterNames = new Map(Object.entries({
+  a: "a",
+  be: "b",
+  ce: "c",
+  de: "d",
+  e: "e",
+  efe: "f",
+  ge: "g",
+  hache: "h",
+  i: "i",
+  jota: "j",
+  ka: "k",
+  ele: "l",
+  eme: "m",
+  ene: "n",
+  o: "o",
+  pe: "p",
+  cu: "q",
+  erre: "r",
+  ese: "s",
+  te: "t",
+  u: "u",
+  ve: "v",
+  uve: "v",
+  uve_doble: "w",
+  equis: "x",
+  ye: "y",
+  zeta: "z",
+}));
+
+function phoneticKey(value: string) {
+  const words = labelWords(value)
+    .replace(/(^| )(?:uve doble|doble uve|doble ve)(?= |$)/g, "$1uve_doble")
+    .split(" ");
+  const spelled = words.length > 1 || words[0] === "uve_doble";
+  const letters = spelled && words.every((word) => letterNames.has(word))
+    ? words.map((word) => letterNames.get(word)).join("")
+    : words.join("").replaceAll("_", "");
+  return letters.replaceAll("ph", "f").replaceAll("v", "b")
+    .replaceAll("z", "s").replace(/c(?=[ei])/g, "s")
+    .replaceAll("c", "k").replaceAll("qu", "k").replaceAll("ll", "y")
+    .replaceAll("h", "").replace(/^x/, "s").replace(/(.)\1+/gu, "$1");
+}
+
+function phoneticallyPlausible(spoken: string, canonical: string) {
+  const a = phoneticKey(spoken);
+  const b = phoneticKey(canonical);
+  if (!a || !b || a[0] !== b[0] || Math.abs(a.length - b.length) > 2) {
+    return false;
+  }
+  const length = Math.max(a.length, b.length);
+  return editDistance(a, b) <= Math.max(2, Math.ceil(length / 3));
+}
 
 // Optimal string alignment distance: counts one adjacent swap as one edit.
 function editDistance(a: string, b: string) {
@@ -218,12 +276,14 @@ function containsNear(phrase: string, words: string) {
   );
 }
 
-function groundedLabel(
-  value: unknown,
-  phrase: string,
-  maxLength: number,
-  allowTypos = false,
-) {
+function isNearLabel(spoken: string, canonical: string) {
+  const source = spoken.split(" ");
+  const target = canonical.split(" ");
+  return source.length === target.length &&
+    target.every((word, index) => nearWord(word, source[index]));
+}
+
+function cleanLabel(value: unknown, maxLength: number) {
   if (value === null) return null;
   if (typeof value !== "string" || [...value].length > maxLength) {
     throw new InvalidModelOutput();
@@ -232,8 +292,14 @@ function groundedLabel(
   if (!words || identifier.test(value) || /[\p{Cc}\p{Cf}]/u.test(value)) {
     return null;
   }
-  if (phrase.includes(` ${words} `)) return value.trim();
-  return allowTypos && containsNear(phrase, words) ? value.trim() : null;
+  return value.trim();
+}
+
+function groundedLabel(value: unknown, phrase: string, maxLength: number) {
+  const label = cleanLabel(value, maxLength);
+  return label !== null && phrase.includes(` ${labelWords(label)} `)
+    ? label
+    : null;
 }
 
 function validated(value: unknown, payload: Input) {
@@ -260,6 +326,14 @@ function validated(value: unknown, payload: Input) {
       typeof m.confianza !== "number" || !Number.isFinite(m.confianza) ||
       m.confianza < 0 || m.confianza > 1
     ) throw new InvalidModelOutput();
+    const spoken = groundedLabel(m.comercio_dicho, phrase, 60);
+    const canonical = cleanLabel(m.comercio, 60);
+    const direct = canonical !== null &&
+      (spoken === null
+        ? containsNear(phrase, labelWords(canonical))
+        : isNearLabel(labelWords(spoken), labelWords(canonical)));
+    const suggested = !direct && spoken !== null && canonical !== null &&
+      phoneticallyPlausible(spoken, canonical);
     return {
       tipo: m.tipo,
       monto: m.monto,
@@ -274,9 +348,11 @@ function validated(value: unknown, payload: Input) {
       nota: typeof m.nota === "string" && !identifier.test(m.nota)
         ? m.nota
         : null,
-      comercio: groundedLabel(m.comercio, phrase, 60, true),
+      comercio: direct ? canonical : spoken,
+      comercio_dicho: spoken,
       producto: groundedLabel(m.producto, phrase, 120),
       confianza: m.confianza,
+      comercio_sugerido: suggested ? canonical : null,
     };
   });
 }

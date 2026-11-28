@@ -3,6 +3,7 @@ package com.kipu.app.feature.movements.domain
 import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.categories.domain.MerchantSearchCandidate
+import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
 import com.kipu.app.feature.movements.domain.model.MovementType
 import java.time.LocalDate
 
@@ -45,6 +46,15 @@ data class DraftMerchant(
     val id: String?, val name: String, val categoryId: String?, val categoryPreferred: Boolean = false,
 )
 
+data class DraftMerchantSuggestion(
+    val spoken: String,
+    val name: String,
+    val catalogEntry: MerchantCatalogEntry? = null,
+    val candidate: MerchantSearchCandidate? = null,
+) {
+    val verified: Boolean get() = catalogEntry != null || candidate != null
+}
+
 data class MovementDraft(
     val type: MovementType = MovementType.EXPENSE,
     val amountMinor: Long? = null,
@@ -60,6 +70,8 @@ data class MovementDraft(
     val merchantProvisionalText: String? = null,
     val rememberCategory: Boolean = false,
     val merchantDiscovery: DraftMerchantDiscovery? = null,
+    val merchantSuggestion: DraftMerchantSuggestion? = null,
+    val confirmedMerchantAlias: String? = null,
 ) {
     fun status(field: DraftField): DraftStatus = when (field) {
         DraftField.TYPE -> if (typeIdentified) DraftStatus.OK else DraftStatus.MISSING
@@ -86,6 +98,7 @@ data class MovementDraftContext(
     val today: LocalDate,
     val categories: List<DraftCategory>,
     val accounts: List<DraftAccount>,
+    val merchantCatalog: List<MerchantCatalogEntry> = emptyList(),
     val resolveMerchant: (String, MovementType) -> DraftMerchant? = { _, _ -> null },
 )
 

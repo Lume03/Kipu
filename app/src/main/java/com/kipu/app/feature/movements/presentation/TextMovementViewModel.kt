@@ -7,9 +7,12 @@ import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.categories.domain.CategoriesRepository
 import com.kipu.app.feature.categories.domain.CategoryRules
+import com.kipu.app.feature.categories.domain.MerchantAliasRules
 import com.kipu.app.feature.categories.domain.MerchantDiscoveryRepository
 import com.kipu.app.feature.categories.domain.MerchantSearchCandidate
 import com.kipu.app.feature.categories.domain.model.MerchantId
+import com.kipu.app.feature.categories.domain.model.SourceMerchantText
+import com.kipu.app.feature.categories.domain.usecase.SaveMerchantAliasRule
 import com.kipu.app.feature.categories.domain.usecase.SetMerchantCategoryPreference
 import com.kipu.app.feature.movements.data.InterpretationStatus
 import com.kipu.app.feature.movements.data.MovementAiQuota
@@ -19,6 +22,7 @@ import com.kipu.app.feature.movements.data.TextMovementWriteException
 import com.kipu.app.feature.movements.data.TextMovementWriteIssue
 import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.DraftMerchantDiscovery
+import com.kipu.app.feature.movements.domain.DraftMerchantSuggestion
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.MovementDraft
 import com.kipu.app.feature.movements.domain.MovementDraftContext
@@ -27,8 +31,10 @@ import com.kipu.app.feature.movements.domain.model.MovementType
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,7 +62,8 @@ internal data class TextMovementState(
         get() = drafts.firstNotNullOfOrNull { it.blockingField }
 
     val searchingMerchant: Boolean get() = drafts.any { it.merchantDiscovery == DraftMerchantDiscovery.Searching }
-    val choosingMerchant: Boolean get() = drafts.any { it.merchantDiscovery is DraftMerchantDiscovery.Choices }
+    val choosingMerchant: Boolean
+        get() = drafts.any { it.merchantSuggestion != null || it.merchantDiscovery is DraftMerchantDiscovery.Choices }
 
     val canSave: Boolean
         get() = drafts.isNotEmpty() && !busy && !submitted && !possibleDuplicate && blockingField == null &&
@@ -76,6 +83,7 @@ class TextMovementViewModel @Inject constructor(
     private val categories: CategoriesRepository,
     private val setMerchantCategoryPreference: SetMerchantCategoryPreference,
     private val discovery: MerchantDiscoveryRepository,
+    private val saveMerchantAliasRule: SaveMerchantAliasRule,
 ) : ViewModel() {
     private val _state = MutableStateFlow(TextMovementState())
     internal val state = _state.asStateFlow()
@@ -88,7 +96,7 @@ class TextMovementViewModel @Inject constructor(
 
     private var expiry: Job? = null
     private var interpreting: Job? = null
-    private var discovering: Job? = null
+    private var discovering: CoroutineScope? = null
     private val owner: String? get() = (session.localAccess.value as? LocalAccess.Available)?.userId
 
     init {
@@ -148,6 +156,9 @@ class TextMovementViewModel @Inject constructor(
                     if (draft.merchantId == null && draft.merchantProvisionalText == null) draft
                     else draft.copy(merchantDiscovery = DraftMerchantDiscovery.Searching)
                 }
+                discovering = CoroutineScope(
+                    viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]),
+                )
                 _state.update {
                     it.copy(context = context, drafts = drafts, possibleDuplicate = false,
                         error = TextMovementError.UNRECOGNIZED.takeIf { result.drafts.isEmpty() },
@@ -187,7 +198,9 @@ class TextMovementViewModel @Inject constructor(
                         updated.merchantProvisionalText != draft.merchantProvisionalText
                     val choice = updated.merchantDiscovery.takeUnless { merchantChanged && it == draft.merchantDiscovery }
                     if (merchantChanged || choice != draft.merchantDiscovery || updated.categoryId != draft.categoryId ||
-                        updated.type != draft.type) updated.copy(rememberCategory = false, merchantDiscovery = choice) else updated
+                        updated.type != draft.type || updated.confirmedMerchantAlias != draft.confirmedMerchantAlias ||
+                        updated.merchantSuggestion != draft.merchantSuggestion
+                    ) updated.copy(rememberCategory = false, merchantDiscovery = choice) else updated
                 }
             },
                 possibleDuplicate = false, error = null)
@@ -205,13 +218,18 @@ class TextMovementViewModel @Inject constructor(
      * Sets or clears the merchant. Picking one also fills its usual category when the draft has none
      * yet (or was undecided between alternatives), the same as a merchant read from the phrase.
      */
-    fun selectMerchant(index: Int, merchantId: String?, merchantName: String?) {
+    fun selectMerchant(index: Int, merchantId: String?, merchantName: String?) =
+        selectMerchant(index, merchantId, merchantName, confirmedAlias = null)
+
+    private fun selectMerchant(index: Int, merchantId: String?, merchantName: String?, confirmedAlias: String?) {
         val context = _state.value.context ?: return
         updateDraft(index) { draft ->
             if (merchantId == null) return@updateDraft draft.copy(
                 merchantId = null,
                 merchantProvisionalText = merchantName?.trim()?.takeIf(String::isNotEmpty),
                 merchantDiscovery = null,
+                merchantSuggestion = null,
+                confirmedMerchantAlias = null,
             )
             val suggested = merchantName?.let { context.resolveMerchant(it, draft.type) }?.categoryId
                 ?.takeIf { id -> context.categories.any { it.id == id && (it.type == null || it.type == draft.type) } }
@@ -220,6 +238,8 @@ class TextMovementViewModel @Inject constructor(
                 merchantId = merchantId,
                 merchantProvisionalText = null,
                 merchantDiscovery = null,
+                merchantSuggestion = null,
+                confirmedMerchantAlias = confirmedAlias,
                 categoryId = if (fillCategory) suggested else draft.categoryId,
                 categoryAlternatives = if (fillCategory) emptyList() else draft.categoryAlternatives,
                 note = draft.note.ifBlank { merchantName.orEmpty() },
@@ -228,29 +248,47 @@ class TextMovementViewModel @Inject constructor(
     }
 
     private fun discoverMerchants(user: String, drafts: List<MovementDraft>) {
-        discovering = viewModelScope.launch {
-            coroutineScope {
-                drafts.filter { it.merchantDiscovery == DraftMerchantDiscovery.Searching }
-                    .distinctBy { it.merchantId to it.merchantProvisionalText }
-                    .forEach { original -> launch {
-                        val result = try {
-                            withTimeoutOrNull(9_000) { lookupMerchant(original) }
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (_: Exception) {
-                            null
-                        }
-                        if (owner == user) _state.update { current ->
-                            current.copy(drafts = current.drafts.map { draft ->
-                                if (draft.merchantDiscovery == DraftMerchantDiscovery.Searching &&
-                                    draft.merchantId == original.merchantId &&
-                                    draft.merchantProvisionalText == original.merchantProvisionalText
-                                ) draft.copy(merchantDiscovery = result) else draft
-                            })
-                        }
-                    } }
-            }
+        val review = discovering ?: return
+        drafts.filter { it.merchantDiscovery == DraftMerchantDiscovery.Searching }
+            .distinctBy { Triple(it.merchantId, it.merchantProvisionalText, it.merchantSuggestion) }
+            .forEach { original -> review.launch {
+                val suggestion = original.merchantSuggestion?.let {
+                    if (it.verified) it else merchantLookup { verifyMerchantSuggestion(it) }
+                }
+                val result = if (suggestion == null) merchantLookup { lookupMerchant(original) } else null
+                if (owner == user) _state.update { current ->
+                    current.copy(drafts = current.drafts.map { draft ->
+                        if (draft.merchantDiscovery == DraftMerchantDiscovery.Searching &&
+                            draft.merchantId == original.merchantId &&
+                            draft.merchantProvisionalText == original.merchantProvisionalText &&
+                            draft.merchantSuggestion == original.merchantSuggestion
+                        ) draft.copy(merchantDiscovery = result, merchantSuggestion = suggestion) else draft
+                    })
+                }
+            } }
+    }
+
+    private suspend fun <T> merchantLookup(lookup: suspend () -> T?): T? = try {
+        withTimeoutOrNull(9_000) { lookup() }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
+    }
+
+    private suspend fun verifyMerchantSuggestion(suggestion: DraftMerchantSuggestion): DraftMerchantSuggestion? {
+        val name = suggestion.name
+        val normalized = CategoryRules.normalizeText(name)
+        if (normalized.isBlank()) return null
+        val known = _state.value.context?.merchantCatalog.orEmpty().filter {
+            it.isActive && CategoryRules.normalizeText(it.name) == normalized
         }
+        if (known.isNotEmpty()) return known.singleOrNull()?.let { suggestion.copy(name = it.name, catalogEntry = it) }
+        if (name.length !in 2..60 || sensitiveMerchant.containsMatchIn(name)) return null
+        val candidate = discovery.searchInternet(name).singleOrNull {
+            CategoryRules.normalizeText(it.name) == normalized
+        } ?: return null
+        return suggestion.copy(candidate = candidate)
     }
 
     private suspend fun lookupMerchant(draft: MovementDraft): DraftMerchantDiscovery? {
@@ -271,17 +309,37 @@ class TextMovementViewModel @Inject constructor(
         return candidate?.let { DraftMerchantDiscovery.Selected(it) } ?: DraftMerchantDiscovery.Choices(candidates)
     }
 
-    internal fun chooseMerchantLogo(index: Int, candidate: MerchantSearchCandidate) = updateDraft(index) {
+    internal fun chooseMerchantLogo(index: Int, candidate: MerchantSearchCandidate, confirmedAlias: String? = null) = updateDraft(index) {
         it.copy(merchantId = candidate.merchantId, merchantProvisionalText = candidate.name.takeIf { candidate.merchantId == null },
-            merchantDiscovery = DraftMerchantDiscovery.Selected(candidate))
+            merchantDiscovery = DraftMerchantDiscovery.Selected(candidate), merchantSuggestion = null,
+            confirmedMerchantAlias = confirmedAlias)
     }
 
     internal fun choosePrivateMerchant(index: Int, name: String) = updateDraft(index) {
-        it.copy(merchantId = null, merchantProvisionalText = name.trim(), merchantDiscovery = DraftMerchantDiscovery.Private)
+        it.copy(merchantId = null, merchantProvisionalText = name.trim(), merchantDiscovery = DraftMerchantDiscovery.Private,
+            merchantSuggestion = null, confirmedMerchantAlias = null)
+    }
+
+    internal fun chooseMerchantSuggestion(index: Int) {
+        val suggestion = _state.value.drafts.getOrNull(index)?.merchantSuggestion ?: return
+        suggestion.catalogEntry?.let { selectMerchant(index, it.id.value, it.name, suggestion.spoken) }
+            ?: suggestion.candidate?.let { chooseMerchantLogo(index, it, suggestion.spoken) }
+    }
+
+    internal fun keepMerchantSuggestion(index: Int) {
+        val user = owner ?: return
+        val current = _state.value
+        val draft = current.drafts.getOrNull(index) ?: return
+        if (current.busy || draft.merchantSuggestion?.verified != true) return
+        updateDraft(index) { it.copy(merchantSuggestion = null, merchantDiscovery = DraftMerchantDiscovery.Searching) }
+        discoverMerchants(user, listOf(_state.value.drafts[index]))
     }
 
     internal suspend fun canRemember(draft: MovementDraft, merchantName: String?, categoryName: String?): Boolean {
         val user = owner ?: return false
+        if (draft.confirmedMerchantAlias != null) {
+            return categories.observePremiumVerified(UserId(user)).first() && owner == user
+        }
         if (draft.categoryId == null || merchantName == null) return false
         if (draft.merchantId == null) {
             return (draft.merchantDiscovery is DraftMerchantDiscovery.Selected || draft.merchantDiscovery == DraftMerchantDiscovery.Private) &&
@@ -353,11 +411,16 @@ class TextMovementViewModel @Inject constructor(
                     for (draft in drafts.filter { it.rememberCategory }) {
                         if (owner != user) break
                         val merchant = draft.merchantId ?: continue
-                        val category = draft.categoryId ?: continue
-                        learnRememberedCategory(
-                            UserId(user), RememberOption("", true, merchant, category),
-                            categories, setMerchantCategoryPreference,
-                        )
+                        val alias = draft.confirmedMerchantAlias
+                        if (alias != null) {
+                            learnRememberedAlias(UserId(user), MerchantId(merchant), alias)
+                        } else {
+                            val category = draft.categoryId ?: continue
+                            learnRememberedCategory(
+                                UserId(user), RememberOption("", true, merchant, category),
+                                categories, setMerchantCategoryPreference,
+                            )
+                        }
                     }
                 }
             } catch (error: CancellationException) {
@@ -370,6 +433,24 @@ class TextMovementViewModel @Inject constructor(
             } finally {
                 _state.update { it.copy(busy = false) }
             }
+        }
+    }
+
+    private suspend fun learnRememberedAlias(user: UserId, id: MerchantId, spoken: String) {
+        try {
+            if (!categories.observePremiumVerified(user).first() || owner != user.value) return
+            val merchant = categories.getMerchantById(id)?.takeIf { it.isActive } ?: return
+            val normalized = MerchantAliasRules.normalize(spoken)
+            val existing = categories.observeMerchantAliasRules(user).first().firstOrNull {
+                it.ownerId == user && it.deletedAt == null && it.normalizedPattern == normalized
+            }
+            if (owner == user.value && existing?.merchantId != id) {
+                saveMerchantAliasRule(user, SourceMerchantText(spoken), merchant, id, existing).getOrThrow()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            java.util.logging.Logger.getLogger("TextMovement").warning("Could not save merchant alias")
         }
     }
 

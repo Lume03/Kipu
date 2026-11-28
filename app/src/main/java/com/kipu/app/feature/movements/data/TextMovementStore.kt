@@ -118,7 +118,7 @@ class TextMovementStore @Inject constructor(
         val preferences = merchantPreferences.await()
         val merchantsById = catalog.filter { it.isActive }.associateBy { it.id }
         val classificationCategories = availableCategories.map { it.category }
-        MovementDraftContext(LocalDate.now(), assignments, accounts + cards) { text, type ->
+        MovementDraftContext(LocalDate.now(), assignments, accounts + cards, catalog) { text, type ->
             val alias = DraftMerchantPhrase.aliasCandidates(text)
                 .map { MerchantAliasRules.evaluate(user, it, aliasRules, merchantsById.keys) }
                 .firstOrNull { it != MerchantAliasEvaluation.NoMatch } ?: MerchantAliasEvaluation.NoMatch
@@ -157,7 +157,7 @@ class TextMovementStore @Inject constructor(
         val dao = database.movementDao()
         val ids = database.withTransaction {
             drafts.map { draft ->
-                require(draft.blockingField == null && draft.date <= now.toLocalDate())
+                require(draft.blockingField == null && draft.merchantSuggestion == null && draft.date <= now.toLocalDate())
                 val account = context.accounts.single { it.id == draft.accountId }
                 require(!account.isCredit || draft.type == MovementType.EXPENSE)
                 require(draft.currency == null || draft.currency == account.currency)
