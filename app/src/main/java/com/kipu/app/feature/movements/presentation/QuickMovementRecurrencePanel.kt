@@ -92,14 +92,22 @@ fun QuickRecurrencePanel(
                     if (dayOfMonth > 28) Text("Usa el último día en meses cortos", style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
                 }
                 "CUSTOM" -> {
-                    Stepper(config.customInterval.toString(), config.customInterval > 0, config.customInterval < config.customMax, "recurrence_interval",
-                        if (config.customUnit == "WEEK") "Una semana menos" else "Un mes menos",
-                        if (config.customUnit == "WEEK") "Una semana más" else "Un mes más",
+                    val unit = when (config.customUnit) {
+                        "DAY" -> "Un día"
+                        "WEEK" -> "Una semana"
+                        else -> "Un mes"
+                    }
+                    Stepper(config.customInterval.toString(), config.customInterval > 1, config.customInterval < config.customMax, "recurrence_interval",
+                        "$unit menos",
+                        "$unit más",
                         onMinus = { onChange(config.copy(customInterval = config.customInterval - 1)) },
                         onPlus = { onChange(config.copy(customInterval = config.customInterval + 1)) })
                     FlowRow(modifier = Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RecurrenceChip("Días", config.customUnit == "DAY", Modifier.testTag("recurrence_unit_day")) {
+                            onChange(config.copy(customUnit = "DAY"))
+                        }
                         RecurrenceChip("Semanas", config.customUnit == "WEEK", Modifier.testTag("recurrence_unit_week")) {
-                            onChange(config.copy(customUnit = "WEEK"))
+                            onChange(config.copy(customUnit = "WEEK", customInterval = config.customInterval.coerceAtMost(5200)))
                         }
                         RecurrenceChip("Meses", config.customUnit == "MONTH", Modifier.testTag("recurrence_unit_month")) {
                             onChange(config.copy(customUnit = "MONTH", customInterval = config.customInterval.coerceAtMost(1200)))

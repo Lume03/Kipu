@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalTaxi
@@ -302,7 +303,10 @@ internal fun TextMovementScreen(
                         val onReview: (() -> Unit)? = if (state.busy || action !is ActionProposal.Draft) null else ({
                             viewModel.handOffAction(action)?.let { onActionForm(action, it) }
                         })
-                        TextActionCard(action, requireNotNull(state.context), onReview = onReview)
+                        TextActionCard(
+                            action, requireNotNull(state.context), onReview = onReview,
+                            onMerchantChoice = { if (action is ActionProposal.Draft) viewModel.resolveActionMerchant(action, it) },
+                        )
                     }
                     state.drafts.forEachIndexed { index, draft ->
                         if (state.drafts.size > 1) {
@@ -586,6 +590,7 @@ private val suggestions = listOf(
     Triple(R.string.text_movement_example_goal, R.string.text_movement_suggestion_goal, Icons.Rounded.Savings),
     Triple(R.string.text_movement_example_budget, R.string.text_movement_suggestion_budget, Icons.Rounded.PieChart),
     Triple(R.string.text_movement_example_debt, R.string.text_movement_suggestion_debt, Icons.AutoMirrored.Rounded.ReceiptLong),
+    Triple(R.string.text_movement_example_subscription, R.string.text_movement_suggestion_subscription, Icons.Rounded.Autorenew),
 )
 
 private val recognitionHints = listOf(

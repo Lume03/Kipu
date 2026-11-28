@@ -278,7 +278,10 @@ fun QuickMovementBottomSheet(
             onOpenDatePicker = { showDatePicker = true },
             onToggleMoreDetails = viewModel::onToggleMoreDetails,
             onRegisterRecurrenceChanged = viewModel::onRegisterRecurrenceChanged,
-            onOpenRecurrenceForm = { recurrenceViewModel.clearSavedRule(); createRecurrence = true },
+            onRecurrenceConfigChanged = viewModel::onRecurrenceConfigChanged,
+            onOpenRecurrenceForm = if (uiState.isRecurringExpenseDraft) null else {
+                { recurrenceViewModel.clearSavedRule(); createRecurrence = true }
+            },
             onSave = viewModel::onSave,
             onCreditPurchaseDraftChanged = viewModel::onCreditPurchaseDraftChanged,
             onClose = onDismissRequest,
@@ -559,7 +562,7 @@ fun QuickMovementContent(
                     MovementType.EXPENSE to stringResource(R.string.movement_type_expense),
                     MovementType.INCOME to stringResource(R.string.movement_type_income),
                     MovementType.TRANSFER to stringResource(R.string.movement_type_transfer),
-                )
+                ).filter { (type, _) -> !uiState.requiresCreditCard || type == MovementType.EXPENSE }
                 val gap = 8.dp
                 val cellWidth = (maxWidth - gap * (labels.size - 1)) / labels.size
                 val textMeasurer = rememberTextMeasurer()
@@ -787,7 +790,7 @@ fun QuickMovementContent(
             val sourceTitle = selectedSourceAccount?.alias
                 ?: selectedSourceCard?.alias
                 ?: selectedSourceCard?.let { "${it.issuer} ${it.network.name}" }
-                ?: "Seleccionar cuenta"
+                ?: if (uiState.requiresCreditCard) "Seleccionar tarjeta de crédito" else "Seleccionar cuenta"
             val sourceSubtitle = selectedSourceAccount?.let { account ->
                 val balance = accountBalances[account.linkedAccountId?.value ?: account.id.value]?.let { if (balanceMasked) "••••" else formatMoneyInline(it) } ?: "no disponible"
                 if (uiState.accountError != null) "Saldo: $balance · Insuficiente"
@@ -1097,7 +1100,7 @@ fun QuickMovementContent(
                                 .testTag("input_note"),
                         )
                     }
-                    CalmEmeraldSelectionRow(
+                    if (!uiState.requiresCreditCard) CalmEmeraldSelectionRow(
                         icon = Icons.Default.Link,
                         iconContainer = emeraldColors.transferBg,
                         iconTint = emeraldColors.transferBlue,
@@ -1113,7 +1116,7 @@ fun QuickMovementContent(
                             contentDescription = "Vincular: ${applicationLabel.substringBefore(" (")}, ${applicationName ?: "sin vincular"}"
                         },
                     )
-                    if (showExpenseOptions && onOpenRecurrenceForm != null) {
+                    if (showExpenseOptions && onOpenRecurrenceForm != null && !uiState.requiresCreditCard) {
                         OutlinedButton(onClick = onOpenRecurrenceForm, modifier = Modifier.fillMaxWidth().testTag("quick_register_recurrence")) {
                             Text("Programar suscripción / pago recurrente")
                         }
@@ -1269,7 +1272,8 @@ fun QuickMovementContent(
 
     if (showSourceAccountPicker) {
         val sourceAccounts = uiState.availableAccounts.filter { account ->
-            sourceAccountPickerCurrency == null || account.currency.name == sourceAccountPickerCurrency
+            !uiState.requiresCreditCard &&
+                (sourceAccountPickerCurrency == null || account.currency.name == sourceAccountPickerCurrency)
         }
         val sourceCards = uiState.availableCreditCards.filter { card ->
             uiState.selectedApplicationId == null &&
@@ -1299,7 +1303,11 @@ fun QuickMovementContent(
             cardDebts = creditCardDebts,
             cardAvailableCredits = creditCardAvailableCredits,
             mostUsedAccountId = mostUsedAccountId,
-            title = if (uiState.type == MovementType.INCOME) "Seleccionar cuenta destino" else "Seleccionar cuenta",
+            title = when {
+                uiState.requiresCreditCard -> "Seleccionar tarjeta de crédito"
+                uiState.type == MovementType.INCOME -> "Seleccionar cuenta destino"
+                else -> "Seleccionar cuenta"
+            },
             onAccountIdSelected = onSourceAccountSelected,
             onCardIdSelected = onSourceCardSelected,
             subtitle = sourceAccountPickerCurrency?.let { "Elige un instrumento en $it" }
@@ -1309,6 +1317,7 @@ fun QuickMovementContent(
                 sourceAccountPickerCurrency = null
                 onNavigateToNewAccount()
             },
+            showNewAccountAction = !uiState.requiresCreditCard,
         )
     }
 

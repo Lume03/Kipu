@@ -2,7 +2,7 @@ package com.kipu.app.feature.movements.domain
 
 import com.kipu.app.feature.categories.domain.MerchantAliasRules
 
-internal enum class LocalIntent { MOVIMIENTOS, TRANSFERENCIA, META, PRESUPUESTO, DEUDA, AMBIGUA }
+internal enum class LocalIntent { MOVIMIENTOS, TRANSFERENCIA, META, PRESUPUESTO, DEUDA, SUSCRIPCION, COMPRA_EN_CUOTAS, AMBIGUA }
 
 internal object LocalIntentClassifier {
     private val goal = Regex("""\b(?:ahorrar para|quiero ahorrar|quiero juntar|juntar para|meta(?! ads\b)|plan de ahorro)\b|^(?:un )?fondo de emergencia\b|^(?:(?:quiero(?: (?:crear|hacer))?|crea|crear) (?:un )?|(?:un|mi|nuevo) )?plan(?: para\b|$)""")
@@ -45,7 +45,10 @@ internal object LocalIntentClassifier {
     private fun intentText(phrase: String): String {
         val text = MerchantAliasRules.normalize(phrase)
         val note = actionNote.find(text) ?: return text
-        return text.substring(0, note.range.first).takeIf { isTransfer(it) || opensDebt(it) || loan.containsMatchIn(it) } ?: text
+        return text.substring(0, note.range.first).takeIf {
+            isTransfer(it) || opensDebt(it) || loan.containsMatchIn(it) ||
+                LocalPurchaseAndSubscription.isPurchase(it) || LocalPurchaseAndSubscription.isSubscription(it)
+        } ?: text
     }
 
     private fun match(text: String, allowImplicitDebt: Boolean = true): List<LocalIntent> = buildList {
@@ -53,14 +56,22 @@ internal object LocalIntentClassifier {
         if (budget.containsMatchIn(text)) add(LocalIntent.PRESUPUESTO)
         if (opensDebt(text) || (allowImplicitDebt && loan.containsMatchIn(text) && !isInstallmentMovement(text))) add(LocalIntent.DEUDA)
         if (isTransfer(text)) add(LocalIntent.TRANSFERENCIA)
+        if (!opensDebt(text) && !loan.containsMatchIn(text)) {
+            if (LocalPurchaseAndSubscription.isPurchase(text)) add(LocalIntent.COMPRA_EN_CUOTAS)
+            else if (!isTransfer(text) && !goal.containsMatchIn(text) && !budget.containsMatchIn(text) &&
+                LocalPurchaseAndSubscription.isSubscription(text)) add(LocalIntent.SUSCRIPCION)
+        }
     }
 
     private fun isMixed(text: String): Boolean {
         val kinds = mutableSetOf<LocalIntent>()
         val allowImplicitDebt = !isInstallmentMovement(text)
-        for (part in text.split(clause).map(String::trim)) {
+        val clauses = text.split(clause).map(String::trim)
+        for ((index, part) in clauses.withIndex()) {
             if (LocalIntent.DEUDA in kinds && priorInstallments.containsMatchIn(part)) continue
-            kinds += match(part, allowImplicitDebt).ifEmpty {
+            val cadenceContinuation = clauses.getOrNull(index + 1)?.let(LocalPurchaseAndSubscription::isCadenceContinuation) == true
+            val withCadence = if (cadenceContinuation) "$part ${clauses[index + 1]}" else part
+            kinds += match(withCadence, allowImplicitDebt).ifEmpty {
                 listOfNotNull(LocalIntent.MOVIMIENTOS.takeIf {
                     movement.containsMatchIn(part) || isInstallmentMovement(part)
                 })

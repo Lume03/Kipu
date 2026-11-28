@@ -129,6 +129,35 @@ los campos editables. Los límites del plan Free se muestran con las hojas exist
 - Documentación: contrato nuevo en `docs/arquitectura/`, nota en la spec 011 (captura) y en
   `docs/producto/backlog.md`.
 
+## F9 — Suscripciones y compras en cuotas
+
+Este incremento incorpora la fase posterior de recurrencias y cubre la compra financiada detectada
+en QA. Voz y texto usan los mismos borradores.
+**Revisar y crear** abre el formulario existente. El guardado aplica las validaciones y los límites
+vigentes de cada plan. Si hace falta IA, la interpretación usa la cuota compartida.
+[Resumen de QA](../qa/acciones-voz-texto-2026-11-28/qa-resumen.md)
+
+- «Tengo Claude y pago 80 soles aproximadamente, sería cada 28» abre **Nueva suscripción / pago
+  recurrente**. Se propone monto aproximado y frecuencia mensual en el día 28. La próxima fecha
+  incluye hoy si coincide. «Cada 28 días» y «quincenal» se traducen a intervalos personalizados de
+  28 y 15 días. «Cada 2 meses» usa un intervalo de dos meses. Semanal, mensual y anual usan las
+  frecuencias existentes. La tarjeta muestra el periodo antes de navegar. Sin día expreso, el
+  formulario propone hoy como primera fecha y conserva el aviso de dos días.
+- Los ingresos periódicos como «Me pagan 3000 de sueldo cada 30» usan la misma hoja con el concepto
+  del ingreso y una cuenta líquida. Los gastos aislados siguen en el flujo de movimientos.
+  «Pagué 80 de Claude hoy y es mensual» abre el gasto manual con **Repetir este gasto** activado
+  para una cuenta líquida. El registro del gasto con tarjeta conserva las condiciones vigentes del
+  formulario, que limita la repetición en línea a cuentas líquidas.
+- «Compré una tele en 12 cuotas de 100 con mi Visa» abre el gasto de tarjeta con principal
+  propuesto de 1200 y 12 cuotas. Un total explícito tiene prioridad. Si la frase solo da la cuota
+  y declara intereses, el formulario pide el principal para evitar financiar intereses dos veces.
+  La TEA dictada se propone como tasa ingresada por la persona y «sin intereses» como financiación
+  sin interés. Si falta tarjeta elegible, se deja por elegir. Si se identifica un instrumento
+  no crediticio, la tarjeta de revisión señala ese caso.
+- El traspaso consume un borrador por propietario. Los identificadores de cuenta y los datos de
+  la frase quedan en el estado del formulario. Guardar una suscripción crea su regla y primer pago
+  esperado. Guardar la compra usa el flujo existente de tarjeta y su simulador.
+
 ## Orden, delegación y forma de trabajo
 
 ### Roles

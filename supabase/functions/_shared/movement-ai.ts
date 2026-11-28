@@ -323,6 +323,27 @@ export function confidence(value: unknown): value is number {
     value >= 0 && value <= 1;
 }
 
+export function groundedMerchant(
+  spokenValue: unknown,
+  canonicalValue: unknown,
+  phrase: string,
+  requireSpoken = false,
+) {
+  const spoken = groundedLabel(spokenValue, phrase, 60);
+  const canonical = cleanLabel(canonicalValue, 60);
+  const direct = canonical !== null &&
+    (spoken === null
+      ? !requireSpoken && containsNear(phrase, labelWords(canonical))
+      : isNearLabel(labelWords(spoken), labelWords(canonical)));
+  const suggested = !direct && spoken !== null && canonical !== null &&
+    phoneticallyPlausible(spoken, canonical);
+  return {
+    comercio: direct ? canonical : spoken,
+    comercio_dicho: spoken,
+    comercio_sugerido: suggested ? canonical : null,
+  };
+}
+
 export function validateMovements(value: unknown, payload: Input) {
   if (
     !record(value) || Object.keys(value).length !== 1 ||
@@ -343,14 +364,11 @@ export function validateMovements(value: unknown, payload: Input) {
         (typeof m.nota !== "string" || [...m.nota].length > 300)) ||
       !confidence(m.confianza)
     ) throw new InvalidModelOutput();
-    const spoken = groundedLabel(m.comercio_dicho, phrase, 60);
-    const canonical = cleanLabel(m.comercio, 60);
-    const direct = canonical !== null &&
-      (spoken === null
-        ? containsNear(phrase, labelWords(canonical))
-        : isNearLabel(labelWords(spoken), labelWords(canonical)));
-    const suggested = !direct && spoken !== null && canonical !== null &&
-      phoneticallyPlausible(spoken, canonical);
+    const { comercio, comercio_dicho, comercio_sugerido } = groundedMerchant(
+      m.comercio_dicho,
+      m.comercio,
+      phrase,
+    );
     return {
       tipo: m.tipo,
       monto: m.monto,
@@ -365,11 +383,11 @@ export function validateMovements(value: unknown, payload: Input) {
       nota: typeof m.nota === "string" && !identifier.test(m.nota)
         ? m.nota
         : null,
-      comercio: direct ? canonical : spoken,
-      comercio_dicho: spoken,
+      comercio,
+      comercio_dicho,
       producto: groundedLabel(m.producto, phrase, 120),
       confianza: m.confianza,
-      comercio_sugerido: suggested ? canonical : null,
+      comercio_sugerido,
     };
   });
 }

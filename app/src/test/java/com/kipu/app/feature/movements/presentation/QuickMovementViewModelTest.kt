@@ -3,6 +3,12 @@ package com.kipu.app.feature.movements.presentation
 import androidx.lifecycle.SavedStateHandle
 import com.kipu.app.core.navigation.ActionDraftHandoff
 import com.kipu.app.feature.movements.domain.ActionProposal
+import com.kipu.app.feature.movements.domain.DraftAccount
+import com.kipu.app.feature.movements.domain.LocalActionExtractor
+import com.kipu.app.feature.movements.domain.LocalIntentClassifier
+import com.kipu.app.feature.movements.domain.LocalRuleParser
+import com.kipu.app.feature.movements.domain.creditPhraseCases
+import com.kipu.app.feature.movements.domain.textDraftTestContext
 import io.mockk.verify
 import java.time.LocalDate
 import java.time.ZoneId
@@ -204,6 +210,98 @@ class QuickMovementViewModelTest {
             assertNull(state.selectedSourceAccountId)
             assertNull(state.selectedDestinationAccountId)
         }
+    }
+
+    @Test
+    fun `dictated installment purchases prefill the existing credit terms and remain editable`() = runTest {
+        val visa = fakeInstrumentsRepo.creditCard.id
+        val context = textDraftTestContext.copy(accounts = listOf(
+            DraftAccount(visa.value, "BCP Visa", Currency.PEN, isCredit = true, network = "Visa"),
+            DraftAccount(testAccountId.value, "BCP Sueldo", Currency.PEN, listOf("BCP"), accountType = AccountType.SAVINGS),
+        ))
+        val parser = LocalRuleParser()
+        for ((index, case) in creditPhraseCases.withIndex()) {
+            val draft = LocalActionExtractor.extract(
+                LocalIntentClassifier.classify(case.phrase), case.phrase, context, parser, Currency.PEN,
+            ) as ActionProposal.CreditInstallmentPurchase
+            val id = "credit-$index"
+            val handoff = mockk<ActionDraftHandoff> { every { take(id, testUserId.value) } returns draft }
+            val saved = SavedStateHandle(mapOf("draft" to "expense-$id"))
+            val vm = newViewModel(saved, handoff)
+            advanceUntilIdle()
+            val form = vm.uiState.value
+            assertEquals(case.phrase, MovementType.EXPENSE, form.type)
+            assertEquals(case.phrase, draft.cardId, form.selectedSourceCardId)
+            assertNull(form.selectedSourceAccountId)
+            assertTrue(form.requiresCreditCard)
+            assertEquals(case.total?.let { java.math.BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty(), form.amountText)
+            assertEquals(PurchaseType.INSTALLMENTS, form.creditPurchaseDraft.purchaseType)
+            assertEquals(case.count.toString(), form.creditPurchaseDraft.installmentsText)
+            assertEquals(if (case.interestFree) Financing.INTEREST_FREE else Financing.WITH_INTEREST, form.creditPurchaseDraft.financing)
+
+            vm.onCreditPurchaseDraftChanged(form.creditPurchaseDraft.copy(installmentsText = "4"))
+            advanceUntilIdle()
+            val restored = newViewModel(SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) }), handoff)
+            advanceUntilIdle()
+            assertEquals("4", restored.uiState.value.creditPurchaseDraft.installmentsText)
+            verify(exactly = 1) { handoff.take(id, testUserId.value) }
+        }
+        assertTrue(fakeInstrumentsRepo.confirmedPurchases.isEmpty())
+    }
+
+    @Test
+    fun `a noncredit instrument cannot save the installment purchase and first card selection retains dictated TEA`() = runTest {
+        val phrase = "Compré una tele de 1200 en 12 cuotas con mi BCP TEA 22,5%"
+        val context = textDraftTestContext.copy(accounts = listOf(
+            DraftAccount(testAccountId.value, "BCP Sueldo", Currency.PEN, listOf("BCP"), accountType = AccountType.SAVINGS),
+        ))
+        val draft = LocalActionExtractor.extract(
+            LocalIntentClassifier.classify(phrase), phrase, context, LocalRuleParser(), Currency.PEN,
+        ) as ActionProposal.CreditInstallmentPurchase
+        val handoff = mockk<ActionDraftHandoff> { every { take("credit", testUserId.value) } returns draft }
+        val vm = newViewModel(SavedStateHandle(mapOf("draft" to "expense-credit")), handoff)
+        advanceUntilIdle()
+        vm.onSourceAccountSelected(testAccountId.value)
+        vm.onSave()
+        assertNull(vm.uiState.value.selectedSourceAccountId)
+        assertEquals("Selecciona una tarjeta de crédito", vm.uiState.value.accountError)
+        vm.onSourceCardSelected(fakeInstrumentsRepo.creditCard.id.value)
+        advanceUntilIdle()
+        assertEquals("22.5", vm.uiState.value.creditPurchaseDraft.teaPercentText)
+        assertNotNull(vm.uiState.value.creditPurchaseSimulation)
+        assertTrue(fakeInstrumentsRepo.confirmedPurchases.isEmpty())
+        vm.onCategorySelected(vm.uiState.value.availableCategories.first { it.id == testCategoryId.value })
+        vm.onSave()
+        advanceUntilIdle()
+        val purchase = fakeInstrumentsRepo.confirmedPurchases.single()
+        assertEquals(120_000L, purchase.amount.minorUnits)
+        assertEquals(12, purchase.terms?.installmentsCount)
+        assertEquals(2250, purchase.terms?.teaBps)
+        assertTrue(fakeMovementRepo.registeredCommands.isEmpty())
+    }
+
+    @Test
+    fun `a paid recurring phrase activates repeat and restores its configuration`() = runTest {
+        val phrase = "Pagué 80 de Claude hoy y es mensual"
+        val draft = LocalActionExtractor.extract(
+            LocalIntentClassifier.classify(phrase), phrase, textDraftTestContext, LocalRuleParser(), Currency.PEN,
+        ) as ActionProposal.Subscription
+        val handoff = mockk<ActionDraftHandoff> { every { take("paid", testUserId.value) } returns draft }
+        val saved = SavedStateHandle(mapOf("draft" to "expense-paid"))
+        val vm = newViewModel(saved, handoff)
+        advanceUntilIdle()
+        val form = vm.uiState.value
+        assertEquals(MovementType.EXPENSE, form.type)
+        assertTrue(form.isRecurringExpenseDraft)
+        assertTrue(form.registerRecurrenceAfterSave)
+        assertEquals("MONTHLY", form.recurrenceConfig.frequency)
+        assertEquals("80.00", form.amountText)
+        assertEquals("Claude", form.merchantProvisionalText)
+        assertNull(form.selectedSourceAccountId)
+        val restored = newViewModel(SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) }), handoff)
+        advanceUntilIdle()
+        assertTrue(restored.uiState.value.registerRecurrenceAfterSave)
+        verify(exactly = 1) { handoff.take("paid", testUserId.value) }
     }
 
     @Test

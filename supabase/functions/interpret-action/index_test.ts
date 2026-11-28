@@ -26,6 +26,7 @@ const empty = {
   meta: null,
   presupuesto: null,
   deuda: null,
+  suscripcion: null,
 };
 const transfer = {
   monto: 200,
@@ -65,6 +66,19 @@ const debt = {
   fecha_vencimiento: null,
   cuenta: null,
   cuotas: installments,
+  confianza: 0.9,
+};
+const subscription = {
+  comercio: "Claude",
+  comercio_dicho: "Claude",
+  monto: 80,
+  aproximado: true,
+  cuenta: null,
+  categoria: null,
+  frecuencia: "mensual",
+  intervalo: 1,
+  proxima_fecha: null,
+  ingreso: false,
   confianza: 0.9,
 };
 function action<K extends keyof typeof empty>(kind: K, draft: object) {
@@ -131,6 +145,126 @@ async function bodyFor(output: unknown, texto = input.texto) {
   assertEquals(response.status, 200);
   return response.json();
 }
+
+Deno.test("subscription grounds the merchant, date, account and category and consumes the shared quota", async () => {
+  const output = action("suscripcion", {
+    ...subscription,
+    cuenta: "BCP",
+    categoria: "Comida",
+  });
+  const app = harness([output]);
+  const response = await app.request("POST", {
+    ...input,
+    texto:
+      "Tengo Claude y pago 80 soles aproximadamente con BCP, sería cada 28",
+  });
+  assertEquals(response.status, 200);
+  const result = await response.json();
+  assertEquals(result.accion, "suscripcion");
+  assertEquals(result.suscripcion.comercio, "Claude");
+  assertEquals(result.suscripcion.cuenta, "BCP");
+  assertEquals(result.suscripcion.categoria, "Comida");
+  assertEquals(result.suscripcion.aproximado, true);
+  assertEquals(result.suscripcion.dia_mes, 28);
+  assertEquals(result.suscripcion.proxima_fecha, "2026-11-28");
+  assertEquals(result.quota, allowed);
+  assertEquals(app.actions, ["consume"]);
+});
+
+Deno.test("subscriptions distinguish a recurring calendar day from elapsed days and support recurring income", async () => {
+  for (
+    const [text, frequency, count, dayOfMonth, date, income] of [
+      ["Pago Claude 80 cada 28 días", "dias", 28, null, null, false],
+      ["Pago Claude 80 quincenal", "dias", 15, null, null, false],
+      ["Pago Claude 80 cada 2 meses", "meses", 2, null, null, false],
+      ["Pago Claude 80 el 5 de cada mes", "mensual", 1, 5, "2026-12-05", false],
+      ["Pago Claude 80 los 28", "mensual", 1, 28, "2026-11-28", false],
+      [
+        "Me pagan 3000 de sueldo cada 30 con mi Visa",
+        "mensual",
+        1,
+        30,
+        "2026-11-30",
+        true,
+      ],
+    ] as const
+  ) {
+    const result = (await bodyFor(
+      action("suscripcion", {
+        ...subscription,
+        comercio: income ? "sueldo" : "Claude",
+        comercio_dicho: income ? "sueldo" : "Claude",
+        cuenta: "Visa",
+        categoria: "Comida",
+      }),
+      text,
+    )).suscripcion;
+    assertEquals(result.frecuencia, frequency);
+    assertEquals(result.intervalo, count);
+    assertEquals(result.dia_mes, dayOfMonth);
+    assertEquals(result.proxima_fecha, date);
+    assertEquals(result.ingreso, income);
+    assertEquals(result.aproximado, false);
+    assertEquals(result.cuenta, null);
+    if (income) assertEquals(result.categoria, null);
+  }
+});
+
+Deno.test("subscription rejects invalid provider fields and discards ungrounded labels", async () => {
+  const invalid = [
+    { frecuencia: "diaria" },
+    { intervalo: 0 },
+    { intervalo: 366 },
+    { intervalo: 1.5 },
+    { proxima_fecha: "2026-02-30" },
+  ];
+  for (const fields of invalid) {
+    const app = harness([
+      action("suscripcion", { ...subscription, ...fields }),
+    ]);
+    const response = await app.request("POST", {
+      ...input,
+      texto: "Pago Claude 80 cada mes",
+    });
+    assertEquals(response.status, 502);
+  }
+  const ungrounded = await bodyFor(
+    action("suscripcion", {
+      ...subscription,
+      cuenta: "Otra",
+      categoria: "Inexistente",
+    }),
+    "Pago Netflix 80 cada mes",
+  );
+  assertEquals(ungrounded.suscripcion.comercio, null);
+  assertEquals(ungrounded.suscripcion.cuenta, null);
+  assertEquals(ungrounded.suscripcion.categoria, null);
+  const suggestion = await bodyFor(
+    action("suscripcion", {
+      ...subscription,
+      comercio: "JVC",
+      comercio_dicho: "JSB",
+    }),
+    "Pago JSB 80 cada mes",
+  );
+  assertEquals(suggestion.suscripcion.comercio, "JSB");
+  assertEquals(suggestion.suscripcion.comercio_sugerido, "JVC");
+});
+
+Deno.test("a recurring confirmation can finish the same expense but a separate action is rejected", async () => {
+  const candidate = action("suscripcion", subscription);
+  const completed = await bodyFor(
+    candidate,
+    "Pagué 80 de Claude hoy y es mensual",
+  );
+  assertEquals(completed.accion, "suscripcion");
+  const mixed = await bodyFor(
+    candidate,
+    "Pago Claude 80 cada mes y gasté 40 en comida",
+  );
+  assertEquals(mixed.motivo, "mixta");
+  assertEquals(mixed.suscripcion, null);
+});
 
 Deno.test("JWT gates interpretation but OPTIONS permits unauthenticated preflight", async () => {
   const app = harness();

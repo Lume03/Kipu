@@ -135,6 +135,8 @@ data class QuickMovementUiState(
     val isDateManuallySelected: Boolean = false,
     val note: String = "",
     val isFromActionDraft: Boolean = false,
+    val requiresCreditCard: Boolean = false,
+    val isRecurringExpenseDraft: Boolean = false,
     val isMoreDetailsExpanded: Boolean = false,
     val registerRecurrenceAfterSave: Boolean = false,
     val recurrenceConfig: QuickRecurrenceConfig = QuickRecurrenceConfig(),
@@ -489,6 +491,7 @@ class QuickMovementViewModel @Inject constructor(
     }
 
     fun onTypeSelected(type: MovementType) {
+        if (_uiState.value.requiresCreditCard && type != MovementType.EXPENSE) return
         val typeChanged = _uiState.value.type != type
         if (!typeChanged && _uiState.value.isFromActionDraft) return
         if (typeChanged) {
@@ -539,7 +542,7 @@ class QuickMovementViewModel @Inject constructor(
     }
 
     fun onApplicationSelected(id: String?) {
-        if (_uiState.value.isSaving || _uiState.value.selectedApplicationId == id) return
+        if (_uiState.value.isSaving || _uiState.value.requiresCreditCard || _uiState.value.selectedApplicationId == id) return
         _uiState.update { current -> current.copy(
             selectedApplicationId = id,
             selectedSourceCardId = if (id != null) null else current.selectedSourceCardId,
@@ -561,6 +564,7 @@ class QuickMovementViewModel @Inject constructor(
 
     fun onSourceAccountSelected(accountId: String) {
         _uiState.update { current ->
+            if (current.requiresCreditCard) return@update current
             val account = current.availableAccounts.find { it.id.value == accountId } ?: return@update current
             if (current.type == MovementType.INCOME && account.type == AccountType.TRANSPORT_CARD) return@update current
             current.copy(
@@ -596,7 +600,11 @@ class QuickMovementViewModel @Inject constructor(
                 accountError = null,
                 destinationAccountError = null,
                 selectedDestinationCardId = null,
-                creditPurchaseDraft = current.creditPurchaseDraft.forCard(card, creditProducts),
+                creditPurchaseDraft = current.creditPurchaseDraft.let { draft ->
+                    if (current.requiresCreditCard && draft.initializedCardId == null && draft.rateSource == PurchaseRateSource.USER_ENTERED) {
+                        draft.copy(initializedCardId = card.id.value)
+                    } else draft.forCard(card, creditProducts)
+                },
             )
         }
         loadCreditReferenceIfNeeded()
@@ -636,21 +644,77 @@ class QuickMovementViewModel @Inject constructor(
         if (appliedTo != null) {
             return if (appliedTo == owner) state.copy(isFromActionDraft = true) else QuickMovementUiState()
         }
-        val draft = actionDraftHandoff.take(id, owner) as? ActionProposal.Transfer
-        val occurredAt = draft?.date?.atStartOfDay(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
-        return state.copy(
-            type = MovementType.TRANSFER,
+        val draft = actionDraftHandoff.take(id.removePrefix("expense-"), owner) as? ActionProposal.Draft
+        val date = when (draft) {
+            is ActionProposal.Transfer -> draft.date
+            is ActionProposal.CreditInstallmentPurchase -> draft.date
+            is ActionProposal.Subscription -> draft.paidOn
+            else -> null
+        }
+        val zone = if (draft is ActionProposal.Subscription) com.kipu.app.core.di.LIMA_BUSINESS_ZONE else ZoneId.systemDefault()
+        val occurredAt = date?.atStartOfDay(zone)?.toInstant()?.toEpochMilli()
+        val base = state.copy(
             amountText = draft?.amountMinor?.let { java.math.BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty(),
             currency = draft?.currency?.name ?: state.currency,
-            selectedSourceAccountId = draft?.originId,
-            selectedDestinationAccountId = draft?.destinationId?.takeUnless { draft.destinationIsCard },
-            selectedDestinationCardId = draft?.destinationId?.takeIf { draft.destinationIsCard },
             occurredAt = occurredAt ?: state.occurredAt,
             isDateManuallySelected = occurredAt != null,
-            note = draft?.note.orEmpty(),
             isFromActionDraft = true,
-        ).also {
+        )
+        val prefill = when (draft) {
+            is ActionProposal.Transfer -> base.copy(
+                type = MovementType.TRANSFER,
+                selectedSourceAccountId = draft.originId,
+                selectedDestinationAccountId = draft.destinationId.takeUnless { draft.destinationIsCard },
+                selectedDestinationCardId = draft.destinationId.takeIf { draft.destinationIsCard },
+                note = draft.note.orEmpty(),
+            )
+            is ActionProposal.CreditInstallmentPurchase -> {
+                val terms = CreditPurchaseDraft(
+                    purchaseType = PurchaseType.INSTALLMENTS,
+                    financing = if (draft.interestFree) Financing.INTEREST_FREE else Financing.WITH_INTEREST,
+                    installmentsText = draft.installments?.toString().orEmpty(),
+                    teaPercentText = draft.teaPercentText.orEmpty(),
+                    rateSource = PurchaseRateSource.USER_ENTERED.takeIf { draft.teaPercentText != null },
+                    initializedCardId = draft.cardId,
+                )
+                base.copy(
+                    type = MovementType.EXPENSE,
+                    requiresCreditCard = true,
+                    selectedSourceCardId = draft.cardId,
+                    selectedCategoryId = draft.categoryId,
+                    selectedMerchantId = draft.merchant?.id,
+                    merchantName = draft.merchant?.name.orEmpty(),
+                    merchantProvisionalText = draft.merchant?.takeIf { it.id == null }?.name,
+                    note = draft.note.orEmpty(),
+                    isMoreDetailsExpanded = !draft.note.isNullOrBlank() || draft.merchant != null,
+                    creditPurchaseDraft = terms,
+                    creditPurchaseValidation = validateCreditPurchaseDraft(terms),
+                )
+            }
+            is ActionProposal.Subscription -> base.copy(
+                type = MovementType.EXPENSE,
+                isRecurringExpenseDraft = true,
+                selectedSourceAccountId = draft.accountId.takeUnless { draft.accountIsCredit },
+                selectedSourceCardId = draft.accountId.takeIf { draft.accountIsCredit },
+                selectedCategoryId = draft.categoryId,
+                selectedMerchantId = draft.merchant?.id,
+                merchantName = draft.merchant?.name.orEmpty(),
+                merchantProvisionalText = draft.merchant?.takeIf { it.id == null }?.name,
+                isMoreDetailsExpanded = true,
+                registerRecurrenceAfterSave = !draft.accountIsCredit,
+                recurrenceConfig = QuickRecurrenceConfig(
+                    frequency = draft.cadence?.frequency?.formValue ?: "MONTHLY",
+                    dayOfMonth = draft.cadence?.dayOfMonth,
+                    customInterval = draft.cadence?.interval ?: 1,
+                    customUnit = draft.cadence?.customUnit ?: "WEEK",
+                    amountMode = if (draft.approximate) "APPROXIMATE" else "FIXED",
+                ),
+            )
+            else -> base.copy(type = if (id.startsWith("expense-")) MovementType.EXPENSE else MovementType.TRANSFER)
+        }
+        return prefill.also {
             persistForm(it)
+            persistCreditPurchaseDraft(it.creditPurchaseDraft)
             savedStateHandle["movement.actionDraftOwner"] = owner
         }
     }
@@ -675,7 +739,10 @@ class QuickMovementViewModel @Inject constructor(
             isDateManuallySelected = savedStateHandle["movement.manualDate"] ?: false,
             note = savedStateHandle["movement.note"] ?: "",
             isMoreDetailsExpanded = savedStateHandle["movement.moreDetails"] ?: false,
-            registerRecurrenceAfterSave = false,
+            requiresCreditCard = savedStateHandle["movement.requiresCreditCard"] ?: false,
+            isRecurringExpenseDraft = savedStateHandle["movement.isRecurringExpenseDraft"] ?: false,
+            registerRecurrenceAfterSave = savedStateHandle.get<Boolean>("movement.isRecurringExpenseDraft") == true &&
+                savedStateHandle.get<Boolean>("movement.recurrence") == true,
             recurrenceConfig = QuickRecurrenceConfig(
                 frequency = savedStateHandle["movement.recurrence.frequency"] ?: "MONTHLY",
                 weekday = savedStateHandle["movement.recurrence.weekday"],
@@ -707,6 +774,8 @@ class QuickMovementViewModel @Inject constructor(
         savedStateHandle["movement.manualDate"] = state.isDateManuallySelected
         savedStateHandle["movement.note"] = state.note
         savedStateHandle["movement.moreDetails"] = state.isMoreDetailsExpanded
+        savedStateHandle["movement.requiresCreditCard"] = state.requiresCreditCard
+        savedStateHandle["movement.isRecurringExpenseDraft"] = state.isRecurringExpenseDraft
         savedStateHandle["movement.recurrence"] = state.registerRecurrenceAfterSave
         state.recurrenceConfig.let {
             savedStateHandle["movement.recurrence.frequency"] = it.frequency
@@ -1048,6 +1117,10 @@ class QuickMovementViewModel @Inject constructor(
             return
         }
 
+        if (state.requiresCreditCard && state.selectedSourceCardId == null) {
+            _uiState.update { it.copy(accountError = "Selecciona una tarjeta de crédito") }
+            return
+        }
         if (state.selectedSourceAccountId == null && state.selectedSourceCardId == null) {
             _uiState.update { it.copy(accountError = "Selecciona una cuenta o tarjeta de crédito") }
             return

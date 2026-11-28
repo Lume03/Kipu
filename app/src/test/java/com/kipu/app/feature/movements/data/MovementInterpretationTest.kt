@@ -9,6 +9,7 @@ import com.kipu.app.feature.movements.domain.DraftMerchant
 import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.MovementDraftContext
 import com.kipu.app.feature.movements.domain.LocalRuleParser
+import com.kipu.app.feature.movements.domain.SubscriptionFrequency
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.textDraftTestContext
 import io.mockk.coEvery
@@ -135,6 +136,26 @@ class MovementInterpretationTest {
             ActionProposal.Budget(Currency.PEN, 15_000, "Transporte", listOf("transport"), BudgetPeriodType.MONTHLY),
             result.proposal,
         )
+    }
+
+    @Test
+    fun subscriptionFallbackKeepsTheLocalAmountAndUsesTheSharedActionQuota() = runTest {
+        val phrase = "Mi suscripción de Netflix es 45"
+        coEvery { api.actionQuota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.interpretAction("owner", any()) } returns Json.decodeFromString<ActionAiResponse>(
+            """{"accion":"suscripcion","suscripcion":{"comercio":"Netflix","comercio_dicho":"Netflix","monto":1,
+                "frecuencia":"mensual","intervalo":1},"quota":{"used":1,"limit":20}}""",
+        )
+        val result = interpret(phrase)
+        val subscription = result.proposal as ActionProposal.Subscription
+        assertEquals(InterpretationStatus.AI, result.status)
+        assertEquals(quota.copy(used = 1), result.quota)
+        assertEquals("Netflix", subscription.merchant?.name)
+        assertEquals(4_500L, subscription.amountMinor)
+        assertEquals(SubscriptionFrequency.MONTHLY, subscription.cadence?.frequency)
+        coVerify(exactly = 1) { api.actionQuota("owner") }
+        coVerify(exactly = 1) { api.interpretAction("owner", any()) }
+        coVerify(exactly = 0) { api.parse(any(), any()) }
     }
 
     @Test

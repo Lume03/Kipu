@@ -11,9 +11,13 @@ import com.kipu.app.feature.goals.presentation.GoalIdea
 import com.kipu.app.feature.movements.domain.ActionProposal
 import com.kipu.app.feature.movements.domain.DraftAccount
 import com.kipu.app.feature.movements.domain.DraftAccountMatcher
+import com.kipu.app.feature.movements.domain.DraftMerchantSuggestion
 import com.kipu.app.feature.movements.domain.LocalActionExtractor
+import com.kipu.app.feature.movements.domain.LocalPurchaseAndSubscription
 import com.kipu.app.feature.movements.domain.MAX_ACTION_AMOUNT_MINOR
 import com.kipu.app.feature.movements.domain.MovementDraftContext
+import com.kipu.app.feature.movements.domain.SubscriptionCadence
+import com.kipu.app.feature.movements.domain.SubscriptionFrequency
 import com.kipu.app.feature.movements.domain.UnsupportedActionReason
 import com.kipu.app.feature.movements.domain.model.MovementType
 import java.time.LocalDate
@@ -43,6 +47,7 @@ internal data class ActionAiResponse(
     val meta: ActionAiGoal? = null,
     val presupuesto: ActionAiBudget? = null,
     val deuda: ActionAiDebt? = null,
+    val suscripcion: ActionAiSubscription? = null,
     val quota: MovementAiQuota? = null,
     val code: String? = null,
 )
@@ -78,6 +83,23 @@ internal data class ActionAiInstallments(
     val frecuencia: String? = null, val cuotas_pagadas: Int? = null,
 )
 
+@Serializable
+internal data class ActionAiSubscription(
+    val comercio: String? = null,
+    val comercio_dicho: String? = null,
+    val comercio_sugerido: String? = null,
+    val monto: Double? = null,
+    val aproximado: Boolean = false,
+    val cuenta: String? = null,
+    val categoria: String? = null,
+    val frecuencia: String? = null,
+    val intervalo: Int? = null,
+    val dia_mes: Int? = null,
+    val proxima_fecha: String? = null,
+    val ingreso: Boolean = false,
+    val confianza: Double? = null,
+)
+
 internal fun ActionAiResponse.toProposal(
     local: ActionProposal,
     context: MovementDraftContext,
@@ -94,7 +116,7 @@ internal fun ActionAiResponse.toProposal(
         "ninguna" -> when (motivo) {
             "mixta" -> ActionProposal.Unsupported(UnsupportedActionReason.MIXED)
             "otra_moneda" -> ActionProposal.Unsupported(UnsupportedActionReason.OTHER_CURRENCY)
-            "sin_accion" -> local.takeIf { it is ActionProposal.Transfer || it is ActionProposal.Debt }
+            "sin_accion" -> local.takeIf { it is ActionProposal.Transfer || it is ActionProposal.Debt || it is ActionProposal.Subscription }
                 ?: ActionProposal.Unsupported(UnsupportedActionReason.NO_ACTION).takeUnless { ambiguous }
             else -> null
         }
@@ -169,8 +191,58 @@ internal fun ActionAiResponse.toProposal(
                 confidence = it.confianza,
             )
         }
+        "suscripcion" -> suscripcion?.let { ai ->
+            val draft = local as? ActionProposal.Subscription ?: ActionProposal.Subscription(currency, income = ai.ingreso)
+                .takeIf { ambiguous } ?: return@let null
+            val type = if (draft.income) MovementType.INCOME else MovementType.EXPENSE
+            val (merchant, phonetic) = LocalPurchaseAndSubscription.merchant(ai.comercio, context, type)
+            val sameLiteral = draft.merchant?.name?.let(MerchantAliasRules::normalize) ==
+                ai.comercio_dicho?.let(MerchantAliasRules::normalize)
+            val resolved = if (draft.merchant == null || draft.merchant.id == null && sameLiteral) {
+                merchant ?: draft.merchant
+            } else draft.merchant
+            val suggestion = if (resolved?.id == null && !draft.income) {
+                val spoken = ai.comercio_dicho
+                val canonical = ai.comercio_sugerido
+                draft.merchantSuggestion ?: phonetic ?: if (spoken != null && canonical != null)
+                    DraftMerchantSuggestion(spoken, canonical) else null
+            } else null
+            val account = accounts.singleOrNull {
+                it.name.trim() == ai.cuenta && it.accepts(type) &&
+                    (!draft.income || it.accountType != AccountType.CREDIT_LIABILITY)
+            }
+            val category = context.categories.singleOrNull {
+                it.name.trim() == ai.categoria && (it.type == null || it.type == type)
+            }
+            val cadence = draft.cadence ?: ai.toCadence()
+            draft.copy(
+                amountMinor = draft.amountMinor ?: ai.monto.toMinor(), merchant = resolved, merchantSuggestion = suggestion,
+                approximate = draft.approximate || ai.aproximado,
+                accountId = draft.accountId ?: account?.id,
+                accountIsCredit = if (draft.accountId == null) account?.isCredit == true else draft.accountIsCredit,
+                categoryId = if (draft.income) null else draft.categoryId ?: resolved?.categoryId ?: category?.id,
+                cadence = cadence,
+                nextDueDate = draft.nextDueDate ?: cadence?.dayOfMonth?.let { LocalPurchaseAndSubscription.nextMonthlyDate(context.today, it) }
+                    ?: ai.proxima_fecha.toDate()?.takeIf { it >= context.today },
+                confidence = ai.confianza,
+            )
+        }
         else -> null
     }
+}
+
+private fun ActionAiSubscription.toCadence(): SubscriptionCadence? {
+    val frequency = when (frecuencia) {
+        "semanal" -> SubscriptionFrequency.WEEKLY
+        "mensual" -> SubscriptionFrequency.MONTHLY
+        "anual" -> SubscriptionFrequency.ANNUALLY
+        "dias" -> SubscriptionFrequency.DAYS
+        "semanas" -> SubscriptionFrequency.WEEKS
+        "meses" -> SubscriptionFrequency.MONTHS
+        else -> return null
+    }
+    val count = intervalo?.takeIf { it in 1..365 } ?: 1.takeUnless { frequency.formValue == "CUSTOM" } ?: return null
+    return SubscriptionCadence(frequency, count, dia_mes?.takeIf { it in 1..31 && frequency == SubscriptionFrequency.MONTHLY })
 }
 
 private fun ActionAiInstallments.merge(local: ActionProposal.Installments?, principal: Long?): ActionProposal.Installments {

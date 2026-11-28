@@ -3,11 +3,12 @@
 Android usa la misma revisión para una frase escrita o dictada. Primero clasifica y extrae los datos
 que puede obtener en el teléfono. Los gastos e ingresos siguen el flujo de
 [interpretación de movimientos](interpretacion-movimientos-ia.md). Para transferencias, metas,
-presupuestos y deudas, Android consulta `interpret-action` si el borrador local queda incompleto o
+presupuestos, deudas y suscripciones, Android consulta `interpret-action` si el borrador local queda incompleto o
 la frase resulta ambigua. La consulta exige conexión, consentimiento vigente y cuota. Android
 conserva los datos locales al completar una propuesta con Gemini. Si detecta acciones de distinto
 tipo en cláusulas separadas, pide dividir la frase. En la revisión de una transferencia, un pago
-de tarjeta, una meta, un presupuesto o una deuda, **Revisar y crear** abre el formulario correspondiente.
+de tarjeta, una meta, un presupuesto, una deuda, una suscripción o una compra en cuotas,
+**Revisar y crear** abre el formulario correspondiente.
 
 ## Traspaso al formulario
 
@@ -21,6 +22,9 @@ editables al rotar. El botón del formulario ejecuta el guardado habitual y apli
 | Ruta | Campos prellenados |
 | --- | --- |
 | `movements/new?draft={id}` | Tipo transferencia, monto, moneda, cuenta de origen, destino, fecha y nota. |
+| `movements/new?draft={id}` (gasto recurrente pagado) | Tipo gasto, monto, moneda, origen, comercio, categoría, fecha y opción de repetir. |
+| `movements/new?draft={id}` (compra en cuotas) | Tipo gasto, principal, moneda, tarjeta de crédito, número de cuotas, financiación, TEA, comercio, categoría, fecha y nota. |
+| `recurrences/new?draft={id}` | Servicio o concepto, importe fijo o aproximado, moneda, cuenta o tarjeta, categoría de gasto, frecuencia, intervalo y próxima fecha. |
 | `goals/new?draft={id}` | Nombre, monto objetivo, moneda, fecha límite, cuenta de respaldo e icono de la idea sugerida. |
 | `budgets/new?draft={id}` | Nombre, límite, moneda, categoría y periodicidad. Los rangos personalizados también reciben la fecha de inicio y dejan la fecha de fin por completar. |
 | `debts/open/{obligationType}?draft={id}` | Tipo, contraparte, principal, moneda, vencimiento, modo de apertura y cuenta explícita. Si se indicó una nota, también se prellena. Para un préstamo por pagar se proponen el número de cuotas, el importe de la cuota, la frecuencia, las cuotas ya pagadas y la TEA indicada. |
@@ -44,12 +48,38 @@ datos de las cuotas que falten y muestra la TEA indicada como referencia. La tas
 cronograma se deriva de las condiciones del préstamo con el cálculo vigente. Si se alcanza el
 límite Free al guardar, el formulario de apertura muestra `DebtPlanLimitSheet`.
 
-Una compra en cuotas se clasifica como movimiento. Un pago o abono de una deuda existente, como
+Un pago o abono de una deuda existente, como
 «Pagué la cuota del préstamo, 480», se registra como gasto. Se puede vincular después a la deuda
 desde el flujo existente. En «Le debo 500 a Juan, le pago el 15», la apertura es una deuda y la
 fecha corresponde al siguiente día 15.
 
 «Gasté 20 en Meta Ads» se clasifica como gasto. Meta Ads es el comercio de la frase.
+
+Para suscripciones, «cada 28», «el 28», «los 28» y «el 28 de cada mes» sugieren frecuencia
+mensual cuando la persona describe un cobro periódico. El día 28 más próximo incluye hoy.
+Cuando se pide un día 29, 30 o 31, la primera fecha se ancla en el primer mes que lo contiene y
+el calendario de la regla ajusta los meses cortos posteriores. «Cada 28 días» usa `CUSTOM/DAY`
+con 28 y «quincenal» usa 15. La frecuencia manual `BIWEEKLY` mantiene sus 14 días. «Cada 2 meses»
+usa `CUSTOM/MONTH` con 2. `WEEKLY`, `MONTHLY` y `ANNUALLY` mantienen intervalo 1. El formulario
+permite editar la próxima fecha y el aviso, que empieza en dos días. Los intervalos de años
+superiores a uno quedan por completar en el formulario.
+
+«Aproximadamente», «unos» y «más o menos» proponen `APPROXIMATE`. El formulario toma el importe
+como estimado para confirmar cada pago. El catálogo resuelve servicios como Claude, Netflix y
+Spotify con su logo y categoría cuando están disponibles. Una coincidencia fonética se propone
+como sugerencia y requiere una elección para usarla. «Me pagan 3000 de sueldo cada 30» propone un
+ingreso con cuenta líquida y sin categoría en la plantilla, según el contrato de recurrencias.
+«Pagué 80 de Claude hoy» queda como gasto aislado. Si también se indica una frecuencia, el
+formulario de gasto muestra **Repetir este gasto** para una cuenta líquida. Esta opción deja una
+regla después de guardar el movimiento.
+
+La compra en cuotas se interpreta localmente. Si la frase trae un total, el monto del formulario
+es ese total. Si solo dice «en 12 cuotas de 100», se propone 1200 y se deja al formulario calcular
+el cronograma. Si además se indican intereses, se pide el principal explícito. «Sin intereses»
+preselecciona `INTEREST_FREE`. Una TEA explícita preselecciona financiación con interés y se
+conserva al elegir la primera tarjeta. Si falta la condición de financiación, el formulario
+permite confirmarla usando sus opciones vigentes. Sin tarjeta elegible, el origen queda por
+elegir y el selector pide una tarjeta de crédito.
 
 ## Contrato de `interpret-action`
 
@@ -104,6 +134,7 @@ entrada de `cuentas_detalle` tiene exactamente `nombre` y `tipo`. El cuerpo JSON
   "meta": null,
   "presupuesto": null,
   "deuda": null,
+  "suscripcion": null,
   "quota": {"code": null, "used": 1, "limit": 20, "reset_on": "2026-12-01"}
 }
 ~~~
@@ -111,7 +142,7 @@ entrada de `cuentas_detalle` tiene exactamente `nombre` y `tipo`. El cuerpo JSON
 Solo el bloque de la acción elegida tiene valor. Para `ninguna`, todos los bloques son `null`
 y `motivo` es `mixta`, `sin_accion` u `otra_moneda`. El motivo es `null` para las demás
 acciones. Los campos escalares de los borradores admiten `null` cuando faltan datos, salvo
-`confianza`, que va de 0 a 1. Los montos positivos usan unidades de la moneda indicada, con
+`confianza`, que va de 0 a 1, y los indicadores booleanos de suscripción. Los montos positivos usan unidades de la moneda indicada, con
 hasta dos decimales y un máximo de 999 999 999,99. Android convierte los montos a unidades
 menores y resuelve nombres inequívocos a identificadores del catálogo local.
 
@@ -122,6 +153,7 @@ menores y resuelve nombres inequívocos a identificadores del catálogo local.
 | `meta` | `nombre` (hasta 60 caracteres, con palabras de la frase), `monto_objetivo`, `fecha_limite` posterior a `fecha_hoy`, `idea`, `cuenta` y `confianza`. Las claves de `GoalIdea` son `emergency`, `trip`, `tech` y `other`. «En julio» apunta al próximo julio. |
 | `presupuesto` | `nombre` (hasta 60 caracteres), `categorias` (lista que puede estar vacía, filtrada al catálogo), `limite`, `periodo`, `fecha_inicio` y `confianza`. `semanal` y `mensual` mapean a `BudgetPeriodType.WEEKLY` y `MONTHLY`. `personalizado` mapea a `CUSTOM_RANGE`. El formulario completará la fecha final para construir el rango. |
 | `deuda` | `direccion` (`debo` → `PAYABLE`, `me_deben` → `RECEIVABLE`), `contraparte` literal de hasta 60 caracteres, `monto`, `fecha_vencimiento`, `cuenta`, `cuotas` y `confianza`. |
+| `suscripcion` | `comercio_dicho` literal, `comercio`, `comercio_sugerido`, `monto`, `aproximado`, `cuenta`, `categoria`, `frecuencia`, `intervalo` entero de 1 a 365, `dia_mes`, `proxima_fecha` ISO y `ingreso`. La moneda es la del contexto. `frecuencia` admite `semanal`, `mensual`, `anual`, `dias`, `semanas` y `meses`. |
 
 Para una meta, si la frase incluye una fecha ISO válida, se toma esa fecha cuando es futura.
 Si es hoy o ya pasó, el vencimiento queda vacío. «En julio» sin una fecha explícita se resuelve

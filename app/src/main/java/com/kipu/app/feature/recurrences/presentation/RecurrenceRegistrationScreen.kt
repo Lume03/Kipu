@@ -150,7 +150,8 @@ fun RecurrenceRegistrationScreen(
     fun initial(field: String) = template?.paymentTemplateValue(field)
 
     val today = LocalDate.now(LIMA_BUSINESS_ZONE)
-    val type = initial("type") ?: transaction?.type?.name ?: "EXPENSE"
+    val type = rememberSaveable(key) { initial("type") ?: transaction?.type?.name ?: "EXPENSE" }
+    val isIncome = type == "INCOME"
 
     var amountMode by rememberSaveable(key) {
         mutableStateOf(editingRule?.amountMode ?: initialDraft?.amountMode ?: "FIXED")
@@ -373,7 +374,7 @@ fun RecurrenceRegistrationScreen(
         )
 
         // 3. Filas de Servicio/Comercio, Categoría y Cuenta/Tarjeta
-        if (formOptions != null && type == "EXPENSE") {
+        if (formOptions != null && type in setOf("EXPENSE", "INCOME")) {
             RecurrenceTemplateFields(
                 viewModel = formOptions,
                 currency = currency,
@@ -384,6 +385,7 @@ fun RecurrenceRegistrationScreen(
                 merchantText = merchantText,
                 fallbackDisplayName = fallbackConcept,
                 enabled = !isSaving,
+                isIncome = isIncome,
                 onAccount = { id ->
                     accountId = id
                     validationError = null
@@ -669,13 +671,14 @@ fun RecurrenceRegistrationScreen(
                     }
                     when {
                         effectiveConcept.isBlank() ->
-                            validationError = "Elige el servicio o comercio de la suscripción"
+                            validationError = if (isIncome) "Elige el concepto del ingreso" else "Elige el servicio o comercio de la suscripción"
                         amountMinor == null || amountMinor <= 0 ->
                             validationError = "Ingresa un monto mayor a cero"
                         type == "EXPENSE" && categoryId == null ->
                             validationError = "Selecciona una categoría"
-                        type == "EXPENSE" && accountId == null ->
-                            validationError = "Selecciona la cuenta o tarjeta con la que pagas"
+                        accountId == null && (type == "EXPENSE" || isIncome) ->
+                            validationError = if (isIncome) "Selecciona la cuenta donde recibes el ingreso"
+                                else "Selecciona la cuenta o tarjeta con la que pagas"
                         date == null || date.year !in 1..9999 ->
                             validationError = "Selecciona la próxima fecha de cobro"
                         editingRule == null && date < today ->
@@ -703,7 +706,7 @@ fun RecurrenceRegistrationScreen(
                                     currency = currency,
                                     sourceAccountId = accountId,
                                     destinationAccountId = initial("destination_account_id") ?: transaction?.destinationAccountId,
-                                    categoryId = categoryId,
+                                    categoryId = categoryId.takeUnless { isIncome },
                                     merchantId = merchantId,
                                     merchantProvisionalText = normalizedProvisional,
                                     amountMode = amountMode,
@@ -824,6 +827,7 @@ private fun RecurrenceTemplateFields(
     merchantText: String?,
     fallbackDisplayName: String?,
     enabled: Boolean,
+    isIncome: Boolean,
     onAccount: (String) -> Unit,
     onCategoryExplicit: (String) -> Unit,
     onCategoryAutoSuggested: (String?) -> Unit,
@@ -859,7 +863,7 @@ private fun RecurrenceTemplateFields(
 
     // Si viene preseleccionado un comercio de catálogo sin categoría manual previa, sugerir su categoría por defecto
     LaunchedEffect(merchant?.id?.value, state.availableCategories.size) {
-        if (merchant != null && !categoryExplicitlySelected && categoryId == null && state.availableCategories.isNotEmpty()) {
+        if (!isIncome && merchant != null && !categoryExplicitlySelected && categoryId == null && state.availableCategories.isNotEmpty()) {
             val availableIds = state.availableCategories.mapTo(mutableSetOf()) { it.id }
             merchant.defaultCategoryId?.value?.takeIf { it in availableIds }?.let(onCategoryAutoSuggested)
             val resolved = categoryResolverVm.resolveExpenseCategoryId(merchant, availableIds)
@@ -870,7 +874,7 @@ private fun RecurrenceTemplateFields(
     fun applyCatalogMerchant(entry: MerchantCatalogEntry) {
         preferenceJob?.cancel()
         onMerchant(entry.id.value, entry.name, null)
-        if (!categoryExplicitlySelected) {
+        if (!isIncome && !categoryExplicitlySelected) {
             val availableIds = state.availableCategories.mapTo(mutableSetOf()) { it.id }
             val immediate = entry.defaultCategoryId?.value?.takeIf { it in availableIds }
             onCategoryAutoSuggested(immediate)
@@ -888,8 +892,8 @@ private fun RecurrenceTemplateFields(
             icon = Icons.Rounded.Storefront,
             iconBg = colors.incomeBg,
             iconTint = colors.primaryDeep,
-            label = "Servicio o comercio",
-            value = merchantDisplayName ?: "Elegir comercio o servicio",
+            label = if (isIncome) "Concepto del ingreso" else "Servicio o comercio",
+            value = merchantDisplayName ?: if (isIncome) "Elegir concepto del ingreso" else "Elegir comercio o servicio",
             onClick = { picker = "merchant" },
             enabled = enabled,
             tag = "recurrence_merchant_selector",
@@ -906,25 +910,27 @@ private fun RecurrenceTemplateFields(
                 }
             },
         )
-        KipuFieldRowDivider()
-        KipuFieldRow(
-            icon = if (category != null) resolveCategoryIcon(category.icon) else Icons.Rounded.Category,
-            iconBg = colors.warningBg,
-            iconTint = colors.warningText,
-            label = "Categoría",
-            value = category?.name ?: "Elegir categoría",
-            onClick = { picker = "category" },
-            enabled = enabled,
-            tag = "recurrence_category_selector",
-            valueMuted = category == null,
-        )
+        if (!isIncome) {
+            KipuFieldRowDivider()
+            KipuFieldRow(
+                icon = if (category != null) resolveCategoryIcon(category.icon) else Icons.Rounded.Category,
+                iconBg = colors.warningBg,
+                iconTint = colors.warningText,
+                label = "Categoría",
+                value = category?.name ?: "Elegir categoría",
+                onClick = { picker = "category" },
+                enabled = enabled,
+                tag = "recurrence_category_selector",
+                valueMuted = category == null,
+            )
+        }
         KipuFieldRowDivider()
         KipuFieldRow(
             icon = if (card != null) Icons.Rounded.CreditCard else Icons.Rounded.AccountBalance,
             iconBg = colors.transferBg,
             iconTint = colors.transferBlue,
-            label = "Se paga con",
-            value = accountName ?: "Elegir cuenta o tarjeta",
+            label = if (isIncome) "Se recibe en" else "Se paga con",
+            value = accountName ?: if (isIncome) "Elegir cuenta" else "Elegir cuenta o tarjeta",
             onClick = { picker = "account" },
             enabled = enabled,
             tag = "recurrence_account_selector",
@@ -940,8 +946,9 @@ private fun RecurrenceTemplateFields(
             ),
             discovery = discovery,
             onQueryChange = merchantVm::onQueryChanged,
-            title = "Servicio o comercio",
-            subtitle = "Elige Netflix, Spotify, internet u otro servicio, o escribe su nombre",
+            title = if (isIncome) "Concepto del ingreso" else "Servicio o comercio",
+            subtitle = if (isIncome) "Escribe el concepto del ingreso recurrente"
+                else "Elige Netflix, Spotify, internet u otro servicio, o escribe su nombre",
             selectedMerchantIds = setOfNotNull(merchantId),
             onSelectMerchant = { entry ->
                 merchantVm.selectMerchant(entry)
@@ -972,8 +979,10 @@ private fun RecurrenceTemplateFields(
         )
 
         "account" -> AccountSelectorBottomSheet(
-            accounts = state.availableAccounts.filter { it.currency.name == currency },
-            creditCards = state.availableCreditCards.filter { it.currency.name == currency },
+            accounts = state.availableAccounts.filter {
+                it.currency.name == currency && (!isIncome || it.type != com.kipu.app.feature.accounts.domain.model.AccountType.TRANSPORT_CARD)
+            },
+            creditCards = state.availableCreditCards.filter { !isIncome && it.currency.name == currency },
             selectedAccountId = account?.id?.value,
             selectedCardId = card?.id?.value,
             onAccountSelected = {

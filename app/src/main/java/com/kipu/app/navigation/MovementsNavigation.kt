@@ -32,8 +32,9 @@ const val MOVEMENT_EDITOR_ROUTE = "movements/editor/{transactionId}?merchantName
 private const val MANUAL_MOVEMENT_ROUTE = "movements/new"
 private const val MANUAL_MOVEMENT_PATTERN = "$MANUAL_MOVEMENT_ROUTE?draft={draft}"
 
-internal fun NavController.navigateToManualMovement(draftId: String? = null) {
-    navigate(draftId?.let { "$MANUAL_MOVEMENT_ROUTE?draft=${Uri.encode(it)}" } ?: MANUAL_MOVEMENT_ROUTE)
+internal fun NavController.navigateToManualMovement(draftId: String? = null, expenseDraft: Boolean = false) {
+    val reference = draftId?.let { if (expenseDraft) "expense-$it" else it }
+    navigate(reference?.let { "$MANUAL_MOVEMENT_ROUTE?draft=${Uri.encode(it)}" } ?: MANUAL_MOVEMENT_ROUTE)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

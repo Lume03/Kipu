@@ -19,6 +19,8 @@ internal sealed interface ActionProposal {
         val currency: Currency
         val amountMinor: Long?
         val confidence: Double?
+        val merchant: DraftMerchant? get() = null
+        val merchantSuggestion: DraftMerchantSuggestion? get() = null
     }
 
     data class Transfer(
@@ -64,6 +66,38 @@ internal sealed interface ActionProposal {
         val note: String? = null,
     ) : Draft
 
+    data class Subscription(
+        override val currency: Currency,
+        override val amountMinor: Long? = null,
+        override val merchant: DraftMerchant? = null,
+        override val merchantSuggestion: DraftMerchantSuggestion? = null,
+        val approximate: Boolean = false,
+        val accountId: String? = null,
+        val accountIsCredit: Boolean = false,
+        val categoryId: String? = null,
+        val cadence: SubscriptionCadence? = null,
+        val nextDueDate: LocalDate? = null,
+        val income: Boolean = false,
+        val paidOn: LocalDate? = null,
+        override val confidence: Double? = null,
+    ) : Draft
+
+    data class CreditInstallmentPurchase(
+        override val currency: Currency,
+        override val amountMinor: Long? = null,
+        val installments: Int? = null,
+        val interestFree: Boolean = false,
+        val teaPercentText: String? = null,
+        val cardId: String? = null,
+        val nonCreditAccount: String? = null,
+        override val merchant: DraftMerchant? = null,
+        override val merchantSuggestion: DraftMerchantSuggestion? = null,
+        val categoryId: String? = null,
+        val date: LocalDate? = null,
+        val note: String? = null,
+        override val confidence: Double? = null,
+    ) : Draft
+
     data class Installments(
         val count: Int? = null,
         val paymentMinor: Long? = null,
@@ -71,4 +105,22 @@ internal sealed interface ActionProposal {
         val frequency: LoanFrequency? = null,
         val previouslyPaid: Int? = null,
     )
+}
+
+internal enum class SubscriptionFrequency(val formValue: String) {
+    WEEKLY("WEEKLY"), MONTHLY("MONTHLY"), ANNUALLY("ANNUALLY"),
+    DAYS("CUSTOM"), WEEKS("CUSTOM"), MONTHS("CUSTOM"),
+}
+
+internal data class SubscriptionCadence(
+    val frequency: SubscriptionFrequency,
+    val interval: Int = 1,
+    val dayOfMonth: Int? = null,
+) {
+    val customUnit: String? get() = when (frequency) {
+        SubscriptionFrequency.DAYS -> "DAY"
+        SubscriptionFrequency.WEEKS -> "WEEK"
+        SubscriptionFrequency.MONTHS -> "MONTH"
+        else -> null
+    }
 }

@@ -20,6 +20,8 @@
     <string name="text_movement_example_goal">Meta</string>
     <string name="text_movement_example_budget">Presupuesto</string>
     <string name="text_movement_example_debt">Deuda</string>
+    <string name="text_movement_example_subscription">Suscripción</string>
+    <string name="text_movement_suggestion_subscription">Pago Netflix 45 cada mes</string>
     <string name="text_movement_suggestion_goal">Quiero ahorrar 3000 para un viaje a Cusco en julio</string>
     <string name="text_movement_suggestion_budget">No quiero gastar más de 600 al mes en comida</string>
     <string name="text_movement_suggestion_debt">Le debo 500 a Juan, le pago el 15</string>
@@ -122,6 +124,12 @@
     <string name="text_action_goal">Nueva meta</string>
     <string name="text_action_budget">Nuevo presupuesto</string>
     <string name="text_action_debt">Nueva deuda</string>
+    <string name="text_action_subscription">Suscripción</string>
+    <string name="text_action_recurring_income">Ingreso recurrente</string>
+    <string name="text_action_recurring_expense">Gasto recurrente</string>
+    <string name="text_action_credit_installments">Compra en cuotas</string>
+    <string name="text_action_amount_approximate">Monto aproximado</string>
+    <string name="text_action_amount_total">Monto total</string>
     <string name="text_action_amount">Monto</string>
     <string name="text_action_goal_target">Objetivo</string>
     <string name="text_action_budget_limit">Límite</string>

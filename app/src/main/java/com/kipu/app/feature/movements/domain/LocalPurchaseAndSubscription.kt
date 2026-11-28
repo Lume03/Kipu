@@ -1,0 +1,202 @@
+package com.kipu.app.feature.movements.domain
+
+import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.feature.accounts.domain.model.AccountType
+import com.kipu.app.feature.movements.domain.model.MovementType
+import java.time.LocalDate
+import java.time.YearMonth
+
+internal object LocalPurchaseAndSubscription {
+    private val amountToken = """(?:(?:s/|(?:us)?\$)\s*)?\d+(?:[.,]\d+)*(?:\s+(?:sol(?:es)?|lucas?|dolar(?:es)?|pen|usd))?"""
+    private val amountSpan = Regex(amountToken)
+    private val installments = Regex("""\ben (\d+) cuotas?\b(?: de ($amountToken))?""")
+    private val purchase = Regex("""\b(?:compre|compra|gaste|pague|adquiri|saque)\b""")
+    private val debtPayment = Regex("""\b(?:abono|abone|prestamo|deuda)\b""")
+    private val nonCreditInstrument = Regex("""\b(?:debito|efectivo|yape|plin)\b""")
+    private val noInterest = Regex("""\b(?:sin intereses?|(?:tea )?0 ?%)""")
+    private val tea = Regex("""\b(?:tea|tasa efectiva anual|interes anual)(?: de)?\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:%|por ciento)?""")
+    private val interest = Regex("""\bcon interes(?:es)?\b""")
+    private val approximate = Regex("""\b(?:aproximadamente|aproximad[oa]s?|unos|unas|mas o menos|alrededor de)\b""")
+    private val interval = Regex("""\bcada (\d+) (dias?|semanas?|mes(?:es)?|anos?)\b""")
+    private val monthlyDay = Regex("""\b(?:(cada|los)|el)(?: dia)? ([1-9]|[12]\d|3[01])\b(?: de cada mes|(?! de \p{L}))""")
+    private val weekly = Regex("""\b(?:semanal(?:mente)?|(?:cada|por) semana|a la semana)\b""")
+    private val monthly = Regex("""\b(?:mensual(?:mente)?|(?:cada|al|por) mes)\b""")
+    private val annual = Regex("""\b(?:anual(?:mente)?|(?:cada|al|por) ano)\b""")
+    private val fortnightly = Regex("""\b(?:quincenal(?:mente)?|cada quincena)\b""")
+    private val subscription = Regex("""\b(?:suscripcion|pago recurrente|membresia)\b""")
+    private val ongoing = Regex("""\b(?:(?<!le )pago|abono|me (?:cobran|descuentan|pagan|depositan|abonan))\b""")
+    private val income = Regex("""\bme (?:pagan|depositan|abonan)\b""")
+    private val paid = Regex("""\b(?:pague|abone|gaste)\b""")
+    private val hasAmount = Regex("""\d""")
+    private val accountCue = Regex("""\b(?:con|desde|(?:en|a) (?:mi |la )?cuenta(?: de)?) (.+?)(?=\s+(?:por $amountToken|en \d+ cuotas?|hoy\b|ayer\b|anteayer\b|desde el\b|sin interes|con interes|tea\b|tasa efectiva anual)|$)""")
+    private val dateCue = Regex("""\b(?:\d{4}-\d{2}-\d{2}|hoy|ayer|anteayer|anoche|manana)\b""")
+    private val isoDate = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
+    private val pastDay = Regex("""\bel (?:dia )?([1-9]|[12]\d|3[01])\b(?! de \p{L})""")
+    private val ownService = Regex("""^tengo (.+?)\s+y\s+(?:pago|me cobran)\b""")
+    private val namePrefix = Regex("""^(?:(?:(?:quiero (?:registrar|crear|programar)|registra|crea|programa) )?(?:mi |la |una )?(?:suscripcion|membresia)(?: (?:a|de))?|pago recurrente|pago|pague|abone|gaste|me (?:cobran|descuentan|pagan|depositan|abonan))\b\s*""")
+    private val filler = Regex("""^(?:(?:de|del|por|para|el|la|los|las|es|debo|y|seria)\s+)+|\s+(?:(?:y )?(?:es|son|seria|sera|de|por|el)\s*)+$""")
+    private val cadenceContinuation = Regex("""^(?:(?:es|seria|sera|se repite) )?(?:mensual|semanal|anual|quincenal|cada\b)""")
+
+    fun isPurchase(text: String): Boolean = installments.containsMatchIn(text) &&
+        purchase.containsMatchIn(text) && !debtPayment.containsMatchIn(text) &&
+        !LocalIntentClassifier.cardPayment.containsMatchIn(text)
+
+    fun isCadenceContinuation(text: String): Boolean =
+        cadenceContinuation.containsMatchIn(text) && !ongoing.containsMatchIn(text) && !paid.containsMatchIn(text)
+
+    fun isSubscription(text: String): Boolean {
+        val schedule = cadenceMatch(text)
+        val explicitCadence = schedule != null && (schedule.first != monthlyDay || schedule.second.isExplicitMonthlyDay())
+        if (paid.containsMatchIn(text)) return schedule != null
+        return subscription.containsMatchIn(text) ||
+            (schedule != null && (ongoing.containsMatchIn(text) || explicitCadence && hasAmount.containsMatchIn(text)))
+    }
+
+    private fun cadenceMatch(text: String): Pair<Regex, MatchResult>? {
+        val previouslyPaid = paid.containsMatchIn(text)
+        return sequenceOf(interval, monthlyDay, fortnightly, weekly, monthly, annual)
+            .firstNotNullOfOrNull { pattern ->
+                pattern.findAll(text).firstOrNull {
+                    pattern != monthlyDay || !previouslyPaid || it.isExplicitMonthlyDay()
+                }?.let { pattern to it }
+            }
+    }
+
+    private fun MatchResult.isExplicitMonthlyDay() = groups[1] != null || value.endsWith("de cada mes")
+
+    private fun cadence(match: Pair<Regex, MatchResult>?): SubscriptionCadence? {
+        val (pattern, value) = match ?: return null
+        return when (pattern) {
+            interval -> {
+                val count = value.groupValues[1].toIntOrNull()?.takeIf { it in 1..365 } ?: return null
+                when (value.groupValues[2]) {
+                    "dia", "dias" -> SubscriptionCadence(SubscriptionFrequency.DAYS, count)
+                    "semana", "semanas" -> SubscriptionCadence(
+                        if (count == 1) SubscriptionFrequency.WEEKLY else SubscriptionFrequency.WEEKS, count,
+                    )
+                    "mes", "meses" -> SubscriptionCadence(
+                        if (count == 1) SubscriptionFrequency.MONTHLY else SubscriptionFrequency.MONTHS, count,
+                    )
+                    else -> if (count == 1) SubscriptionCadence(SubscriptionFrequency.ANNUALLY) else null
+                }
+            }
+            monthlyDay -> SubscriptionCadence(SubscriptionFrequency.MONTHLY, dayOfMonth = value.groupValues[2].toInt())
+            fortnightly -> SubscriptionCadence(SubscriptionFrequency.DAYS, 15)
+            weekly -> SubscriptionCadence(SubscriptionFrequency.WEEKLY)
+            monthly -> SubscriptionCadence(SubscriptionFrequency.MONTHLY)
+            else -> SubscriptionCadence(SubscriptionFrequency.ANNUALLY)
+        }
+    }
+
+    fun subscription(
+        text: String, context: MovementDraftContext, parser: LocalRuleParser, fallbackCurrency: Currency,
+    ): ActionProposal.Subscription {
+        val schedule = cadenceMatch(text)
+        val cadence = cadence(schedule)
+        val withoutCadence = schedule?.let { text.replaceRange(it.second.range, " ") } ?: text
+        val previouslyPaid = paid.containsMatchIn(text)
+        val isIncome = income.containsMatchIn(text)
+        val type = if (isIncome) MovementType.INCOME else MovementType.EXPENSE
+        val currency = parser.explicitCurrency(text)
+        val paidDay = pastDay.find(withoutCadence).takeIf { previouslyPaid }
+        val withoutPaidDay = paidDay?.let { withoutCadence.replaceRange(it.range, " ") } ?: withoutCadence
+        val amountBody = dateCue.replace(withoutPaidDay, " ").replace(approximate, " ").trim()
+        val instrument = accountCue.find(amountBody)
+        val account = instrument?.value?.let {
+            DraftAccountMatcher.find(it, context.accounts, type, currency).selected
+        }
+        val amountText = instrument?.let { amountBody.replaceRange(it.range, " ") } ?: amountBody
+        val amount = parser.explicitAmount(amountText)
+        val literal = ownService.find(amountText)?.groupValues?.get(1)
+            ?: amountSpan.replace(amountText, " ").replace(namePrefix, "").trim()
+                .replace(filler, "").trim(' ', ',', '.', ';', '?', '!')
+        val (merchant, suggestion) = merchant(literal, context, type)
+        val date = explicitDate(withoutCadence, context.today, parser) ?: paidDay?.groupValues?.get(1)?.toInt()?.let { day ->
+            (0L..2L).firstNotNullOfOrNull { offset ->
+                val month = YearMonth.from(context.today).minusMonths(offset)
+                day.takeIf { it <= month.lengthOfMonth() }?.let(month::atDay)?.takeIf { it <= context.today }
+            }
+        }
+        val draftDate = cadence?.dayOfMonth?.let { nextMonthlyDate(context.today, it) }
+        val category = if (isIncome) null else merchant?.categoryId ?:
+            parser.parse(amountText, context).singleOrNull()?.categoryId
+        return ActionProposal.Subscription(
+            currency = currency ?: account?.currency ?: fallbackCurrency,
+            amountMinor = amount, merchant = merchant, merchantSuggestion = suggestion,
+            approximate = approximate.containsMatchIn(text), accountId = account?.id, accountIsCredit = account?.isCredit == true,
+            categoryId = category, cadence = cadence, nextDueDate = date?.takeIf { !previouslyPaid && it >= context.today } ?: draftDate,
+            income = isIncome, paidOn = if (previouslyPaid) date?.takeIf { it <= context.today } ?: context.today else null,
+        )
+    }
+
+    fun purchase(
+        text: String, note: String?, context: MovementDraftContext, parser: LocalRuleParser, fallbackCurrency: Currency,
+    ): ActionProposal.CreditInstallmentPurchase {
+        val terms = installments.find(text)
+        val count = terms?.groupValues?.get(1)?.toIntOrNull()
+        val perInstallment = terms?.groups?.get(2)?.value?.let(parser::explicitAmount)
+        val explicitTea = tea.find(text)
+        val rate = explicitTea?.groupValues?.get(1)?.replace(',', '.')
+        val isInterestFree = noInterest.containsMatchIn(text) || rate?.toBigDecimalOrNull()?.signum() == 0
+        val withoutTerms = terms?.let { text.replaceRange(it.range, " ") } ?: text
+        val currency = parser.explicitCurrency(text)
+        val scope = dateCue.replace(withoutTerms, " ").replace(tea, " ").replace(noInterest, " ").replace(interest, " ")
+            .replace(Regex(" +"), " ").trim()
+        val instrument = accountCue.find(scope)
+        val match = instrument?.value?.let {
+            DraftAccountMatcher.find(it, context.accounts, MovementType.EXPENSE, currency)
+        }
+        val card = match?.selected?.takeIf { it.isCredit }
+        val nonCredit = match?.selected?.takeUnless { it.isCredit || it.accountType == AccountType.CREDIT_LIABILITY }?.name
+            ?: instrument?.groups?.get(1)?.value?.takeIf { nonCreditInstrument.containsMatchIn(it) }?.replaceFirstChar(Char::uppercaseChar)
+        val purchaseText = instrument?.let { scope.replaceRange(it.range, " ") } ?: scope
+        val total = parser.explicitAmount(purchaseText) ?: perInstallment?.let { payment ->
+            // A priced installment can include interest. The existing form needs the original principal.
+            if (count == null || count <= 0 || (!isInterestFree && (explicitTea != null || interest.containsMatchIn(text)))) null
+            else (payment * count.toLong()).takeIf { it in 1..MAX_ACTION_AMOUNT_MINOR }
+        }
+        val movement = parser.parse(purchaseText, context).singleOrNull()
+        val catalogMerchant = movement?.merchantId?.let { id -> context.merchantCatalog.firstOrNull { it.id.value == id } }
+        val product = DraftProductPhrase.find(purchaseText)
+        return ActionProposal.CreditInstallmentPurchase(
+            currency = currency ?: card?.currency ?: fallbackCurrency, amountMinor = total,
+            installments = count, interestFree = isInterestFree, teaPercentText = rate.takeUnless { isInterestFree },
+            cardId = card?.id, nonCreditAccount = nonCredit,
+            merchant = when {
+                movement?.merchantId != null -> DraftMerchant(movement.merchantId,
+                    catalogMerchant?.name ?: movement.note, movement.categoryId)
+                movement?.merchantProvisionalText != null -> DraftMerchant(null, movement.merchantProvisionalText, movement.categoryId)
+                else -> null
+            },
+            merchantSuggestion = movement?.merchantSuggestion,
+            categoryId = movement?.categoryId,
+            date = explicitDate(text, context.today, parser)?.takeIf { it <= context.today },
+            note = note ?: product?.note ?: amountSpan.replace(purchaseText, " ").trim()
+                .replace(Regex("""^(?:compre|compra|gaste|pague|adquiri|saque)\s+(?:(?:una?|el|la)\s+)?"""), "")
+                .replace(filler, "").trim().replaceFirstChar(Char::uppercaseChar).take(300).ifBlank { null },
+        )
+    }
+
+    fun merchant(
+        literal: String?, context: MovementDraftContext, type: MovementType,
+    ): Pair<DraftMerchant?, DraftMerchantSuggestion?> {
+        val spoken = literal?.trim()?.takeIf { it.length in 2..60 && it.any(Char::isLetter) }
+            ?.replaceFirstChar(Char::uppercaseChar) ?: return null to null
+        if (type == MovementType.INCOME) return DraftMerchant(null, spoken, null) to null
+        val resolved = context.resolveMerchant(spoken, type)
+        return if (resolved != null) resolved to null
+        else DraftMerchant(null, spoken, null) to DraftMerchantPhrase.suggest(spoken, context.merchantCatalog)
+    }
+
+    fun nextMonthlyDate(today: LocalDate, day: Int): LocalDate? =
+        (0L..2L).firstNotNullOfOrNull { offset ->
+            val month = YearMonth.from(today).plusMonths(offset)
+            day.takeIf { month.year <= 9999 && it in 1..month.lengthOfMonth() }
+                ?.let(month::atDay)?.takeIf { it >= today }
+        }
+
+    private fun explicitDate(text: String, today: LocalDate, parser: LocalRuleParser): LocalDate? =
+        isoDate.find(text)?.value?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?: parser.explicitDate(text, today)
+            ?: today.plusDays(1).takeIf { Regex("""\bmanana\b""").containsMatchIn(text) }
+}

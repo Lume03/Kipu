@@ -49,7 +49,7 @@ internal object LocalActionExtractor {
         kind: LocalIntent, phrase: String, context: MovementDraftContext, parser: LocalRuleParser, currency: Currency,
     ): ActionProposal {
         val note = LocalIntentClassifier.actionNote.find(phrase)
-            .takeIf { kind == LocalIntent.TRANSFERENCIA || kind == LocalIntent.DEUDA }
+            .takeIf { kind in setOf(LocalIntent.TRANSFERENCIA, LocalIntent.DEUDA, LocalIntent.SUSCRIPCION, LocalIntent.COMPRA_EN_CUOTAS) }
         val body = phrase.take(note?.range?.first ?: phrase.length).trim()
         val text = MerchantAliasRules.normalize(parser.joinSpokenNumbers(body))
         if (otherCurrency.containsMatchIn(text)) return ActionProposal.Unsupported(UnsupportedActionReason.OTHER_CURRENCY)
@@ -128,6 +128,10 @@ internal object LocalActionExtractor {
                 ActionProposal.Debt(currency, amount, direction, party, date, account, installments,
                     note = note?.groups?.get(1)?.value?.trim()?.take(300))
             }
+            LocalIntent.SUSCRIPCION -> LocalPurchaseAndSubscription.subscription(text, context, parser, currency)
+            LocalIntent.COMPRA_EN_CUOTAS -> LocalPurchaseAndSubscription.purchase(
+                text, note?.groups?.get(1)?.value?.trim()?.take(300), context, parser, currency,
+            )
             LocalIntent.AMBIGUA -> ActionProposal.Unsupported(UnsupportedActionReason.MIXED)
             LocalIntent.MOVIMIENTOS -> error("This extractor only handles new actions")
         }
@@ -217,6 +221,9 @@ internal object LocalActionExtractor {
         is ActionProposal.Debt -> proposal.amountMinor != null && proposal.direction != null && proposal.counterparty != null &&
             (proposal.installments == null ||
                 (proposal.installments.count != null && proposal.installments.paymentMinor != null && proposal.dueDate != null))
+        is ActionProposal.Subscription -> proposal.amountMinor != null && proposal.merchant != null && proposal.cadence != null
+        // The existing credit form asks for missing terms and verifies the user-selected instrument.
+        is ActionProposal.CreditInstallmentPurchase -> true
         is ActionProposal.Unsupported -> proposal.reason == UnsupportedActionReason.OTHER_CURRENCY
         is ActionProposal.Movements -> true
     }

@@ -5,6 +5,7 @@ import {
   date,
   type Dependencies,
   groundedLabel,
+  groundedMerchant,
   type Input,
   InvalidModelOutput,
   label,
@@ -69,6 +70,7 @@ const kinds = [
   "meta",
   "presupuesto",
   "deuda",
+  "suscripcion",
 ] as const;
 const actions = [...kinds, "ninguna"] as const;
 const reasons = ["mixta", "sin_accion", "otra_moneda"] as const;
@@ -76,6 +78,14 @@ const ideas = ["emergency", "trip", "tech", "other"] as const;
 const periods = ["semanal", "mensual", "personalizado"] as const;
 const directions = ["debo", "me_deben"] as const;
 const frequencies = ["mensual", "quincenal", "semanal"] as const;
+const subscriptionFrequencies = [
+  "semanal",
+  "mensual",
+  "anual",
+  "dias",
+  "semanas",
+  "meses",
+] as const;
 const maxInstallments = 120;
 
 const enumField = (values: readonly string[]) => ({ ...label, enum: values });
@@ -144,6 +154,19 @@ const debt = objectField({
   cuotas: installments,
   confianza: score,
 });
+const subscription = objectField({
+  comercio: shortName,
+  comercio_dicho: shortName,
+  monto: amount,
+  aproximado: { type: "BOOLEAN" },
+  cuenta: label,
+  categoria: label,
+  frecuencia: enumField(subscriptionFrequencies),
+  intervalo: { type: "INTEGER", minimum: 1, maximum: 365, nullable: true },
+  proxima_fecha: day,
+  ingreso: { type: "BOOLEAN" },
+  confianza: score,
+});
 const { nullable: _nullable, ...schema } = objectField({
   accion: { type: "STRING", enum: actions },
   motivo: enumField(reasons),
@@ -152,6 +175,7 @@ const { nullable: _nullable, ...schema } = objectField({
   meta: goal,
   presupuesto: budget,
   deuda: debt,
+  suscripcion: subscription,
 });
 
 const instruction = "Interpreta una frase financiera en español peruano. " +
@@ -174,6 +198,14 @@ const instruction = "Interpreta una frase financiera en español peruano. " +
   "idea trip y fecha límite en el próximo julio posterior a fecha_hoy. Un plan de ahorro es meta. " +
   "'No quiero gastar más de 600 al mes en comida' es presupuesto mensual con límite 600. " +
   "Un presupuesto personalizado requiere un intervalo explícito. Una frase de gasto recurrente no es un presupuesto. " +
+  "Usa suscripcion para cobros, pagos o ingresos recurrentes. Para un pago pasado aislado usa movimientos. " +
+  "Si un pago pasado declara una frecuencia, usa suscripcion para completar el borrador del gasto recurrente. " +
+  "Copia el servicio dicho literalmente en comercio_dicho y el nombre de la marca en comercio siguiendo las reglas de comercio. " +
+  "Indica aproximado solo si la frase lo expresa e ingreso solo si el dinero se recibe. " +
+  "Cada 28, el 28 o los 28 en un contexto recurrente significan mensual en el próximo día 28, incluyendo hoy. " +
+  "'Cada 28 días' es dias con intervalo 28, y 'quincenal' es dias con intervalo 15. " +
+  "Para 'cada 2 meses' usa meses e intervalo 2. En semanal, mensual o anual usa intervalo 1. " +
+  "Usa proxima_fecha solo si se indica la fecha o el día del mes. " +
   "'Le debo 500 a Juan, le pago el 15' es deuda con dirección debo, contraparte Juan y vencimiento el próximo día 15. " +
   "'El banco me prestó 5000 en 12 cuotas de 480' es deuda con dirección debo, contraparte banco, principal 5000, " +
   "12 cuotas de 480 e interes_anual null. Para dinero prestado por el usuario usa me_deben. " +
@@ -199,6 +231,30 @@ function account(value: unknown, payload: ActionInput, creditOnly = false) {
 const cardPayment =
   /\b(?:pago de (?:mi )?tarjeta|abono a mi tarjeta|pague (?:(?:s |us )?\d+(?: \d+)*(?: soles| dolares)? )?(?:(?:de|a) )?(?:mi )?(?:tarjeta|visa|mastercard|amex|diners))\b/;
 
+const subscriptionInterval = /\bcada (\d+) (dias?|semanas?|mes(?:es)?|anos?)\b/;
+const monthlyDay =
+  /\b(cada|el|los)(?: dia)? ([1-9]|[12]\d|3[01])\b(?: de cada mes|(?! de [a-z]))/;
+const subscriptionPeriod =
+  /\b(?:(?:mensual|semanal|anual|quincenal)(?:mente)?|(?:cada|al|por) (?:mes|ano|semana|quincena)|a la semana)\b/;
+const pastPayment = /\b(?:pague|gaste|abone)\b/;
+const subscriptionIncome = /\bme (?:pagan|depositan|abonan)\b/;
+
+function subscriptionClause(clause: string) {
+  const day = monthlyDay.exec(clause);
+  const repeat = subscriptionInterval.test(clause) ||
+    subscriptionPeriod.test(clause) || day?.[1] === "cada" ||
+    day?.[1] === "los" ||
+    day?.[0].endsWith("de cada mes");
+  if (pastPayment.test(clause)) return repeat;
+  return /\b(?:suscripcion|pago recurrente|membresia)\b/.test(clause) ||
+    (repeat && /\d/.test(clause)) ||
+    ((!!day || repeat) &&
+      /\b(?:(?<!le )pago|me (?:cobran|descuentan|pagan|depositan|abonan))\b/
+        .test(
+          clause,
+        ));
+}
+
 function clauseAction(clause: string): typeof kinds[number] | null {
   if (
     cardPayment.test(clause) ||
@@ -217,6 +273,7 @@ function clauseAction(clause: string): typeof kinds[number] | null {
   if (/\b(?:le debo|le preste|me presto|me deben?)\b/.test(clause)) {
     return "deuda";
   }
+  if (subscriptionClause(clause)) return "suscripcion";
   if (
     /^(?:(?:yo )?(?:gaste|pague|compre|recibi|cobre)|me (?:pagaron|plinearon|yapearon))\b/
       .test(clause)
@@ -229,8 +286,20 @@ function explicitRejection(
 ): typeof reasons[number] | null {
   const clauses = payload.texto.normalize("NFD").replace(/\p{M}/gu, "")
     .toLowerCase().split(/[;!?]|,(?!\d)|\.(?=\s|$)|\b(?:y|ademas|tambien)\b/);
+  const parts = clauses.map(labelWords);
   const mentioned = new Set(
-    clauses.map(labelWords).map(clauseAction).filter((kind) => kind !== null),
+    parts.map((part, index) => {
+      const next = parts[index + 1];
+      if (
+        next &&
+        /^(?:(?:es|seria|sera|se repite) )?(?:mensual|semanal|anual|quincenal|cada\b)/
+          .test(next) &&
+        !/\b(?:pago|pague|gaste|abone|me (?:cobran|pagan))\b/.test(next)
+      ) {
+        return clauseAction(`${part} ${next}`);
+      }
+      return clauseAction(part);
+    }).filter((kind) => kind !== null),
   );
   if (mentioned.size > 1) return "mixta";
   const words = labelWords(payload.texto);
@@ -412,6 +481,107 @@ function validateDebt(value: unknown, payload: ActionInput) {
   };
 }
 
+function nextMonthlyDate(today: string, day: number) {
+  const year = Number(today.slice(0, 4));
+  const month = Number(today.slice(5, 7)) - 1;
+  for (let offset = 0; offset <= 2; offset++) {
+    const candidate = new Date(0);
+    candidate.setUTCFullYear(year, month + offset, day);
+    if (candidate.getUTCFullYear() > 9999 || candidate.getUTCDate() !== day) {
+      continue;
+    }
+    const iso = candidate.toISOString().slice(0, 10);
+    if (iso >= today) return iso;
+  }
+  return null;
+}
+
+function validateSubscription(value: unknown, payload: ActionInput) {
+  check(
+    exact(value, subscription.required) && money(value.monto) &&
+      typeof value.aproximado === "boolean" &&
+      typeof value.ingreso === "boolean" &&
+      (value.frecuencia === null ||
+        member(value.frecuencia, subscriptionFrequencies)) &&
+      integer(value.intervalo, 1, 365) &&
+      (value.proxima_fecha === null || date(value.proxima_fecha)) &&
+      (value.categoria === null || typeof value.categoria === "string") &&
+      confidence(value.confianza),
+  );
+  const text = labelWords(payload.texto);
+  const explicitInterval = subscriptionInterval.exec(text);
+  const monthly = monthlyDay.exec(text);
+  const dayOfMonth = !explicitInterval && monthly &&
+      (!pastPayment.test(text) || monthly[1] !== "el" ||
+        monthly[0].endsWith("de cada mes"))
+    ? Number(monthly[2])
+    : null;
+  let frequency = value.frecuencia;
+  let count = value.intervalo;
+  if (explicitInterval) {
+    count = Number(explicitInterval[1]);
+    const unit = explicitInterval[2];
+    frequency = unit.startsWith("dia")
+      ? "dias"
+      : unit.startsWith("semana")
+      ? count === 1 ? "semanal" : "semanas"
+      : unit.startsWith("mes")
+      ? count === 1 ? "mensual" : "meses"
+      : count === 1
+      ? "anual"
+      : null;
+    if (count > 365 || count < 1) frequency = null;
+  } else if (dayOfMonth !== null) {
+    frequency = "mensual";
+  } else if (/\b(?:quincenal(?:mente)?|cada quincena)\b/.test(text)) {
+    frequency = "dias";
+    count = 15;
+  }
+  const custom = frequency === "dias" || frequency === "semanas" ||
+    frequency === "meses";
+  if (custom && count === null) frequency = null;
+  const income = subscriptionIncome.test(text);
+  const instrument = account(value.cuenta, payload);
+  const namedInstrument = instrument !== null &&
+    /\b(?:con|desde|en|a) (?:mi |la )?/.test(text) &&
+    " ".concat(text, " ").includes(" ".concat(labelWords(instrument), " "));
+  const explicitDate = payload.texto.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
+  return {
+    ...groundedMerchant(
+      value.comercio_dicho,
+      value.comercio,
+      ` ${text} `,
+      true,
+    ),
+    monto: value.monto,
+    aproximado:
+      /\b(?:aproximadamente|aproximad[oa]s?|unos|unas|mas o menos|alrededor de)\b/
+        .test(text),
+    cuenta: namedInstrument &&
+        payload.cuentas_detalle.some(({ nombre, tipo }) =>
+          nombre === instrument && (!income || tipo !== "tarjeta_credito")
+        )
+      ? instrument
+      : null,
+    categoria: !income && typeof value.categoria === "string" &&
+        payload.categorias.includes(value.categoria)
+      ? value.categoria
+      : null,
+    frecuencia: frequency,
+    intervalo: frequency === null ? null : custom ? count : 1,
+    dia_mes: dayOfMonth,
+    proxima_fecha: dayOfMonth !== null
+      ? nextMonthlyDate(payload.fecha_hoy, dayOfMonth)
+      : date(explicitDate)
+      ? explicitDate >= payload.fecha_hoy ? explicitDate : null
+      : value.proxima_fecha && value.proxima_fecha >= payload.fecha_hoy
+      ? value.proxima_fecha
+      : null,
+    ingreso: income,
+    confianza: value.confianza,
+  };
+}
+
 function validateAction(value: unknown, payload: ActionInput) {
   check(exact(value, schema.required) && member(value.accion, actions));
   const { accion, motivo } = value;
@@ -437,6 +607,9 @@ function validateAction(value: unknown, payload: ActionInput) {
       ? validateBudget(value.presupuesto, payload)
       : null,
     deuda: accion === "deuda" ? validateDebt(value.deuda, payload) : null,
+    suscripcion: accion === "suscripcion"
+      ? validateSubscription(value.suscripcion, payload)
+      : null,
   };
   const rejection = explicitRejection(payload);
   return rejection
@@ -448,6 +621,7 @@ function validateAction(value: unknown, payload: ActionInput) {
       meta: null,
       presupuesto: null,
       deuda: null,
+      suscripcion: null,
     }
     : output;
 }
@@ -472,7 +646,8 @@ export function createInterpretActionHandler(deps: Dependencies<Counts>) {
       ).length ??
         Number(
           (output.transferencia?.monto ?? output.meta?.monto_objetivo ??
-            output.presupuesto?.limite ?? output.deuda?.monto) != null,
+            output.presupuesto?.limite ?? output.deuda?.monto ??
+            output.suscripcion?.monto) != null,
         ),
     }),
     maxOutputTokens: 2048,

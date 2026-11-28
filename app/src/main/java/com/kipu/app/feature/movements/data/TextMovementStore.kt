@@ -118,7 +118,7 @@ class TextMovementStore @Inject constructor(
         val preferences = merchantPreferences.await()
         val merchantsById = catalog.filter { it.isActive }.associateBy { it.id }
         val classificationCategories = availableCategories.map { it.category }
-        MovementDraftContext(LocalDate.now(), assignments, accounts + cards, catalog) { text, type ->
+        MovementDraftContext(LocalDate.now(com.kipu.app.core.di.LIMA_BUSINESS_ZONE), assignments, accounts + cards, catalog) { text, type ->
             val alias = DraftMerchantPhrase.aliasCandidates(text)
                 .map { MerchantAliasRules.evaluate(user, it, aliasRules, merchantsById.keys) }
                 .firstOrNull { it != MerchantAliasEvaluation.NoMatch } ?: MerchantAliasEvaluation.NoMatch

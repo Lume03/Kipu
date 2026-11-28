@@ -173,6 +173,7 @@ class TextMovementViewModel @Inject constructor(
                         aiQuota = result.quota.takeIf { result.status == InterpretationStatus.AI })
                 }
                 discoverMerchants(user, drafts)
+                if (action is ActionProposal.Draft) verifyActionMerchant(user, action)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -204,6 +205,45 @@ class TextMovementViewModel @Inject constructor(
         val id = actionDraftHandoff.put(action)
         discard()
         return id
+    }
+
+    internal fun resolveActionMerchant(action: ActionProposal.Draft, useSuggestion: Boolean) {
+        val current = _state.value
+        val context = current.context ?: return
+        if (current.action != action || current.busy || owner == null || actionOwner != owner) return
+        val suggestion = action.merchantSuggestion ?: return
+        val entry = suggestion.catalogEntry
+        val id = entry?.id?.value ?: suggestion.candidate?.merchantId
+        if (useSuggestion && id == null) return
+        val name = if (useSuggestion) suggestion.name else suggestion.spoken
+        val match = if (useSuggestion) context.resolveMerchant(name, MovementType.EXPENSE) else null
+        val merchant = com.kipu.app.feature.movements.domain.DraftMerchant(
+            id = id.takeIf { useSuggestion }, name = name,
+            categoryId = match?.categoryId ?: entry?.defaultCategoryId?.value?.takeIf { useSuggestion },
+        )
+        val category = merchant.categoryId?.takeIf { candidate -> context.categories.any {
+            it.id == candidate && (it.type == null || it.type == MovementType.EXPENSE)
+        } }
+        _state.value = current.copy(action = when (action) {
+            is ActionProposal.Subscription -> action.copy(merchant = merchant, categoryId = category ?: action.categoryId, merchantSuggestion = null)
+            is ActionProposal.CreditInstallmentPurchase -> action.copy(merchant = merchant, categoryId = category ?: action.categoryId, merchantSuggestion = null)
+            else -> action
+        })
+    }
+
+    private fun verifyActionMerchant(user: String, action: ActionProposal.Draft) {
+        val pending = action.merchantSuggestion?.takeUnless { it.verified } ?: return
+        discovering?.launch {
+            val verified = merchantLookup { verifyMerchantSuggestion(pending) }
+                ?.takeIf { it.catalogEntry != null || it.candidate?.merchantId != null }
+            if (owner == user) _state.update { current ->
+                if (current.action != action) current else current.copy(action = when (action) {
+                    is ActionProposal.Subscription -> action.copy(merchantSuggestion = verified)
+                    is ActionProposal.CreditInstallmentPurchase -> action.copy(merchantSuggestion = verified)
+                    else -> action
+                })
+            }
+        }
     }
 
     fun updateDraft(index: Int, transform: (MovementDraft) -> MovementDraft) {

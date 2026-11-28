@@ -72,7 +72,7 @@ class MovementInterpretation @Inject constructor(
         if (!network.isOnline()) return result.copy(status = InterpretationStatus.OFFLINE)
         if (!consent.enabled(owner)) return result.copy(status = InterpretationStatus.CONSENT_OFF)
         if (phrase.codePointCount(0, phrase.length) > 300) return result
-        val currency = (proposal as? ActionProposal.Transfer)?.currency
+        val currency = (proposal as? ActionProposal.Draft)?.currency
             ?: parser.explicitCurrency(phrase)
             ?: local.mapNotNull { it.currency }.distinct().singleOrNull()
             ?: LocalActionExtractor.currency(phrase, context, parser)

@@ -65,6 +65,7 @@ import androidx.navigation.NavType
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import com.kipu.app.navigation.manualMovementDestination
+import com.kipu.app.navigation.recurrenceCreateDraftRoute
 import com.kipu.app.navigation.budgetCreateDraftRoute
 import com.kipu.app.navigation.debtOpeningDraftRoute
 import com.kipu.app.navigation.goalCreateDraftRoute
@@ -638,6 +639,10 @@ class MainActivity : FragmentActivity() {
                                                     is ActionProposal.Goal -> navController.navigate(goalCreateDraftRoute(draftId))
                                                     is ActionProposal.Budget -> navController.navigate(budgetCreateDraftRoute(draftId))
                                                     is ActionProposal.Debt -> navController.navigate(debtOpeningDraftRoute(action.direction, draftId))
+                                                    is ActionProposal.Subscription -> if (action.paidOn != null && !action.income) {
+                                                        navController.navigateToManualMovement(draftId, expenseDraft = true)
+                                                    } else navController.navigate(recurrenceCreateDraftRoute(draftId))
+                                                    is ActionProposal.CreditInstallmentPurchase -> navController.navigateToManualMovement(draftId, expenseDraft = true)
                                                 }
                                             },
                                         )

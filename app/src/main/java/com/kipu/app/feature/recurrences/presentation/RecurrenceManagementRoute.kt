@@ -36,6 +36,7 @@ import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
 import com.kipu.app.feature.categories.presentation.components.MerchantPickerViewModel
 import com.kipu.app.feature.movements.presentation.QuickMovementViewModel
 import com.kipu.app.feature.recurrences.domain.model.RecurrenceRule
+import com.kipu.app.feature.recurrences.domain.RecurrenceDraft
 import com.kipu.app.feature.recurrences.domain.paymentTemplateValue
 import com.kipu.app.ui.component.KipuBottomSheet
 import java.math.BigDecimal
@@ -133,6 +134,7 @@ internal fun RecurrenceRegistrationSheet(
     onDismiss: () -> Unit,
     onSaved: () -> Unit,
     editingRule: RecurrenceRule? = null,
+    initialDraft: RecurrenceDraft? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val isSaving by rememberUpdatedState(state.isSaving)
@@ -163,6 +165,7 @@ internal fun RecurrenceRegistrationSheet(
             saveError = state.errorMessage,
             savedRule = state.savedRule,
             editingRule = editingRule,
+            initialDraft = initialDraft,
             formOptions = formOptions,
             showTitle = false,
         )
