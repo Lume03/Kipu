@@ -1,4 +1,5 @@
 import { createParseMovementHandler } from "./index.ts";
+import { phoneticallyPlausible } from "../_shared/movement-ai.ts";
 
 function assert(value: unknown): asserts value {
   if (!value) throw new Error("Assertion failed");
@@ -83,6 +84,156 @@ Deno.test("accepts a merchant that corrects a one-letter typo in the phrase", as
   const rejected =
     (await (await far.request("POST", phrase)).json()).movimientos[0];
   assertEquals([rejected.comercio, rejected.producto], [null, null]);
+});
+
+async function merchantResult(
+  texto: string,
+  comercio: string,
+  comercio_dicho: string | null,
+) {
+  const app = harness([JSON.stringify({
+    movimientos: [{
+      ...movement,
+      comercio,
+      comercio_dicho,
+      producto: "Televisor",
+    }],
+  })]);
+  const response = await app.request("POST", { ...input, texto });
+  assertEquals(response.status, 200);
+  const row = (await response.json()).movimientos[0];
+  return [
+    row.comercio,
+    row.comercio_dicho,
+    row.comercio_sugerido,
+    row.producto,
+  ];
+}
+
+Deno.test("a transposition in the literal fragment is corrected without a suggestion", async () => {
+  assertEquals(await merchantResult("compré un televisor tlc", "TCL", "tlc"), [
+    "TCL",
+    "tlc",
+    null,
+    "Televisor",
+  ]);
+});
+
+for (
+  const [spoken, canonical] of [
+    ["JSB", "JVC"],
+    ["xiomi", "Xiaomi"],
+    ["jota ese be", "JVC"],
+    ["Cretiere", "Crepier"],
+  ]
+) {
+  Deno.test(`grounded phonetic suggestion: ${spoken}/${canonical}`, async () => {
+    assertEquals(
+      await merchantResult(`compré un televisor ${spoken}`, canonical, spoken),
+      [spoken, spoken, canonical, "Televisor"],
+    );
+  });
+}
+
+Deno.test("phonetic similarity requires a literal fragment", async () => {
+  for (const fragment of [null, "JSB"]) {
+    assertEquals(
+      await merchantResult("compré un televisor JSBC", "JVC", fragment),
+      [null, null, null, "Televisor"],
+    );
+    assertEquals(
+      await merchantResult("compré un televisor xiomi", "Xiaomi", fragment),
+      [null, null, null, "Televisor"],
+    );
+  }
+});
+
+Deno.test("phonetic plausibility matches the Android examples", () => {
+  for (
+    const [spoken, canonical, expected] of [
+      ["JSB", "JVC", true],
+      ["samsun", "Samsung", true],
+      ["xiomi", "Xiaomi", true],
+      ["filips", "Philips", true],
+      ["cineplaneta", "Cineplanet", true],
+      ["starbuks", "Starbucks", true],
+      ["jota ese be", "JVC", true],
+      ["Cretiere", "Crepier", true],
+      ["tambo", "Tottus", false],
+      ["wong", "Oechsle", false],
+      ["yopo", "Bembos", false],
+      ["bcp", "Interbank", false],
+    ] as const
+  ) {
+    assertEquals(
+      [spoken, canonical, phoneticallyPlausible(spoken, canonical)],
+      [spoken, canonical, expected],
+    );
+  }
+});
+
+Deno.test("unrelated canonical names are discarded without losing the literal", async () => {
+  for (
+    const [spoken, canonical] of [
+      ["tambo", "Tottus"],
+      ["bcp", "Interbank"],
+      ["wong", "Oechsle"],
+      ["yopo", "Bembos"],
+    ]
+  ) {
+    assertEquals(
+      await merchantResult(`compré un televisor ${spoken}`, canonical, spoken),
+      [spoken, spoken, null, "Televisor"],
+    );
+  }
+});
+
+Deno.test("merchant labels admit 60 characters but reject longer model output", async () => {
+  const limit = "á".repeat(60);
+  const longer = limit + "b";
+  assertEquals(
+    await merchantResult(`compré un televisor ${limit}`, limit, limit),
+    [limit, limit, null, "Televisor"],
+  );
+  for (
+    const labels of [
+      { comercio: longer, comercio_dicho: limit },
+      { comercio: limit, comercio_dicho: longer },
+    ]
+  ) {
+    const output = JSON.stringify({
+      movimientos: [{ ...movement, ...labels }],
+    });
+    const app = harness([output, output]);
+    const response = await app.request("POST", {
+      ...input,
+      texto: `televisor ${longer}`,
+    });
+    assertEquals(response.status, 502);
+    assertEquals((await response.json()).code, "INVALID_MODEL_OUTPUT");
+  }
+});
+
+Deno.test("the provider is instructed to favor the store over the product brand", async () => {
+  const app = harness([JSON.stringify({
+    movimientos: [{
+      ...movement,
+      comercio: "Ripley",
+      comercio_dicho: "Ripley",
+      producto: "televisor",
+    }],
+  })]);
+  const response = await app.request("POST", {
+    ...input,
+    texto: "compré un televisor TCL en Ripley",
+  });
+  const row = (await response.json()).movimientos[0];
+  assertEquals([row.comercio, row.producto], ["Ripley", "televisor"]);
+  assert(
+    /tienda[^.]*marca[^.]*tienda/i.test(
+      app.calls[0].body.systemInstruction.parts[0].text,
+    ),
+  );
 });
 
 type Deps = Parameters<typeof createParseMovementHandler>[0];

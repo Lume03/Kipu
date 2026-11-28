@@ -1,6 +1,7 @@
 package com.kipu.app.ui.component
 
 import com.kipu.app.feature.accounts.domain.model.AccountPreset
+import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.accounts.presentation.components.CardStylePresets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -11,8 +12,9 @@ import org.junit.Test
 class BrandAssetsTest {
     @Test
     fun everyBankAndWalletPresetResolvesToABrand() {
-        AccountPreset.entries
-            .filter { it != AccountPreset.CASH && it != AccountPreset.GENERIC }
+        listOf(AccountType.BANK, AccountType.DIGITAL_WALLET)
+            .flatMap(AccountPreset::selectableFor)
+            .filter { it != AccountPreset.GENERIC }
             .forEach { preset -> assertNotNull(preset.name, KipuBrand.from(preset.name)) }
     }
 

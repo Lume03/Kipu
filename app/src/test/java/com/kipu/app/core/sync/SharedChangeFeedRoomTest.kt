@@ -105,13 +105,13 @@ class SharedChangeFeedRoomTest {
         assertNull(db.accountDao().getById(owner,"cash"))
     }
 
-    @Test fun schema41CheckpointSurvivesReopenAndDoesNotReplayHistory()=runTest {
+    @Test fun currentSchemaCheckpointSurvivesReopenAndDoesNotReplayHistory()=runTest {
         db.close()
         val name="shared-feed-checkpoint-test"
         context.deleteDatabase(name)
         try {
             db=Room.databaseBuilder(context,KipuDatabase::class.java,name).allowMainThreadQueries().build()
-            assertEquals(41,db.openHelper.writableDatabase.version)
+            assertEquals(45,db.openHelper.writableDatabase.version)
             db.movementDao().saveSyncCheckpoint(com.kipu.app.feature.movements.data.local.MovementSyncCheckpointEntity(owner,100))
             db.debtDao().upsertSyncCheckpoint(com.kipu.app.feature.debts.data.local.DebtSyncCheckpointEntity(owner,110,0))
             db.goalDao().upsertSyncCheckpoint(com.kipu.app.feature.goals.data.local.GoalSyncCheckpointEntity(owner,105,0))

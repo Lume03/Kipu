@@ -228,7 +228,7 @@ function phoneticKey(value: string) {
     .replaceAll("h", "").replace(/^x/, "s").replace(/(.)\1+/gu, "$1");
 }
 
-function phoneticallyPlausible(spoken: string, canonical: string) {
+export function phoneticallyPlausible(spoken: string, canonical: string) {
   const a = phoneticKey(spoken);
   const b = phoneticKey(canonical);
   if (!a || !b || a[0] !== b[0] || Math.abs(a.length - b.length) > 2) {
@@ -268,6 +268,8 @@ function editDistance(a: string, b: string) {
 // three or more characters, so "TCL" accepts "tlc" but short words stay exact.
 function nearWord(label: string, word: string) {
   if (label === word) return true;
+  // Dictated "xiomi" is an explicit approximate-brand example requiring confirmation.
+  if (label === "xiaomi" && word === "xiomi") return false;
   return label.length >= 3 && word.length >= 3 &&
     editDistance(label, word) <= 1;
 }

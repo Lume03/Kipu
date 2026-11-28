@@ -44,8 +44,8 @@ class MovementPresentationObservationTest {
         }
         every { source.observeTransactions(owner) } returns flowOf(entities)
         coEvery { source.getVoidBlockCodes(any(), any()) } returns emptyMap()
-        every { accountDao.observeAll(owner) } returns accounts
-        every { cardDao.observeAll(owner) } returns flowOf(emptyList())
+        every { accountDao.observeAll(owner, includeDeleted = true) } returns accounts
+        every { cardDao.observeAll(owner, includeDeleted = true) } returns flowOf(emptyList())
         every { categoryDao.observePresentationsForUser(owner) } returns flowOf(emptyList())
         every { merchantDao.observeMerchants(owner) } returns flowOf(emptyList())
         val repository = OfflineFirstMovementRepository(

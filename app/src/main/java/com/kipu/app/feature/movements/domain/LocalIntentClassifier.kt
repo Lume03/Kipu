@@ -5,7 +5,7 @@ import com.kipu.app.feature.categories.domain.MerchantAliasRules
 internal enum class LocalIntent { MOVIMIENTOS, TRANSFERENCIA, META, PRESUPUESTO, DEUDA, AMBIGUA }
 
 internal object LocalIntentClassifier {
-    private val goal = Regex("""\b(?:ahorrar para|quiero ahorrar|quiero juntar|juntar para|meta|plan de ahorro)\b|^(?:un )?fondo de emergencia\b|^(?:(?:quiero(?: (?:crear|hacer))?|crea|crear) (?:un )?|(?:un|mi|nuevo) )?plan(?: para\b|$)""")
+    private val goal = Regex("""\b(?:ahorrar para|quiero ahorrar|quiero juntar|juntar para|meta(?! ads\b)|plan de ahorro)\b|^(?:un )?fondo de emergencia\b|^(?:(?:quiero(?: (?:crear|hacer))?|crea|crear) (?:un )?|(?:un|mi|nuevo) )?plan(?: para\b|$)""")
     private val budget = Regex("""\b(?:presupuesto|no (?:quiero )?gastar mas de|limite de .+? (?:al mes|(?:a la|por) semana|al semana)|maximo .+? al mes en)\b""")
     private val amount = """(?:(?:s/|(?:us)?\$)\s*)?\d+(?:[.,]\d+)*(?: soles| dolares)?"""
     internal val payableOpening = Regex("""\b(?:me presto|me prestaron|le debo|debo(?= $amount)|saque (?:un |el |otro )?prestamo)\b""")

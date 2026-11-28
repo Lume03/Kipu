@@ -1,5 +1,12 @@
 package com.kipu.app.feature.movements.presentation
 
+import androidx.lifecycle.SavedStateHandle
+import com.kipu.app.core.navigation.ActionDraftHandoff
+import com.kipu.app.feature.movements.domain.ActionProposal
+import io.mockk.verify
+import java.time.LocalDate
+import java.time.ZoneId
+
 import com.kipu.app.core.finance.domain.model.AccountId
 import com.kipu.app.core.finance.domain.model.CardId
 import com.kipu.app.core.finance.domain.model.Currency
@@ -113,11 +120,18 @@ class QuickMovementViewModelTest {
         fakeSessionCoordinator = FakeSessionCoordinator(testUserId.value)
         fakeCategoriesRepo = FakeCategoriesRepo(testUserId, testCategoryId, testIncomeCategoryId)
 
+        viewModel = newViewModel()
+    }
+
+    private fun newViewModel(
+        savedState: SavedStateHandle = SavedStateHandle(),
+        handoff: ActionDraftHandoff = mockk(),
+    ): QuickMovementViewModel {
         val validator = RegisterTransactionValidator()
         val registerUseCase = RegisterTransaction(fakeMovementRepo, validator)
         val observeInstruments = ObserveInstruments(fakeInstrumentsRepo)
 
-        viewModel = QuickMovementViewModel(
+        return QuickMovementViewModel(
             registerTransactionUseCase = registerUseCase,
             confirmCreditPurchaseUseCase = ConfirmCreditPurchase(fakeInstrumentsRepo),
             observeInstruments = observeInstruments,
@@ -139,8 +153,57 @@ class QuickMovementViewModelTest {
             },
             getBudgetConsumption = consumption,
             budgetCategories = budgetCategoryLookup,
-            actionDraftHandoff = mockk(),
+            savedStateHandle = savedState,
+            actionDraftHandoff = handoff,
         )
+    }
+
+    @Test
+    fun `transfer draft prefills and restores edits without consuming again`() = runTest {
+        val date = LocalDate.of(2026, 11, 28)
+        val savedState = SavedStateHandle(mapOf("draft" to "transfer"))
+        val handoff = mockk<ActionDraftHandoff> {
+            every { take("transfer", testUserId.value) } returns ActionProposal.Transfer(
+                Currency.PEN, 20_000, testAccountId.value, transferAccountId.value, date, "Entre cuentas",
+            )
+        }
+        val transfer = newViewModel(savedState, handoff)
+        advanceUntilIdle()
+        val initial = transfer.uiState.value
+        assertEquals(MovementType.TRANSFER, initial.type)
+        assertEquals("200.00", initial.amountText)
+        assertEquals("PEN", initial.currency)
+        assertEquals(testAccountId.value, initial.selectedSourceAccountId)
+        assertEquals(transferAccountId.value, initial.selectedDestinationAccountId)
+        assertEquals(date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), initial.occurredAt)
+        assertEquals("Entre cuentas", initial.note)
+
+        transfer.onAmountChanged("215")
+        transfer.onNoteChanged("Revisada")
+        advanceUntilIdle()
+        val restored = newViewModel(SavedStateHandle(savedState.keys().associateWith { savedState.get<Any?>(it) }), handoff)
+        advanceUntilIdle()
+        assertEquals("215", restored.uiState.value.amountText)
+        assertEquals("Revisada", restored.uiState.value.note)
+        assertEquals(transferAccountId.value, restored.uiState.value.selectedDestinationAccountId)
+        verify(exactly = 1) { handoff.take("transfer", testUserId.value) }
+    }
+
+    @Test
+    fun `an unavailable transfer draft leaves editable fields blank`() = runTest {
+        val handoff = mockk<ActionDraftHandoff> {
+            every { take(any(), testUserId.value) } returns null
+        }
+        for (id in listOf("expired", "other-owner")) {
+            val vm = newViewModel(SavedStateHandle(mapOf("draft" to id)), handoff)
+            advanceUntilIdle()
+            val state = vm.uiState.value
+            assertEquals(MovementType.TRANSFER, state.type)
+            assertEquals("", state.amountText)
+            assertEquals("", state.note)
+            assertNull(state.selectedSourceAccountId)
+            assertNull(state.selectedDestinationAccountId)
+        }
     }
 
     @Test

@@ -344,12 +344,11 @@ class TextMovementViewModel @Inject constructor(
     }
 
     internal fun keepMerchantSuggestion(index: Int) {
-        val user = owner ?: return
+        if (owner == null) return
         val current = _state.value
-        val draft = current.drafts.getOrNull(index) ?: return
-        if (current.busy || draft.merchantSuggestion?.verified != true) return
-        updateDraft(index) { it.copy(merchantSuggestion = null, merchantDiscovery = DraftMerchantDiscovery.Searching) }
-        discoverMerchants(user, listOf(_state.value.drafts[index]))
+        val suggestion = current.drafts.getOrNull(index)?.merchantSuggestion ?: return
+        if (current.busy || !suggestion.verified) return
+        choosePrivateMerchant(index, suggestion.spoken)
     }
 
     internal suspend fun canRemember(draft: MovementDraft, merchantName: String?, categoryName: String?): Boolean {

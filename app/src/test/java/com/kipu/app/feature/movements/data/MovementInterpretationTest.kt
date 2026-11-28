@@ -1,6 +1,9 @@
 package com.kipu.app.feature.movements.data
 
 import com.kipu.app.feature.auth.data.AuthSessionVerifier
+import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.feature.budgets.domain.BudgetPeriodType
+import com.kipu.app.feature.movements.domain.ActionProposal
 import com.kipu.app.feature.movements.domain.DraftCategory
 import com.kipu.app.feature.movements.domain.DraftMerchant
 import com.kipu.app.feature.movements.domain.DraftField
@@ -13,6 +16,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -29,10 +33,108 @@ class MovementInterpretationTest {
     private val quota = MovementAiQuota(0, 20)
 
     @Test
-    fun completeLocalDraftAndUnsupportedTransferNeverCallQuota() = runTest {
+    fun completeLocalMovementAndTransferNeverCallQuota() = runTest {
         assertEquals(InterpretationStatus.LOCAL, interpret("Gasté 30 en almuerzo con efectivo").status)
-        assertEquals(emptyList<Any>(), interpret("Transferí 30 de BCP a efectivo").drafts)
+        val transfer = interpret("Transferí 30 de BCP a efectivo")
+        assertEquals(InterpretationStatus.LOCAL, transfer.status)
+        assertEquals(ActionProposal.Transfer(Currency.PEN, 3000, "bcp", "cash"), transfer.proposal)
         assertNoRequests()
+    }
+
+    @Test
+    fun legacyMovementResponseWithoutNewFieldsStillCompletesReview() = runTest {
+        val response = Json.decodeFromString<MovementAiResponse>(
+            """{"movimientos":[{"monto":30,"tipo":"gasto","comercio":"Pollito Azul"}],"quota":{"used":1,"limit":20}}""",
+        )
+        val suggestion = response.movimientos.single()
+        assertNull(suggestion.comercio_dicho)
+        assertNull(suggestion.comercio_sugerido)
+        coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.parse("owner", any()) } returns response
+        val draft = interpret().drafts.single()
+        assertEquals("merchant", draft.merchantId)
+        assertNull(draft.merchantSuggestion)
+    }
+
+    @Test
+    fun actionFallbackFillsOnlyMissingFieldsAndSendsTypedCatalog() = runTest {
+        val phrase = "Pagué 800 de mi Visa"
+        val action = Json.decodeFromString<ActionAiResponse>(
+            """{"accion":"transferencia","transferencia":{"monto":1,"cuenta_origen":"Efectivo","nota":"Pago al cierre"},"quota":{"used":1,"limit":20}}""",
+        )
+        assertNull(action.motivo)
+        assertNull(action.transferencia?.cuenta_destino)
+        assertNull(action.meta)
+        coEvery { api.actionQuota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.interpretAction("owner", any()) } returns action
+        val result = interpret(phrase)
+        assertEquals(InterpretationStatus.AI, result.status)
+        assertEquals(
+            ActionProposal.Transfer(Currency.PEN, 80_000, destinationId = "visa",
+                note = "Pago al cierre", destinationIsCard = true),
+            result.proposal,
+        )
+        coVerify(exactly = 1) {
+            api.interpretAction("owner", match {
+                it.texto == phrase && ActionAiAccount("Visa BBVA", "tarjeta_credito") in it.cuentas_detalle.orEmpty()
+            })
+        }
+        coVerify(exactly = 0) { api.parse(any(), any()) }
+    }
+
+    @Test
+    fun missingActionFieldsRespectConsentNetworkAndQuota() = runTest {
+        val phrase = "Pagué mi tarjeta"
+        every { consent.enabled("owner") } returns false
+        assertEquals(InterpretationStatus.CONSENT_OFF, interpret(phrase).status)
+        every { consent.enabled("owner") } returns true
+        every { network.isOnline() } returns false
+        assertEquals(InterpretationStatus.OFFLINE, interpret(phrase).status)
+        assertNoRequests()
+
+        every { network.isOnline() } returns true
+        coEvery { api.actionQuota("owner") } returns MovementAiResponse(quota = MovementAiQuota(20, 20))
+        val result = interpret(phrase)
+        assertEquals(InterpretationStatus.QUOTA, result.status)
+        assertEquals(ActionProposal.Transfer(Currency.PEN, destinationId = "visa", destinationIsCard = true), result.proposal)
+        coVerify(exactly = 1) { api.actionQuota("owner") }
+        coVerify(exactly = 0) { api.interpretAction(any(), any()) }
+    }
+
+    @Test
+    fun actionMappingDoesNotAssignIdsWhenCatalogNamesRepeat() {
+        val duplicate = context.copy(
+            accounts = context.accounts + context.accounts.first().copy(id = "other-cash"),
+            categories = context.categories + context.categories.first().copy(id = "other-food"),
+        )
+        val goal = ActionAiResponse("meta", meta = ActionAiGoal(nombre = "Viaje", monto_objetivo = 100.0,
+            cuenta = "Efectivo"))
+        val budget = ActionAiResponse("presupuesto", presupuesto = ActionAiBudget(
+            categorias = listOf("Alimentación", "Transporte", "Transporte"), limite = 25.0, periodo = "semanal",
+        ))
+        val proposedGoal = goal.toProposal(ActionProposal.Goal(Currency.PEN), duplicate, duplicate.accounts,
+            Currency.PEN, "Ahorrar para viaje con efectivo") as ActionProposal.Goal
+        assertNull(proposedGoal.accountId)
+        val proposedBudget = budget.toProposal(ActionProposal.Budget(Currency.PEN), duplicate, duplicate.accounts,
+            Currency.PEN, "Presupuesto para comida y taxi") as ActionProposal.Budget
+        assertEquals(listOf("transport"), proposedBudget.categoryIds)
+    }
+
+    @Test
+    fun actionFallbackDoesNotAddCategoriesToALocallyResolvedBudget() = runTest {
+        val phrase = "Presupuesto de 150 para taxi"
+        coEvery { api.actionQuota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.interpretAction("owner", any()) } returns ActionAiResponse(
+            "presupuesto",
+            presupuesto = ActionAiBudget(categorias = listOf("Alimentación"), periodo = "mensual"),
+            quota = quota.copy(used = 1),
+        )
+        val result = interpret(phrase)
+        assertEquals(InterpretationStatus.AI, result.status)
+        assertEquals(
+            ActionProposal.Budget(Currency.PEN, 15_000, "Transporte", listOf("transport"), BudgetPeriodType.MONTHLY),
+            result.proposal,
+        )
     }
 
     @Test
@@ -214,5 +316,7 @@ class MovementInterpretationTest {
     private fun assertNoRequests() {
         coVerify(exactly = 0) { api.quota(any()) }
         coVerify(exactly = 0) { api.parse(any(), any()) }
+        coVerify(exactly = 0) { api.actionQuota(any()) }
+        coVerify(exactly = 0) { api.interpretAction(any(), any()) }
     }
 }

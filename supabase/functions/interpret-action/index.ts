@@ -284,13 +284,52 @@ function validateGoal(value: unknown, payload: ActionInput) {
       60,
     ),
     monto_objetivo: value.monto_objetivo,
-    fecha_limite: value.fecha_limite && value.fecha_limite > payload.fecha_hoy
-      ? value.fecha_limite
-      : null,
+    fecha_limite: goalDeadline(payload, value.fecha_limite),
     idea: value.idea,
     cuenta: account(value.cuenta, payload),
     confianza: value.confianza,
   };
+}
+
+const months = [
+  "enero",
+  "febrero",
+  "marzo",
+  "abril",
+  "mayo",
+  "junio",
+  "julio",
+  "agosto",
+  "septiembre",
+  "octubre",
+  "noviembre",
+  "diciembre",
+];
+const goalMonth = new RegExp(
+  `\\b(?:en|hasta|para) (${months.join("|")})\\b(?! de \\d{4}\\b)`,
+);
+
+function goalDeadline(payload: ActionInput, proposed: string | null) {
+  const explicit = payload.texto.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
+  if (date(explicit)) return explicit > payload.fecha_hoy ? explicit : null;
+
+  const month = goalMonth.exec(labelWords(payload.texto))?.[1];
+  if (month) {
+    const number = months.indexOf(month) + 1;
+    const year = Number(payload.fecha_hoy.slice(0, 4));
+    const endOfMonth = (year: number) => {
+      const deadline = new Date(0);
+      deadline.setUTCFullYear(year, number, 0);
+      return deadline.toISOString().slice(0, 10);
+    };
+    const candidate = endOfMonth(year);
+    return candidate > payload.fecha_hoy
+      ? candidate
+      : year < 9999
+      ? endOfMonth(year + 1)
+      : null;
+  }
+  return proposed && proposed > payload.fecha_hoy ? proposed : null;
 }
 
 function validateBudget(value: unknown, payload: ActionInput) {

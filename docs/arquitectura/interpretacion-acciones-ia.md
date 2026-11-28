@@ -49,6 +49,8 @@ Una compra en cuotas se clasifica como movimiento. Un pago o abono de una deuda 
 desde el flujo existente. En «Le debo 500 a Juan, le pago el 15», la apertura es una deuda y la
 fecha corresponde al siguiente día 15.
 
+«Gasté 20 en Meta Ads» se clasifica como gasto. Meta Ads es el comercio de la frase.
+
 ## Contrato de `interpret-action`
 
 Usar `/functions/v1/interpret-action` con `Authorization: Bearer <JWT de usuario>`. La función
@@ -120,6 +122,10 @@ menores y resuelve nombres inequívocos a identificadores del catálogo local.
 | `meta` | `nombre` (hasta 60 caracteres, con palabras de la frase), `monto_objetivo`, `fecha_limite` posterior a `fecha_hoy`, `idea`, `cuenta` y `confianza`. Las claves de `GoalIdea` son `emergency`, `trip`, `tech` y `other`. «En julio» apunta al próximo julio. |
 | `presupuesto` | `nombre` (hasta 60 caracteres), `categorias` (lista que puede estar vacía, filtrada al catálogo), `limite`, `periodo`, `fecha_inicio` y `confianza`. `semanal` y `mensual` mapean a `BudgetPeriodType.WEEKLY` y `MONTHLY`. `personalizado` mapea a `CUSTOM_RANGE`. El formulario completará la fecha final para construir el rango. |
 | `deuda` | `direccion` (`debo` → `PAYABLE`, `me_deben` → `RECEIVABLE`), `contraparte` literal de hasta 60 caracteres, `monto`, `fecha_vencimiento`, `cuenta`, `cuotas` y `confianza`. |
+
+Para una meta, si la frase incluye una fecha ISO válida, se toma esa fecha cuando es futura.
+Si es hoy o ya pasó, el vencimiento queda vacío. «En julio» sin una fecha explícita se resuelve
+al cierre de julio de ese año si aún es futuro, o al cierre de julio del año siguiente.
 
 Si está presente, `cuotas` contiene `numero` (1 a 120), `monto_cuota`, `interes_anual`
 (tasa efectiva anual no negativa en porcentaje), `frecuencia` (`mensual`, `quincenal` o

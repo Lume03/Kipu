@@ -138,7 +138,7 @@ internal fun ActionAiResponse.toProposal(
             }
             draft.copy(
                 amountMinor = draft.amountMinor ?: it.limite.toMinor(), name = draft.name ?: it.nombre,
-                categoryIds = (draft.categoryIds + categories).distinct(), period = draft.period ?: when (it.periodo) {
+                categoryIds = draft.categoryIds.ifEmpty { categories.distinct() }, period = draft.period ?: when (it.periodo) {
                     "semanal" -> BudgetPeriodType.WEEKLY
                     "mensual" -> BudgetPeriodType.MONTHLY
                     "personalizado" -> BudgetPeriodType.CUSTOM_RANGE

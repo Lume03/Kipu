@@ -29,7 +29,7 @@ internal object LocalActionExtractor {
     private val budgetName = Regex("""\bpresupuesto\s+(?:para|de)\s++(?!$amountStart)(.+?)(?=\s+(?:de\s+$amountStart|en\b|(?:al|por|cada) (?:mes|semana)\b|a la semana\b)|[;!?]|$)""", RegexOption.IGNORE_CASE)
     private val budgetCategory = Regex("""\b(?:en|para) (.+?)(?=\s+(?:de $amountStart|(?:al|por|cada) (?:mes|semana)\b|a la semana\b|(?:semanal|mensual)(?:es)?\b|(?:desde|hasta)\b)|[;!?]|$)""")
     private val counterpartyAfter = Regex("""\b(?:a|de|del)\s+(?:(?:el|la)\s+)?+(?!$amountStart|(?:mi cuenta|cuentas?|cuotas?|pr[eé]stamo)\b)(.+?)(?=[,;!?]|\s+(?:le pago|me paga|vence|el \d+|en|con|desde|para|por|$amountStart\d*)\b|$)""", RegexOption.IGNORE_CASE)
-    private val lenderBefore = Regex("""^(?:(?:el|la)\s+)?(.+?)\s+me\s+(?:prest[oó]|prestaron)\b""", RegexOption.IGNORE_CASE)
+    private val lenderBefore = Regex("""^(?:(?:el|la)\s+)?(.+?)\s+me\s+(?:prest[oó]|prestaron)(?![\p{L}\p{M}\p{N}_])""", RegexOption.IGNORE_CASE)
     private val debtorBefore = Regex("""^(.+?)\s+me\s+deben?\b""", RegexOption.IGNORE_CASE)
     private val debtAccountCue = Regex("""\b(?:con|desde|(?:en|a) (?:mi |la )?cuenta(?: de)?) (.+)$""")
     private val count = Regex("""\b(\d+) cuotas\b""")

@@ -24,6 +24,7 @@ import com.kipu.app.feature.movements.data.TextMovementWriteException
 import com.kipu.app.feature.movements.data.TextMovementWriteIssue
 import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.DraftMerchantDiscovery
+import com.kipu.app.feature.movements.domain.DraftMerchantSuggestion
 import com.kipu.app.feature.movements.domain.DraftAccount
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.textDraftTestContext
@@ -113,6 +114,126 @@ class TextMovementViewModelTest {
         runCurrent()
         coVerify(exactly = 1) { store.save(ownerId, match { it.single().merchantId == "private-id" }, false, MovementSource.TEXT) }
         coVerify(exactly = 0) { discovery.add(any()) }
+    }
+
+    @Test
+    fun verifiesCanonicalSuggestionWithLogoAndRequiresChoiceBeforeSaving() = runTest {
+        val logo = MerchantSearchCandidate("JVC", "jvc.test", "https://img.test/jvc", query = "jvc")
+        val unrelated = MerchantSearchCandidate("JVC Store", "other.test", query = "jvc")
+        coEvery { discovery.searchInternet("JVC") } returns listOf(logo, unrelated)
+        prepareSuggestedMerchant()
+        runCurrent()
+        assertEquals(logo, viewModel.state.value.drafts.single().merchantSuggestion?.candidate)
+        assertFalse(viewModel.state.value.canSave)
+        viewModel.save()
+        runCurrent()
+        coVerify(exactly = 0) { store.save(any(), any(), any(), any()) }
+        viewModel.chooseMerchantSuggestion(0)
+        val draft = viewModel.state.value.drafts.single()
+        assertNull(draft.merchantSuggestion)
+        assertEquals("JSB", draft.confirmedMerchantAlias)
+        assertEquals(DraftMerchantDiscovery.Selected(logo), draft.merchantDiscovery)
+        assertTrue(viewModel.state.value.canSave)
+    }
+
+    @Test
+    fun verifiesCanonicalSuggestionWithoutLogoAndKeepsLiteralWhenChosen() = runTest {
+        val match = MerchantSearchCandidate("JVC", "jvc.test", query = "jvc")
+        coEvery { discovery.searchInternet("JVC") } returns listOf(match)
+        coEvery { discovery.searchInternet("JSB") } returns listOf(match)
+        prepareSuggestedMerchant()
+        runCurrent()
+        assertEquals(match, viewModel.state.value.drafts.single().merchantSuggestion?.candidate)
+        viewModel.keepMerchantSuggestion(0)
+        runCurrent()
+        val draft = viewModel.state.value.drafts.single()
+        assertNull(draft.merchantSuggestion)
+        assertNull(draft.confirmedMerchantAlias)
+        assertEquals("JSB", draft.merchantProvisionalText)
+        assertEquals(DraftMerchantDiscovery.Private, draft.merchantDiscovery)
+        assertTrue(viewModel.state.value.canSave)
+        coVerify(exactly = 0) { discovery.searchInternet("JSB") }
+    }
+
+    @Test
+    fun failedCanonicalSearchFallsBackToLiteral() = runTest {
+        coEvery { discovery.searchInternet("JVC") } throws IllegalStateException("test provider offline")
+        prepareSuggestedMerchant()
+        runCurrent()
+        val draft = viewModel.state.value.drafts.single()
+        assertNull(draft.merchantSuggestion)
+        assertEquals("JSB", draft.merchantProvisionalText)
+        assertTrue(viewModel.state.value.canSave)
+    }
+
+    @Test
+    fun ambiguousCanonicalSearchFallsBackToLiteral() = runTest {
+        coEvery { discovery.searchInternet("JVC") } returns listOf(
+            MerchantSearchCandidate("JVC", "first.test", query = "jvc"),
+            MerchantSearchCandidate("jvc", "second.test", query = "jvc"),
+        )
+        prepareSuggestedMerchant()
+        runCurrent()
+        val draft = viewModel.state.value.drafts.single()
+        assertNull(draft.merchantSuggestion)
+        assertEquals("JSB", draft.merchantProvisionalText)
+        assertEquals(DraftMerchantDiscovery.Private, draft.merchantDiscovery)
+        assertTrue(viewModel.state.value.canSave)
+    }
+
+    @Test
+    fun rememberingSuggestionWritesAliasOnlyAfterSuccessfulSaveWithVerifiedPremium() = runTest {
+        val user = UserId(ownerId)
+        val merchant = MerchantCatalogEntry(MerchantId("jvc"), "JVC", "jvc")
+        val match = MerchantSearchCandidate("JVC", "jvc.test", query = "jvc")
+        val premium = MutableStateFlow(false)
+        every { categories.observePremiumVerified(user) } returns premium
+        every { categories.observeMerchantAliasRules(user) } returns flowOf(emptyList())
+        coEvery { categories.getMerchantById(merchant.id) } returns merchant
+        coEvery { categories.saveMerchantAliasRule(any(), null) } returns Result.success(Unit)
+        coEvery { discovery.searchInternet("JVC") } returns listOf(match)
+        coEvery { discovery.add(match) } returns merchant
+        coEvery { store.save(ownerId, any(), false, MovementSource.TEXT) } returns listOf("movement")
+        for ((remember, verified) in listOf(true to false, false to true, true to true)) {
+            premium.value = verified
+            prepareSuggestedMerchant()
+            runCurrent()
+            viewModel.chooseMerchantSuggestion(0)
+            assertFalse(viewModel.state.value.drafts.single().rememberCategory)
+            viewModel.updateDraft(0) { it.copy(rememberCategory = remember) }
+            coVerify(exactly = 0) { categories.saveMerchantAliasRule(any(), any()) }
+            if (remember && verified) {
+                coEvery { store.save(ownerId, any(), false, MovementSource.TEXT) } throws IllegalStateException("write failed")
+                viewModel.save()
+                runCurrent()
+                assertFalse(viewModel.state.value.submitted)
+                coVerify(exactly = 0) { categories.saveMerchantAliasRule(any(), any()) }
+                coEvery { store.save(ownerId, any(), false, MovementSource.TEXT) } returns listOf("movement")
+            }
+            viewModel.save()
+            runCurrent()
+            assertTrue(viewModel.state.value.submitted)
+            coVerify(exactly = if (remember && verified) 1 else 0) {
+                categories.saveMerchantAliasRule(any(), any())
+            }
+            viewModel.discard()
+        }
+        coVerify(exactly = 1) {
+            categories.saveMerchantAliasRule(match {
+                it.normalizedPattern == "jsb" && it.merchantId == merchant.id && it.ownerId == user
+            }, null)
+        }
+    }
+
+    private fun prepareSuggestedMerchant() {
+        val phrase = "Gasté 25 en JSB con efectivo"
+        val draft = LocalRuleParser().parse(phrase, textDraftTestContext).single().copy(
+            categoryId = "food",
+            merchantSuggestion = DraftMerchantSuggestion("JSB", "JVC"),
+        )
+        coEvery { interpretation.interpret(ownerId, phrase, textDraftTestContext, any(), any()) } returns
+            MovementInterpretationResult(listOf(draft), InterpretationStatus.AI)
+        interpret(phrase)
     }
 
     @Test
