@@ -112,7 +112,7 @@ internal fun TextActionCard(proposal: ActionProposal, context: MovementDraftCont
                 Text(stringResource(R.string.text_action_missing_details), style = MaterialTheme.typography.bodyMedium)
             }
             KipuPrimaryButton(stringResource(R.string.text_action_review_create),
-                onClick = { onReview?.invoke() }, enabled = proposal !is ActionProposal.Debt && onReview != null)
+                onClick = { onReview?.invoke() }, enabled = onReview != null)
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.kipu.app.navigation
 
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -22,6 +26,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navDeepLink
 import androidx.navigation.navArgument
+import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.presentation.UpcomingDuesScreen
 import com.kipu.app.feature.debts.presentation.UpcomingDuesViewModel
@@ -31,8 +36,10 @@ import com.kipu.app.feature.debts.presentation.DebtDetailViewModel
 import com.kipu.app.feature.debts.presentation.DebtEditDetailsScreen
 import com.kipu.app.feature.debts.presentation.DebtEditUiEvent
 import com.kipu.app.feature.debts.presentation.DebtEditViewModel
+import com.kipu.app.feature.debts.presentation.DebtListUiState
 import com.kipu.app.feature.debts.presentation.DebtOpeningUiEvent
 import com.kipu.app.feature.debts.presentation.DebtOpeningViewModel
+import com.kipu.app.feature.debts.presentation.DebtPlanLimitSheet
 import com.kipu.app.feature.debts.presentation.DebtSettlementScreen
 import com.kipu.app.feature.debts.presentation.DebtSettlementUiEvent
 import com.kipu.app.feature.debts.presentation.DebtSettlementViewModel
@@ -50,7 +57,7 @@ fun NavController.navigateToUpcomingDues() {
     navigate(UPCOMING_DUES_ROUTE) { launchSingleTop = true }
 }
 
-const val DEBT_OPENING_ROUTE = "debts/open/{obligationType}"
+const val DEBT_OPENING_ROUTE = "debts/open/{obligationType}?draft={draft}"
 const val DEBT_DETAIL_ROUTE = "debts/detail/{debtId}?action={action}"
 const val DEBT_EDIT_ROUTE = "debts/detail/{debtId}/edit"
 const val DEBT_SETTLE_ROUTE = "debts/detail/{debtId}/settle"
@@ -60,6 +67,9 @@ const val DEBT_REMINDER_DEEP_LINK = "kipu://debts/detail/{debtId}"
 fun NavController.navigateToDebtOpening(type: DebtObligationType = DebtObligationType.PAYABLE) {
     navigate("debts/open/${type.name}")
 }
+
+internal fun debtOpeningDraftRoute(type: DebtObligationType?, draftId: String) =
+    "debts/open/${(type ?: DebtObligationType.PAYABLE).name}?draft=${Uri.encode(draftId)}"
 
 fun NavController.navigateToDebtDetail(debtId: String) {
     navigate("debts/detail/$debtId")
@@ -107,16 +117,33 @@ fun NavGraphBuilder.debtDestinations(navController: NavController) {
     }
     composable(
         DEBT_OPENING_ROUTE,
-        arguments = listOf(navArgument("obligationType") { type = NavType.StringType }),
+        arguments = listOf(
+            navArgument("obligationType") { type = NavType.StringType },
+            navArgument("draft") { type = NavType.StringType; nullable = true; defaultValue = null },
+        ),
     ) {
         val viewModel: DebtOpeningViewModel = hiltViewModel()
         val state by viewModel.state.collectAsStateWithLifecycle()
+        val draftAccess = viewModel.draftAccess
+        if (draftAccess != null) {
+            val access by draftAccess.collectAsStateWithLifecycle()
+            val owner by viewModel.draftOwner.collectAsStateWithLifecycle()
+            val activeOwner = (access as? LocalAccess.Available)?.userId
+            val ownerChanged = activeOwner != null && owner != null && activeOwner != owner
+            LaunchedEffect(ownerChanged) {
+                if (ownerChanged) navController.popBackStack(DEBT_OPENING_ROUTE, inclusive = true)
+            }
+            if (activeOwner == null || owner != activeOwner) return@composable
+        }
+        var limitActiveCount by rememberSaveable { mutableStateOf<Int?>(null) }
         LaunchedEffect(viewModel) {
             viewModel.events.collect { event ->
-                if (event is DebtOpeningUiEvent.Saved) {
-                    navController.navigate("debts/detail/${event.debtId}") {
-                        popUpTo(ACCOUNTS_DASHBOARD_ROUTE) { inclusive = false }
+                when (event) {
+                    is DebtOpeningUiEvent.Saved -> navController.navigate("debts/detail/${event.debtId}") {
+                        if (draftAccess != null) popUpTo(DEBT_OPENING_ROUTE) { inclusive = true }
+                        else popUpTo(ACCOUNTS_DASHBOARD_ROUTE) { inclusive = false }
                     }
+                    is DebtOpeningUiEvent.PlanLimitReached -> limitActiveCount = event.activeCount
                 }
             }
         }
@@ -137,6 +164,22 @@ fun NavGraphBuilder.debtDestinations(navController: NavController) {
             onNavigateBack = navController::popBackStack,
             onCreateAccount = navController::navigateToAccountForm,
         )
+        limitActiveCount?.let { count ->
+            DebtPlanLimitSheet(
+                activeCount = count,
+                limit = DebtListUiState.FREE_ACTIVE_DEBT_LIMIT,
+                onDismiss = { limitActiveCount = null },
+                onSeePlans = {
+                    limitActiveCount = null
+                    navController.navigate(PLAN_PURCHASE_ROUTE)
+                },
+                onSeeActiveDebts = {
+                    limitActiveCount = null
+                    navController.popBackStack()
+                    navController.navigateToPlanning(PlanningTab.DEBTS)
+                },
+            )
+        }
     }
     composable(
         DEBT_DETAIL_ROUTE,

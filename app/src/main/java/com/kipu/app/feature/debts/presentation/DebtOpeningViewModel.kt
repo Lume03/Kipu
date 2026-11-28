@@ -1,25 +1,30 @@
 package com.kipu.app.feature.debts.presentation
 
+import android.os.Bundle
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kipu.app.core.navigation.ActionDraftHandoff
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.accounts.data.local.AccountDao
-import com.kipu.app.feature.movements.data.local.MovementDao
-import kotlinx.coroutines.flow.combine
 import com.kipu.app.feature.debts.domain.DebtAmountParser
 import com.kipu.app.feature.debts.domain.DebtCommandHasher
 import com.kipu.app.feature.debts.domain.DebtRepository
+import com.kipu.app.feature.debts.domain.LoanFrequency
 import com.kipu.app.feature.debts.domain.model.DebtCommandIdentity
 import com.kipu.app.feature.debts.domain.model.DebtCommandResult
+import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.domain.model.DebtOpeningMode
 import com.kipu.app.feature.debts.domain.model.OpenDebtCommand
+import com.kipu.app.feature.movements.data.local.MovementDao
+import com.kipu.app.feature.movements.domain.ActionProposal
 import com.kipu.app.feature.plans.data.entitlement.EffectiveEntitlementEvaluator
 import com.kipu.app.feature.plans.data.local.FeatureAccessCacheDao
 import com.kipu.app.feature.plans.domain.model.OfflineEntitlementLeaseDecision
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.util.UUID
 import javax.inject.Inject
@@ -27,44 +32,68 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface DebtOpeningUiEvent {
     data class Saved(val debtId: String) : DebtOpeningUiEvent
+    data class PlanLimitReached(val activeCount: Int) : DebtOpeningUiEvent
 }
 
 @HiltViewModel
 class DebtOpeningViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val repository: DebtRepository,
     private val accountDao: AccountDao,
     private val movementDao: MovementDao,
     private val sessionCoordinator: SessionCoordinator,
     private val featureAccessCacheDao: FeatureAccessCacheDao,
     private val entitlementEvaluator: EffectiveEntitlementEvaluator,
+    private val actionDraftHandoff: ActionDraftHandoff,
 ) : ViewModel() {
     private val initialObligationType: DebtObligationType = runCatching {
         DebtObligationType.valueOf(savedStateHandle.get<String>("obligationType") ?: "PAYABLE")
     }.getOrDefault(DebtObligationType.PAYABLE)
+    private val handoffId = savedStateHandle.get<String>("draft")
+    internal val draftAccess = sessionCoordinator.localAccess.takeIf { handoffId != null }
+    internal val draftOwner = savedStateHandle.getStateFlow<String?>(DRAFT_OWNER, null)
+    private var draftApplied = savedStateHandle.get<Boolean>(DRAFT_APPLIED) == true
 
     val obligationType: DebtObligationType
         get() = _state.value.obligationType
 
-    private var draftOperationId = UUID.randomUUID().toString()
-    private var draftDebtId = UUID.randomUUID().toString()
+    private var draftOperationId = savedStateHandle.get<String>(DRAFT_OPERATION_ID) ?: UUID.randomUUID().toString()
+    private var draftDebtId = savedStateHandle.get<String>(DRAFT_DEBT_ID) ?: UUID.randomUUID().toString()
     private val _state = MutableStateFlow(DebtFormUiState(obligationType = initialObligationType))
     val state = _state.asStateFlow()
     private val _events = Channel<DebtOpeningUiEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
 
     init {
-        activeUserId()?.let(::observeAccounts)
+        if (handoffId == null) {
+            activeUserId()?.let { owner -> viewModelScope.launch { observeAccounts(owner) } }
+        } else {
+            viewModelScope.launch {
+                val owners = sessionCoordinator.localAccess.map { (it as? LocalAccess.Available)?.userId }.distinctUntilChanged()
+                val owner = requireNotNull(owners.first { it != null })
+                if (draftOwner.value != null && draftOwner.value != owner) return@launch
+                val form = restoreActionDraft(handoffId, owner)
+                persistDraftForm(form)
+                _state.value = form
+                savedStateHandle[DRAFT_OWNER] = owner
+                owners.collectLatest { if (it == owner) observeAccounts(owner) }
+            }
+        }
     }
 
     fun onObligationTypeChange(value: DebtObligationType) {
-        _state.update { current ->
+        updateForm { current ->
             if (current.obligationType == value) current
             else {
                 draftOperationId = UUID.randomUUID().toString()
@@ -73,20 +102,18 @@ class DebtOpeningViewModel @Inject constructor(
         }
     }
 
-    fun onCounterpartyNameChange(value: String) = _state.update { it.copy(counterpartyName = value, errorMessage = null) }
-    fun onPrincipalAmountChange(value: String) = _state.update { it.copy(principalAmount = value, errorMessage = null) }
-    fun onOpeningModeChange(value: DebtOpeningMode) = _state.update { it.copy(openingMode = value, errorMessage = null) }
-    fun onDueDateChange(value: String) = _state.update { current ->
+    fun onCounterpartyNameChange(value: String) = updateForm { it.copy(counterpartyName = value, errorMessage = null) }
+    fun onPrincipalAmountChange(value: String) = updateForm { it.copy(principalAmount = value, errorMessage = null) }
+    fun onOpeningModeChange(value: DebtOpeningMode) = updateForm { it.copy(openingMode = value, errorMessage = null) }
+    fun onDueDateChange(value: String) = updateForm { current ->
         current.copy(
             dueDateInput = value,
-            dueDate = value.takeIf(String::isNotBlank)?.let { raw ->
-                runCatching { LocalDate.parse(raw) }.getOrNull()
-            },
+            dueDate = parseDate(value),
             errorMessage = null,
         )
     }
-    fun onNotesChange(value: String) = _state.update { it.copy(notes = value, errorMessage = null) }
-    fun onFixedLoanChange(value: FixedLoanDraft?) = _state.update {
+    fun onNotesChange(value: String) = updateForm { it.copy(notes = value, errorMessage = null) }
+    fun onFixedLoanChange(value: FixedLoanDraft?) = updateForm {
         it.copy(
             fixedLoan = value,
             openingMode = if ((value?.previouslyPaid?.toIntOrNull() ?: 0) > 0) DebtOpeningMode.HISTORICAL else it.openingMode,
@@ -95,21 +122,23 @@ class DebtOpeningViewModel @Inject constructor(
         )
     }
 
-    fun onLoanReminderChange(enabled: Boolean) = _state.update { it.copy(reminderLeadDays = if (enabled) 1 else null) }
+    fun onLoanReminderChange(enabled: Boolean) = updateForm { it.copy(reminderLeadDays = if (enabled) 1 else null) }
 
     fun onCurrencyChange(currencyCode: String) {
         if (currencyCode !in SUPPORTED_CURRENCIES) return
-        _state.update { current ->
+        updateForm { current ->
             current.copy(
                 currencyCode = currencyCode,
-                selectedAccountId = current.availableAccounts.firstOrNull { it.currencyCode == currencyCode }?.id,
+                selectedAccountId = if (!draftApplied) {
+                    current.availableAccounts.firstOrNull { it.currencyCode == currencyCode }?.id
+                } else current.selectedAccountId.takeIf { current.currencyCode == currencyCode },
                 errorMessage = null,
             )
         }
     }
 
     fun onAccountSelected(accountId: String) {
-        _state.update { current ->
+        updateForm { current ->
             val option = current.availableAccounts.firstOrNull { it.id == accountId }
             if (option == null || option.currencyCode != current.currencyCode) current
             else current.copy(selectedAccountId = accountId, errorMessage = null)
@@ -119,7 +148,7 @@ class DebtOpeningViewModel @Inject constructor(
     fun save() {
         val current = _state.value
         if (!current.isValidForSave()) return
-        val ownerId = activeUserId() ?: run {
+        val ownerId = activeUserId()?.takeIf { handoffId == null || it == draftOwner.value } ?: run {
             _state.update { it.copy(errorMessage = "Inicia sesión para guardar esta deuda.") }
             return
         }
@@ -179,36 +208,141 @@ class DebtOpeningViewModel @Inject constructor(
                     _events.send(DebtOpeningUiEvent.Saved(result.debtId))
                     resetAfterSave()
                 }
-                is DebtCommandResult.Rejected -> _state.update { it.copy(isSaving = false, errorMessage = result.message()) }
+                is DebtCommandResult.Rejected -> {
+                    if (handoffId != null && result.code == "FREE_DEBT_QUOTA_EXCEEDED") {
+                        val activeCount = repository.observeDebts(ownerId)
+                            .map { debts -> debts.count { it.status == DebtLifecycleStatus.ACTIVE } }
+                            .catch { emit(DebtListUiState.FREE_ACTIVE_DEBT_LIMIT) }
+                            .first()
+                        _state.update { it.copy(isSaving = false) }
+                        _events.send(DebtOpeningUiEvent.PlanLimitReached(activeCount))
+                    } else _state.update { it.copy(isSaving = false, errorMessage = result.message()) }
+                }
                 is DebtCommandResult.Conflict -> _state.update { it.copy(isSaving = false, errorMessage = "La deuda cambió en otro dispositivo. Actualiza la lista antes de continuar.") }
                 is DebtCommandResult.Retryable -> _state.update { it.copy(isSaving = false, errorMessage = "Guardamos el movimiento en este dispositivo y volveremos a sincronizarlo.") }
             }
         }
     }
 
-    private fun observeAccounts(userId: String) {
-        viewModelScope.launch {
-            combine(accountDao.observeActive(userId), movementDao.observeBalanceProjections(userId)) { entities, balances ->
-                entities to balances.associate { it.accountId to it.balanceMinor }
-            }
-                .catch { _state.update { it.copy(errorMessage = "No se pudieron cargar las cuentas.") } }
-                .collect { (entities, balanceByAccount) ->
-                    val accounts = debtAccountOptions(entities, balanceByAccount)
-                    _state.update { current ->
-                        val existing = accounts.firstOrNull { it.id == current.selectedAccountId && it.currencyCode == current.currencyCode }
-                        current.copy(
-                            availableAccounts = accounts,
-                            selectedAccountId = existing?.id ?: accounts.firstOrNull { it.currencyCode == current.currencyCode }?.id,
-                        )
-                    }
-                }
+    private suspend fun observeAccounts(userId: String) {
+        combine(accountDao.observeActive(userId), movementDao.observeBalanceProjections(userId)) { entities, balances ->
+            entities to balances.associate { it.accountId to it.balanceMinor }
         }
+            .catch { _state.update { it.copy(errorMessage = "No se pudieron cargar las cuentas.") } }
+            .collect { (entities, balanceByAccount) ->
+                val accounts = debtAccountOptions(entities, balanceByAccount)
+                updateForm { current ->
+                    val existing = accounts.firstOrNull { it.id == current.selectedAccountId && it.currencyCode == current.currencyCode }
+                    val default = if (!draftApplied) accounts.firstOrNull { it.currencyCode == current.currencyCode } else null
+                    current.copy(availableAccounts = accounts, selectedAccountId = (existing ?: default)?.id)
+                }
+            }
+    }
+
+    private fun restoreActionDraft(id: String, owner: String): DebtFormUiState {
+        val initial = _state.value
+        if (draftOwner.value == owner) {
+            return savedStateHandle.get<Bundle>(DRAFT_FORM)?.let { restoreDraftForm(it, initial) } ?: initial
+        }
+        val draft = actionDraftHandoff.take(id, owner) as? ActionProposal.Debt ?: return initial
+        draftApplied = true
+        savedStateHandle[DRAFT_APPLIED] = true
+        val type = draft.direction ?: initial.obligationType
+        val loan = draft.installments?.takeIf { type == DebtObligationType.PAYABLE }?.let {
+            FixedLoanDraft(
+                installmentCount = it.count?.toString().orEmpty(),
+                fixedPayment = amountText(it.paymentMinor),
+                previouslyPaid = it.previouslyPaid?.toString() ?: "0",
+                frequency = it.frequency ?: LoanFrequency.MONTHLY,
+                annualInterestPercent = it.annualInterestPercent,
+            )
+        }
+        return initial.copy(
+            obligationType = type,
+            counterpartyName = draft.counterparty.orEmpty(),
+            principalAmount = amountText(draft.amountMinor),
+            currencyCode = draft.currency.name,
+            openingMode = if (draft.accountId == null || (loan?.previouslyPaid?.toIntOrNull() ?: 0) > 0) {
+                DebtOpeningMode.HISTORICAL
+            } else DebtOpeningMode.NEW_CASH_FLOW,
+            selectedAccountId = draft.accountId,
+            dueDate = draft.dueDate,
+            dueDateInput = draft.dueDate?.toString().orEmpty(),
+            notes = draft.note.orEmpty(),
+            fixedLoan = loan,
+        )
+    }
+
+    private fun updateForm(transform: (DebtFormUiState) -> DebtFormUiState) {
+        val current = _state.value
+        val form = transform(current)
+        if (handoffId != null && form.copy(availableAccounts = current.availableAccounts) != current) persistDraftForm(form)
+        _state.value = form
+    }
+
+    private fun persistDraftForm(form: DebtFormUiState) {
+        savedStateHandle[DRAFT_OPERATION_ID] = draftOperationId
+        savedStateHandle[DRAFT_DEBT_ID] = draftDebtId
+        savedStateHandle[DRAFT_FORM] = Bundle().apply {
+            putString("obligationType", form.obligationType.name)
+            putString("counterpartyName", form.counterpartyName)
+            putString("principalAmount", form.principalAmount)
+            putString("currencyCode", form.currencyCode)
+            putString("openingMode", form.openingMode.name)
+            putString("accountId", form.selectedAccountId)
+            putString("openedOn", form.openedOn.toString())
+            putString("dueDateInput", form.dueDateInput)
+            putInt("reminderLeadDays", form.reminderLeadDays ?: -1)
+            putString("notes", form.notes)
+            form.fixedLoan?.let { loan ->
+                putString("installmentCount", loan.installmentCount)
+                putString("fixedPayment", loan.fixedPayment)
+                putString("previouslyPaid", loan.previouslyPaid)
+                putString("frequency", loan.frequency.name)
+                loan.annualInterestPercent?.let { putDouble("annualInterestPercent", it) }
+            }
+        }
+    }
+
+    private fun restoreDraftForm(form: Bundle, initial: DebtFormUiState): DebtFormUiState {
+        val dueDateInput = form.getString("dueDateInput").orEmpty()
+        return initial.copy(
+            obligationType = DebtObligationType.entries.firstOrNull { it.name == form.getString("obligationType") }
+                ?: initial.obligationType,
+            counterpartyName = form.getString("counterpartyName").orEmpty(),
+            principalAmount = form.getString("principalAmount").orEmpty(),
+            currencyCode = form.getString("currencyCode") ?: initial.currencyCode,
+            openingMode = DebtOpeningMode.entries.firstOrNull { it.name == form.getString("openingMode") }
+                ?: initial.openingMode,
+            selectedAccountId = form.getString("accountId"),
+            openedOn = parseDate(form.getString("openedOn")) ?: initial.openedOn,
+            dueDate = parseDate(dueDateInput),
+            dueDateInput = dueDateInput,
+            reminderLeadDays = form.getInt("reminderLeadDays", -1).takeIf { it >= 0 },
+            notes = form.getString("notes").orEmpty(),
+            fixedLoan = form.getString("installmentCount")?.let { count ->
+                FixedLoanDraft(
+                    installmentCount = count,
+                    fixedPayment = form.getString("fixedPayment").orEmpty(),
+                    previouslyPaid = form.getString("previouslyPaid") ?: "0",
+                    frequency = LoanFrequency.entries.firstOrNull { it.name == form.getString("frequency") }
+                        ?: LoanFrequency.MONTHLY,
+                    annualInterestPercent = form.getDouble("annualInterestPercent").takeIf { form.containsKey("annualInterestPercent") },
+                )
+            },
+        )
+    }
+
+    private fun amountText(minor: Long?): String = minor?.let { BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty()
+
+    private fun parseDate(text: String?): LocalDate? = text?.takeIf(String::isNotBlank)?.let {
+        runCatching { LocalDate.parse(it) }.getOrNull()
     }
 
     private fun resetAfterSave() {
         draftOperationId = UUID.randomUUID().toString()
         draftDebtId = UUID.randomUUID().toString()
-        _state.update { current ->
+        updateForm { current ->
             DebtFormUiState(
                 obligationType = current.obligationType,
                 currencyCode = current.currencyCode,
@@ -239,6 +373,11 @@ class DebtOpeningViewModel @Inject constructor(
     }
 
     private companion object {
+        const val DRAFT_OWNER = "debt.actionDraftOwner"
+        const val DRAFT_FORM = "debt.actionDraftForm"
+        const val DRAFT_APPLIED = "debt.actionDraftApplied"
+        const val DRAFT_OPERATION_ID = "debt.actionDraftOperationId"
+        const val DRAFT_DEBT_ID = "debt.actionDraftDebtId"
         val SUPPORTED_CURRENCIES = setOf("PEN", "USD")
         val WHITESPACE = Regex("\\s+")
     }

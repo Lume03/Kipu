@@ -165,6 +165,11 @@ const instruction = "Interpreta una frase financiera en español peruano. " +
   "categorías solo de categorias, y deja null o una lista vacía si no hay coincidencia. Nunca inventes valores. " +
   "'Pasé 200 de BCP a Yape' es transferencia de BCP a Yape. 'Pagué 800 de mi Visa' es transferencia " +
   "con destino tarjeta_credito; no supongas la cuenta de origen. 'Me plinearon 50' es ingreso en movimientos. " +
+  "Una compra en cuotas sigue siendo un gasto en movimientos, incluso si dice 'pagué ... en cuotas'. " +
+  "Ejemplo: 'Compré una tele en 12 cuotas de 100 con mi Visa' es movimientos. " +
+  "Si la frase dice pagué, pago o abono junto a cuota o préstamo y no indica que se abrió una deuda, " +
+  "trátala como gasto en movimientos. 'Pagué la cuota del préstamo, 480' y 'Pagué 300 del préstamo' son movimientos. " +
+  "Para una deuda nueva busca verbos de apertura como me prestó, saqué un préstamo, le presté, le debo o me debe. " +
   "'Quiero ahorrar 3000 para un viaje a Cusco en julio' es meta con nombre literal 'viaje a Cusco', " +
   "idea trip y fecha límite en el próximo julio posterior a fecha_hoy. Un plan de ahorro es meta. " +
   "'No quiero gastar más de 600 al mes en comida' es presupuesto mensual con límite 600. " +
@@ -172,7 +177,9 @@ const instruction = "Interpreta una frase financiera en español peruano. " +
   "'Le debo 500 a Juan, le pago el 15' es deuda con dirección debo, contraparte Juan y vencimiento el próximo día 15. " +
   "'El banco me prestó 5000 en 12 cuotas de 480' es deuda con dirección debo, contraparte banco, principal 5000, " +
   "12 cuotas de 480 e interes_anual null. Para dinero prestado por el usuario usa me_deben. " +
-  "Copia la contraparte de la frase. La fecha de un préstamo en cuotas es la del próximo pago. " +
+  "Copia la contraparte de la frase. Si la contraparte es un banco, úsalo solo como contraparte " +
+  "salvo que la frase también indique explícitamente una cuenta de desembolso. " +
+  "La fecha de un préstamo en cuotas es la del próximo pago. " +
   "Interes_anual es la tasa efectiva anual expresada como porcentaje. Informa frecuencia y cuotas pagadas solo si se indican. " +
   "Devuelve montos positivos con hasta dos decimales, fechas ISO y null para datos que falten.";
 

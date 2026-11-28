@@ -66,6 +66,7 @@ import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import com.kipu.app.navigation.manualMovementDestination
 import com.kipu.app.navigation.budgetCreateDraftRoute
+import com.kipu.app.navigation.debtOpeningDraftRoute
 import com.kipu.app.navigation.goalCreateDraftRoute
 import com.kipu.app.navigation.navigateToManualMovement
 import com.kipu.app.feature.movements.domain.ActionProposal
@@ -636,7 +637,7 @@ class MainActivity : FragmentActivity() {
                                                     is ActionProposal.Transfer -> navController.navigateToManualMovement(draftId)
                                                     is ActionProposal.Goal -> navController.navigate(goalCreateDraftRoute(draftId))
                                                     is ActionProposal.Budget -> navController.navigate(budgetCreateDraftRoute(draftId))
-                                                    is ActionProposal.Debt -> Unit
+                                                    is ActionProposal.Debt -> navController.navigate(debtOpeningDraftRoute(action.direction, draftId))
                                                 }
                                             },
                                         )

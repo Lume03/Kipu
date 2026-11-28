@@ -61,6 +61,7 @@ internal sealed interface ActionProposal {
         val accountId: String? = null,
         val installments: Installments? = null,
         override val confidence: Double? = null,
+        val note: String? = null,
     ) : Draft
 
     data class Installments(

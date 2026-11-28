@@ -28,14 +28,15 @@ internal object LocalActionExtractor {
     private val tech = Regex("""\b(?:laptop|portatil|computadora|celular|tablet|tecnologia)\b""")
     private val budgetName = Regex("""\bpresupuesto\s+(?:para|de)\s++(?!$amountStart)(.+?)(?=\s+(?:de\s+$amountStart|en\b|(?:al|por|cada) (?:mes|semana)\b|a la semana\b)|[;!?]|$)""", RegexOption.IGNORE_CASE)
     private val budgetCategory = Regex("""\b(?:en|para) (.+?)(?=\s+(?:de $amountStart|(?:al|por|cada) (?:mes|semana)\b|a la semana\b|(?:semanal|mensual)(?:es)?\b|(?:desde|hasta)\b)|[;!?]|$)""")
-    private val payable = Regex("""\b(?:debo|me presto|me prestaron)\b""")
-    private val receivable = Regex("""\b(?:le preste|me debe(?:n)?)\b""")
-    private val counterpartyAfter = Regex("""\b(?:a|de|del)\s+(?:(?:el|la)\s+)?(.+?)(?=[,;!?]|\s+(?:le pago|me paga|vence|el \d+|en \d+|con|desde|para|por|\d+)\b|$)""", RegexOption.IGNORE_CASE)
-    private val lenderBefore = Regex("""^(?:(?:el|la)\s+)?(.+?)\s+me\s+prest[oó]\b""", RegexOption.IGNORE_CASE)
-    private val debtorBefore = Regex("""^(.+?)\s+me\s+debe\b""", RegexOption.IGNORE_CASE)
+    private val counterpartyAfter = Regex("""\b(?:a|de|del)\s+(?:(?:el|la)\s+)?+(?!$amountStart|(?:mi cuenta|cuentas?|cuotas?|pr[eé]stamo)\b)(.+?)(?=[,;!?]|\s+(?:le pago|me paga|vence|el \d+|en|con|desde|para|por|$amountStart\d*)\b|$)""", RegexOption.IGNORE_CASE)
+    private val lenderBefore = Regex("""^(?:(?:el|la)\s+)?(.+?)\s+me\s+(?:prest[oó]|prestaron)\b""", RegexOption.IGNORE_CASE)
+    private val debtorBefore = Regex("""^(.+?)\s+me\s+deben?\b""", RegexOption.IGNORE_CASE)
+    private val debtAccountCue = Regex("""\b(?:con|desde|(?:en|a) (?:mi |la )?cuenta(?: de)?) (.+)$""")
     private val count = Regex("""\b(\d+) cuotas\b""")
-    private val payment = Regex("""\bcuotas de (.+)$""")
-    private val installmentCue = Regex("""\bcuotas\b""")
+    private val payment = Regex("""\bcuotas(?: (?:semanales|quincenales|mensuales))? de ($amountStart\d*(?:[.,]\d+)*)""")
+    private val installmentCue = Regex("""\bcuotas?\b""")
+    private val annualInterest = Regex("""\b(?:tea|tasa efectiva anual|interes anual)(?: de)?\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:%|por ciento)""")
+    private val previouslyPaid = Regex("""\b(?:ya (?:pague|abone) (\d+) cuotas?|(\d+) cuotas? (?:ya )?pagadas)\b""")
     private val weekly = Regex("""\b(?:semanal(?:es)?|al semana|a la semana|por semana|cada semana)\b""")
     private val monthly = Regex("""\b(?:mensual(?:es)?|al mes|por mes|cada mes)\b""")
     private val fortnightly = Regex("""\b(?:quincenal(?:es)?|cada quincena)\b""")
@@ -47,8 +48,10 @@ internal object LocalActionExtractor {
     fun extract(
         kind: LocalIntent, phrase: String, context: MovementDraftContext, parser: LocalRuleParser, currency: Currency,
     ): ActionProposal {
-        val note = LocalIntentClassifier.actionNote.find(phrase).takeIf { kind == LocalIntent.TRANSFERENCIA }
-        val text = MerchantAliasRules.normalize(parser.joinSpokenNumbers(phrase.take(note?.range?.first ?: phrase.length)))
+        val note = LocalIntentClassifier.actionNote.find(phrase)
+            .takeIf { kind == LocalIntent.TRANSFERENCIA || kind == LocalIntent.DEUDA }
+        val body = phrase.take(note?.range?.first ?: phrase.length).trim()
+        val text = MerchantAliasRules.normalize(parser.joinSpokenNumbers(body))
         if (otherCurrency.containsMatchIn(text)) return ActionProposal.Unsupported(UnsupportedActionReason.OTHER_CURRENCY)
         val withoutDates = dayOfMonth.replace(month.replace(isoDate.replace(text, " "), " "), " ").trim()
         val date = actionDate(text, context.today, parser, monthEnd = kind == LocalIntent.META)
@@ -92,29 +95,38 @@ internal object LocalActionExtractor {
             }
             LocalIntent.DEUDA -> {
                 val direction = when {
-                    payable.containsMatchIn(text) -> DebtObligationType.PAYABLE
-                    receivable.containsMatchIn(text) -> DebtObligationType.RECEIVABLE
+                    LocalIntentClassifier.payableOpening.containsMatchIn(text) -> DebtObligationType.PAYABLE
+                    LocalIntentClassifier.receivableOpening.containsMatchIn(text) -> DebtObligationType.RECEIVABLE
                     else -> null
                 }
-                val countMatch = count.find(withoutDates)
-                val quantities = listOfNotNull(countMatch?.range?.first, payment.find(withoutDates)?.range?.first)
-                val principalText = withoutDates.take(quantities.minOrNull() ?: withoutDates.length)
+                val loanText = previouslyPaid.replace(annualInterest.replace(withoutDates, " "), " ")
+                val countMatch = count.find(loanText)
+                val paymentMatch = payment.find(loanText)
+                val principalText = loanText.take(listOfNotNull(countMatch?.range?.first, paymentMatch?.range?.first).minOrNull()
+                    ?: loanText.length)
                 val amount = parser.explicitAmount(findAccount(principalText).amountText)
                 val installments = if (installmentCue.containsMatchIn(text)) {
                     val number = countMatch?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..SetDebtSchedule.MAX_INSTALLMENTS }
-                    val paymentMinor = payment.find(withoutDates)?.groups?.get(1)?.value?.let(parser::explicitAmount)
-                        ?.takeUnless { amount != null && number != null && it * number < amount }
-                    ActionProposal.Installments(number, paymentMinor, frequency = when {
+                    val paid = previouslyPaid.find(text)?.let { (it.groups[1] ?: it.groups[2])?.value?.toIntOrNull() }
+                    val interest = annualInterest.find(text)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+                        ?.takeIf { it.isFinite() }
+                    ActionProposal.Installments(number, paymentMatch?.groupValues?.get(1)?.let(parser::explicitAmount),
+                        annualInterestPercent = interest, frequency = when {
                         monthly.containsMatchIn(text) -> LoanFrequency.MONTHLY
                         weekly.containsMatchIn(text) -> LoanFrequency.WEEKLY
                         fortnightly.containsMatchIn(text) -> LoanFrequency.EVERY_TWO_WEEKS
-                        else -> null
-                    })
+                        else -> LoanFrequency.MONTHLY
+                    }, previouslyPaid = paid)
                 } else null
                 val party = sequenceOf(lenderBefore, debtorBefore, counterpartyAfter).firstNotNullOfOrNull {
-                    it.find(phrase)?.groups?.get(1)?.value?.shortName()
+                    it.find(body)?.groups?.get(1)?.value?.shortName()?.replaceFirstChar(Char::uppercaseChar)
                 }
-                ActionProposal.Debt(currency, amount, direction, party, date, mentionedAccount?.id, installments)
+                val account = debtAccountCue.find(withoutDates)?.groups?.get(1)?.value?.let { scope ->
+                    findAccount(scope, accounts.filterNot { it.isCredit || it.accountType == AccountType.CREDIT_LIABILITY })
+                        .selected?.id
+                }
+                ActionProposal.Debt(currency, amount, direction, party, date, account, installments,
+                    note = note?.groups?.get(1)?.value?.trim()?.take(300))
             }
             LocalIntent.AMBIGUA -> ActionProposal.Unsupported(UnsupportedActionReason.MIXED)
             LocalIntent.MOVIMIENTOS -> error("This extractor only handles new actions")

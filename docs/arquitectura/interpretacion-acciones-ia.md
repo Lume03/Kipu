@@ -7,14 +7,14 @@ presupuestos y deudas, Android consulta `interpret-action` si el borrador local 
 la frase resulta ambigua. La consulta exige conexión, consentimiento vigente y cuota. Android
 conserva los datos locales al completar una propuesta con Gemini. Si detecta acciones de distinto
 tipo en cláusulas separadas, pide dividir la frase. En la revisión de una transferencia, un pago
-de tarjeta, una meta o un presupuesto, **Revisar y crear** abre el formulario correspondiente.
+de tarjeta, una meta, un presupuesto o una deuda, **Revisar y crear** abre el formulario correspondiente.
 
 ## Traspaso al formulario
 
 `ActionDraftHandoff` guarda el borrador en memoria durante diez minutos. La ruta lleva solo un
 identificador aleatorio. El formulario consume el borrador una vez para la sesión activa. Al cerrar
 sesión o cambiar de usuario se descartan los borradores pendientes del usuario anterior. Si un
-borrador de meta o presupuesto caduca o se pierde antes de abrir el formulario, se usan los valores
+borrador de meta, presupuesto o deuda caduca o se pierde antes de abrir el formulario, se usan los valores
 iniciales habituales. Después de abrirlo, el estado guardado de Android conserva los campos
 editables al rotar. El botón del formulario ejecuta el guardado habitual y aplica los límites del plan.
 
@@ -23,6 +23,7 @@ editables al rotar. El botón del formulario ejecuta el guardado habitual y apli
 | `movements/new?draft={id}` | Tipo transferencia, monto, moneda, cuenta de origen, destino, fecha y nota. |
 | `goals/new?draft={id}` | Nombre, monto objetivo, moneda, fecha límite, cuenta de respaldo e icono de la idea sugerida. |
 | `budgets/new?draft={id}` | Nombre, límite, moneda, categoría y periodicidad. Los rangos personalizados también reciben la fecha de inicio y dejan la fecha de fin por completar. |
+| `debts/open/{obligationType}?draft={id}` | Tipo, contraparte, principal, moneda, vencimiento, modo de apertura y cuenta explícita. Si se indicó una nota, también se prellena. Para un préstamo por pagar se proponen el número de cuotas, el importe de la cuota, la frecuencia, las cuotas ya pagadas y la TEA indicada. |
 
 Las rutas de meta y presupuesto también admiten el parámetro opcional `idea`. El formulario de
 presupuesto admite una categoría. Si se sugieren varias, presenta el selector para que la persona
@@ -31,6 +32,22 @@ La fecha propuesta queda disponible al seleccionar un rango personalizado. Si la
 solo un mes, como «presupuesto de 800 para ocio en diciembre», se propone un rango personalizado
 a partir del 1 de diciembre siguiente.
 Para una meta, «en julio» usa el último día del próximo julio.
+
+La apertura de deuda usa `PAYABLE` si falta la dirección. El tipo se puede editar en el formulario.
+Con una cuenta de desembolso identificada, `DebtOpeningMode.NEW_CASH_FLOW` refleja la entrada o
+salida de dinero según el tipo de deuda. Sin cuenta, o si el préstamo ya tiene cuotas pagadas,
+se usa `DebtOpeningMode.HISTORICAL` y se registra la obligación sin un nuevo movimiento de saldo.
+Si la cuenta propuesta ya no está disponible, el formulario pide elegir una para el desembolso.
+Un banco nombrado como acreedor se usa como contraparte. Para vincular una cuenta, la frase debe
+indicarla expresamente. La frecuencia inicial de un préstamo es mensual. El formulario pide los
+datos de las cuotas que falten y muestra la TEA indicada como referencia. La tasa efectiva del
+cronograma se deriva de las condiciones del préstamo con el cálculo vigente. Si se alcanza el
+límite Free al guardar, el formulario de apertura muestra `DebtPlanLimitSheet`.
+
+Una compra en cuotas se clasifica como movimiento. Un pago o abono de una deuda existente, como
+«Pagué la cuota del préstamo, 480», se registra como gasto. Se puede vincular después a la deuda
+desde el flujo existente. En «Le debo 500 a Juan, le pago el 15», la apertura es una deuda y la
+fecha corresponde al siguiente día 15.
 
 ## Contrato de `interpret-action`
 

@@ -133,6 +133,7 @@ data class FixedLoanDraft(
     val fixedPayment: String = "",
     val previouslyPaid: String = "0",
     val frequency: LoanFrequency = LoanFrequency.MONTHLY,
+    val annualInterestPercent: Double? = null,
 )
 
 internal fun DebtFormUiState.fixedLoanPlan() = fixedLoan?.let {

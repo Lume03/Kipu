@@ -7,8 +7,14 @@ internal enum class LocalIntent { MOVIMIENTOS, TRANSFERENCIA, META, PRESUPUESTO,
 internal object LocalIntentClassifier {
     private val goal = Regex("""\b(?:ahorrar para|quiero ahorrar|quiero juntar|juntar para|meta|plan de ahorro)\b|^(?:un )?fondo de emergencia\b|^(?:(?:quiero(?: (?:crear|hacer))?|crea|crear) (?:un )?|(?:un|mi|nuevo) )?plan(?: para\b|$)""")
     private val budget = Regex("""\b(?:presupuesto|no (?:quiero )?gastar mas de|limite de .+? (?:al mes|(?:a la|por) semana|al semana)|maximo .+? al mes en)\b""")
-    private val debt = Regex("""\b(?:me prest[oó]|me prestaron|le preste|le debo|debo (?=\d)|me debe(?:n)?|prestamo|cuotas de|en \d+ cuotas)\b""")
     private val amount = """(?:(?:s/|(?:us)?\$)\s*)?\d+(?:[.,]\d+)*(?: soles| dolares)?"""
+    internal val payableOpening = Regex("""\b(?:me presto|me prestaron|le debo|debo(?= $amount)|saque (?:un |el |otro )?prestamo)\b""")
+    internal val receivableOpening = Regex("""\b(?:le preste|me deben?)\b""")
+    private val loan = Regex("""\bprestamos?\b""")
+    private val installment = Regex("""\bcuotas?\b""")
+    private val payment = Regex("""\b(?:pague|pago|abono|abone)\b""")
+    private val purchase = Regex("""\b(?:compre|gaste)\b""")
+    private val priorInstallments = Regex("""^ya (?:pague|abone) \d+ cuotas?\b""")
     internal val cardPayment = Regex("""\b(?:pago de |abono a |pague (?:$amount )?(?:(?:de|a) )?)(?:(?:mi|la) )?(tarjeta|visa|mastercard|amex|diners)\b""")
     internal val transfer = Regex("""\b(?:pase(?= (?:.+? )?(?:de|desde) .+? a | (?:$amount )?(?:de|desde|a) )|transferi|traspase)\b""")
     private val movement = Regex("""\b(?:gaste|compre|consumi|pague|cobre|recibi|me (?:pagaron|depositaron|abonaron|yapearon|plinearon))\b""")
@@ -26,24 +32,40 @@ internal object LocalIntentClassifier {
 
     fun hasMixedClauses(phrase: String): Boolean = isMixed(intentText(phrase))
 
-    fun isTransfer(text: String): Boolean = transfer.containsMatchIn(text) || cardPayment.containsMatchIn(text)
+    fun isTransfer(text: String): Boolean = transfer.containsMatchIn(text) ||
+        (cardPayment.containsMatchIn(text) && !isInstallmentMovement(text))
+
+    private fun opensDebt(text: String) = payableOpening.containsMatchIn(text) || receivableOpening.containsMatchIn(text)
+
+    private fun isInstallmentMovement(text: String) = !opensDebt(text) && (
+        (installment.containsMatchIn(text) && (purchase.containsMatchIn(text) || payment.containsMatchIn(text))) ||
+            (loan.containsMatchIn(text) && payment.containsMatchIn(text))
+        )
 
     private fun intentText(phrase: String): String {
         val text = MerchantAliasRules.normalize(phrase)
         val note = actionNote.find(text) ?: return text
-        return text.substring(0, note.range.first).takeIf(::isTransfer) ?: text
+        return text.substring(0, note.range.first).takeIf { isTransfer(it) || opensDebt(it) || loan.containsMatchIn(it) } ?: text
     }
 
-    private fun match(text: String): List<LocalIntent> = buildList {
+    private fun match(text: String, allowImplicitDebt: Boolean = true): List<LocalIntent> = buildList {
         if (goal.containsMatchIn(text)) add(LocalIntent.META)
         if (budget.containsMatchIn(text)) add(LocalIntent.PRESUPUESTO)
-        if (debt.containsMatchIn(text)) add(LocalIntent.DEUDA)
+        if (opensDebt(text) || (allowImplicitDebt && loan.containsMatchIn(text) && !isInstallmentMovement(text))) add(LocalIntent.DEUDA)
         if (isTransfer(text)) add(LocalIntent.TRANSFERENCIA)
     }
 
-    private fun isMixed(text: String): Boolean = text.split(clause).flatMap { part ->
-        match(part.trim()).ifEmpty {
-            listOfNotNull(LocalIntent.MOVIMIENTOS.takeIf { movement.containsMatchIn(part) })
+    private fun isMixed(text: String): Boolean {
+        val kinds = mutableSetOf<LocalIntent>()
+        val allowImplicitDebt = !isInstallmentMovement(text)
+        for (part in text.split(clause).map(String::trim)) {
+            if (LocalIntent.DEUDA in kinds && priorInstallments.containsMatchIn(part)) continue
+            kinds += match(part, allowImplicitDebt).ifEmpty {
+                listOfNotNull(LocalIntent.MOVIMIENTOS.takeIf {
+                    movement.containsMatchIn(part) || isInstallmentMovement(part)
+                })
+            }
         }
-    }.distinct().size > 1
+        return kinds.size > 1
+    }
 }

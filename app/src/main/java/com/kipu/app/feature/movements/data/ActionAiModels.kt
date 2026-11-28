@@ -94,7 +94,7 @@ internal fun ActionAiResponse.toProposal(
         "ninguna" -> when (motivo) {
             "mixta" -> ActionProposal.Unsupported(UnsupportedActionReason.MIXED)
             "otra_moneda" -> ActionProposal.Unsupported(UnsupportedActionReason.OTHER_CURRENCY)
-            "sin_accion" -> (local as? ActionProposal.Transfer)
+            "sin_accion" -> local.takeIf { it is ActionProposal.Transfer || it is ActionProposal.Debt }
                 ?: ActionProposal.Unsupported(UnsupportedActionReason.NO_ACTION).takeUnless { ambiguous }
             else -> null
         }
@@ -150,6 +150,12 @@ internal fun ActionAiResponse.toProposal(
         "deuda" -> deuda?.let {
             val draft = local as? ActionProposal.Debt ?: ActionProposal.Debt(currency).takeIf { ambiguous } ?: return@let null
             val amount = draft.amountMinor ?: it.monto.toMinor()
+            val party = draft.counterparty ?: it.contraparte
+            val partyKey = party?.let(MerchantAliasRules::normalize)
+            val account = accounts.singleOrNull { candidate ->
+                !candidate.isCredit && candidate.accountType != AccountType.CREDIT_LIABILITY &&
+                    candidate.name.trim() == it.cuenta && MerchantAliasRules.normalize(candidate.name) != partyKey
+            }
             draft.copy(
                 amountMinor = amount,
                 direction = draft.direction ?: when (it.direccion) {
@@ -157,8 +163,8 @@ internal fun ActionAiResponse.toProposal(
                     "me_deben" -> DebtObligationType.RECEIVABLE
                     else -> null
                 },
-                counterparty = draft.counterparty ?: it.contraparte, dueDate = draft.dueDate ?: it.fecha_vencimiento.toDate(),
-                accountId = draft.accountId ?: accountId(it.cuenta),
+                counterparty = party, dueDate = draft.dueDate ?: it.fecha_vencimiento.toDate(),
+                accountId = draft.accountId ?: account?.id,
                 installments = it.cuotas?.merge(draft.installments, amount) ?: draft.installments,
                 confidence = it.confianza,
             )
@@ -169,10 +175,10 @@ internal fun ActionAiResponse.toProposal(
 
 private fun ActionAiInstallments.merge(local: ActionProposal.Installments?, principal: Long?): ActionProposal.Installments {
     val count = local?.count ?: numero?.takeIf { it in 1..SetDebtSchedule.MAX_INSTALLMENTS }
-    val payment = local?.paymentMinor ?: monto_cuota.toMinor()
+    val payment = monto_cuota.toMinor()?.takeUnless { principal != null && count != null && it * count < principal }
     return ActionProposal.Installments(
         count = count,
-        paymentMinor = payment?.takeUnless { principal != null && count != null && it * count < principal },
+        paymentMinor = local?.paymentMinor ?: payment,
         annualInterestPercent = local?.annualInterestPercent ?: interes_anual,
         frequency = local?.frequency ?: when (frecuencia) {
             "mensual" -> LoanFrequency.MONTHLY

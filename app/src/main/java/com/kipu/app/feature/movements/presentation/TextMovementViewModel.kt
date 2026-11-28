@@ -199,7 +199,7 @@ class TextMovementViewModel @Inject constructor(
 
     internal fun handOffAction(action: ActionProposal.Draft): String? {
         val current = _state.value
-        if (action is ActionProposal.Debt || current.action != action ||
+        if (current.action != action ||
             current.busy || owner == null || actionOwner != owner) return null
         val id = actionDraftHandoff.put(action)
         discard()
