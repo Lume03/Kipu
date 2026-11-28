@@ -65,7 +65,10 @@ import androidx.navigation.NavType
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import com.kipu.app.navigation.manualMovementDestination
+import com.kipu.app.navigation.budgetCreateDraftRoute
+import com.kipu.app.navigation.goalCreateDraftRoute
 import com.kipu.app.navigation.navigateToManualMovement
+import com.kipu.app.feature.movements.domain.ActionProposal
 import com.kipu.app.core.security.LocalAuthenticatorGateway
 import com.kipu.app.core.security.LocalLockCoordinator
 import com.kipu.app.core.security.LockScreenOverlay
@@ -627,9 +630,14 @@ class MainActivity : FragmentActivity() {
                                                 if (tab == RootTab.ANALYSIS) navController.selectRootTab(RootTab.MONEY)
                                                 navController.currentBackStackEntry?.savedStateHandle?.set("open_register_movement", true)
                                             },
-                                            onTransferForm = { draftId ->
+                                            onActionForm = { action, draftId ->
                                                 navController.popBackStack()
-                                                navController.navigateToManualMovement(draftId)
+                                                when (action) {
+                                                    is ActionProposal.Transfer -> navController.navigateToManualMovement(draftId)
+                                                    is ActionProposal.Goal -> navController.navigate(goalCreateDraftRoute(draftId))
+                                                    is ActionProposal.Budget -> navController.navigate(budgetCreateDraftRoute(draftId))
+                                                    is ActionProposal.Debt -> Unit
+                                                }
                                             },
                                         )
                                     }

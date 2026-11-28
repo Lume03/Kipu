@@ -197,11 +197,11 @@ class TextMovementViewModel @Inject constructor(
         _state.value = TextMovementState()
     }
 
-    internal fun handOffTransfer(): String? {
+    internal fun handOffAction(action: ActionProposal.Draft): String? {
         val current = _state.value
-        val draft = current.action as? ActionProposal.Transfer ?: return null
-        if (current.busy || owner == null || actionOwner != owner) return null
-        val id = actionDraftHandoff.put(draft)
+        if (action is ActionProposal.Debt || current.action != action ||
+            current.busy || owner == null || actionOwner != owner) return null
+        val id = actionDraftHandoff.put(action)
         discard()
         return id
     }

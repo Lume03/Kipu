@@ -94,6 +94,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.R
 import com.kipu.app.feature.movements.data.InterpretationStatus
+import com.kipu.app.feature.movements.domain.ActionProposal
 import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.model.MovementSource
 import com.kipu.app.ui.component.KipuFieldGroup
@@ -180,7 +181,7 @@ private fun EntryOption(
 @Composable
 internal fun TextMovementScreen(
     viewModel: TextMovementViewModel, startWithVoice: Boolean, onClose: () -> Unit, onForm: () -> Unit,
-    onTransferForm: (String) -> Unit,
+    onActionForm: (ActionProposal.Draft, String) -> Unit,
 ) {
     var voiceEntry by rememberSaveable { mutableStateOf(startWithVoice) }
     var voiceOnlyEntry by rememberSaveable { mutableStateOf(startWithVoice) }
@@ -295,9 +296,10 @@ internal fun TextMovementScreen(
                     UnderstoodCard(state, viewModel::editPhrase)
                     if (!state.busy) InterpretationNotice(state.interpretationStatus, forAction = state.action != null)
                     state.action?.let { action ->
-                        TextActionCard(action, requireNotNull(state.context), onReview = if (state.busy) null else ({
-                            viewModel.handOffTransfer()?.let(onTransferForm)
-                        }))
+                        val onReview: (() -> Unit)? = if (state.busy || action !is ActionProposal.Draft) null else ({
+                            viewModel.handOffAction(action)?.let { onActionForm(action, it) }
+                        })
+                        TextActionCard(action, requireNotNull(state.context), onReview = onReview)
                     }
                     state.drafts.forEachIndexed { index, draft ->
                         if (state.drafts.size > 1) {

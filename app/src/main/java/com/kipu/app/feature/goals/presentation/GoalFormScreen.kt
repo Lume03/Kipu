@@ -104,20 +104,28 @@ fun GoalFormScreen(
     currentReserved: Money? = null,
     hasPremiumAccess: Boolean = false,
     accountOptions: List<com.kipu.app.feature.accounts.domain.model.Account> = emptyList(),
-    /** Prefill for a new goal started from an idea; ignored when editing. */
+    /** Prefill for a new goal; ignored when editing. */
     initialName: String = "",
     initialIconKey: String? = null,
+    initialTarget: Long? = null,
+    initialCurrency: Currency = Currency.PEN,
+    initialDate: LocalDate? = null,
+    initialAccountId: String? = null,
     onSave: (goalId: String?, name: String, target: Money, targetDate: LocalDate?, linkedAccountId: String?, replacementGoalId: String?, iconKey: String) -> Unit,
 ) {
     var iconKey by rememberSaveable(existingGoal?.id) { mutableStateOf(existingGoal?.iconKey ?: initialIconKey ?: "savings") }
     var iconSheetVisible by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable(existingGoal?.id) { mutableStateOf(existingGoal?.name ?: initialName) }
     var amount by rememberSaveable(existingGoal?.id) {
-        mutableStateOf(existingGoal?.target?.minorUnits?.let { BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty())
+        mutableStateOf((existingGoal?.target?.minorUnits ?: initialTarget)?.let { BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty())
     }
-    var currency by rememberSaveable(existingGoal?.id) { mutableStateOf(existingGoal?.currency?.name ?: Currency.PEN.name) }
-    var dateText by rememberSaveable(existingGoal?.id) { mutableStateOf(existingGoal?.targetDate?.toString().orEmpty()) }
-    var linkedAccount by rememberSaveable(existingGoal?.id) { mutableStateOf(existingGoal?.linkedAccountId) }
+    var currency by rememberSaveable(existingGoal?.id) { mutableStateOf((existingGoal?.currency ?: initialCurrency).name) }
+    var dateText by rememberSaveable(existingGoal?.id) {
+        mutableStateOf((if (existingGoal == null) initialDate else existingGoal.targetDate)?.toString().orEmpty())
+    }
+    var linkedAccount by rememberSaveable(existingGoal?.id) {
+        mutableStateOf(if (existingGoal == null) initialAccountId else existingGoal.linkedAccountId)
+    }
     var accountSheetVisible by rememberSaveable { mutableStateOf(false) }
     var pendingAccountId by remember { mutableStateOf<String?>(null) }
     var replacementDialogVisible by rememberSaveable(existingGoal?.id) { mutableStateOf(false) }

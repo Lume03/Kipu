@@ -80,7 +80,8 @@ internal fun TextActionCard(proposal: ActionProposal, context: MovementDraftCont
             },
             context.categories.filter { it.id in proposal.categoryIds }.joinToString { it.name }.takeIf { it.isNotBlank() }
                 ?.let { stringResource(R.string.text_action_categories, it) },
-            proposal.start?.let { stringResource(R.string.text_action_start, it.display()) },
+            proposal.start?.takeIf { proposal.period == null || proposal.period == BudgetPeriodType.CUSTOM_RANGE }
+                ?.let { stringResource(R.string.text_action_start, it.display()) },
         )
         is ActionProposal.Debt -> listOfNotNull(
             when (proposal.direction) {
@@ -111,7 +112,7 @@ internal fun TextActionCard(proposal: ActionProposal, context: MovementDraftCont
                 Text(stringResource(R.string.text_action_missing_details), style = MaterialTheme.typography.bodyMedium)
             }
             KipuPrimaryButton(stringResource(R.string.text_action_review_create),
-                onClick = { onReview?.invoke() }, enabled = proposal is ActionProposal.Transfer && onReview != null)
+                onClick = { onReview?.invoke() }, enabled = proposal !is ActionProposal.Debt && onReview != null)
         }
     }
 }

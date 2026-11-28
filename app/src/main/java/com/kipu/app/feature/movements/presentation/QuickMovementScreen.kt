@@ -130,6 +130,7 @@ import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.goals.domain.model.GoalStatus
+import com.kipu.app.feature.movements.domain.ActionProposal
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.ui.component.formatMinorUnits
 import com.kipu.app.ui.component.symbol
@@ -146,11 +147,11 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun QuickMovementTextScreen(
+internal fun QuickMovementTextScreen(
     viewModel: TextMovementViewModel, startWithVoice: Boolean, onClose: () -> Unit, onForm: () -> Unit,
-    onTransferForm: (String) -> Unit,
+    onActionForm: (ActionProposal.Draft, String) -> Unit,
 ) {
-    TextMovementScreen(viewModel, startWithVoice, onClose, onForm, onTransferForm)
+    TextMovementScreen(viewModel, startWithVoice, onClose, onForm, onActionForm)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -6,17 +6,31 @@ que puede obtener en el teléfono. Los gastos e ingresos siguen el flujo de
 presupuestos y deudas, Android consulta `interpret-action` si el borrador local queda incompleto o
 la frase resulta ambigua. La consulta exige conexión, consentimiento vigente y cuota. Android
 conserva los datos locales al completar una propuesta con Gemini. Si detecta acciones de distinto
-tipo en cláusulas separadas, pide dividir la frase. En la revisión de una transferencia o un pago
-de tarjeta, **Revisar y crear** abre el formulario manual.
+tipo en cláusulas separadas, pide dividir la frase. En la revisión de una transferencia, un pago
+de tarjeta, una meta o un presupuesto, **Revisar y crear** abre el formulario correspondiente.
 
 ## Traspaso al formulario
 
-`ActionDraftHandoff` guarda el borrador en memoria durante diez minutos. La ruta
-`movements/new?draft={id}` lleva solo un identificador aleatorio. El formulario consume el
-borrador una vez, tras verificar que corresponde a la sesión activa. Al cerrar sesión o cambiar
-de usuario se descartan los borradores pendientes del usuario anterior. Una vez abierto el
-formulario, el estado guardado de Android conserva sus campos editables al rotar. El botón de
-confirmación del formulario ejecuta el guardado habitual.
+`ActionDraftHandoff` guarda el borrador en memoria durante diez minutos. La ruta lleva solo un
+identificador aleatorio. El formulario consume el borrador una vez para la sesión activa. Al cerrar
+sesión o cambiar de usuario se descartan los borradores pendientes del usuario anterior. Si un
+borrador de meta o presupuesto caduca o se pierde antes de abrir el formulario, se usan los valores
+iniciales habituales. Después de abrirlo, el estado guardado de Android conserva los campos
+editables al rotar. El botón del formulario ejecuta el guardado habitual y aplica los límites del plan.
+
+| Ruta | Campos prellenados |
+| --- | --- |
+| `movements/new?draft={id}` | Tipo transferencia, monto, moneda, cuenta de origen, destino, fecha y nota. |
+| `goals/new?draft={id}` | Nombre, monto objetivo, moneda, fecha límite, cuenta de respaldo e icono de la idea sugerida. |
+| `budgets/new?draft={id}` | Nombre, límite, moneda, categoría y periodicidad. Los rangos personalizados también reciben la fecha de inicio y dejan la fecha de fin por completar. |
+
+Las rutas de meta y presupuesto también admiten el parámetro opcional `idea`. El formulario de
+presupuesto admite una categoría. Si se sugieren varias, presenta el selector para que la persona
+elija una. Los periodos semanales y mensuales siguen el calendario del formulario recurrente.
+La fecha propuesta queda disponible al seleccionar un rango personalizado. Si la frase indica
+solo un mes, como «presupuesto de 800 para ocio en diciembre», se propone un rango personalizado
+a partir del 1 de diciembre siguiente.
+Para una meta, «en julio» usa el último día del próximo julio.
 
 ## Contrato de `interpret-action`
 

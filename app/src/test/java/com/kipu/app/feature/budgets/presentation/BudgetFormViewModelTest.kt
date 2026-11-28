@@ -3,6 +3,7 @@ package com.kipu.app.feature.budgets.presentation
 import androidx.lifecycle.SavedStateHandle
 import com.kipu.app.feature.budgets.domain.BudgetPeriodType
 import com.kipu.app.feature.budgets.domain.BudgetScope
+import io.mockk.mockk
 import java.time.LocalDate
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -33,6 +34,7 @@ class BudgetFormViewModelTest {
     private fun viewModel(kit: BudgetTestKit, budgetId: String? = null) = BudgetFormViewModel(
         SavedStateHandle(if (budgetId == null) emptyMap() else mapOf(BudgetFormViewModel.ARG_BUDGET_ID to budgetId)),
         fakeSession(), kit.repository, kit.create, kit.edit, FakeCategoryOptions(), TEST_ZONE,
+        actionDraftHandoff = mockk(),
     ).also {
         it.todayProvider = { TEST_TODAY }
         it.idGenerator = { "new-id" }

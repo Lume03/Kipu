@@ -1,26 +1,35 @@
 package com.kipu.app.navigation
 
+import android.net.Uri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.feature.goals.presentation.GoalContributionEvent
 import com.kipu.app.feature.goals.presentation.GoalContributionSheet
 import com.kipu.app.feature.goals.presentation.GoalContributionViewModel
 import com.kipu.app.feature.goals.presentation.GoalDetailScreen
 import com.kipu.app.feature.goals.presentation.GoalDetailViewModel
+import com.kipu.app.feature.goals.presentation.GoalFormDraftViewModel
 import com.kipu.app.feature.goals.presentation.GoalFormScreen
 import com.kipu.app.feature.goals.presentation.GoalIdea
 import com.kipu.app.feature.goals.presentation.GoalListEvent
 import com.kipu.app.feature.goals.presentation.GoalListViewModel
+import com.kipu.app.feature.goals.presentation.GoalPlanLimitSheet
 
 const val GOAL_CREATE_ROUTE = "goals/new"
+private const val GOAL_CREATE_PATTERN = "$GOAL_CREATE_ROUTE?idea={idea}&draft={draft}"
 const val GOAL_DETAIL_ROUTE = "goals/{goalId}?withdraw={withdraw}&action={action}"
 const val GOAL_EDIT_ROUTE = "goals/{goalId}/edit"
 const val GOAL_CONTRIBUTION_ROUTE = "goals/{goalId}/contribute"
@@ -29,15 +38,35 @@ fun NavController.navigateToGoals() = navigateToPlanning(PlanningTab.GOALS)
 
 fun NavController.navigateToGoal(goalId: String) = navigate("goals/$goalId")
 
+internal fun goalCreateDraftRoute(draftId: String) = "$GOAL_CREATE_ROUTE?draft=${Uri.encode(draftId)}"
+
 fun NavGraphBuilder.goalDestinations(navController: NavController) {
     composable(
-        route = "$GOAL_CREATE_ROUTE?idea={idea}",
-        arguments = listOf(navArgument("idea") { type = NavType.StringType; nullable = true; defaultValue = null }),
+        route = GOAL_CREATE_PATTERN,
+        arguments = listOf(
+            navArgument("idea") { type = NavType.StringType; nullable = true; defaultValue = null },
+            navArgument("draft") { type = NavType.StringType; nullable = true; defaultValue = null },
+        ),
     ) { backStackEntry ->
-        val idea = GoalIdea.fromKey(backStackEntry.arguments?.getString("idea"))
         val ownerEntry = remember(backStackEntry) { navController.getBackStackEntry(ACCOUNTS_DASHBOARD_ROUTE) }
         val viewModel: GoalListViewModel = hiltViewModel(ownerEntry)
         val state by viewModel.state.collectAsStateWithLifecycle()
+        val draftViewModel: GoalFormDraftViewModel? =
+            if (backStackEntry.arguments?.getString("draft") != null) hiltViewModel() else null
+        val proposal = if (draftViewModel != null) {
+            val draft by draftViewModel.draft.collectAsStateWithLifecycle()
+            val access by draftViewModel.access.collectAsStateWithLifecycle()
+            val owner = (access as? LocalAccess.Available)?.userId
+            LaunchedEffect(owner, draft?.owner) {
+                if (owner != null && draft?.owner?.let { it != owner } == true) {
+                    navController.popBackStack(GOAL_CREATE_PATTERN, inclusive = true)
+                }
+            }
+            if (owner == null || draft?.owner != owner || state.userId != owner || state.isLoading) return@composable
+            draft?.proposal
+        } else null
+        val idea = GoalIdea.fromKey(proposal?.ideaKey ?: backStackEntry.arguments?.getString("idea"))
+        var showPlanLimit by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(viewModel) {
             viewModel.events.collect { event ->
                 if (event == GoalListEvent.Saved) navController.popBackStack()
@@ -45,15 +74,33 @@ fun NavGraphBuilder.goalDestinations(navController: NavController) {
         }
         GoalFormScreen(
             existingGoal = null,
-            initialName = idea?.goalName.orEmpty(),
+            initialName = proposal?.name ?: idea?.goalName.orEmpty(),
             initialIconKey = idea?.iconKey,
+            initialTarget = proposal?.amountMinor,
+            initialCurrency = proposal?.currency ?: Currency.PEN,
+            initialDate = proposal?.deadline,
+            initialAccountId = proposal?.let { draft ->
+                state.backingAccounts.firstOrNull { it.id == draft.accountId && it.currency == draft.currency }?.id
+            },
             accounts = state.backingAccounts,
-                accountOptions = state.accountOptions,
+            accountOptions = state.accountOptions,
             isSaving = state.isSaving,
             errorMessage = state.errorMessage,
             onNavigateBack = { navController.popBackStack() },
-            onSave = { _, name, target, date, accountId, _, icon -> viewModel.saveGoal(null, name, target, date, accountId, iconKey = icon) },
+            onSave = { _, name, target, date, accountId, _, icon ->
+                when {
+                    draftViewModel != null && !draftViewModel.isCurrentOwner(state.userId) -> Unit
+                    draftViewModel != null && state.freeGoalLimitReached -> showPlanLimit = true
+                    else -> viewModel.saveGoal(null, name, target, date, accountId, iconKey = icon)
+                }
+            },
         )
+        if (showPlanLimit) {
+            GoalPlanLimitSheet(
+                onDismiss = { showPlanLimit = false },
+                onSeePlans = { showPlanLimit = false; navController.navigate(PLAN_PURCHASE_ROUTE) },
+            )
+        }
     }
 
     composable(
