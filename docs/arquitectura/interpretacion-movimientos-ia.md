@@ -70,7 +70,6 @@ La validación del comercio tiene tres niveles.
   `comercio_sugerido` cuando suena parecido al fragmento literal validado. Por ejemplo, en
   «tele JSB» se devuelve `comercio` y `comercio_dicho` con «JSB», y
   `comercio_sugerido` con «JVC». Los clientes anteriores reciben el comercio literal.
-  La variante dictada «xiomi» también requiere confirmar la sugerencia «Xiaomi».
 - **Rechazado.** Si el nombre no cumple los criterios anteriores, `comercio` conserva el
   fragmento literal validado o toma el valor `null` si no lo hay. Solo el nivel sugerido
   rellena `comercio_sugerido`.

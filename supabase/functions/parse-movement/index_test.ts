@@ -119,10 +119,16 @@ Deno.test("a transposition in the literal fragment is corrected without a sugges
   ]);
 });
 
+Deno.test("a missing letter in the literal fragment is corrected without a suggestion", async () => {
+  assertEquals(
+    await merchantResult("compré un televisor xiomi", "Xiaomi", "xiomi"),
+    ["Xiaomi", "xiomi", null, "Televisor"],
+  );
+});
+
 for (
   const [spoken, canonical] of [
     ["JSB", "JVC"],
-    ["xiomi", "Xiaomi"],
     ["jota ese be", "JVC"],
     ["Cretiere", "Crepier"],
   ]
@@ -139,10 +145,6 @@ Deno.test("phonetic similarity requires a literal fragment", async () => {
   for (const fragment of [null, "JSB"]) {
     assertEquals(
       await merchantResult("compré un televisor JSBC", "JVC", fragment),
-      [null, null, null, "Televisor"],
-    );
-    assertEquals(
-      await merchantResult("compré un televisor xiomi", "Xiaomi", fragment),
       [null, null, null, "Televisor"],
     );
   }
