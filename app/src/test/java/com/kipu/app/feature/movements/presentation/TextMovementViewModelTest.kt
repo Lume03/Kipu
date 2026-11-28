@@ -74,7 +74,7 @@ class TextMovementViewModelTest {
             MovementInterpretationResult(parser.parse(secondArg(), thirdArg()))
         }
         viewModel = TextMovementViewModel(session, store, parser, interpretation,
-            categories, SetMerchantCategoryPreference(categories), discovery, SaveMerchantAliasRule(categories))
+            categories, SetMerchantCategoryPreference(categories), discovery, SaveMerchantAliasRule(categories), mockk())
     }
 
     @After

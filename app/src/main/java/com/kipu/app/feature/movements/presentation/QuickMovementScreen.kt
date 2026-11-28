@@ -148,8 +148,9 @@ import java.util.Locale
 @Composable
 fun QuickMovementTextScreen(
     viewModel: TextMovementViewModel, startWithVoice: Boolean, onClose: () -> Unit, onForm: () -> Unit,
+    onTransferForm: (String) -> Unit,
 ) {
-    TextMovementScreen(viewModel, startWithVoice, onClose, onForm)
+    TextMovementScreen(viewModel, startWithVoice, onClose, onForm, onTransferForm)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -419,7 +420,7 @@ fun QuickMovementContent(
     val hasApplication = uiState.selectedApplicationId != null
     val showExpenseOptions = uiState.type == MovementType.EXPENSE && !hasApplication
     val showRecurrence = showExpenseOptions && uiState.selectedSourceCardId == null
-    val showNote = uiState.selectedDestinationCardId == null && !hasApplication
+    val showNote = !hasApplication && (uiState.selectedDestinationCardId == null || uiState.isFromActionDraft)
     val applicationLabel = when (uiState.type) {
         MovementType.EXPENSE -> "Pago de deuda (opcional)"
         MovementType.INCOME -> "Cobro de préstamo (opcional)"
@@ -855,7 +856,9 @@ fun QuickMovementContent(
                         }
                         val destinationCard = uiState.availableCreditCards.firstOrNull { it.id.value == uiState.selectedDestinationCardId }
                         val hasDestinations = eligibleDestinationAccounts.isNotEmpty() || uiState.availableCreditCards.any { it.currency.name == uiState.currency }
-                        val selectedDestination = eligibleDestinationAccounts.firstOrNull {
+                        val displayedDestinationAccounts =
+                            if (uiState.isFromActionDraft) uiState.availableAccounts else eligibleDestinationAccounts
+                        val selectedDestination = displayedDestinationAccounts.firstOrNull {
                             it.id.value == uiState.selectedDestinationAccountId
                         }
 
@@ -988,8 +991,10 @@ fun QuickMovementContent(
                     iconContainer = emeraldColors.transferBg,
                     iconTint = emeraldColors.transferBlue,
                     label = "Fecha y hora",
-                    value = formattedDate,
-                    supportingText = null,
+                    value = if (uiState.isFromActionDraft && !uiState.isDateManuallySelected)
+                        stringResource(R.string.text_action_choose_date) else formattedDate,
+                    supportingText = if (uiState.isFromActionDraft && !uiState.isDateManuallySelected)
+                        stringResource(R.string.text_action_default_date) else null,
                     onClick = onOpenDatePicker,
                     modifier = Modifier.testTag("selector_occurred_at"),
                 )
@@ -1074,6 +1079,9 @@ fun QuickMovementContent(
                             value = uiState.note,
                             onValueChange = onNoteChanged,
                             placeholder = { Text(stringResource(R.string.movement_note_placeholder), color = emeraldColors.secondaryMuted) },
+                            supportingText = if (uiState.selectedDestinationCardId != null) ({
+                                Text(stringResource(R.string.text_action_card_payment_note))
+                            }) else null,
                             maxLines = 3,
                             shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(

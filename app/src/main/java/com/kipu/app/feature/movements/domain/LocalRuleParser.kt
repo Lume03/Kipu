@@ -14,7 +14,6 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
     override fun parse(input: String, context: MovementDraftContext): List<MovementDraft> {
         val text = joinSpokenNumbers(input)
         val parts = text.trim().split(separator)
-        if (!supports(text)) return emptyList()
         val pieces = parts.map { extract(it, context) }
         val fields = if (pieces.size > 1 && pieces.all {
             it.amount != null || it.categoryId != null || it.alternatives.isNotEmpty()
@@ -23,8 +22,6 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             .filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() ||
                 it.accountId != null || it.accountAlternatives.isNotEmpty() }
     }
-
-    internal fun supports(text: String): Boolean = !nonStandardOperation.containsMatchIn(normalize(text))
 
     internal fun explicitCurrency(text: String): Currency? = currencyIn(normalize(text))
 
@@ -64,7 +61,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
     override fun correct(input: String, draft: MovementDraft, context: MovementDraftContext): MovementDraft {
         val text = joinSpokenNumbers(input)
         explicitNote.find(text.trim())?.let { return draft.copy(note = it.groupValues[1].trim()) }
-        if (nonStandardOperation.containsMatchIn(normalize(text))) return draft
+        if (LocalIntentClassifier.isTransfer(normalize(text))) return draft
         val value = extract(text, context, draft.type)
         val type = value.type ?: draft.type
         val categoryCompatible = context.categories.any {
@@ -223,7 +220,6 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         private val explicitNote = Regex("^nota\\s*:?\\s+(.+)$", RegexOption.IGNORE_CASE)
         private val income = Regex("\\b(?:me (?:pagaron|depositaron|abonaron|yapearon|plinearon)|cobre|recibi|ingreso)\\b")
         private val incomeCategory = word("sueldo|salario|quincena|freelance|honorarios", false)
-        private val nonStandardOperation = word("transferi|traspase|pago de tarjeta|pague mi tarjeta|abono a mi tarjeta", false)
         private val expense = Regex("\\b(?:gaste|gasto|pague|compre|compreme|consumi)\\b")
         private val dollars = Regex("us\\$|\\$|\\b(?:usd|dolares|dolar)\\b")
         private val soles = Regex("s/|\\b(?:pen|soles|sol|lucas|luca)\\b")

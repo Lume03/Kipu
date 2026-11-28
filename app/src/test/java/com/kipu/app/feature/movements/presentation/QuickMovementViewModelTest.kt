@@ -139,6 +139,7 @@ class QuickMovementViewModelTest {
             },
             getBudgetConsumption = consumption,
             budgetCategories = budgetCategoryLookup,
+            actionDraftHandoff = mockk(),
         )
     }
 

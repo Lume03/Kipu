@@ -180,6 +180,7 @@ private fun EntryOption(
 @Composable
 internal fun TextMovementScreen(
     viewModel: TextMovementViewModel, startWithVoice: Boolean, onClose: () -> Unit, onForm: () -> Unit,
+    onTransferForm: (String) -> Unit,
 ) {
     var voiceEntry by rememberSaveable { mutableStateOf(startWithVoice) }
     var voiceOnlyEntry by rememberSaveable { mutableStateOf(startWithVoice) }
@@ -293,7 +294,11 @@ internal fun TextMovementScreen(
                 } else {
                     UnderstoodCard(state, viewModel::editPhrase)
                     if (!state.busy) InterpretationNotice(state.interpretationStatus, forAction = state.action != null)
-                    state.action?.let { TextActionCard(it, requireNotNull(state.context)) }
+                    state.action?.let { action ->
+                        TextActionCard(action, requireNotNull(state.context), onReview = if (state.busy) null else ({
+                            viewModel.handOffTransfer()?.let(onTransferForm)
+                        }))
+                    }
                     state.drafts.forEachIndexed { index, draft ->
                         if (state.drafts.size > 1) {
                             Text(

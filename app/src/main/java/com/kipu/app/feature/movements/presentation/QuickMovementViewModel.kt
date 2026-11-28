@@ -15,10 +15,12 @@ import java.time.ZoneId
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kipu.app.core.navigation.ActionDraftHandoff
 import com.kipu.app.core.finance.domain.MoneyInputParser
 import com.kipu.app.core.finance.domain.model.CardId
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
+import com.kipu.app.feature.movements.domain.ActionProposal
 import com.kipu.app.feature.accounts.presentation.components.CreditPurchaseDraft
 import com.kipu.app.feature.accounts.presentation.components.CreditPurchaseValidation
 import com.kipu.app.feature.accounts.presentation.components.validateCreditPurchaseDraft
@@ -132,6 +134,7 @@ data class QuickMovementUiState(
     val occurredAt: Long = System.currentTimeMillis(),
     val isDateManuallySelected: Boolean = false,
     val note: String = "",
+    val isFromActionDraft: Boolean = false,
     val isMoreDetailsExpanded: Boolean = false,
     val registerRecurrenceAfterSave: Boolean = false,
     val recurrenceConfig: QuickRecurrenceConfig = QuickRecurrenceConfig(),
@@ -202,6 +205,7 @@ class QuickMovementViewModel @Inject constructor(
     private val budgetRepository: BudgetRepository,
     private val getBudgetConsumption: GetBudgetConsumption,
     private val budgetCategories: BudgetCategoryLookup,
+    private val actionDraftHandoff: ActionDraftHandoff,
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
     private val getReferentialRates: GetReferentialRates? = null,
     private val simulateInstallments: SimulateInstallments = SimulateInstallments(),
@@ -211,7 +215,7 @@ class QuickMovementViewModel @Inject constructor(
     private val goalRepository: GoalRepository? = null,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(restoreForm())
+    private val _uiState = MutableStateFlow(restoreActionDraft(restoreForm()))
     val uiState: StateFlow<QuickMovementUiState> = _uiState.asStateFlow()
 
     private var creditProducts: List<CreditProductReference> = emptyList()
@@ -441,17 +445,22 @@ class QuickMovementViewModel @Inject constructor(
                 accounts to cards.filterIsInstance<CreditCard>().filterNot { it.isArchived || it.isPlanLocked }
             }.collect { (accounts, creditCards) ->
                 _uiState.update { current ->
+                    if (current.isFromActionDraft && sessionCoordinator.localAccess.value !is LocalAccess.Available) {
+                        return@update current
+                    }
                     val selectedCard = creditCards.find { it.id.value == current.selectedSourceCardId }
                     val selectedAccount = if (selectedCard == null) {
                         val eligible = accounts.filter { current.type != MovementType.INCOME || it.type != AccountType.TRANSPORT_CARD }
-                        eligible.find { it.id.value == current.selectedSourceAccountId } ?: eligible.firstOrNull()
+                        eligible.find { it.id.value == current.selectedSourceAccountId }
+                            ?: eligible.firstOrNull().takeUnless { current.isFromActionDraft }
                     } else null
                     current.copy(
                         availableAccounts = accounts,
                         availableCreditCards = creditCards,
                         selectedSourceAccountId = selectedAccount?.id?.value,
                         selectedSourceCardId = selectedCard?.id?.value,
-                        currency = (selectedCard?.currency ?: selectedAccount?.currency)?.name ?: current.currency,
+                        currency = if (current.isFromActionDraft) current.currency
+                            else (selectedCard?.currency ?: selectedAccount?.currency)?.name ?: current.currency,
                         selectedDestinationAccountId = current.selectedDestinationAccountId
                             ?.takeIf { destination -> accounts.any { it.id.value == destination } },
                     )
@@ -481,6 +490,7 @@ class QuickMovementViewModel @Inject constructor(
 
     fun onTypeSelected(type: MovementType) {
         val typeChanged = _uiState.value.type != type
+        if (!typeChanged && _uiState.value.isFromActionDraft) return
         if (typeChanged) {
             categorySelectionRevision++
             categoryWasExplicitlySelected = false
@@ -559,11 +569,16 @@ class QuickMovementViewModel @Inject constructor(
                 currency = account.currency.name,
                 selectedDestinationAccountId = current.selectedDestinationAccountId
                     ?.takeIf { destination ->
-                        current.availableAccounts.any { it.id.value == destination && it.currency == account.currency }
+                        (!current.isFromActionDraft || destination != accountId) &&
+                            current.availableAccounts.any { it.id.value == destination && it.currency == account.currency }
                     },
                 accountError = null,
                 destinationAccountError = null,
-                selectedDestinationCardId = null,
+                selectedDestinationCardId = current.selectedDestinationCardId?.takeIf { destination ->
+                    current.isFromActionDraft && current.availableCreditCards.any {
+                        it.id.value == destination && it.currency == account.currency
+                    }
+                },
             )
         }
     }
@@ -611,6 +626,32 @@ class QuickMovementViewModel @Inject constructor(
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* An unavailable reference never prevents entering a contractual rate. */ }
             finally { _uiState.update { it.copy(creditReferenceLoading = false) } }
+        }
+    }
+
+    private fun restoreActionDraft(state: QuickMovementUiState): QuickMovementUiState {
+        val id = savedStateHandle.get<String>("draft") ?: return state
+        val owner = (sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId ?: return QuickMovementUiState()
+        val appliedTo = savedStateHandle.get<String>("movement.actionDraftOwner")
+        if (appliedTo != null) {
+            return if (appliedTo == owner) state.copy(isFromActionDraft = true) else QuickMovementUiState()
+        }
+        val draft = actionDraftHandoff.take(id, owner) as? ActionProposal.Transfer
+        val occurredAt = draft?.date?.atStartOfDay(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
+        return state.copy(
+            type = MovementType.TRANSFER,
+            amountText = draft?.amountMinor?.let { java.math.BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty(),
+            currency = draft?.currency?.name ?: state.currency,
+            selectedSourceAccountId = draft?.originId,
+            selectedDestinationAccountId = draft?.destinationId?.takeUnless { draft.destinationIsCard },
+            selectedDestinationCardId = draft?.destinationId?.takeIf { draft.destinationIsCard },
+            occurredAt = occurredAt ?: state.occurredAt,
+            isDateManuallySelected = occurredAt != null,
+            note = draft?.note.orEmpty(),
+            isFromActionDraft = true,
+        ).also {
+            persistForm(it)
+            savedStateHandle["movement.actionDraftOwner"] = owner
         }
     }
 
@@ -991,6 +1032,8 @@ class QuickMovementViewModel @Inject constructor(
     }
 
     private fun saveCurrentMovement() {
+        val draftOwner = savedStateHandle.get<String>("movement.actionDraftOwner")
+        if (draftOwner != null && (sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId != draftOwner) return
         refreshAutomaticTime()
         val state = _uiState.value
         if (state.isSaving) return

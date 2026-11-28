@@ -6,8 +6,17 @@ que puede obtener en el teléfono. Los gastos e ingresos siguen el flujo de
 presupuestos y deudas, Android consulta `interpret-action` si el borrador local queda incompleto o
 la frase resulta ambigua. La consulta exige conexión, consentimiento vigente y cuota. Android
 conserva los datos locales al completar una propuesta con Gemini. Si detecta acciones de distinto
-tipo en cláusulas separadas, pide dividir la frase. En este lote, la revisión muestra los datos
-detectados y el botón **Revisar y crear** está deshabilitado.
+tipo en cláusulas separadas, pide dividir la frase. En la revisión de una transferencia o un pago
+de tarjeta, **Revisar y crear** abre el formulario manual.
+
+## Traspaso al formulario
+
+`ActionDraftHandoff` guarda el borrador en memoria durante diez minutos. La ruta
+`movements/new?draft={id}` lleva solo un identificador aleatorio. El formulario consume el
+borrador una vez, tras verificar que corresponde a la sesión activa. Al cerrar sesión o cambiar
+de usuario se descartan los borradores pendientes del usuario anterior. Una vez abierto el
+formulario, el estado guardado de Android conserva sus campos editables al rotar. El botón de
+confirmación del formulario ejecuta el guardado habitual.
 
 ## Contrato de `interpret-action`
 

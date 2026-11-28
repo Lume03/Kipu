@@ -168,8 +168,8 @@ Comando de cada lote:
 | --- | --- | --- | --- |
 | 1 | F1 completo (servidor, local fonético, chips de sugerencia) | Codex · GPT 6.2 Sol high | M |
 | 2 | F2 clasificador local + `interpret-action` (solo `movimientos`/`transferencia`) | Codex · GPT 6.2 Sol high | M |
-| 3 | F3 transferencias y pagos de tarjeta | Codex · GPT 6.2 Sol high | M |
-| 4 | `ActionDraftHandoff` + F4 metas | Codex · GPT 6.2 Sol high | M |
+| 3 | `ActionDraftHandoff` compartido para los lotes 3–6 + F3 transferencias y pagos de tarjeta | Codex · GPT 6.2 Sol high | M |
+| 4 | F4 metas | Codex · GPT 6.2 Sol high | M |
 | 5 | F5 presupuestos | Codex · GPT 6.2 Sol high | S |
 | 6 | F6 deudas y préstamos | Codex · GPT 6.2 Sol high | M |
 | 7 | F7 visual | Claude · Opus 5.5 medium | S |

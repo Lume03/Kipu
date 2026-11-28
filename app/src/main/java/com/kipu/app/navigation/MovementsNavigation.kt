@@ -1,9 +1,14 @@
 package com.kipu.app.navigation
 
 import android.net.Uri
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.navigation.NavBackStackEntry
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
@@ -13,14 +18,62 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import androidx.navigation.navDeepLink
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.kipu.app.core.session.LocalAccess
+import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.movements.presentation.MovementEditorRoute
 import com.kipu.app.feature.movements.presentation.MovementHistoryRoute
+import com.kipu.app.feature.movements.presentation.QuickMovementBottomSheet
 import com.kipu.app.feature.recurrences.presentation.RecurrencePresentationViewModel
 import com.kipu.app.feature.settings.presentation.SettingsViewModel
 
 const val MOVEMENTS_HISTORY_ROUTE = "movements/history"
 const val MOVEMENTS_HISTORY_PATTERN = "movements/history?accountId={accountId}&categoryId={categoryId}&query={query}&paymentChannel={paymentChannel}"
 const val MOVEMENT_EDITOR_ROUTE = "movements/editor/{transactionId}?merchantName={merchantName}"
+private const val MANUAL_MOVEMENT_ROUTE = "movements/new"
+private const val MANUAL_MOVEMENT_PATTERN = "$MANUAL_MOVEMENT_ROUTE?draft={draft}"
+
+internal fun NavController.navigateToManualMovement(draftId: String? = null) {
+    navigate(draftId?.let { "$MANUAL_MOVEMENT_ROUTE?draft=${Uri.encode(it)}" } ?: MANUAL_MOVEMENT_ROUTE)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+internal fun NavGraphBuilder.manualMovementDestination(
+    navController: NavController,
+    session: SessionCoordinator,
+    onMessage: (String) -> Unit,
+) {
+    composable(
+        route = MANUAL_MOVEMENT_PATTERN,
+        arguments = listOf(navArgument("draft") {
+            type = NavType.StringType
+            nullable = true
+            defaultValue = null
+        }),
+    ) { entry ->
+        val access by session.localAccess.collectAsStateWithLifecycle()
+        val owner = (access as? LocalAccess.Available)?.userId
+        var formOwner by rememberSaveable { mutableStateOf(owner) }
+        LaunchedEffect(owner) {
+            if (owner != null) {
+                if (formOwner == null) formOwner = owner
+                else if (formOwner != owner) navController.popBackStack(MANUAL_MOVEMENT_PATTERN, inclusive = true)
+            }
+        }
+        if (owner != null && (formOwner == null || formOwner == owner)) {
+            QuickMovementBottomSheet(
+                onDismissRequest = { if (navController.currentBackStackEntry == entry) navController.popBackStack() },
+                onMessage = onMessage,
+                onSaved = {
+                    if (navController.currentBackStackEntry == entry) {
+                        navController.popBackStack()
+                        navController.selectRootTab(RootTab.MOVEMENTS)
+                    }
+                },
+                onNavigateToNewAccount = { navController.navigateToAccountForm() },
+            )
+        }
+    }
+}
 
 fun NavController.navigateToMovementHistory(
     accountId: String? = null,

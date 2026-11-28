@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.core.session.LocalAccess
+import com.kipu.app.core.navigation.ActionDraftHandoff
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.categories.domain.CategoriesRepository
 import com.kipu.app.feature.categories.domain.CategoryRules
@@ -86,6 +87,7 @@ class TextMovementViewModel @Inject constructor(
     private val setMerchantCategoryPreference: SetMerchantCategoryPreference,
     private val discovery: MerchantDiscoveryRepository,
     private val saveMerchantAliasRule: SaveMerchantAliasRule,
+    private val actionDraftHandoff: ActionDraftHandoff,
 ) : ViewModel() {
     private val _state = MutableStateFlow(TextMovementState())
     internal val state = _state.asStateFlow()
@@ -99,6 +101,7 @@ class TextMovementViewModel @Inject constructor(
     private var expiry: Job? = null
     private var interpreting: Job? = null
     private var discovering: CoroutineScope? = null
+    private var actionOwner: String? = null
     private val owner: String? get() = (session.localAccess.value as? LocalAccess.Available)?.userId
 
     init {
@@ -161,8 +164,9 @@ class TextMovementViewModel @Inject constructor(
                 discovering = CoroutineScope(
                     viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]),
                 )
+                val action = result.proposal.takeUnless { it is ActionProposal.Movements }
+                actionOwner = user.takeIf { action != null }
                 _state.update {
-                    val action = result.proposal.takeUnless { it is ActionProposal.Movements }
                     it.copy(context = context, drafts = drafts, action = action, possibleDuplicate = false,
                         error = TextMovementError.UNRECOGNIZED.takeIf { drafts.isEmpty() && action == null },
                         interpretationStatus = result.status,
@@ -189,7 +193,17 @@ class TextMovementViewModel @Inject constructor(
     fun discard() {
         if (_state.value.busy) return
         discovering?.cancel()
+        actionOwner = null
         _state.value = TextMovementState()
+    }
+
+    internal fun handOffTransfer(): String? {
+        val current = _state.value
+        val draft = current.action as? ActionProposal.Transfer ?: return null
+        if (current.busy || owner == null || actionOwner != owner) return null
+        val id = actionDraftHandoff.put(draft)
+        discard()
+        return id
     }
 
     fun updateDraft(index: Int, transform: (MovementDraft) -> MovementDraft) {

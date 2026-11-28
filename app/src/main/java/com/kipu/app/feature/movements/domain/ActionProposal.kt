@@ -1,6 +1,7 @@
 package com.kipu.app.feature.movements.domain
 
 import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.core.navigation.ActionDraft
 import com.kipu.app.feature.budgets.domain.BudgetPeriodType
 import com.kipu.app.feature.debts.domain.LoanFrequency
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
@@ -14,7 +15,7 @@ internal sealed interface ActionProposal {
     data class Movements(val drafts: List<MovementDraft>) : ActionProposal
     data class Unsupported(val reason: UnsupportedActionReason) : ActionProposal
 
-    sealed interface Draft : ActionProposal {
+    sealed interface Draft : ActionProposal, ActionDraft {
         val currency: Currency
         val amountMinor: Long?
         val confidence: Double?
@@ -28,6 +29,7 @@ internal sealed interface ActionProposal {
         val date: LocalDate? = null,
         val note: String? = null,
         override val confidence: Double? = null,
+        val destinationIsCard: Boolean = false,
     ) : Draft
 
     data class Goal(

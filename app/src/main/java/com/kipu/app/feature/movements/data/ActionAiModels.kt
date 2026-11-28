@@ -10,7 +10,8 @@ import com.kipu.app.feature.debts.domain.usecase.SetDebtSchedule
 import com.kipu.app.feature.goals.presentation.GoalIdea
 import com.kipu.app.feature.movements.domain.ActionProposal
 import com.kipu.app.feature.movements.domain.DraftAccount
-import com.kipu.app.feature.movements.domain.LocalIntentClassifier
+import com.kipu.app.feature.movements.domain.DraftAccountMatcher
+import com.kipu.app.feature.movements.domain.LocalActionExtractor
 import com.kipu.app.feature.movements.domain.MAX_ACTION_AMOUNT_MINOR
 import com.kipu.app.feature.movements.domain.MovementDraftContext
 import com.kipu.app.feature.movements.domain.UnsupportedActionReason
@@ -93,17 +94,28 @@ internal fun ActionAiResponse.toProposal(
         "ninguna" -> when (motivo) {
             "mixta" -> ActionProposal.Unsupported(UnsupportedActionReason.MIXED)
             "otra_moneda" -> ActionProposal.Unsupported(UnsupportedActionReason.OTHER_CURRENCY)
-            "sin_accion" -> ActionProposal.Unsupported(UnsupportedActionReason.NO_ACTION).takeUnless { ambiguous }
+            "sin_accion" -> (local as? ActionProposal.Transfer)
+                ?: ActionProposal.Unsupported(UnsupportedActionReason.NO_ACTION).takeUnless { ambiguous }
             else -> null
         }
         "transferencia" -> transferencia?.let {
             val draft = local as? ActionProposal.Transfer ?: ActionProposal.Transfer(currency).takeIf { ambiguous } ?: return@let null
-            val cardPayment = LocalIntentClassifier.cardPayment.containsMatchIn(MerchantAliasRules.normalize(phrase))
-            val origin = draft.originId ?: accountId(it.cuenta_origen)
-            val destination = draft.destinationId ?: accountId(it.cuenta_destino, creditOnly = cardPayment)
+            val parts = LocalActionExtractor.transferParts(phrase)
+            val origin = draft.originId ?: accounts.singleOrNull { account ->
+                !account.isCredit && account.accountType != AccountType.CREDIT_LIABILITY &&
+                    account.name.trim() == it.cuenta_origen
+            }?.id?.takeIf { parts.origin.isNotBlank() }
+            val destination = draft.destinationId ?: accountId(it.cuenta_destino, creditOnly = parts.cardPayment)
+                ?.takeIf {
+                    parts.destination.isNotBlank() && (!parts.cardPayment || DraftAccountMatcher.find(
+                        parts.destination, context.accounts.filter { it.isCredit }, MovementType.EXPENSE, null,
+                    ).options.size <= 1)
+                }
+            val destinationId = destination.takeUnless { id -> id == origin }
             draft.copy(
                 amountMinor = draft.amountMinor ?: it.monto.toMinor(), originId = origin,
-                destinationId = destination.takeUnless { id -> id == origin },
+                destinationId = destinationId,
+                destinationIsCard = context.accounts.any { account -> account.id == destinationId && account.isCredit },
                 date = draft.date ?: it.fecha.toDate(), note = draft.note ?: it.nota,
                 confidence = it.confianza,
             )

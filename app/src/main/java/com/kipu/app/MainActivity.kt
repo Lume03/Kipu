@@ -64,6 +64,8 @@ import androidx.navigation.navArgument
 import androidx.navigation.NavType
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
+import com.kipu.app.navigation.manualMovementDestination
+import com.kipu.app.navigation.navigateToManualMovement
 import com.kipu.app.core.security.LocalAuthenticatorGateway
 import com.kipu.app.core.security.LocalLockCoordinator
 import com.kipu.app.core.security.LockScreenOverlay
@@ -625,7 +627,14 @@ class MainActivity : FragmentActivity() {
                                                 if (tab == RootTab.ANALYSIS) navController.selectRootTab(RootTab.MONEY)
                                                 navController.currentBackStackEntry?.savedStateHandle?.set("open_register_movement", true)
                                             },
+                                            onTransferForm = { draftId ->
+                                                navController.popBackStack()
+                                                navController.navigateToManualMovement(draftId)
+                                            },
                                         )
+                                    }
+                                    manualMovementDestination(navController, sessionCoordinator) { message ->
+                                        scope.launch { movementSnackbar.showSnackbar(message) }
                                     }
                                     appDestinations(
                                         navController = navController,

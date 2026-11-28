@@ -1,7 +1,7 @@
 package com.kipu.app.feature.movements.domain
 
-import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.budgets.domain.BudgetPeriodType
 import com.kipu.app.feature.categories.domain.MerchantAliasRules
 import com.kipu.app.feature.debts.domain.LoanFrequency
@@ -11,8 +11,8 @@ import com.kipu.app.feature.movements.domain.model.MovementType
 import java.time.LocalDate
 
 internal object LocalActionExtractor {
-    private val source = Regex("""\b(?:de|desde) (.+?)(?= a |$)""")
-    private val destination = Regex("""\ba (.+)$""")
+    private val transferDirection = Regex("""\b(de|desde|a) """)
+    private val cardOrigin = Regex("""\s+(?:con|desde)\s+""")
     private val accountCue = Regex("""\b(?:con|desde) (.+)$""")
     private val isoDate = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
     private val dayOfMonth = Regex("""\bel ([1-9]|[12]\d|3[01])\b""")
@@ -43,7 +43,8 @@ internal object LocalActionExtractor {
     fun extract(
         kind: LocalIntent, phrase: String, context: MovementDraftContext, parser: LocalRuleParser, currency: Currency,
     ): ActionProposal {
-        val text = MerchantAliasRules.normalize(parser.joinSpokenNumbers(phrase))
+        val note = LocalIntentClassifier.actionNote.find(phrase).takeIf { kind == LocalIntent.TRANSFERENCIA }
+        val text = MerchantAliasRules.normalize(parser.joinSpokenNumbers(phrase.take(note?.range?.first ?: phrase.length)))
         if (otherCurrency.containsMatchIn(text)) return ActionProposal.Unsupported(UnsupportedActionReason.OTHER_CURRENCY)
         val withoutDates = dayOfMonth.replace(month.replace(isoDate.replace(text, " "), " "), " ").trim()
         val date = actionDate(text, context.today, parser)
@@ -52,24 +53,7 @@ internal object LocalActionExtractor {
             DraftAccountMatcher.find(query, candidates, MovementType.EXPENSE, currency)
         val mentionedAccount = accountCue.find(text)?.groupValues?.get(1)?.let { findAccount(it).selected }
         return when (kind) {
-            LocalIntent.TRANSFERENCIA -> {
-                val card = LocalIntentClassifier.cardPayment.find(withoutDates)
-                val from = source.find(withoutDates).takeIf { card == null }
-                val origin = if (card != null) mentionedAccount else from?.groupValues?.get(1)?.let { findAccount(it).selected }
-                val target = if (card == null) {
-                    destination.find(withoutDates, from?.range?.last?.plus(1) ?: 0)?.groupValues?.get(1)
-                        ?.let { findAccount(it).selected }
-                } else {
-                    val tail = withoutDates.substring(card.range.first).substringBefore(" con ").substringBefore(" desde ")
-                    findAccount(tail.substring(card.value.lastIndexOf(' ') + 1), accounts.filter {
-                        it.isCredit || it.accountType == AccountType.CREDIT_LIABILITY
-                    }).selected
-                }
-                val amount = card?.value?.let(parser::explicitAmount)
-                    ?: parser.explicitAmount(findAccount(withoutDates).amountText)
-                ActionProposal.Transfer(currency, amount, origin?.id,
-                    target?.id?.takeUnless { it == origin?.id }, date)
-            }
+            LocalIntent.TRANSFERENCIA -> extractTransfer(text, note?.groups?.get(1)?.value, context, parser, currency)
             LocalIntent.META -> ActionProposal.Goal(
                 currency, parser.explicitAmount(findAccount(withoutDates).amountText),
                 goalName.find(phrase)?.groups?.get(1)?.value?.shortName()?.takeUnless {
@@ -123,6 +107,66 @@ internal object LocalActionExtractor {
             LocalIntent.AMBIGUA -> ActionProposal.Unsupported(UnsupportedActionReason.MIXED)
             LocalIntent.MOVIMIENTOS -> error("This extractor only handles new actions")
         }
+    }
+
+    private fun extractTransfer(
+        text: String, note: String?, context: MovementDraftContext, parser: LocalRuleParser, fallbackCurrency: Currency,
+    ): ActionProposal.Transfer {
+        val parts = splitTransfer(text)
+        val origins = context.accounts.filterNot { it.isCredit || it.accountType == AccountType.CREDIT_LIABILITY }
+        val originMatch = DraftAccountMatcher.find(parts.origin, origins,
+            MovementType.TRANSFER, null)
+        val targetMatch = DraftAccountMatcher.find(parts.destination,
+            context.accounts.filter { !parts.cardPayment || it.isCredit }, MovementType.EXPENSE, null)
+        val origin = originMatch.selected
+        val target = targetMatch.selected?.takeUnless { it.id == origin?.id }
+        val amount = parser.explicitAmount(listOf(parts.prefix, originMatch.amountText, targetMatch.amountText).joinToString(" "))
+        return ActionProposal.Transfer(
+            currency = parser.explicitCurrency(text) ?: origin?.currency ?: target?.currency ?: fallbackCurrency,
+            amountMinor = amount,
+            originId = origin?.id,
+            destinationId = target?.id,
+            date = actionDate(text, context.today, parser),
+            note = note?.trim()?.take(300),
+            destinationIsCard = target?.isCredit == true,
+        )
+    }
+
+    data class TransferParts(val prefix: String, val origin: String, val destination: String, val cardPayment: Boolean)
+
+    fun transferParts(phrase: String): TransferParts {
+        val note = LocalIntentClassifier.actionNote.find(phrase)
+        val text = MerchantAliasRules.normalize(phrase.take(note?.range?.first ?: phrase.length))
+        return splitTransfer(text)
+    }
+
+    private fun splitTransfer(text: String): TransferParts {
+        val withoutDates = dayOfMonth.replace(month.replace(isoDate.replace(text, " "), " "), " ").trim()
+            .replace(Regex(" +"), " ")
+        val cardName = LocalIntentClassifier.cardPayment.find(withoutDates)?.groups?.get(1)
+        if (cardName != null) {
+            val tail = withoutDates.substring(cardName.range.first)
+            val source = cardOrigin.find(tail)
+            return TransferParts(
+                prefix = withoutDates.take(cardName.range.first),
+                origin = source?.let { tail.substring(it.range.last + 1) }.orEmpty(),
+                destination = tail.take(source?.range?.first ?: tail.length),
+                cardPayment = true,
+            )
+        }
+        val body = withoutDates.substring(LocalIntentClassifier.transfer.find(withoutDates)?.range?.last?.plus(1) ?: 0)
+        val first = transferDirection.find(body)
+        val reverse = first?.groupValues?.get(1) == "a"
+        val afterFirst = first?.let { body.substring(it.range.last + 1) }.orEmpty()
+        val separator = if (reverse) " desde " else " a "
+        val second = afterFirst.substringAfter(separator, "")
+        val firstAccount = afterFirst.substringBefore(separator)
+        return TransferParts(
+            prefix = body.take(first?.range?.first ?: body.length),
+            origin = if (reverse) second else firstAccount,
+            destination = if (reverse) firstAccount else second,
+            cardPayment = false,
+        )
     }
 
     fun isComplete(proposal: ActionProposal, phrase: String): Boolean = when (proposal) {

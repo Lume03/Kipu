@@ -123,6 +123,10 @@
     <string name="text_action_missing_details">Faltan datos en la frase.</string>
     <string name="text_action_origin">Origen: %1$s</string>
     <string name="text_action_destination">Destino: %1$s</string>
+    <string name="text_action_choose_account">Por elegir</string>
+    <string name="text_action_choose_date">Seleccionar fecha</string>
+    <string name="text_action_default_date">Si no eliges fecha, se usará la de hoy.</string>
+    <string name="text_action_card_payment_note">El pago de tarjeta se guarda sin nota.</string>
     <string name="text_action_account">Cuenta: %1$s</string>
     <string name="text_action_date">Fecha: %1$s</string>
     <string name="text_action_deadline">Vence: %1$s</string>

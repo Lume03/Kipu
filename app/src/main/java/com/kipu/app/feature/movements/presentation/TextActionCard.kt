@@ -36,7 +36,7 @@ import java.time.format.FormatStyle
 import java.util.Locale
 
 @Composable
-internal fun TextActionCard(proposal: ActionProposal, context: MovementDraftContext) {
+internal fun TextActionCard(proposal: ActionProposal, context: MovementDraftContext, onReview: (() -> Unit)? = null) {
     val colors = rememberCalmEmeraldColors()
     if (proposal is ActionProposal.Unsupported) {
         val message = when (proposal.reason) {
@@ -60,8 +60,8 @@ internal fun TextActionCard(proposal: ActionProposal, context: MovementDraftCont
     fun account(id: String?) = context.accounts.firstOrNull { it.id == id }?.name
     val summary = when (proposal) {
         is ActionProposal.Transfer -> listOfNotNull(
-            account(proposal.originId)?.let { stringResource(R.string.text_action_origin, it) },
-            account(proposal.destinationId)?.let { stringResource(R.string.text_action_destination, it) },
+            stringResource(R.string.text_action_origin, account(proposal.originId) ?: stringResource(R.string.text_action_choose_account)),
+            stringResource(R.string.text_action_destination, account(proposal.destinationId) ?: stringResource(R.string.text_action_choose_account)),
             proposal.date?.let { stringResource(R.string.text_action_date, it.display()) },
             proposal.note,
         )
@@ -110,7 +110,8 @@ internal fun TextActionCard(proposal: ActionProposal, context: MovementDraftCont
             if (proposal.amountMinor == null && summary.isEmpty()) {
                 Text(stringResource(R.string.text_action_missing_details), style = MaterialTheme.typography.bodyMedium)
             }
-            KipuPrimaryButton(stringResource(R.string.text_action_review_create), onClick = {}, enabled = false)
+            KipuPrimaryButton(stringResource(R.string.text_action_review_create),
+                onClick = { onReview?.invoke() }, enabled = proposal is ActionProposal.Transfer && onReview != null)
         }
     }
 }
