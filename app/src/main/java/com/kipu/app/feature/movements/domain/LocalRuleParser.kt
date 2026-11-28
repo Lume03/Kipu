@@ -30,6 +30,9 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
 
     internal fun explicitDate(text: String, today: LocalDate): LocalDate? = dateIn(normalize(text), today)
 
+    internal fun explicitAmount(text: String): Long? =
+        amount(normalize(joinSpokenNumbers(text)))?.takeIf { it <= MAX_ACTION_AMOUNT_MINOR }
+
     private fun dateIn(text: String, today: LocalDate): LocalDate? = when {
         text.has("anteayer") || text.has("antes de ayer") -> today.minusDays(2)
         text.has("ayer") || text.has("anoche") -> today.minusDays(1)

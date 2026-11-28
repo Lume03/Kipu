@@ -20,6 +20,7 @@ import com.kipu.app.feature.movements.data.MovementInterpretation
 import com.kipu.app.feature.movements.data.TextMovementStore
 import com.kipu.app.feature.movements.data.TextMovementWriteException
 import com.kipu.app.feature.movements.data.TextMovementWriteIssue
+import com.kipu.app.feature.movements.domain.ActionProposal
 import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.DraftMerchantDiscovery
 import com.kipu.app.feature.movements.domain.DraftMerchantSuggestion
@@ -49,6 +50,7 @@ internal data class TextMovementState(
     val phrase: String = "",
     val captureSource: MovementSource = MovementSource.TEXT,
     val drafts: List<MovementDraft> = emptyList(),
+    val action: ActionProposal? = null,
     val context: MovementDraftContext? = null,
     val busy: Boolean = false,
     val submitted: Boolean = false,
@@ -160,8 +162,9 @@ class TextMovementViewModel @Inject constructor(
                     viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]),
                 )
                 _state.update {
-                    it.copy(context = context, drafts = drafts, possibleDuplicate = false,
-                        error = TextMovementError.UNRECOGNIZED.takeIf { result.drafts.isEmpty() },
+                    val action = result.proposal.takeUnless { it is ActionProposal.Movements }
+                    it.copy(context = context, drafts = drafts, action = action, possibleDuplicate = false,
+                        error = TextMovementError.UNRECOGNIZED.takeIf { drafts.isEmpty() && action == null },
                         interpretationStatus = result.status,
                         aiQuota = result.quota.takeIf { result.status == InterpretationStatus.AI })
                 }
@@ -179,7 +182,7 @@ class TextMovementViewModel @Inject constructor(
     fun editPhrase() {
         if (_state.value.busy) return
         discovering?.cancel()
-        _state.update { it.copy(drafts = emptyList(), possibleDuplicate = false, error = null,
+        _state.update { it.copy(drafts = emptyList(), action = null, possibleDuplicate = false, error = null,
             interpretationStatus = InterpretationStatus.LOCAL, aiQuota = null) }
     }
 

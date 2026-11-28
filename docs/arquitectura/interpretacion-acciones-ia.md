@@ -1,0 +1,120 @@
+# Interpretación de acciones con IA
+
+Android usa la misma revisión para una frase escrita o dictada. Primero clasifica y extrae los datos
+que puede obtener en el teléfono. Los gastos e ingresos siguen el flujo de
+[interpretación de movimientos](interpretacion-movimientos-ia.md). Para transferencias, metas,
+presupuestos y deudas, Android consulta `interpret-action` si el borrador local queda incompleto o
+la frase resulta ambigua. La consulta exige conexión, consentimiento vigente y cuota. Android
+conserva los datos locales al completar una propuesta con Gemini. Si detecta acciones de distinto
+tipo en cláusulas separadas, pide dividir la frase. En este lote, la revisión muestra los datos
+detectados y el botón **Revisar y crear** está deshabilitado.
+
+## Contrato de `interpret-action`
+
+Usar `/functions/v1/interpret-action` con `Authorization: Bearer <JWT de usuario>`. La función
+valida la sesión en Supabase Auth. `OPTIONS` responde sin token y `GET` consulta la disponibilidad
+sin enviar la frase ni reservar cuota. Todas las respuestas llevan `Cache-Control: no-store`.
+
+`POST` acepta las cinco claves de `parse-movement` y `cuentas_detalle`.
+
+~~~json
+{
+  "texto": "Pasé 200 de BCP a Yape",
+  "fecha_hoy": "2026-11-28",
+  "categorias": ["Alimentación", "Transporte"],
+  "cuentas": ["BCP", "Yape"],
+  "moneda": "PEN",
+  "cuentas_detalle": [
+    {"nombre": "BCP", "tipo": "banco"},
+    {"nombre": "Yape", "tipo": "billetera"}
+  ]
+}
+~~~
+
+La frase acepta de 1 a 300 caracteres, `fecha_hoy` usa ISO `AAAA-MM-DD` y la moneda es `PEN` o
+`USD`. Cada catálogo admite hasta 100 entradas y sus nombres tienen de 1 a 120 caracteres. Cada
+entrada de `cuentas_detalle` tiene exactamente `nombre` y `tipo`. El cuerpo JSON está limitado a
+64 KiB. Se rechazan identificadores evidentes como correos, UUID y secuencias largas de dígitos.
+
+| Tipo en el contrato | Tipo en Android |
+| --- | --- |
+| `efectivo` | `AccountType.CASH` |
+| `banco` | `AccountType.BANK` o `SAVINGS` |
+| `billetera` | `AccountType.DIGITAL_WALLET` |
+| `tarjeta_credito` | `AccountType.CREDIT_LIABILITY` o una tarjeta de crédito en el catálogo |
+| `otro` | `AccountType.TRANSPORT_CARD` o cuenta sin tipo |
+
+### Respuesta
+
+~~~json
+{
+  "accion": "transferencia",
+  "motivo": null,
+  "movimientos": null,
+  "transferencia": {
+    "monto": 200,
+    "cuenta_origen": "BCP",
+    "cuenta_destino": "Yape",
+    "fecha": null,
+    "nota": null,
+    "confianza": 0.96
+  },
+  "meta": null,
+  "presupuesto": null,
+  "deuda": null,
+  "quota": {"code": null, "used": 1, "limit": 20, "reset_on": "2026-12-01"}
+}
+~~~
+
+Solo el bloque de la acción elegida tiene valor. Para `ninguna`, todos los bloques son `null`
+y `motivo` es `mixta`, `sin_accion` u `otra_moneda`. El motivo es `null` para las demás
+acciones. Los campos escalares de los borradores admiten `null` cuando faltan datos, salvo
+`confianza`, que va de 0 a 1. Los montos positivos usan unidades de la moneda indicada, con
+hasta dos decimales y un máximo de 999 999 999,99. Android convierte los montos a unidades
+menores y resuelve nombres inequívocos a identificadores del catálogo local.
+
+| Acción | Bloque y validaciones |
+| --- | --- |
+| `movimientos` | Entre uno y cinco gastos o ingresos. Cada sugerencia usa los campos y la misma validación de catálogo, comercio, producto y marca aproximada que [`parse-movement`](interpretacion-movimientos-ia.md). «Me plinearon 50» es un ingreso. |
+| `transferencia` | `monto`, `cuenta_origen`, `cuenta_destino`, `fecha`, `nota` (hasta 300 caracteres) y `confianza`. Las cuentas ajenas a `cuentas_detalle` quedan en `null`. Si coincide con el origen, el destino queda en `null`. En un pago de tarjeta, el destino debe ser `tarjeta_credito`. |
+| `meta` | `nombre` (hasta 60 caracteres, con palabras de la frase), `monto_objetivo`, `fecha_limite` posterior a `fecha_hoy`, `idea`, `cuenta` y `confianza`. Las claves de `GoalIdea` son `emergency`, `trip`, `tech` y `other`. «En julio» apunta al próximo julio. |
+| `presupuesto` | `nombre` (hasta 60 caracteres), `categorias` (lista que puede estar vacía, filtrada al catálogo), `limite`, `periodo`, `fecha_inicio` y `confianza`. `semanal` y `mensual` mapean a `BudgetPeriodType.WEEKLY` y `MONTHLY`. `personalizado` mapea a `CUSTOM_RANGE`. El formulario completará la fecha final para construir el rango. |
+| `deuda` | `direccion` (`debo` → `PAYABLE`, `me_deben` → `RECEIVABLE`), `contraparte` literal de hasta 60 caracteres, `monto`, `fecha_vencimiento`, `cuenta`, `cuotas` y `confianza`. |
+
+Si está presente, `cuotas` contiene `numero` (1 a 120), `monto_cuota`, `interes_anual`
+(tasa efectiva anual no negativa en porcentaje), `frecuencia` (`mensual`, `quincenal` o
+`semanal`) y `cuotas_pagadas` (menor que `numero`). Los cinco campos admiten `null`.
+`fecha_vencimiento` indica el próximo pago de un préstamo en cuotas. Si el total de las cuotas
+queda por debajo del principal, se descarta la cuota sugerida. El formulario construirá
+`FixedInstallmentLoan` con el principal, el importe y número de cuotas, las cuotas pagadas,
+la frecuencia y la fecha del próximo pago. El cálculo de la tasa periódica y del cronograma
+corresponde a Android a partir de esos datos.
+
+### Errores y cuota
+
+| HTTP | Código | Significado |
+| --- | --- | --- |
+| 400 | `INVALID_REQUEST` | Entrada fuera del contrato |
+| 401 | `UNAUTHENTICATED` | Falta un JWT válido para una cuenta |
+| 403 | `AI_DISABLED` | Acceso al proveedor deshabilitado para la cuenta |
+| 405 | `METHOD_NOT_ALLOWED` | Método distinto de GET, POST u OPTIONS |
+| 429 | `QUOTA_EXHAUSTED`, `DAILY_LIMIT` | Límite mensual de la cuenta o diario global |
+| 502 | `INVALID_MODEL_OUTPUT` | Salida fuera de esquema sin reintento disponible o tras repetir |
+| 503 | `AUTH_UNAVAILABLE`, `QUOTA_UNAVAILABLE`, `AI_UNAVAILABLE` | Servicio indisponible |
+
+Cada error incluye `code`, `retryable` y, cuando está disponible, `quota`. Los dos endpoints
+comparten `movement_ai_quota` y los secretos `GEMINI_*`. Se reserva una unidad mensual por
+interpretación admitida. Si una salida incumple el esquema, la función puede reservar un
+reintento que cuenta para el límite diario global. Ambas llamadas al proveedor comparten
+una ventana de ocho segundos. En el despliegue del lote final, usar la misma configuración
+de JWT de `parse-movement` para que la verificación interna conserve los códigos de error.
+
+## Privacidad
+
+El consentimiento se configura por cuenta y dispositivo en **Ajustes → Datos y privacidad**.
+Gemini recibe la frase, los nombres de cuentas y categorías, los tipos de cuenta, la moneda y la fecha
+de referencia. Los nombres de personas mencionadas como contraparte viajan dentro de la frase.
+El cuerpo excluye saldos, historial, identificadores locales y audio. Los eventos de proveedor
+registran el intento y su resultado, y para una respuesta válida incluyen la acción y los recuentos.
+Las frases y demás campos de los borradores quedan fuera de los eventos. Para QA usar frases
+y catálogos inventados, según las [condiciones de operación de movimientos](interpretacion-movimientos-ia.md#operación).

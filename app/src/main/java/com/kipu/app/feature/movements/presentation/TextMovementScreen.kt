@@ -184,7 +184,7 @@ internal fun TextMovementScreen(
     var voiceEntry by rememberSaveable { mutableStateOf(startWithVoice) }
     var voiceOnlyEntry by rememberSaveable { mutableStateOf(startWithVoice) }
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val reviewing = state.drafts.isNotEmpty()
+    val reviewing = state.drafts.isNotEmpty() || state.action != null
     val interpreting = !reviewing && state.busy
     var slowLocal by remember { mutableStateOf(false) }
     LaunchedEffect(interpreting) {
@@ -206,6 +206,7 @@ internal fun TextMovementScreen(
     BackHandler { if (reviewing && !state.busy) viewModel.editPhrase() else close() }
     val title = when {
         !reviewing -> stringResource(R.string.text_movement_title)
+        state.action != null -> stringResource(R.string.text_action_detected)
         state.drafts.size == 1 -> stringResource(R.string.text_movement_review)
         else -> stringResource(R.string.text_movement_review_multiple, state.drafts.size)
     }
@@ -232,7 +233,7 @@ internal fun TextMovementScreen(
             }
         },
         bottomBar = {
-            if (showProgress) return@Scaffold
+            if (showProgress || state.action != null) return@Scaffold
             Surface {
                 Column(Modifier.fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
@@ -291,7 +292,8 @@ internal fun TextMovementScreen(
                     if (!state.busy) InterpretationNotice(state.interpretationStatus)
                 } else {
                     UnderstoodCard(state, viewModel::editPhrase)
-                    if (!state.busy) InterpretationNotice(state.interpretationStatus)
+                    if (!state.busy) InterpretationNotice(state.interpretationStatus, forAction = state.action != null)
+                    state.action?.let { TextActionCard(it, requireNotNull(state.context)) }
                     state.drafts.forEachIndexed { index, draft ->
                         if (state.drafts.size > 1) {
                             Text(
@@ -449,15 +451,15 @@ private fun InterpretStep(@StringRes title: Int, @StringRes hint: Int, done: Boo
 }
 
 @Composable
-private fun InterpretationNotice(status: InterpretationStatus) {
+private fun InterpretationNotice(status: InterpretationStatus, forAction: Boolean = false) {
     val message = when (status) {
         InterpretationStatus.LOCAL, InterpretationStatus.AI -> null
-        InterpretationStatus.OFFLINE -> R.string.text_movement_offline
-        InterpretationStatus.QUOTA -> R.string.text_movement_quota_exhausted
-        InterpretationStatus.DAILY_LIMIT -> R.string.text_movement_daily_limit
+        InterpretationStatus.OFFLINE -> if (forAction) R.string.text_action_offline else R.string.text_movement_offline
+        InterpretationStatus.QUOTA -> if (forAction) R.string.text_action_quota else R.string.text_movement_quota_exhausted
+        InterpretationStatus.DAILY_LIMIT -> if (forAction) R.string.text_action_daily_limit else R.string.text_movement_daily_limit
         InterpretationStatus.CONSENT_OFF -> R.string.text_movement_ai_consent_off
-        InterpretationStatus.DISABLED -> R.string.text_movement_ai_disabled
-        InterpretationStatus.UNAVAILABLE -> R.string.text_movement_ai_unavailable
+        InterpretationStatus.DISABLED -> if (forAction) R.string.text_action_ai_disabled else R.string.text_movement_ai_disabled
+        InterpretationStatus.UNAVAILABLE -> if (forAction) R.string.text_action_ai_unavailable else R.string.text_movement_ai_unavailable
     } ?: return
     val colors = rememberCalmEmeraldColors()
     Surface(

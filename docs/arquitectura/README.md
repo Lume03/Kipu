@@ -14,6 +14,7 @@ Los tres documentos detallados conservan la versión de modelado 2.1 del 20/09/2
 ## Integraciones
 
 - [Interpretación de movimientos con IA](interpretacion-movimientos-ia.md).
+- [Interpretación de acciones con IA](interpretacion-acciones-ia.md).
 
 ## Refinamientos por dominio
 

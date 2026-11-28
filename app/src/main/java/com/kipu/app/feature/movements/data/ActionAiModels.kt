@@ -1,0 +1,180 @@
+package com.kipu.app.feature.movements.data
+
+import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.feature.accounts.domain.model.AccountType
+import com.kipu.app.feature.budgets.domain.BudgetPeriodType
+import com.kipu.app.feature.categories.domain.MerchantAliasRules
+import com.kipu.app.feature.debts.domain.LoanFrequency
+import com.kipu.app.feature.debts.domain.model.DebtObligationType
+import com.kipu.app.feature.debts.domain.usecase.SetDebtSchedule
+import com.kipu.app.feature.goals.presentation.GoalIdea
+import com.kipu.app.feature.movements.domain.ActionProposal
+import com.kipu.app.feature.movements.domain.DraftAccount
+import com.kipu.app.feature.movements.domain.LocalIntentClassifier
+import com.kipu.app.feature.movements.domain.MAX_ACTION_AMOUNT_MINOR
+import com.kipu.app.feature.movements.domain.MovementDraftContext
+import com.kipu.app.feature.movements.domain.UnsupportedActionReason
+import com.kipu.app.feature.movements.domain.model.MovementType
+import java.time.LocalDate
+import kotlin.math.roundToLong
+import kotlinx.serialization.Serializable
+
+@Serializable
+internal data class ActionAiAccount(val nombre: String, val tipo: String)
+
+internal fun DraftAccount.toActionAiAccount(): ActionAiAccount {
+    val type = if (isCredit) "tarjeta_credito" else when (accountType) {
+        AccountType.CASH -> "efectivo"
+        AccountType.BANK, AccountType.SAVINGS -> "banco"
+        AccountType.DIGITAL_WALLET -> "billetera"
+        AccountType.CREDIT_LIABILITY -> "tarjeta_credito"
+        AccountType.TRANSPORT_CARD, null -> "otro"
+    }
+    return ActionAiAccount(name.trim(), type)
+}
+
+@Serializable
+internal data class ActionAiResponse(
+    val accion: String? = null,
+    val motivo: String? = null,
+    val movimientos: List<MovementAiSuggestion>? = null,
+    val transferencia: ActionAiTransfer? = null,
+    val meta: ActionAiGoal? = null,
+    val presupuesto: ActionAiBudget? = null,
+    val deuda: ActionAiDebt? = null,
+    val quota: MovementAiQuota? = null,
+    val code: String? = null,
+)
+
+@Serializable
+internal data class ActionAiTransfer(
+    val monto: Double? = null, val cuenta_origen: String? = null, val cuenta_destino: String? = null,
+    val fecha: String? = null, val nota: String? = null, val confianza: Double? = null,
+)
+
+@Serializable
+internal data class ActionAiGoal(
+    val nombre: String? = null, val monto_objetivo: Double? = null, val fecha_limite: String? = null,
+    val idea: String? = null, val cuenta: String? = null, val confianza: Double? = null,
+)
+
+@Serializable
+internal data class ActionAiBudget(
+    val nombre: String? = null, val categorias: List<String>? = null, val limite: Double? = null,
+    val periodo: String? = null, val fecha_inicio: String? = null, val confianza: Double? = null,
+)
+
+@Serializable
+internal data class ActionAiDebt(
+    val direccion: String? = null, val contraparte: String? = null, val monto: Double? = null,
+    val fecha_vencimiento: String? = null, val cuenta: String? = null, val cuotas: ActionAiInstallments? = null,
+    val confianza: Double? = null,
+)
+
+@Serializable
+internal data class ActionAiInstallments(
+    val numero: Int? = null, val monto_cuota: Double? = null, val interes_anual: Double? = null,
+    val frecuencia: String? = null, val cuotas_pagadas: Int? = null,
+)
+
+internal fun ActionAiResponse.toProposal(
+    local: ActionProposal,
+    context: MovementDraftContext,
+    accounts: List<DraftAccount>,
+    currency: Currency,
+    phrase: String,
+): ActionProposal? {
+    val ambiguous = local is ActionProposal.Unsupported
+    fun accountId(name: String?, creditOnly: Boolean = false) =
+        accounts.singleOrNull {
+            it.name.trim() == name && (!creditOnly || it.isCredit || it.accountType == AccountType.CREDIT_LIABILITY)
+        }?.id
+    return when (accion) {
+        "ninguna" -> when (motivo) {
+            "mixta" -> ActionProposal.Unsupported(UnsupportedActionReason.MIXED)
+            "otra_moneda" -> ActionProposal.Unsupported(UnsupportedActionReason.OTHER_CURRENCY)
+            "sin_accion" -> ActionProposal.Unsupported(UnsupportedActionReason.NO_ACTION).takeUnless { ambiguous }
+            else -> null
+        }
+        "transferencia" -> transferencia?.let {
+            val draft = local as? ActionProposal.Transfer ?: ActionProposal.Transfer(currency).takeIf { ambiguous } ?: return@let null
+            val cardPayment = LocalIntentClassifier.cardPayment.containsMatchIn(MerchantAliasRules.normalize(phrase))
+            val origin = draft.originId ?: accountId(it.cuenta_origen)
+            val destination = draft.destinationId ?: accountId(it.cuenta_destino, creditOnly = cardPayment)
+            draft.copy(
+                amountMinor = draft.amountMinor ?: it.monto.toMinor(), originId = origin,
+                destinationId = destination.takeUnless { id -> id == origin },
+                date = draft.date ?: it.fecha.toDate(), note = draft.note ?: it.nota,
+                confidence = it.confianza,
+            )
+        }
+        "meta" -> meta?.let {
+            val draft = local as? ActionProposal.Goal ?: ActionProposal.Goal(currency).takeIf { ambiguous } ?: return@let null
+            draft.copy(
+                amountMinor = draft.amountMinor ?: it.monto_objetivo.toMinor(), name = draft.name ?: it.nombre,
+                deadline = draft.deadline ?: it.fecha_limite.toDate()?.takeIf { day -> day.isAfter(context.today) },
+                ideaKey = draft.ideaKey ?: GoalIdea.fromKey(it.idea)?.key, accountId = draft.accountId ?: accountId(it.cuenta),
+                confidence = it.confianza,
+            )
+        }
+        "presupuesto" -> presupuesto?.let {
+            val draft = local as? ActionProposal.Budget ?: ActionProposal.Budget(currency).takeIf { ambiguous } ?: return@let null
+            val categories = it.categorias.orEmpty().mapNotNull { name ->
+                context.categories.singleOrNull { category ->
+                    category.name.trim() == name && (category.type == null || category.type == MovementType.EXPENSE)
+                }?.id
+            }
+            draft.copy(
+                amountMinor = draft.amountMinor ?: it.limite.toMinor(), name = draft.name ?: it.nombre,
+                categoryIds = (draft.categoryIds + categories).distinct(), period = draft.period ?: when (it.periodo) {
+                    "semanal" -> BudgetPeriodType.WEEKLY
+                    "mensual" -> BudgetPeriodType.MONTHLY
+                    "personalizado" -> BudgetPeriodType.CUSTOM_RANGE
+                    else -> null
+                },
+                start = draft.start ?: it.fecha_inicio.toDate(), confidence = it.confianza,
+            )
+        }
+        "deuda" -> deuda?.let {
+            val draft = local as? ActionProposal.Debt ?: ActionProposal.Debt(currency).takeIf { ambiguous } ?: return@let null
+            val amount = draft.amountMinor ?: it.monto.toMinor()
+            draft.copy(
+                amountMinor = amount,
+                direction = draft.direction ?: when (it.direccion) {
+                    "debo" -> DebtObligationType.PAYABLE
+                    "me_deben" -> DebtObligationType.RECEIVABLE
+                    else -> null
+                },
+                counterparty = draft.counterparty ?: it.contraparte, dueDate = draft.dueDate ?: it.fecha_vencimiento.toDate(),
+                accountId = draft.accountId ?: accountId(it.cuenta),
+                installments = it.cuotas?.merge(draft.installments, amount) ?: draft.installments,
+                confidence = it.confianza,
+            )
+        }
+        else -> null
+    }
+}
+
+private fun ActionAiInstallments.merge(local: ActionProposal.Installments?, principal: Long?): ActionProposal.Installments {
+    val count = local?.count ?: numero?.takeIf { it in 1..SetDebtSchedule.MAX_INSTALLMENTS }
+    val payment = local?.paymentMinor ?: monto_cuota.toMinor()
+    return ActionProposal.Installments(
+        count = count,
+        paymentMinor = payment?.takeUnless { principal != null && count != null && it * count < principal },
+        annualInterestPercent = local?.annualInterestPercent ?: interes_anual,
+        frequency = local?.frequency ?: when (frecuencia) {
+            "mensual" -> LoanFrequency.MONTHLY
+            "quincenal" -> LoanFrequency.EVERY_TWO_WEEKS
+            "semanal" -> LoanFrequency.WEEKLY
+            else -> null
+        },
+        previouslyPaid = (local?.previouslyPaid ?: cuotas_pagadas)?.takeIf {
+            it in 0 until (count ?: SetDebtSchedule.MAX_INSTALLMENTS)
+        },
+    )
+}
+
+private fun Double?.toMinor(): Long? = this?.takeIf { it.isFinite() && it > 0 && it <= MAX_ACTION_AMOUNT_MINOR / 100.0 }
+    ?.let { (it * 100).roundToLong() }?.takeIf { it > 0 }
+
+private fun String?.toDate(): LocalDate? = this?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
