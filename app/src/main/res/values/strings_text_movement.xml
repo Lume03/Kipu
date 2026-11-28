@@ -139,6 +139,7 @@
     <string name="text_action_account">Cuenta: %1$s</string>
     <string name="text_action_date">Fecha: %1$s</string>
     <string name="text_action_deadline">Vence: %1$s</string>
+    <string name="text_action_goal_deadline">Fecha objetivo: %1$s</string>
     <string name="text_action_start">Empieza: %1$s</string>
     <string name="text_action_categories">Categorías: %1$s</string>
     <string name="text_action_counterparty">Contraparte: %1$s</string>

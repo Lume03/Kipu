@@ -302,9 +302,12 @@ class TextMovementViewModel @Inject constructor(
         }
         if (known.isNotEmpty()) return known.singleOrNull()?.let { suggestion.copy(name = it.name, catalogEntry = it) }
         if (name.length !in 2..60 || sensitiveMerchant.containsMatchIn(name)) return null
-        val candidate = discovery.searchInternet(name).singleOrNull {
-            CategoryRules.normalizeText(it.name) == normalized
-        } ?: return null
+        // Logo.dev often lists several companies under one brand name ("JVC" → jvc.com, jvc-america.com…).
+        // Prefer the domain named after the brand, then the provider's top-ranked exact name.
+        val named = discovery.searchInternet(name).filter { CategoryRules.normalizeText(it.name) == normalized }
+        val compact = normalized.replace(" ", "")
+        val candidate = named.firstOrNull { it.domain.substringBefore('.').equals(compact, ignoreCase = true) }
+            ?: named.firstOrNull() ?: return null
         return suggestion.copy(candidate = candidate)
     }
 

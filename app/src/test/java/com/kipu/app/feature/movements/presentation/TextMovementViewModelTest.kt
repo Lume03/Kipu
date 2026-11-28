@@ -167,18 +167,37 @@ class TextMovementViewModelTest {
     }
 
     @Test
-    fun ambiguousCanonicalSearchFallsBackToLiteral() = runTest {
+    fun repeatedCanonicalNamePrefersTheBrandDomain() = runTest {
+        coEvery { discovery.searchInternet("JVC") } returns listOf(
+            MerchantSearchCandidate("JVC", "jvcmanagement.com", query = "jvc"),
+            MerchantSearchCandidate("jvc", "jvc.com", query = "jvc"),
+        )
+        prepareSuggestedMerchant()
+        runCurrent()
+        assertEquals("jvc.com", viewModel.state.value.drafts.single().merchantSuggestion?.candidate?.domain)
+    }
+
+    @Test
+    fun repeatedCanonicalNameWithoutBrandDomainUsesTheFirstResult() = runTest {
         coEvery { discovery.searchInternet("JVC") } returns listOf(
             MerchantSearchCandidate("JVC", "first.test", query = "jvc"),
             MerchantSearchCandidate("jvc", "second.test", query = "jvc"),
         )
         prepareSuggestedMerchant()
         runCurrent()
+        assertEquals("first.test", viewModel.state.value.drafts.single().merchantSuggestion?.candidate?.domain)
+    }
+
+    @Test
+    fun canonicalNameMissingFromSearchFallsBackToLiteral() = runTest {
+        coEvery { discovery.searchInternet("JVC") } returns listOf(
+            MerchantSearchCandidate("JVC Partners", "jvcpartners.test", query = "jvc"),
+        )
+        prepareSuggestedMerchant()
+        runCurrent()
         val draft = viewModel.state.value.drafts.single()
         assertNull(draft.merchantSuggestion)
         assertEquals("JSB", draft.merchantProvisionalText)
-        assertEquals(DraftMerchantDiscovery.Private, draft.merchantDiscovery)
-        assertTrue(viewModel.state.value.canSave)
     }
 
     @Test

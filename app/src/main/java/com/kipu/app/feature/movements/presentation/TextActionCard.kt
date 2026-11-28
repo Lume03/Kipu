@@ -67,11 +67,13 @@ internal fun TextActionCard(proposal: ActionProposal, context: MovementDraftCont
         )
         is ActionProposal.Goal -> listOfNotNull(
             proposal.name,
-            proposal.deadline?.let { stringResource(R.string.text_action_deadline, it.display()) },
+            proposal.deadline?.let { stringResource(R.string.text_action_goal_deadline, it.display()) },
             account(proposal.accountId)?.let { stringResource(R.string.text_action_account, it) },
         )
         is ActionProposal.Budget -> listOfNotNull(
-            proposal.name,
+            proposal.name?.takeUnless { name ->
+                context.categories.filter { it.id in proposal.categoryIds }.joinToString { it.name } == name
+            },
             when (proposal.period) {
                 BudgetPeriodType.WEEKLY -> stringResource(R.string.text_action_weekly)
                 BudgetPeriodType.MONTHLY -> stringResource(R.string.text_action_monthly)
