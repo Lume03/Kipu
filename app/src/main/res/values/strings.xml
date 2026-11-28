@@ -6,6 +6,7 @@
     <string name="optional_date_clear">Quitar fecha</string>
     <string name="optional_date_confirm">Aceptar</string>
     <string name="optional_date_cancel">Cancelar</string>
+    <string name="debt_fixed_loan_indicated_tea">TEA indicada: %1$s %%</string>
     <string name="optional_date_due_label">Fecha de vencimiento (opcional)</string>
     <string name="optional_date_due_calendar">Elegir fecha de vencimiento</string>
     <string name="optional_date_goal_label">Fecha objetivo (opcional)</string>

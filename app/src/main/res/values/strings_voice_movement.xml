@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="voice_movement_source">Voz</string>
-    <string name="voice_movement_entry_description">Dicta un movimiento para revisarlo.</string>
+    <string name="voice_movement_entry_description">Dicta un gasto, una meta, un presupuesto o una deuda para revisarlo.</string>
     <string name="voice_movement_shortcut">Mantén presionado el + para hablar.</string>
     <string name="voice_movement_shortcut_action">Hablar</string>
     <string name="voice_movement_correction">Corregir hablando</string>
@@ -14,7 +14,7 @@
     <string name="voice_movement_write_instead">Escribir en su lugar</string>
     <string name="voice_movement_prefer_write">Prefiero escribir</string>
     <string name="voice_movement_listening">Escuchando</string>
-    <string name="voice_movement_prompt">Di el monto y qué fue. Por ejemplo “gasté 20 en taxi”.</string>
+    <string name="voice_movement_prompt">Di qué quieres hacer. Por ejemplo “gasté 20 en taxi” o “quiero ahorrar 500 para Navidad”.</string>
     <string name="voice_movement_processing">Preparando tu transcripción…</string>
     <string name="voice_movement_preparing">Preparando el dictado…</string>
     <string name="voice_movement_cancel_hint">Espera a que aparezca «Escuchando» para empezar.</string>

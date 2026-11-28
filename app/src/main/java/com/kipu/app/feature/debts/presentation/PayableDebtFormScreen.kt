@@ -734,7 +734,7 @@ private fun FixedLoanFields(
             )
         }
         loan.annualInterestPercent?.let { interest ->
-            Text("TEA indicada: $interest %", style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.debt_fixed_loan_indicated_tea, interest.toString()), style = MaterialTheme.typography.bodySmall)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(

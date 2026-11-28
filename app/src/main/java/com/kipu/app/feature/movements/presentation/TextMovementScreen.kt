@@ -40,6 +40,9 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingBasket
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.text.font.FontWeight
 import com.kipu.app.ui.component.KipuChipTone
@@ -580,6 +583,9 @@ private val suggestions = listOf(
     Triple(R.string.text_movement_example_taxi, R.string.text_movement_suggestion_taxi, Icons.Rounded.LocalTaxi),
     Triple(R.string.text_movement_example_lunch, R.string.text_movement_suggestion_lunch, Icons.Rounded.LunchDining),
     Triple(R.string.text_movement_example_market, R.string.text_movement_suggestion_market, Icons.Rounded.ShoppingBasket),
+    Triple(R.string.text_movement_example_goal, R.string.text_movement_suggestion_goal, Icons.Rounded.Savings),
+    Triple(R.string.text_movement_example_budget, R.string.text_movement_suggestion_budget, Icons.Rounded.PieChart),
+    Triple(R.string.text_movement_example_debt, R.string.text_movement_suggestion_debt, Icons.AutoMirrored.Rounded.ReceiptLong),
 )
 
 private val recognitionHints = listOf(

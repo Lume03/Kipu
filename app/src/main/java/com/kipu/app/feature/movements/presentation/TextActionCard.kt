@@ -101,7 +101,15 @@ internal fun TextActionCard(proposal: ActionProposal, context: MovementDraftCont
                 KipuIconTile(icon, colors.incomeBg, colors.primaryDeep, size = 36.dp)
                 Text(stringResource(title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             }
-            proposal.amountMinor?.let { MoneyText(it, currency = proposal.currency) }
+            proposal.amountMinor?.let {
+                val amountLabel = when (proposal) {
+                    is ActionProposal.Goal -> R.string.text_action_goal_target
+                    is ActionProposal.Budget -> R.string.text_action_budget_limit
+                    is ActionProposal.Transfer, is ActionProposal.Debt -> R.string.text_action_amount
+                }
+                Text(stringResource(amountLabel), color = colors.secondaryMuted, style = MaterialTheme.typography.labelMedium)
+                MoneyText(it, currency = proposal.currency)
+            }
             summary.forEach { Text(it, color = colors.secondaryMuted, style = MaterialTheme.typography.bodyMedium) }
             val payment = (proposal as? ActionProposal.Debt)?.installments?.paymentMinor
             if (payment != null) {
