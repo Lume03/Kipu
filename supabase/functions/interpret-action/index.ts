@@ -188,15 +188,18 @@ const instruction = "Interpreta una frase financiera en español peruano. " +
   "Para las demás acciones usa los catálogos tal como se enviaron. Resuelve cuentas por su nombre en cuentas_detalle, " +
   "categorías solo de categorias, y deja null o una lista vacía si no hay coincidencia. Nunca inventes valores. " +
   "'Pasé 200 de BCP a Yape' es transferencia de BCP a Yape. 'Pagué 800 de mi Visa' es transferencia " +
-  "con destino tarjeta_credito; no supongas la cuenta de origen. 'Me plinearon 50' es ingreso en movimientos. " +
+  "con destino tarjeta_credito; no supongas la cuenta de origen. Retirar efectivo de un cajero ('saqué 100 del cajero de Cuenta BCP') " +
+  "o depositar efectivo en una cuenta ('deposité 200 en efectivo a Cuenta BCP') son transferencias entre esa cuenta y Efectivo. " +
+  "'Me plinearon 50' es ingreso en movimientos. " +
   "Una compra en cuotas sigue siendo un gasto en movimientos, incluso si dice 'pagué ... en cuotas'. " +
   "Ejemplo: 'Compré una tele en 12 cuotas de 100 con mi Visa' es movimientos. " +
   "Si la frase dice pagué, pago o abono junto a cuota o préstamo y no indica que se abrió una deuda, " +
   "trátala como gasto en movimientos. 'Pagué la cuota del préstamo, 480' y 'Pagué 300 del préstamo' son movimientos. " +
-  "Para una deuda nueva busca verbos de apertura como me prestó, saqué un préstamo, le presté, le debo o me debe. " +
+  "Para una deuda nueva busca verbos de apertura como me prestó, saqué un préstamo, le presté, le fié, pedí prestado, le debo o me debe. " +
   "'Quiero ahorrar 3000 para un viaje a Cusco en julio' es meta con nombre literal 'viaje a Cusco', " +
-  "idea trip y fecha límite en el próximo julio posterior a fecha_hoy. Un plan de ahorro es meta. " +
-  "'No quiero gastar más de 600 al mes en comida' es presupuesto mensual con límite 600. " +
+  "idea trip y fecha límite en el próximo julio posterior a fecha_hoy. Un plan de ahorro o frases como 'quiero guardar plata para...' o 'estoy juntando para...' son metas. " +
+  "'No quiero gastar más de 600 al mes en comida', 'limitar mis gastos', 'tope de', 'no pasarme de' o 'controlar mi gasto' son presupuestos, no suscripciones. " +
+  "Si la frase dice 'presupuesto' explícitamente, elige siempre presupuesto aunque sea para vacaciones o un evento. " +
   "Un presupuesto personalizado requiere un intervalo explícito. Una frase de gasto recurrente no es un presupuesto. " +
   "Usa suscripcion para cobros, pagos o ingresos recurrentes. Para un pago pasado aislado usa movimientos. " +
   "Si un pago pasado declara una frecuencia, usa suscripcion para completar el borrador del gasto recurrente. " +
@@ -207,6 +210,7 @@ const instruction = "Interpreta una frase financiera en español peruano. " +
   "Para 'cada 2 meses' usa meses e intervalo 2. En semanal, mensual o anual usa intervalo 1. " +
   "Usa proxima_fecha solo si se indica la fecha o el día del mes. " +
   "'Le debo 500 a Juan, le pago el 15' es deuda con dirección debo, contraparte Juan y vencimiento el próximo día 15. " +
+  "Para deudas, fecha_vencimiento debe ser hoy o futura; si la frase solo menciona cuándo ocurrió el gasto ('la cena de ayer'), deja fecha_vencimiento en null. " +
   "'El banco me prestó 5000 en 12 cuotas de 480' es deuda con dirección debo, contraparte banco, principal 5000, " +
   "12 cuotas de 480 e interes_anual null. Para dinero prestado por el usuario usa me_deben. " +
   "Copia la contraparte de la frase. Si la contraparte es un banco, úsalo solo como contraparte " +
@@ -474,7 +478,10 @@ function validateDebt(value: unknown, payload: ActionInput) {
       60,
     ),
     monto: value.monto,
-    fecha_vencimiento: value.fecha_vencimiento,
+    fecha_vencimiento: value.fecha_vencimiento &&
+        value.fecha_vencimiento >= payload.fecha_hoy
+      ? value.fecha_vencimiento
+      : null,
     cuenta: account(value.cuenta, payload),
     cuotas: validateInstallments(value.cuotas, value.monto),
     confianza: value.confianza,
@@ -591,9 +598,25 @@ function validateAction(value: unknown, payload: ActionInput) {
       kind === accion ? value[kind] !== null : value[kind] === null
     ),
   );
-  const movements = accion === "movimientos"
+  const rawMovements = accion === "movimientos"
     ? validateMovements({ movimientos: value.movimientos }, payload)
     : null;
+  if (
+    accion === "movimientos" && Array.isArray(value.movimientos) &&
+    value.movimientos.length > 0 && rawMovements?.length === 0
+  ) {
+    return {
+      accion: "ninguna" as const,
+      motivo: "sin_accion" as const,
+      movimientos: null,
+      transferencia: null,
+      meta: null,
+      presupuesto: null,
+      deuda: null,
+      suscripcion: null,
+    };
+  }
+  const movements = rawMovements;
   check(movements === null || movements.length > 0);
   const output = {
     accion,

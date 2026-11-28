@@ -367,6 +367,19 @@ Deno.test("unknown category and account are discarded without another provider c
   assertEquals(app.calls.length, 1);
 });
 
+Deno.test("future movement dates after fecha_hoy are discarded", async () => {
+  const app = harness([
+    JSON.stringify({
+      movimientos: [{ ...movement, fecha: "2026-11-22" }],
+    }),
+  ]);
+  const response = await app.request("POST", {
+    ...input,
+    texto: "Gasté 30 en taxi mañana",
+  });
+  assertEquals((await response.json()).movimientos, []);
+});
+
 Deno.test("injection remains data, with no roles or tools from the request", async () => {
   const app = harness(['{"movimientos":[]}']);
   const payload = {

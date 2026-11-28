@@ -9,7 +9,7 @@ import java.time.YearMonth
 internal object LocalPurchaseAndSubscription {
     private val amountToken = """(?:(?:s/|(?:us)?\$)\s*)?\d+(?:[.,]\d+)*(?:\s+(?:sol(?:es)?|lucas?|dolar(?:es)?|pen|usd))?"""
     private val amountSpan = Regex(amountToken)
-    private val installments = Regex("""\ben (\d+) cuotas?\b(?: de ($amountToken))?""")
+    private val installments = Regex("""\b(?:en|a) (\d+) (?:cuotas?|meses(?=\s+sin\s+intereses?))\b(?: de ($amountToken))?""")
     private val purchase = Regex("""\b(?:compre|compra|gaste|pague|adquiri|saque)\b""")
     private val debtPayment = Regex("""\b(?:abono|abone|prestamo|deuda)\b""")
     private val nonCreditInstrument = Regex("""\b(?:debito|efectivo|yape|plin)\b""")
@@ -19,22 +19,22 @@ internal object LocalPurchaseAndSubscription {
     private val approximate = Regex("""\b(?:aproximadamente|aproximad[oa]s?|unos|unas|mas o menos|alrededor de)\b""")
     private val interval = Regex("""\bcada (\d+) (dias?|semanas?|mes(?:es)?|anos?)\b""")
     private val monthlyDay = Regex("""\b(?:(cada|los)|el)(?: dia)? ([1-9]|[12]\d|3[01])\b(?: de cada mes|(?! de \p{L}))""")
-    private val weekly = Regex("""\b(?:semanal(?:mente)?|(?:cada|por) semana|a la semana)\b""")
-    private val monthly = Regex("""\b(?:mensual(?:mente)?|(?:cada|al|por) mes)\b""")
-    private val annual = Regex("""\b(?:anual(?:mente)?|(?:cada|al|por) ano)\b""")
+    private val weekly = Regex("""\b(?:semanal(?:mente)?|(?:cada|por) semana|a la semana|todas las semanas|todos los (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)s?)\b""")
+    private val monthly = Regex("""\b(?:mensual(?:mente)?|(?:cada|al|por) mes|todos los meses)\b""")
+    private val annual = Regex("""\b(?:anual(?:mente)?|(?:cada|al|por) ano|todos los anos)\b""")
     private val fortnightly = Regex("""\b(?:quincenal(?:mente)?|cada quincena)\b""")
     private val subscription = Regex("""\b(?:suscripcion|pago recurrente|membresia)\b""")
-    private val ongoing = Regex("""\b(?:(?<!le )pago|abono|me (?:cobran|descuentan|pagan|depositan|abonan))\b""")
+    private val ongoing = Regex("""\b(?:(?<!le )pago|abono|renuevo|me (?:cobran|descuentan|pagan|depositan|abonan))\b""")
     private val income = Regex("""\bme (?:pagan|depositan|abonan)\b""")
     private val paid = Regex("""\b(?:pague|abone|gaste)\b""")
     private val hasAmount = Regex("""\d""")
-    private val accountCue = Regex("""\b(?:con|desde|(?:en|a) (?:mi |la )?cuenta(?: de)?) (.+?)(?=\s+(?:por $amountToken|en \d+ cuotas?|hoy\b|ayer\b|anteayer\b|desde el\b|sin interes|con interes|tea\b|tasa efectiva anual)|$)""")
+    private val accountCue = Regex("""\b(?:(?:con|desde|(?:en|a) (?:mi |la )?cuenta(?: de)?) |en (?=(?:efectivo|cash|sencillo)\b))(.+?)(?=\s+(?:por $amountToken|en \d+ cuotas?|hoy\b|ayer\b|anteayer\b|desde el\b|sin interes|con interes|tea\b|tasa efectiva anual)|$)""")
     private val dateCue = Regex("""\b(?:\d{4}-\d{2}-\d{2}|hoy|ayer|anteayer|anoche|manana)\b""")
     private val isoDate = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
     private val pastDay = Regex("""\bel (?:dia )?([1-9]|[12]\d|3[01])\b(?! de \p{L})""")
     private val ownService = Regex("""^tengo (.+?)\s+y\s+(?:pago|me cobran)\b""")
-    private val namePrefix = Regex("""^(?:(?:(?:quiero (?:registrar|crear|programar)|registra|crea|programa) )?(?:mi |la |una )?(?:suscripcion|membresia)(?: (?:a|de))?|pago recurrente|pago|pague|abone|gaste|me (?:cobran|descuentan|pagan|depositan|abonan))\b\s*""")
-    private val filler = Regex("""^(?:(?:de|del|por|para|el|la|los|las|es|debo|y|seria)\s+)+|\s+(?:(?:y )?(?:es|son|seria|sera|de|por|el)\s*)+$""")
+    private val namePrefix = Regex("""^(?:(?:(?:quiero (?:registrar|crear|programar)|registra|crea|programa) )?(?:mi |la |una )?(?:suscripcion|membresia)(?: (?:a|de))?|pago recurrente|pago|pague|abone|gaste|renuevo(?: (?:mi|el|la))?|me (?:cobran|descuentan|pagan|depositan|abonan))\b\s*""")
+    private val filler = Regex("""^(?:(?:de|del|por|para|el|la|los|las|es|debo|y|seria)\s+)+|\s+(?:(?:y )?(?:se repite|es|son|seria|sera|de|por|el)\s*)+$""")
     private val cadenceContinuation = Regex("""^(?:(?:es|seria|sera|se repite) )?(?:mensual|semanal|anual|quincenal|cada\b)""")
 
     fun isPurchase(text: String): Boolean = installments.containsMatchIn(text) &&
@@ -108,8 +108,9 @@ internal object LocalPurchaseAndSubscription {
         val amountText = instrument?.let { amountBody.replaceRange(it.range, " ") } ?: amountBody
         val amount = parser.explicitAmount(amountText)
         val literal = ownService.find(amountText)?.groupValues?.get(1)
-            ?: amountSpan.replace(amountText, " ").replace(namePrefix, "").trim()
-                .replace(filler, "").trim(' ', ',', '.', ';', '?', '!')
+            ?: amountSpan.replace(amountText, " ").replace(Regex("\\s+"), " ").trim()
+                .replace(namePrefix, "").trim()
+                .replace(filler, "").replace(Regex("\\s+"), " ").trim(' ', ',', '.', ';', '?', '!')
         val (merchant, suggestion) = merchant(literal, context, type)
         val date = explicitDate(withoutCadence, context.today, parser) ?: paidDay?.groupValues?.get(1)?.toInt()?.let { day ->
             (0L..2L).firstNotNullOfOrNull { offset ->

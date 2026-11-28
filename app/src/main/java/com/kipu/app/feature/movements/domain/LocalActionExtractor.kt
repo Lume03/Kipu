@@ -28,8 +28,8 @@ internal object LocalActionExtractor {
     private val tech = Regex("""\b(?:laptop|portatil|computadora|celular|tablet|tecnologia)\b""")
     private val budgetName = Regex("""\bpresupuesto\s+(?:para|de)\s++(?!$amountStart)(.+?)(?=\s+(?:de\s+$amountStart|en\b|(?:al|por|cada) (?:mes|semana)\b|a la semana\b)|[;!?]|$)""", RegexOption.IGNORE_CASE)
     private val budgetCategory = Regex("""\b(?:en|para) (.+?)(?=\s+(?:de $amountStart|(?:al|por|cada) (?:mes|semana)\b|a la semana\b|(?:semanal|mensual)(?:es)?\b|(?:desde|hasta)\b)|[;!?]|$)""")
-    private val counterpartyAfter = Regex("""\b(?:a|de|del)\s+(?:(?:el|la)\s+)?+(?!$amountStart|(?:mi cuenta|cuentas?|cuotas?|pr[eé]stamo)\b)(.+?)(?=[,;!?]|\s+(?:le pago|me paga|vence|el \d+|en|con|desde|para|por|$amountStart\d*)\b|$)""", RegexOption.IGNORE_CASE)
-    private val lenderBefore = Regex("""^(?:(?:el|la)\s+)?(.+?)\s+me\s+(?:prest[oó]|prestaron)(?![\p{L}\p{M}\p{N}_])""", RegexOption.IGNORE_CASE)
+    private val counterpartyAfter = Regex("""\b(?:a|de|del)\s+(?:(?:el|la|mi)\s+)?+(?!$amountStart|(?:mi cuenta|cuentas?|cuotas?|pr[eé]stamo|pagar|cobrar|devolver|ayer|hoy|anteayer|anoche|ma[nñ]ana|la semana|el mes)\b)(.+?)(?=[,;!?]|\s+(?:le pago|me paga|me devuelve|vence|el \d+|en|con|desde|para|por|$amountStart\d*)\b|$)""", RegexOption.IGNORE_CASE)
+    private val lenderBefore = Regex("""^(?:(?:el|la)\s+)?(.+?)\s+me\s+(?:prest[oó]|prestaron|(?:dio|dieron|otorg[oó]|aprob[oó])\s+(?:un\s+)?pr[eé]stamo)(?![\p{L}\p{M}\p{N}_])""", RegexOption.IGNORE_CASE)
     private val debtorBefore = Regex("""^(.+?)\s+me\s+deben?\b""", RegexOption.IGNORE_CASE)
     private val debtAccountCue = Regex("""\b(?:con|desde|(?:en|a) (?:mi |la )?cuenta(?: de)?) (.+)$""")
     private val count = Regex("""\b(\d+) cuotas\b""")
@@ -41,6 +41,9 @@ internal object LocalActionExtractor {
     private val monthly = Regex("""\b(?:mensual(?:es)?|al mes|por mes|cada mes)\b""")
     private val fortnightly = Regex("""\b(?:quincenal(?:es)?|cada quincena)\b""")
     private val otherCurrency = Regex("""[€£]|\b(?:eur|euros?|gbp|libras esterlinas|mxn|pesos mexicanos|cop|pesos colombianos)\b""")
+
+    internal fun hasOtherCurrency(phrase: String): Boolean =
+        otherCurrency.containsMatchIn(MerchantAliasRules.normalize(phrase))
 
     fun currency(phrase: String, context: MovementDraftContext, parser: LocalRuleParser): Currency =
         parser.explicitCurrency(phrase) ?: context.accounts.map { it.currency }.distinct().singleOrNull() ?: Currency.PEN
@@ -125,7 +128,7 @@ internal object LocalActionExtractor {
                     findAccount(scope, accounts.filterNot { it.isCredit || it.accountType == AccountType.CREDIT_LIABILITY })
                         .selected?.id
                 }
-                ActionProposal.Debt(currency, amount, direction, party, date, account, installments,
+                ActionProposal.Debt(currency, amount, direction, party, date?.takeIf { !it.isBefore(context.today) }, account, installments,
                     note = note?.groups?.get(1)?.value?.trim()?.take(300))
             }
             LocalIntent.SUSCRIPCION -> LocalPurchaseAndSubscription.subscription(text, context, parser, currency)
@@ -155,12 +158,15 @@ internal object LocalActionExtractor {
     ): ActionProposal.Transfer {
         val parts = splitTransfer(text)
         val origins = context.accounts.filterNot { it.isCredit || it.accountType == AccountType.CREDIT_LIABILITY }
+        val cashAccount = origins.filter { it.accountType == AccountType.CASH }.singleOrNull()
+        val isAtm = Regex("""\bdel cajero\b""").containsMatchIn(text)
+        val isCashDeposit = Regex("""\bdeposite\b.*\ben efectivo\b""").containsMatchIn(text)
         val originMatch = DraftAccountMatcher.find(parts.origin, origins,
             MovementType.TRANSFER, null)
         val targetMatch = DraftAccountMatcher.find(parts.destination,
             context.accounts.filter { !parts.cardPayment || it.isCredit }, MovementType.EXPENSE, null)
-        val origin = originMatch.selected
-        val target = targetMatch.selected?.takeUnless { it.id == origin?.id }
+        val origin = originMatch.selected ?: if (isCashDeposit) cashAccount else null
+        val target = (targetMatch.selected ?: if (isAtm) cashAccount else null)?.takeUnless { it.id == origin?.id }
         val amount = parser.explicitAmount(listOf(parts.prefix, originMatch.amountText, targetMatch.amountText).joinToString(" "))
         return ActionProposal.Transfer(
             currency = parser.explicitCurrency(text) ?: origin?.currency ?: target?.currency ?: fallbackCurrency,
@@ -231,7 +237,8 @@ internal object LocalActionExtractor {
     private fun hasDateCue(phrase: String): Boolean {
         val text = MerchantAliasRules.normalize(phrase)
         return isoDate.containsMatchIn(text) || month.containsMatchIn(text) || nextDay.containsMatchIn(text) ||
-            dayOfMonth.containsMatchIn(text) || text.contains(" hasta ") || text.contains(" para el ")
+            dayOfMonth.containsMatchIn(text) || text.contains(" hasta ") || text.contains(" para el ") ||
+            Regex("""\b(?:navidad|fiestas patrias|ano nuevo)\b""").containsMatchIn(text)
     }
 
     private fun actionDate(

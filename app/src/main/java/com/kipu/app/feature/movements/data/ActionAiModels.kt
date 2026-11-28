@@ -107,7 +107,7 @@ internal fun ActionAiResponse.toProposal(
     currency: Currency,
     phrase: String,
 ): ActionProposal? {
-    val ambiguous = local is ActionProposal.Unsupported
+    val ambiguous = local is ActionProposal.Unsupported || local is ActionProposal.Movements
     fun accountId(name: String?, creditOnly: Boolean = false) =
         accounts.singleOrNull {
             it.name.trim() == name && (!creditOnly || it.isCredit || it.accountType == AccountType.CREDIT_LIABILITY)
@@ -121,17 +121,18 @@ internal fun ActionAiResponse.toProposal(
             else -> null
         }
         "transferencia" -> transferencia?.let {
+            val fromMovement = local !is ActionProposal.Transfer
             val draft = local as? ActionProposal.Transfer ?: ActionProposal.Transfer(currency).takeIf { ambiguous } ?: return@let null
             val parts = LocalActionExtractor.transferParts(phrase)
             val origin = draft.originId ?: accounts.singleOrNull { account ->
                 !account.isCredit && account.accountType != AccountType.CREDIT_LIABILITY &&
                     account.name.trim() == it.cuenta_origen
-            }?.id?.takeIf { parts.origin.isNotBlank() }
+            }?.id?.takeIf { fromMovement || parts.origin.isNotBlank() }
             val destination = draft.destinationId ?: accountId(it.cuenta_destino, creditOnly = parts.cardPayment)
                 ?.takeIf {
-                    parts.destination.isNotBlank() && (!parts.cardPayment || DraftAccountMatcher.find(
+                    fromMovement || (parts.destination.isNotBlank() && (!parts.cardPayment || DraftAccountMatcher.find(
                         parts.destination, context.accounts.filter { it.isCredit }, MovementType.EXPENSE, null,
-                    ).options.size <= 1)
+                    ).options.size <= 1))
                 }
             val destinationId = destination.takeUnless { id -> id == origin }
             draft.copy(

@@ -6,21 +6,53 @@ import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.core.finance.domain.MoneyInputParser
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.temporal.TemporalAdjusters
 import javax.inject.Inject
 
 class LocalRuleParser @Inject constructor() : MovementDraftParser {
 
     override fun parse(input: String, context: MovementDraftContext): List<MovementDraft> {
+        val trimmed = input.trim()
+        val normalized = normalize(trimmed)
+        if (trimmed.isEmpty() || trimmed.contains('¿') || trimmed.endsWith('?') ||
+            questionWord.containsMatchIn(normalized) || LocalActionExtractor.hasOtherCurrency(normalized)
+        ) return emptyList()
         val text = joinSpokenNumbers(input)
         val parts = text.trim().split(separator)
         val pieces = parts.map { extract(it, context) }
-        val fields = if (pieces.size > 1 && pieces.all {
-            it.amount != null || it.categoryId != null || it.alternatives.isNotEmpty()
-        }) pieces else listOf(extract(text, context))
+        val fields = if (pieces.size > 1 && pieces.all { it.amount != null && !it.futureDate }) {
+            propagateTrailingModifiers(pieces)
+        } else {
+            listOf(extract(text, context))
+        }
+        if (fields.any { it.futureDate }) return emptyList()
         return fields.map { it.toDraft(context.today) }
             .filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() ||
                 it.accountId != null || it.accountAlternatives.isNotEmpty() }
+    }
+
+    internal fun hasFutureDate(input: String, today: LocalDate): Boolean =
+        movementDateIn(normalize(joinSpokenNumbers(input)), today).future
+
+    private fun propagateTrailingModifiers(pieces: List<Fields>): List<Fields> {
+        val last = pieces.last()
+        val earlier = pieces.dropLast(1)
+        val sharedDate = last.date.takeIf { it != null && earlier.all { p -> p.date == null } }
+        val sharedAccount = last.account.takeIf {
+            it != null && earlier.all { p -> p.account == null && p.accountAlternatives.isEmpty() }
+        }
+        if (sharedDate == null && sharedAccount == null) return pieces
+        return earlier.map { piece ->
+            val effectiveType = piece.type ?: MovementType.EXPENSE
+            val inheritedAccount = sharedAccount?.takeIf {
+                it.accepts(effectiveType) && (piece.currency == null || piece.currency == it.currency)
+            }
+            piece.copy(
+                date = piece.date ?: sharedDate,
+                account = piece.account ?: inheritedAccount,
+            )
+        } + last
     }
 
     internal fun explicitCurrency(text: String): Currency? = currencyIn(normalize(text))
@@ -34,8 +66,62 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         text.has("anteayer") || text.has("antes de ayer") -> today.minusDays(2)
         text.has("ayer") || text.has("anoche") -> today.minusDays(1)
         text.has("hoy") || text.has("esta manana") || text.has("esta noche") -> today
-        else -> pastWeekday.find(text)?.let { it.groups[1]?.value ?: it.groups[2]?.value }
-            ?.let(weekdays::get)?.let { today.with(TemporalAdjusters.previousOrSame(it)) }
+        else -> pastWeekday.find(text)?.let { match ->
+            val past = match.groups[1]?.value?.let(weekdays::get)
+            val recent = match.groups[2]?.value?.let(weekdays::get)
+            when {
+                past != null -> today.with(TemporalAdjusters.previous(past))
+                recent != null -> today.with(TemporalAdjusters.previousOrSame(recent))
+                else -> null
+            }
+        }
+    }
+
+    private data class MovementDate(val date: LocalDate? = null, val future: Boolean = false, val cleanedText: String)
+
+    private fun movementDateIn(text: String, today: LocalDate): MovementDate {
+        if (futureRelative.containsMatchIn(text)) return MovementDate(future = true, cleanedText = text)
+        isoDate.find(text)?.let { match ->
+            val parsed = runCatching { LocalDate.parse(match.value) }.getOrNull()
+            if (parsed != null) {
+                return MovementDate(
+                    date = parsed.takeUnless { it.isAfter(today) },
+                    future = parsed.isAfter(today),
+                    cleanedText = text.replaceRange(match.range, " "),
+                )
+            }
+        }
+        daysAgo.find(text)?.let { match ->
+            val days = if (match.groupValues[1] == "un") 1L else match.groupValues[1].toLongOrNull()
+            if (days != null && days in 1L..365L) {
+                return MovementDate(date = today.minusDays(days), cleanedText = text.replaceRange(match.range, " "))
+            }
+        }
+        dayOfMonthName.find(text)?.let { match ->
+            val day = match.groupValues[1].toInt()
+            val month = months.indexOf(match.groupValues[2]) + 1
+            val year = match.groupValues[3].toIntOrNull()
+            val parsed = runCatching { LocalDate.of(year ?: today.year, month, day) }.getOrNull()
+            if (parsed != null) {
+                return MovementDate(
+                    date = parsed.takeUnless { it.isAfter(today) },
+                    future = parsed.isAfter(today),
+                    cleanedText = text.replaceRange(match.range, " "),
+                )
+            }
+        }
+        dateIn(text, today)?.let { return MovementDate(date = it, cleanedText = text) }
+        dayOfMonthOnly.find(text)?.let { match ->
+            val day = match.groupValues[1].toInt()
+            val resolved = (0L..2L).firstNotNullOfOrNull { offset ->
+                val month = YearMonth.from(today).minusMonths(offset)
+                day.takeIf { it <= month.lengthOfMonth() }?.let(month::atDay)?.takeIf { !it.isAfter(today) }
+            }
+            if (resolved != null) {
+                return MovementDate(date = resolved, cleanedText = text.replaceRange(match.range, " "))
+            }
+        }
+        return MovementDate(cleanedText = text)
     }
 
     private fun currencyIn(text: String): Currency? = when {
@@ -55,6 +141,17 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
                     val tens = spoken.getValue(normalize(it.groupValues[1]))
                     val units = spoken.getValue(normalize(it.groupValues[2]))
                     (tens + units).toString()
+                }
+            }
+            .let { joined ->
+                spokenThousands.replace(joined) { match ->
+                    val leadRaw = match.groupValues[1].trim()
+                    val tailRaw = (match.groupValues[2].ifEmpty { match.groupValues[4] }).trim()
+                    val lead = if (leadRaw.isEmpty()) 1L else leadRaw.toLongOrNull()
+                        ?: spoken[normalize(leadRaw)] ?: return@replace match.value
+                    val tail = if (tailRaw.isEmpty()) 0L else tailRaw.toLongOrNull()
+                        ?: hundreds[normalize(tailRaw)] ?: return@replace match.value
+                    (lead * 1000L + tail).toString()
                 }
             }
 
@@ -127,8 +224,10 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             categories.any { it.id == id } && (preferred.isEmpty() || preferred.any { it.id == id })
         }
         val ambiguousShop = shopWords.firstOrNull { text.has(it) }
+        val isPetPhrase = petWord.containsMatchIn(text)
         val rule = dictionary.firstNotNullOfOrNull { (names, keywords) ->
-            keywords.find(text)?.value?.let { names to it }
+            if (isPetPhrase && names === food) null
+            else keywords.find(text)?.value?.let { names to it }
         }
         val namedMerchant = if (product == null) DraftMerchantPhrase.location(raw) else product.merchant
         val literal = if (merchant == null && effectiveType == MovementType.EXPENSE) {
@@ -136,7 +235,8 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
                 val name = normalize(candidate)
                 categories.any { normalize(it.name) == name } ||
                     context.accounts.any { account -> (account.aliases + account.name).any { normalize(it) == name } } ||
-                    dictionary.any { (_, keywords) -> keywords.matches(name) }
+                    dictionary.any { (_, keywords) -> keywords.matches(name) } ||
+                    (isPetPhrase && name.contains("comida"))
             }
         } else null
         val merchantSuggestion = literal?.let { DraftMerchantPhrase.suggest(it, context.merchantCatalog) }
@@ -151,19 +251,25 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val categoryId = category ?: alternatives.singleOrNull()
         val categoryChoices = listOfNotNull(categoryId).ifEmpty { alternatives }
         val creditOnly = payment.options.isNotEmpty() && payment.options.all { it.isCredit }
+        val movementDate = movementDateIn(text, context.today)
+        val merchantCleaned = merchant?.name?.takeIf { it.any(Char::isDigit) }?.let {
+            word(normalize(it)).replace(payment.amountText, " ")
+        } ?: payment.amountText
+        val amountSource = movementDateIn(merchantCleaned, context.today).cleanedText
         return Fields(
             type = type,
             typeIdentified = type != null || product != null || merchant != null || creditOnly ||
                 (categoryChoices.isNotEmpty() && categoryChoices.all { id ->
                     categories.any { it.id == id && it.type == effectiveType }
                 }),
-            amount = amount(payment.amountText),
+            amount = amount(amountSource),
             categoryId = categoryId,
             alternatives = alternatives.takeIf { it.size > 1 }.orEmpty(),
             account = payment.selected,
             currency = currency,
             accountAlternatives = payment.alternatives,
-            date = dateIn(text, context.today),
+            date = movementDate.date,
+            futureDate = movementDate.future,
             note = product?.note ?: merchant?.name ?: ambiguousShop?.replaceFirstChar(Char::uppercaseChar)
                 ?: preferred.singleOrNull()?.name ?: rule?.second?.replaceFirstChar(Char::uppercaseChar).orEmpty(),
             merchantId = merchant?.id,
@@ -186,6 +292,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val currency: Currency?,
         val accountAlternatives: List<String>,
         val date: LocalDate?,
+        val futureDate: Boolean,
         val note: String,
         val merchantId: String?,
         val merchantProvisionalText: String?,
@@ -216,9 +323,20 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             """\b(treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\s+y\s+(un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)\b""",
             RegexOption.IGNORE_CASE,
         )
-        private val number = Regex("(?<![\\p{L}\\d.,+-])-?\\d+(?:[.,]\\d+)*(?![\\p{L}\\d])")
+        private val hundreds = mapOf(
+            "cien" to 100L, "ciento" to 100L, "doscientos" to 200L, "trescientos" to 300L,
+            "cuatrocientos" to 400L, "quinientos" to 500L, "seiscientos" to 600L,
+            "setecientos" to 700L, "ochocientos" to 800L, "novecientos" to 900L,
+        )
+        private val spokenThousands = Regex(
+            """(?:(?<![\p{L}\d])(\d{1,3}|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|quince|veinte|treinta|cuarenta|cincuenta)\s+mil(?:\s+(cien|doscientos|trescientos|cuatrocientos|quinientos|seiscientos|setecientos|ochocientos|novecientos|\d{3}))?|\b()mil\s+(cien|doscientos|trescientos|cuatrocientos|quinientos|seiscientos|setecientos|ochocientos|novecientos|\d{3}))(?![\p{L}\d])""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val questionWord = Regex("""\bcuant[oa]s?\b""")
+        private val number = Regex("(?<![\\p{L}\\d.,+-])-?\\d+(?:[.,]\\d+)*(?![\\p{L}\\d]|-[\\p{L}])")
         private val explicitNote = Regex("^nota\\s*:?\\s+(.+)$", RegexOption.IGNORE_CASE)
-        private val income = Regex("\\b(?:me (?:pagaron|depositaron|abonaron|yapearon|plinearon)|cobre|recibi|ingreso)\\b")
+        private val income = Regex("\\b(?:me (?:pagaron|pago|depositaron|deposito|abonaron|abono|yapearon|yapeo|plinearon|plineo|transfirieron|transfirio|devolvieron|devolvio)|cobre|recibi|vendi|ingreso)\\b")
+        private val petWord = Regex("\\b(?:perros?|gatos?|mascotas?|veterinari[oa]s?)\\b")
         private val incomeCategory = word("sueldo|salario|quincena|freelance|honorarios", false)
         private val expense = Regex("\\b(?:gaste|gasto|pague|compre|compreme|consumi)\\b")
         private val dollars = Regex("us\\$|\\$|\\b(?:usd|dolares|dolar)\\b")
@@ -226,9 +344,16 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         private val weekdays = mapOf("lunes" to DayOfWeek.MONDAY, "martes" to DayOfWeek.TUESDAY,
             "miercoles" to DayOfWeek.WEDNESDAY, "jueves" to DayOfWeek.THURSDAY, "viernes" to DayOfWeek.FRIDAY,
             "sabado" to DayOfWeek.SATURDAY, "domingo" to DayOfWeek.SUNDAY)
-        private val pastWeekday = weekdays.keys.joinToString("|").let {
-            Regex("""\b(?:el ($it)(?!\s+proximo\b)|($it) pasado)\b""")
-        }
+        private val weekdayNames = weekdays.keys.joinToString("|")
+        private val pastWeekday = Regex("""\b(?:(?:el )?($weekdayNames) pasado|el ($weekdayNames)(?!\s+(?:proximo|pasado)\b))\b""")
+        private val futureRelative = Regex("""(?<!esta )\bmanana\b|\b(?:el proximo ($weekdayNames)|($weekdayNames) proximo)\b""")
+        private val isoDate = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
+        private val daysAgo = Regex("""\bhace (\d+|un) dias?\b""")
+        private val months = listOf("enero", "febrero", "marzo", "abril", "mayo", "junio",
+            "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+        private val monthNames = months.joinToString("|")
+        private val dayOfMonthName = Regex("""\b(?:el )?([1-9]|[12]\d|3[01]) de ($monthNames)(?: de (\d{4}))?\b""")
+        private val dayOfMonthOnly = Regex("""\bel ([1-9]|[12]\d|3[01])\b(?!\s*(?:de\s+(?:$monthNames)|sol(?:es)?|lucas?|dolar(?:es)?|%|por ciento))""")
         private val shopWords = listOf("tambo", "wong")
         private val food = listOf("comida", "alimentacion", "restaurantes")
         private val home = listOf("hogar", "vivienda", "supermercado", "supermercados", "servicios del hogar")
@@ -248,7 +373,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             "cinco" to 5L, "seis" to 6L, "siete" to 7L, "ocho" to 8L, "nueve" to 9L,
             "diez" to 10L, "quince" to 15L, "veinte" to 20L,
             "treinta" to 30L, "cuarenta" to 40L, "cincuenta" to 50L, "sesenta" to 60L,
-            "setenta" to 70L, "ochenta" to 80L, "noventa" to 90L, "cien" to 100L,
+            "setenta" to 70L, "ochenta" to 80L, "noventa" to 90L, "cien" to 100L, "mil" to 1000L,
         )
 
         private fun normalize(text: String) = MerchantAliasRules.normalize(text)
@@ -266,8 +391,9 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             }
             val raw = (marked.singleOrNull() ?: values.singleOrNull())?.value
             if (raw == null) {
+                if (text.has("medio sol")) return 50L
                 return spoken.entries.firstOrNull { (word, _) ->
-                    text.has("$word soles") || text.has("$word lucas") || text.has("$word luca")
+                    text.has("$word soles") || text.has("$word sol") || text.has("$word lucas") || text.has("$word luca")
                 }?.value?.times(100)
             }
             return MoneyInputParser.parseMinorUnits(raw)?.takeIf { it > 0 }

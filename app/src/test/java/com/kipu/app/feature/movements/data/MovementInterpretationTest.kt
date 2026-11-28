@@ -10,6 +10,7 @@ import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.MovementDraftContext
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.SubscriptionFrequency
+import com.kipu.app.feature.movements.domain.UnsupportedActionReason
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.textDraftTestContext
 import io.mockk.coEvery
@@ -32,6 +33,37 @@ class MovementInterpretationTest {
     private val interpreter = MovementInterpretation(parser, consent, network, api)
     private val incomplete = "Pagué treinta por almuerzo con efectivo hoy"
     private val quota = MovementAiQuota(0, 20)
+
+    @Test
+    fun otherCurrencyMovementStopsLocallyWithoutCallingAi() = runTest {
+        val result = interpret("Gasté 300 euros en taxi")
+        assertEquals(InterpretationStatus.LOCAL, result.status)
+        assertEquals(ActionProposal.Unsupported(UnsupportedActionReason.OTHER_CURRENCY), result.proposal)
+        assertNoRequests()
+    }
+
+    @Test
+    fun futureMovementStopsLocallyWithoutCallingAi() = runTest {
+        val result = interpret("Gasté 50 en taxi mañana")
+        assertEquals(InterpretationStatus.LOCAL, result.status)
+        assertTrue(result.drafts.isEmpty())
+        assertNoRequests()
+    }
+
+    @Test
+    fun unverifiedProductBrandCallsAiEvenWhenProductCategoryIsKnown() = runTest {
+        val shopping = context.copy(categories = context.categories + DraftCategory("shopping", "Compras"))
+        coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.parse("owner", any()) } returns MovementAiResponse(
+            listOf(MovementAiSuggestion("gasto", 850.0, "Compras", null, confianza = 0.9,
+                comercio = "Xiomi", comercio_dicho = "xiomi", comercio_sugerido = "Xiaomi", producto = "Celular")),
+            quota.copy(used = 1),
+        )
+        val result = interpret("Compré un celular xiomi por 850", shopping)
+        assertEquals(InterpretationStatus.AI, result.status)
+        assertEquals("Xiaomi", result.drafts.single().merchantSuggestion?.name)
+        assertEquals("Celular", result.drafts.single().note)
+    }
 
     @Test
     fun completeLocalMovementAndTransferNeverCallQuota() = runTest {

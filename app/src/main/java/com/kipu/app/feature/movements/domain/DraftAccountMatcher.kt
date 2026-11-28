@@ -11,8 +11,8 @@ internal object DraftAccountMatcher {
     private val card = word("tarjeta")
     private val bank = word("debito", "cuenta bancaria")
     private val cash = word("efectivo", "cash", "sencillo")
-    private val yape = word("yape", "yapee", "yapeado", "yapeando", "yapear", "yapearon")
-    private val plin = word("plin", "plinee", "plineado", "plinearon")
+    private val yape = word("yape", "yapee", "yapeo", "yapeado", "yapeando", "yapear", "yapearon")
+    private val plin = word("plin", "plinee", "plineo", "plineado", "plinearon")
     private val weekday = "lunes|martes|miercoles|jueves|viernes|sabado|domingo"
     private val relativeDate = Regex("""\s+(?:hoy|anteayer|ayer|anoche|esta manana|esta noche|el (?:$weekday)|(?:$weekday) pasado)$""")
     private val article = Regex("""^(?:la|el|mi|una|un) """)

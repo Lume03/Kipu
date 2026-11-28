@@ -567,6 +567,37 @@ Deno.test("a debt loses an invented counterparty and a payment below the princip
   assertEquals(output.deuda.cuotas, { ...installments, monto_cuota: null });
 });
 
+Deno.test("a debt discards a past due date and future movements collapse to sin_accion", async () => {
+  const pastDebt = await bodyFor(
+    action("deuda", {
+      ...debt,
+      contraparte: null,
+      fecha_vencimiento: "2026-11-27",
+      cuotas: null,
+    }),
+    "Me deben 75 por la cena de ayer",
+  );
+  assertEquals(pastDebt.deuda.fecha_vencimiento, null);
+
+  const futureMove = await bodyFor(
+    action("movimientos", [{
+      tipo: "gasto",
+      monto: 50,
+      categoria: "Transporte",
+      cuenta: null,
+      fecha: "2026-11-29",
+      nota: null,
+      comercio: null,
+      comercio_dicho: null,
+      producto: null,
+      confianza: 0.9,
+    }]),
+    "Gasté 50 en taxi mañana",
+  );
+  assertEquals(futureMove.accion, "ninguna");
+  assertEquals(futureMove.motivo, "sin_accion");
+});
+
 for (
   const [motivo, phrase] of [
     ["mixta", "Gasté 20 en taxi y quiero ahorrar para Cusco"],

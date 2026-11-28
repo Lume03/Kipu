@@ -7,7 +7,8 @@ import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
 internal object DraftMerchantPhrase {
     private val location = Regex("""\ben (?![\d$])(.+)""", RegexOption.IGNORE_CASE)
     private val payment = Regex("""\b(?:a|por) (?![\d$])(.+)""", RegexOption.IGNORE_CASE)
-    private val article = Regex("""^(?:el|la|los|las|un|una) """, RegexOption.IGNORE_CASE)
+    private val article = Regex("""^(?:el|la|los|las|un|una|unos|unas) """, RegexOption.IGNORE_CASE)
+    private val indefiniteItem = Regex("""^(?:un|una|unos|unas) (?!tienda\b|local\b|restaurante\b|caf[eé]\b|cafeter[ií]a\b|bar\b|hotel\b|botica\b|farmacia\b|ferreter[ií]a\b|bodega\b|puesto\b)""", RegexOption.IGNORE_CASE)
     private val aliasStop = Regex("""\s+(?:con|desde|hoy|ayer|anteayer|anoche)\b""", RegexOption.IGNORE_CASE)
     private val stop = Regex(
         """\s+(?:con|desde|hoy|ayer|anteayer|anoche|antes de ayer|efectivo|cash|sencillo|el (?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo))\b[\s\S]*$""",
@@ -16,7 +17,14 @@ internal object DraftMerchantPhrase {
     private val trailingAmount = Regex("""\s+(?:[sS]/\s*|\$\s*)?\d+(?:[.,]\d+)*(?:\s+(?:soles?|lucas?|d[oó]lares?))?$""", RegexOption.IGNORE_CASE)
     private val notMerchant = setOf("efectivo", "sencillo", "cash", "credito", "debito", "cuotas", "yape", "plin")
 
-    fun location(text: String): String? = extract(text, location)
+    fun location(text: String): String? {
+        val last = Regex("""\ben (?![\d$])""", RegexOption.IGNORE_CASE).findAll(text).toList().asReversed()
+        return last.firstNotNullOfOrNull { match ->
+            val tail = text.substring(match.range.last + 1)
+            if (indefiniteItem.containsMatchIn(tail)) return@firstNotNullOfOrNull null
+            clean(tail)
+        }
+    }
 
     fun payment(text: String): String? = extract(text, payment)
 
@@ -36,13 +44,18 @@ internal object DraftMerchantPhrase {
             .filterNotNull().distinct()
     }
 
-    private fun extract(text: String, pattern: Regex): String? =
-        pattern.find(text)?.groupValues?.get(1)
-            ?.replace(stop, "")
-            ?.trimEnd(' ', '.', ',', '!', '?', ':')
-            ?.replace(trailingAmount, "")
-            ?.replace(article, "")
-            ?.trim()
-            ?.takeIf { it.length in 2..60 && it.any(Char::isLetter) && MerchantAliasRules.normalize(it) !in notMerchant }
+    private fun extract(text: String, pattern: Regex): String? {
+        val raw = pattern.find(text)?.groupValues?.get(1) ?: return null
+        if (indefiniteItem.containsMatchIn(raw)) return null
+        return clean(raw)
+    }
+
+    private fun clean(raw: String): String? =
+        raw.replace(stop, "")
+            .trimEnd(' ', '.', ',', '!', '?', ':')
+            .replace(trailingAmount, "")
+            .replace(article, "")
+            .trim()
+            .takeIf { it.length in 2..60 && it.any(Char::isLetter) && MerchantAliasRules.normalize(it) !in notMerchant }
             ?.replaceFirstChar(Char::uppercaseChar)
 }

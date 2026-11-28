@@ -12,6 +12,7 @@ import com.kipu.app.feature.movements.domain.LocalIntentClassifier
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.MovementDraft
 import com.kipu.app.feature.movements.domain.MovementDraftContext
+import com.kipu.app.feature.movements.domain.UnsupportedActionReason
 import com.kipu.app.feature.movements.domain.model.MovementType
 import java.time.LocalDate
 import javax.inject.Inject
@@ -54,6 +55,12 @@ class MovementInterpretation @Inject constructor(
         val joinedPhrase = parser.joinSpokenNumbers(phrase)
         val intent = LocalIntentClassifier.classify(joinedPhrase)
         val isMovement = intent == LocalIntent.MOVIMIENTOS
+        if (isMovement && LocalActionExtractor.hasOtherCurrency(joinedPhrase)) {
+            return MovementInterpretationResult(ActionProposal.Unsupported(UnsupportedActionReason.OTHER_CURRENCY))
+        }
+        if (isMovement && parser.hasFutureDate(joinedPhrase, context.today)) {
+            return MovementInterpretationResult(emptyList())
+        }
         val proposal = withContext(Dispatchers.Default) {
             if (isMovement) ActionProposal.Movements(parser.parse(phrase, context))
             else LocalActionExtractor.extract(intent, phrase, context, parser, LocalActionExtractor.currency(phrase, context, parser))
@@ -62,7 +69,10 @@ class MovementInterpretation @Inject constructor(
         val local = result.drafts
         if (isMovement) {
             if (local.isNotEmpty() && local.none { draft ->
-                aiFields.any { draft.status(it) == DraftStatus.MISSING }
+                aiFields.any { draft.status(it) == DraftStatus.MISSING } ||
+                    (draft.merchantId == null && draft.merchantProvisionalText != null &&
+                        draft.merchantSuggestion == null && draft.categoryAlternatives.isEmpty() &&
+                        draft.note.isNotBlank() && !draft.note.equals(draft.merchantProvisionalText, ignoreCase = true))
             }) return result
         } else {
             if (intent == LocalIntent.AMBIGUA && LocalIntentClassifier.hasMixedClauses(joinedPhrase)) return result
@@ -72,6 +82,8 @@ class MovementInterpretation @Inject constructor(
         if (!network.isOnline()) return result.copy(status = InterpretationStatus.OFFLINE)
         if (!consent.enabled(owner)) return result.copy(status = InterpretationStatus.CONSENT_OFF)
         if (phrase.codePointCount(0, phrase.length) > 300) return result
+        val useActionEndpoint = !isMovement || local.isEmpty() ||
+            local.none { it.typeIdentified || it.categoryId != null || it.categoryAlternatives.isNotEmpty() }
         val currency = (proposal as? ActionProposal.Draft)?.currency
             ?: parser.explicitCurrency(phrase)
             ?: local.mapNotNull { it.currency }.distinct().singleOrNull()
@@ -86,25 +98,25 @@ class MovementInterpretation @Inject constructor(
             }.map { it.name }.toCatalog(),
             cuentas = accountNames,
             moneda = currency.name,
-            cuentas_detalle = if (isMovement) null else accounts.map { it.toActionAiAccount() }
+            cuentas_detalle = if (!useActionEndpoint) null else accounts.map { it.toActionAiAccount() }
                 .filter { it.nombre in accountNames }.distinct().take(100),
         )
         try {
             onRequestingAi()
-            val status = if (isMovement) api.quota(owner) else api.actionQuota(owner)
+            val status = if (!useActionEndpoint) api.quota(owner) else api.actionQuota(owner)
             status?.code.blockedStatus()?.let { return result.copy(status = it) }
             val quota = status?.quota ?: return result.copy(status = InterpretationStatus.UNAVAILABLE)
             if (quota.used >= quota.limit) return result.copy(status = InterpretationStatus.QUOTA)
             if (!isCurrentOwner() || !consent.enabled(owner)) return result
             if (!network.isOnline()) return result.copy(status = InterpretationStatus.OFFLINE)
-            val response = if (isMovement) api.parse(owner, request) else {
+            val response = if (!useActionEndpoint) api.parse(owner, request) else {
                 val action = api.interpretAction(owner, request) ?: return result.copy(status = InterpretationStatus.UNAVAILABLE)
                 action.code.blockedStatus()?.let { return result.copy(status = it) }
                 val actionQuota = action.quota ?: return result.copy(status = InterpretationStatus.UNAVAILABLE)
                 if (!isCurrentOwner() || !consent.enabled(owner)) return result
                 val completed = action.toProposal(proposal, context, accounts, currency, joinedPhrase)
                 if (completed != null) return MovementInterpretationResult(completed, InterpretationStatus.AI, actionQuota)
-                if (intent != LocalIntent.AMBIGUA || action.accion != "movimientos") {
+                if ((intent != LocalIntent.AMBIGUA && !isMovement) || action.accion != "movimientos") {
                     return result.copy(status = InterpretationStatus.UNAVAILABLE)
                 }
                 MovementAiResponse(action.movimientos.orEmpty(), actionQuota)
