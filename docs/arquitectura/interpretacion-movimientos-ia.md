@@ -34,6 +34,7 @@ de 120 caracteres. La fecha usa ISO `AAAA-MM-DD`. Una interpretación aceptada d
     {
       "tipo": "gasto",
       "monto": 30,
+      "monto_alternativo": null,
       "categoria": "Alimentación",
       "cuenta": "Efectivo",
       "fecha": "2026-11-20",
@@ -53,6 +54,12 @@ Se aceptan hasta cinco sugerencias. El tipo puede ser `gasto` o `ingreso`. El mo
 en unidades de la moneda indicada y admite hasta dos decimales. La confianza va de 0 a 1.
 Monto, categoría, cuenta, fecha, nota, comercio, comercio dicho, comercio sugerido y producto
 pueden ser `null`. El servidor descarta categorías y cuentas ajenas a los catálogos enviados.
+El campo opcional `monto_alternativo` usa las mismas unidades que `monto`. El servidor lo
+conserva si el número de la frase permite derivarlo insertando el separador decimal, reuniendo
+dos partes dictadas o quitando un cero duplicado. Android muestra ambos importes y requiere una
+elección antes de guardar. En dictado, Android también consulta las hipótesis alternativas del
+reconocedor y revisa números pegados muy altos para el rubro. La transcripción principal se
+mantiene visible.
 Comprueba que el producto (hasta 120 caracteres) y `comercio_dicho` (hasta 60) aparezcan como
 palabras completas de la frase, ignorando mayúsculas y acentos. Gemini envía en `comercio` el
 nombre canónico, de hasta 60 caracteres, y en `comercio_dicho` el fragmento que lo originó.
@@ -69,7 +76,10 @@ La validación del comercio tiene tres niveles.
 - **Sugerido.** Si requiere más cambios, el nombre canónico solo se devuelve en
   `comercio_sugerido` cuando suena parecido al fragmento literal validado. Por ejemplo, en
   «tele JSB» se devuelve `comercio` y `comercio_dicho` con «JSB», y
-  `comercio_sugerido` con «JVC». Los clientes anteriores reciben el comercio literal.
+  `comercio_sugerido` con «JVC». Con un producto compatible, el servidor puede admitir una
+  distancia fonética mayor cuando las claves empiezan igual. Así «Left 4 Dead en Sting»
+  puede sugerir «Steam». Android verifica la propuesta en el catálogo o en Logo.dev y pide
+  confirmarla. Los clientes anteriores reciben el comercio literal.
 - **Rechazado.** Si el nombre no cumple los criterios anteriores, `comercio` conserva el
   fragmento literal validado o toma el valor `null` si no lo hay. Solo el nivel sugerido
   rellena `comercio_sugerido`.
@@ -123,8 +133,9 @@ enviado. La función rechaza direcciones de correo, UUID y números largos recon
 entrada. Las frases y sus etiquetas pueden contener otros datos personales que la validación
 no detecta. El usuario puede desactivar el envío desde el mismo ajuste. La función no
 registra frases, sugerencias ni audio. Los eventos `parse-movement gemini` registran el intento,
-su resultado y el número de sugerencias y de montos presentes. Para voz, Android entrega a
-Kipu el texto del reconocedor.
+su resultado y el número de sugerencias y de montos presentes. Android recibe las hipótesis
+de texto del reconocedor y sus puntuaciones cuando están disponibles. La función recibe
+la transcripción principal.
 
 La capa gratuita queda reservada para QA con frases **y catálogos inventados**. Google puede
 usar las entradas y respuestas de los servicios gratuitos para mejorar sus productos. Antes de
