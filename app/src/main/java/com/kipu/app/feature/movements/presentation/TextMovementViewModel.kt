@@ -101,8 +101,9 @@ class TextMovementViewModel @Inject constructor(
 
     private var expiry: Job? = null
     private var interpreting: Job? = null
+    private var saving: Job? = null
     private var discovering: CoroutineScope? = null
-    private var actionOwner: String? = null
+    private var reviewOwner: String? = null
     private val owner: String? get() = (session.localAccess.value as? LocalAccess.Available)?.userId
 
     init {
@@ -115,30 +116,36 @@ class TextMovementViewModel @Inject constructor(
                     LocalAccess.NoOwner -> null
                 }
                 if (current != lastOwner) {
-                    interpreting?.cancel()
-                    discovering?.cancel()
                     _undo.value = null
                     _undoFailed.value = false
-                    if (lastOwner != null) _state.value = TextMovementState()
-                    lastOwner = current
                 }
-                if (access !is LocalAccess.Available) {
+                if (access !is LocalAccess.Available || (lastOwner != null && current != lastOwner) ||
+                    (reviewOwner != null && current != reviewOwner)
+                ) {
                     interpreting?.cancel()
+                    saving?.cancel()
                     discovering?.cancel()
+                    reviewOwner = null
                     _state.value = TextMovementState()
                 }
+                lastOwner = current
             }
         }
     }
 
     fun changePhrase(phrase: String) {
-        if (!_state.value.busy) _state.update {
+        val user = owner ?: return
+        if (_state.value.busy || (reviewOwner != null && reviewOwner != user)) return
+        reviewOwner = user
+        _state.update {
             it.copy(phrase = phrase, error = null, interpretationStatus = InterpretationStatus.LOCAL, aiQuota = null)
         }
     }
 
     fun interpretVoice(phrase: String) {
-        if (_state.value.busy) return
+        val user = owner ?: return
+        if (_state.value.busy || (reviewOwner != null && reviewOwner != user)) return
+        reviewOwner = user
         _state.update { it.copy(phrase = phrase, captureSource = MovementSource.VOICE, error = null) }
         interpret()
     }
@@ -147,6 +154,7 @@ class TextMovementViewModel @Inject constructor(
         val current = _state.value
         val user = owner ?: return
         if (current.busy || current.phrase.isBlank()) return
+        if (reviewOwner != null && reviewOwner != user) return
         discovering?.cancel()
         _state.update { it.copy(busy = true, error = null, interpretationStatus = InterpretationStatus.LOCAL,
             aiQuota = null, requestingAi = false) }
@@ -166,7 +174,7 @@ class TextMovementViewModel @Inject constructor(
                     viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]),
                 )
                 val action = result.proposal.takeUnless { it is ActionProposal.Movements }
-                actionOwner = user.takeIf { action != null }
+                reviewOwner = user
                 _state.update {
                     it.copy(context = context, drafts = drafts, action = action, possibleDuplicate = false,
                         error = TextMovementError.UNRECOGNIZED.takeIf { drafts.isEmpty() && action == null },
@@ -195,15 +203,16 @@ class TextMovementViewModel @Inject constructor(
     fun discard() {
         if (_state.value.busy) return
         discovering?.cancel()
-        actionOwner = null
+        reviewOwner = null
         _state.value = TextMovementState()
     }
 
     internal fun handOffAction(action: ActionProposal.Draft): String? {
         val current = _state.value
+        val user = owner ?: return null
         if (current.action != action ||
-            current.busy || owner == null || actionOwner != owner) return null
-        val id = actionDraftHandoff.put(action)
+            current.busy || reviewOwner != user || action.merchantSuggestion != null) return null
+        val id = actionDraftHandoff.put(action, user) ?: return null
         discard()
         return id
     }
@@ -211,11 +220,10 @@ class TextMovementViewModel @Inject constructor(
     internal fun resolveActionMerchant(action: ActionProposal.Draft, useSuggestion: Boolean) {
         val current = _state.value
         val context = current.context ?: return
-        if (current.action != action || current.busy || owner == null || actionOwner != owner) return
-        val suggestion = action.merchantSuggestion ?: return
+        if (current.action != action || current.busy || owner == null || reviewOwner != owner) return
+        val suggestion = action.merchantSuggestion?.takeIf { it.verified } ?: return
         val entry = suggestion.catalogEntry
         val id = entry?.id?.value ?: suggestion.candidate?.merchantId
-        if (useSuggestion && id == null) return
         val name = if (useSuggestion) suggestion.name else suggestion.spoken
         val match = if (useSuggestion) context.resolveMerchant(name, MovementType.EXPENSE) else null
         val merchant = com.kipu.app.feature.movements.domain.DraftMerchant(
@@ -236,7 +244,6 @@ class TextMovementViewModel @Inject constructor(
         val pending = action.merchantSuggestion?.takeUnless { it.verified } ?: return
         discovering?.launch {
             val verified = merchantLookup { verifyMerchantSuggestion(pending) }
-                ?.takeIf { it.catalogEntry != null || it.candidate?.merchantId != null }
             if (owner == user) _state.update { current ->
                 if (current.action != action) current else current.copy(action = when (action) {
                     is ActionProposal.Subscription -> action.copy(merchantSuggestion = verified)
@@ -452,10 +459,10 @@ class TextMovementViewModel @Inject constructor(
     fun save(allowDuplicate: Boolean = false) {
         val current = _state.value
         val user = owner ?: return
-        if (current.busy || current.submitted || current.drafts.isEmpty() || current.blockingField != null ||
+        if (reviewOwner != user || current.busy || current.submitted || current.drafts.isEmpty() || current.blockingField != null ||
             current.searchingMerchant || current.choosingMerchant || current.possibleDuplicate != allowDuplicate) return
         _state.update { it.copy(busy = true, error = null) }
-        viewModelScope.launch {
+        saving = viewModelScope.launch {
             try {
                 val drafts = current.drafts.map { draft ->
                     check(owner == user)
@@ -510,7 +517,7 @@ class TextMovementViewModel @Inject constructor(
                     _state.update { it.copy(possibleDuplicate = duplicate, error = TextMovementError.SAVE_FAILED.takeUnless { duplicate }) }
                 }
             } finally {
-                _state.update { it.copy(busy = false) }
+                if (user == owner && reviewOwner == user) _state.update { it.copy(busy = false) }
             }
         }
     }

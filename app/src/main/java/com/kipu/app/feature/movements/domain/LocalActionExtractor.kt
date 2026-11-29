@@ -263,7 +263,8 @@ internal object LocalActionExtractor {
         is ActionProposal.Subscription -> proposal.amountMinor != null && proposal.merchant != null && proposal.cadence != null
         // The existing credit form asks for missing terms and verifies the user-selected instrument.
         is ActionProposal.CreditInstallmentPurchase -> true
-        is ActionProposal.Unsupported -> proposal.reason == UnsupportedActionReason.OTHER_CURRENCY
+        is ActionProposal.Unsupported -> proposal.reason == UnsupportedActionReason.OTHER_CURRENCY ||
+            proposal.reason == UnsupportedActionReason.FUTURE_DATE
         is ActionProposal.Movements -> true
     }
 

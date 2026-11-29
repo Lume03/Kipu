@@ -134,8 +134,10 @@ class MovementInterpretation @Inject constructor(
                 }
                 MovementAiResponse(action.movimientos.orEmpty(), actionQuota)
             } ?: return result.copy(status = InterpretationStatus.UNAVAILABLE)
+            if (!isCurrentOwner() || !consent.enabled(owner)) return result
             response.code.blockedStatus()?.let { return result.copy(status = it) }
             if (response.quota == null) return result.copy(status = InterpretationStatus.UNAVAILABLE)
+            val explicitDate = parser.movementDateIn(MerchantAliasRules.normalize(joinedPhrase), context.today).date
             val drafts = if (local.isEmpty() || local.size == response.movimientos.size) {
                 response.movimientos.mapIndexed { index, suggestion ->
                     val known = local.getOrNull(index)
@@ -187,7 +189,7 @@ class MovementInterpretation @Inject constructor(
                             .takeIf { base.categoryAlternatives.isEmpty() },
                         accountId = base.accountId ?: account?.id.takeIf { base.accountAlternatives.isEmpty() },
                         currency = base.currency ?: account?.currency ?: currency.takeIf { known == null },
-                        date = if (known != null && (local.size > 1 || parser.explicitDate(phrase, context.today) != null)) known.date
+                        date = if (known != null && (local.size > 1 || explicitDate != null)) known.date
                             else suggestion.fecha?.let(LocalDate::parse) ?: base.date,
                         note = product?.replaceFirstChar(Char::uppercaseChar) ?: base.note.ifBlank { suggestion.nota.orEmpty() },
                         merchantId = merchantId,

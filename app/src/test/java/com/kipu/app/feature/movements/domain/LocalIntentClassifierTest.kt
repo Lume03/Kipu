@@ -32,6 +32,8 @@ class LocalIntentClassifierTest(private val phrase: String, private val expected
             arrayOf("me plinearon 50", "MOVIMIENTOS"),
             arrayOf("me pagaron 50", "MOVIMIENTOS"),
             arrayOf("pagué la luz con mi tarjeta", "MOVIMIENTOS"),
+            arrayOf("pagué con tarjeta 50 de gasolina", "MOVIMIENTOS"),
+            arrayOf("pagué 50 en tarjeta por gasolina", "MOVIMIENTOS"),
             arrayOf("compré una tele en 12 cuotas de 100 con mi Visa", "COMPRA_EN_CUOTAS"),
             arrayOf("compré zapatillas en 3 cuotas", "COMPRA_EN_CUOTAS"),
             arrayOf("compré una laptop de 3600 en 6 cuotas sin intereses", "COMPRA_EN_CUOTAS"),

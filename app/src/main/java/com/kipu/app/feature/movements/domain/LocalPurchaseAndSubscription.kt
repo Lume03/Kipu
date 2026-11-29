@@ -107,11 +107,14 @@ internal object LocalPurchaseAndSubscription {
 
     fun subscription(
         text: String, context: MovementDraftContext, parser: LocalRuleParser, fallbackCurrency: Currency,
-    ): ActionProposal.Subscription {
+    ): ActionProposal {
         val schedule = cadenceMatch(text)
         val cadence = cadence(schedule)
         val withoutCadence = schedule?.let { text.replaceRange(it.second.range, " ") } ?: text
         val previouslyPaid = paid.containsMatchIn(text)
+        if (previouslyPaid && parser.hasFutureDate(withoutCadence, context.today)) {
+            return ActionProposal.Unsupported(UnsupportedActionReason.FUTURE_DATE)
+        }
         val isIncome = income.containsMatchIn(text)
         val type = if (isIncome) MovementType.INCOME else MovementType.EXPENSE
         val currency = parser.explicitCurrency(text)
@@ -158,7 +161,7 @@ internal object LocalPurchaseAndSubscription {
 
     fun purchase(
         text: String, note: String?, context: MovementDraftContext, parser: LocalRuleParser, fallbackCurrency: Currency,
-    ): ActionProposal.CreditInstallmentPurchase {
+    ): ActionProposal {
         val terms = installments.find(text)
         val count = terms?.groupValues?.get(1)?.toIntOrNull()
         val perInstallment = terms?.groups?.get(2)?.value?.let(parser::explicitAmount)
@@ -167,7 +170,9 @@ internal object LocalPurchaseAndSubscription {
         val isInterestFree = noInterest.containsMatchIn(text) || rate?.toBigDecimalOrNull()?.signum() == 0
         val withoutTerms = terms?.let { text.replaceRange(it.range, " ") } ?: text
         val currency = parser.explicitCurrency(text)
-        val scope = dateCue.replace(withoutTerms, " ").replace(tea, " ").replace(noInterest, " ").replace(interest, " ")
+        val date = parser.movementDateIn(withoutTerms, context.today)
+        if (date.future) return ActionProposal.Unsupported(UnsupportedActionReason.FUTURE_DATE)
+        val scope = dateCue.replace(date.cleanedText, " ").replace(tea, " ").replace(noInterest, " ").replace(interest, " ")
             .replace(Regex(" +"), " ").trim()
         val instrument = accountCue.find(scope)
         val match = instrument?.value?.let {
@@ -197,7 +202,7 @@ internal object LocalPurchaseAndSubscription {
             },
             merchantSuggestion = movement?.merchantSuggestion,
             categoryId = movement?.categoryId,
-            date = explicitDate(text, context.today, parser)?.takeIf { it <= context.today },
+            date = date.date,
             note = note ?: product?.note ?: amountSpan.replace(purchaseText, " ")
                 .replace(Regex("""\b(?:total|dividido)\b"""), " ")
                 .replace(Regex("""\s+"""), " ").trim()

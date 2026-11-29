@@ -27,6 +27,7 @@ import com.kipu.app.feature.movements.data.sync.MovementSyncScheduler
 import com.kipu.app.feature.movements.domain.DraftAccount
 import com.kipu.app.feature.movements.domain.DraftCategory
 import com.kipu.app.feature.movements.domain.DraftMerchant
+import com.kipu.app.feature.movements.domain.DraftMerchantDiscovery
 import com.kipu.app.feature.movements.domain.DraftMerchantPhrase
 import com.kipu.app.feature.movements.domain.MovementDraft
 import com.kipu.app.feature.movements.domain.MovementDraftContext
@@ -151,13 +152,18 @@ class TextMovementStore @Inject constructor(
         owner: String, drafts: List<MovementDraft>, allowDuplicate: Boolean, captureSource: MovementSource,
     ): List<String> {
         require(captureSource.isPhraseEntry)
+        require(drafts.all { draft ->
+            draft.blockingField == null && draft.merchantSuggestion == null &&
+                draft.merchantDiscovery != DraftMerchantDiscovery.Searching &&
+                draft.merchantDiscovery !is DraftMerchantDiscovery.Choices
+        })
         val context = loadContext(owner)
         val now = ZonedDateTime.now()
         val zone = now.zone
         val dao = database.movementDao()
         val ids = database.withTransaction {
             drafts.map { draft ->
-                require(draft.blockingField == null && draft.merchantSuggestion == null && draft.date <= now.toLocalDate())
+                require(draft.date <= now.toLocalDate())
                 val account = context.accounts.single { it.id == draft.accountId }
                 require(!account.isCredit || draft.type == MovementType.EXPENSE)
                 require(draft.currency == null || draft.currency == account.currency)

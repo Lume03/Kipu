@@ -232,11 +232,18 @@ function check(condition: unknown): asserts condition {
   if (!condition) throw new InvalidModelOutput();
 }
 
-function account(value: unknown, payload: ActionInput, creditOnly = false) {
+function account(
+  value: unknown,
+  payload: ActionInput,
+  credit?: "only" | "exclude",
+) {
   check(value === null || typeof value === "string");
-  return payload.cuentas_detalle.some(({ nombre, tipo }) =>
-      nombre === value && (!creditOnly || tipo === "tarjeta_credito")
-    )
+  const matches = payload.cuentas_detalle.filter(({ nombre }) =>
+    nombre === value
+  );
+  if (matches.length !== 1) return null;
+  const isCredit = matches[0].tipo === "tarjeta_credito";
+  return credit === undefined || isCredit === (credit === "only")
     ? value
     : null;
 }
@@ -250,7 +257,8 @@ const monthlyDay =
 const subscriptionPeriod =
   /\b(?:(?:mensual|semanal|anual|quincenal)(?:mente)?|(?:cada|al|por) (?:mes|ano|semana|quincena)|a la semana)\b/;
 const pastPayment = /\b(?:pague|gaste|abone)\b/;
-const subscriptionIncome = /\bme (?:pagan|depositan|abonan)\b/;
+const subscriptionIncome =
+  /\b(?:me (?:pagan|depositan|abonan)|(?:recibo|cobro)(?= (?:unos? |unas? )?(?:(?:s|us) )?\d))\b/;
 
 function subscriptionClause(clause: string) {
   const day = monthlyDay.exec(clause);
@@ -262,10 +270,8 @@ function subscriptionClause(clause: string) {
   return /\b(?:suscripcion|pago recurrente|membresia)\b/.test(clause) ||
     (repeat && /\d/.test(clause)) ||
     ((!!day || repeat) &&
-      /\b(?:(?<!le )pago|me (?:cobran|descuentan|pagan|depositan|abonan))\b/
-        .test(
-          clause,
-        ));
+      (subscriptionIncome.test(clause) ||
+        /\b(?:(?<!le )pago|me (?:cobran|descuentan))\b/.test(clause)));
 }
 
 function clauseAction(clause: string): typeof kinds[number] | null {
@@ -336,11 +342,11 @@ function validateTransfer(value: unknown, payload: ActionInput) {
       (value.fecha === null || date(value.fecha)) &&
       confidence(value.confianza),
   );
-  const origin = account(value.cuenta_origen, payload);
+  const origin = account(value.cuenta_origen, payload, "exclude");
   const destination = account(
     value.cuenta_destino,
     payload,
-    cardPayment.test(labelWords(payload.texto)),
+    cardPayment.test(labelWords(payload.texto)) ? "only" : undefined,
   );
   return {
     monto: value.monto,
@@ -512,6 +518,23 @@ function nextMonthlyDate(today: string, day: number) {
   return null;
 }
 
+function mentionsPaymentAccount(text: string, instrument: string) {
+  const name = labelWords(instrument) + " ";
+  for (
+    const cue of text.matchAll(
+      /\b(?:con|desde|en|a(?= (?:(?:mi|la) )?cuenta\b)) /g,
+    )
+  ) {
+    const tail = text.slice(cue.index + cue[0].length) + " ";
+    if (
+      tail.startsWith(name) ||
+      tail.replace(/^(?:(?:mi|la|el) )?(?:(?:cuenta|tarjeta)(?: de)? )?/, "")
+        .startsWith(name)
+    ) return true;
+  }
+  return false;
+}
+
 function validateSubscription(value: unknown, payload: ActionInput) {
   check(
     exact(value, subscription.required) && money(value.monto) &&
@@ -557,10 +580,11 @@ function validateSubscription(value: unknown, payload: ActionInput) {
     frequency === "meses";
   if (custom && count === null) frequency = null;
   const income = subscriptionIncome.test(text);
-  const instrument = account(value.cuenta, payload);
-  const namedInstrument = instrument !== null &&
-    /\b(?:con|desde|en|a) (?:mi |la )?/.test(text) &&
-    " ".concat(text, " ").includes(" ".concat(labelWords(instrument), " "));
+  const instrument = account(
+    value.cuenta,
+    payload,
+    income ? "exclude" : undefined,
+  );
   const explicitDate = payload.texto.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
   return {
     ...groundedMerchant(
@@ -573,10 +597,7 @@ function validateSubscription(value: unknown, payload: ActionInput) {
     aproximado:
       /\b(?:aproximadamente|aproximad[oa]s?|unos|unas|mas o menos|alrededor de)\b/
         .test(text),
-    cuenta: namedInstrument &&
-        payload.cuentas_detalle.some(({ nombre, tipo }) =>
-          nombre === instrument && (!income || tipo !== "tarjeta_credito")
-        )
+    cuenta: instrument !== null && mentionsPaymentAccount(text, instrument)
       ? instrument
       : null,
     categoria: !income && typeof value.categoria === "string" &&
@@ -607,26 +628,9 @@ function validateAction(value: unknown, payload: ActionInput) {
       kind === accion ? value[kind] !== null : value[kind] === null
     ),
   );
-  const rawMovements = accion === "movimientos"
+  const movements = accion === "movimientos"
     ? validateMovements({ movimientos: value.movimientos }, payload)
     : null;
-  if (
-    accion === "movimientos" && Array.isArray(value.movimientos) &&
-    value.movimientos.length > 0 && rawMovements?.length === 0
-  ) {
-    return {
-      accion: "ninguna" as const,
-      motivo: "sin_accion" as const,
-      movimientos: null,
-      transferencia: null,
-      meta: null,
-      presupuesto: null,
-      deuda: null,
-      suscripcion: null,
-    };
-  }
-  const movements = rawMovements;
-  check(movements === null || movements.length > 0);
   const output = {
     accion,
     motivo,
@@ -643,7 +647,8 @@ function validateAction(value: unknown, payload: ActionInput) {
       ? validateSubscription(value.suscripcion, payload)
       : null,
   };
-  const rejection = explicitRejection(payload);
+  const rejection = explicitRejection(payload) ??
+    (movements?.length === 0 ? "sin_accion" : null);
   return rejection
     ? {
       accion: "ninguna" as const,

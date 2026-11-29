@@ -47,8 +47,8 @@ class ActionDraftHandoffTest {
     @After fun tearDown() = Dispatchers.resetMain()
 
     @Test fun `every put issues a distinct ID and each ID is consumed once`() = runTest {
-        val first = handoff.put(draft)
-        val second = handoff.put(draft)
+        val first = put()
+        val second = put()
         assertNotEquals(first, second)
         assertSame(draft, handoff.take(first, "owner"))
         assertNull(handoff.take(first, "owner"))
@@ -56,7 +56,7 @@ class ActionDraftHandoffTest {
     }
 
     @Test fun `two concurrent consumers of one ID receive the draft once`() = runTest {
-        val id = handoff.put(draft)
+        val id = put()
         val ready = CyclicBarrier(2)
         val results = List(2) {
             async(Dispatchers.IO) {
@@ -68,14 +68,14 @@ class ActionDraftHandoffTest {
     }
 
     @Test fun `a different owner cannot consume the entry`() = runTest {
-        val id = handoff.put(draft)
+        val id = put()
         assertNull(handoff.take(id, "other"))
         assertSame(draft, handoff.take(id, "owner"))
     }
 
     @Test fun `expires at exactly ten minutes`() = runTest {
-        val justBefore = handoff.put(draft)
-        val expires = handoff.put(draft)
+        val justBefore = put()
+        val expires = put()
         ShadowSystemClock.advanceBy(Duration.ofMinutes(10).minusMillis(1))
         assertSame(draft, handoff.take(justBefore, "owner"))
         ShadowSystemClock.advanceBy(Duration.ofMillis(1))
@@ -84,14 +84,17 @@ class ActionDraftHandoffTest {
 
     @Test fun `switching accounts clears the previous owner's drafts`() = runTest {
         runCurrent()
-        val id = handoff.put(draft)
+        val id = put()
         access.value = LocalAccess.Available("other", RemoteSession.Absent)
+        assertNull(handoff.put(draft, "owner"))
         runCurrent()
-        val other = handoff.put(draft)
+        val other = put("other")
         assertNull(handoff.take(id, "other"))
         assertSame(draft, handoff.take(other, "other"))
         access.value = LocalAccess.Available("owner", RemoteSession.Absent)
         runCurrent()
         assertNull(handoff.take(id, "owner"))
     }
+
+    private fun put(owner: String = "owner") = requireNotNull(handoff.put(draft, owner))
 }

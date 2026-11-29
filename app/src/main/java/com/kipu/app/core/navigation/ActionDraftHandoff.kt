@@ -9,6 +9,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -20,9 +21,11 @@ class ActionDraftHandoff @Inject constructor(private val session: SessionCoordin
     private data class Entry(val draft: ActionDraft, val ownerId: String, val expiresAt: Long)
 
     private val entries = mutableMapOf<String, Entry>()
+    private val scope = CoroutineScope(Dispatchers.Main.immediate)
+    private val lifetimeMillis = TimeUnit.MINUTES.toMillis(10)
 
     init {
-        CoroutineScope(Dispatchers.Main.immediate).launch {
+        scope.launch {
             session.localAccess.map { access ->
                 when (access) {
                     is LocalAccess.Available -> access.userId
@@ -38,12 +41,16 @@ class ActionDraftHandoff @Inject constructor(private val session: SessionCoordin
     }
 
     @Synchronized
-    internal fun put(draft: ActionDraft): String {
-        val owner = checkNotNull(session.localAccess.value as? LocalAccess.Available)
+    internal fun put(draft: ActionDraft, ownerId: String): String? {
+        if ((session.localAccess.value as? LocalAccess.Available)?.userId != ownerId) return null
         val now = SystemClock.elapsedRealtime()
         removeExpired(now)
         val id = UUID.randomUUID().toString()
-        entries[id] = Entry(draft, owner.userId, now + TimeUnit.MINUTES.toMillis(10))
+        entries[id] = Entry(draft, ownerId, now + lifetimeMillis)
+        scope.launch {
+            delay(lifetimeMillis)
+            synchronized(this@ActionDraftHandoff) { entries.remove(id) }
+        }
         return id
     }
 

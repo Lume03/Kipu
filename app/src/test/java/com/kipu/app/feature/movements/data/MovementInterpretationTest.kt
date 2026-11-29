@@ -43,6 +43,31 @@ class MovementInterpretationTest {
     }
 
     @Test
+    fun localCalendarDateSurvivesAiCompletion() = runTest {
+        val expected = context.today.minusDays(4)
+        coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.parse("owner", any()) } returns MovementAiResponse(
+            listOf(MovementAiSuggestion("gasto", 30.0, fecha = context.today.minusDays(1).toString())),
+            quota.copy(used = 1),
+        )
+        val result = interpret("Pagué treinta por almuerzo con efectivo el $expected")
+        assertEquals(InterpretationStatus.AI, result.status)
+        assertEquals(expected, result.drafts.single().date)
+    }
+
+    @Test
+    fun revokingConsentInFlightKeepsTheLocalMovementDraft() = runTest {
+        coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.parse("owner", any()) } coAnswers {
+            every { consent.enabled("owner") } returns false
+            MovementAiResponse(listOf(MovementAiSuggestion("gasto", 30.0)), quota.copy(used = 1))
+        }
+        val result = interpret()
+        assertEquals(InterpretationStatus.LOCAL, result.status)
+        assertNull(result.drafts.single().amountMinor)
+    }
+
+    @Test
     fun futureMovementStopsLocallyWithoutCallingAi() = runTest {
         val result = interpret("Gasté 50 en taxi mañana")
         assertEquals(InterpretationStatus.LOCAL, result.status)

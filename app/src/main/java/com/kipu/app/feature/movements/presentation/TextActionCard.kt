@@ -171,7 +171,10 @@ internal fun TextActionCard(
                 MoneyText(it, currency = proposal.currency)
             }
             summary.forEach { Text(it, color = colors.secondaryMuted, style = MaterialTheme.typography.bodyMedium) }
-            proposal.merchantSuggestion?.takeIf { it.catalogEntry != null || it.candidate?.merchantId != null }?.let {
+            if (proposal.merchantSuggestion?.verified == false) {
+                Text(stringResource(R.string.text_movement_searching_logo), style = MaterialTheme.typography.bodyMedium)
+            }
+            proposal.merchantSuggestion?.takeIf { it.verified }?.let {
                 Text("Dijiste «${it.spoken}». ¿Es ${it.name}?", style = MaterialTheme.typography.bodyMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { onMerchantChoice(true) }, enabled = onReview != null) { Text(it.name) }
@@ -187,7 +190,7 @@ internal fun TextActionCard(
                 Text(stringResource(R.string.text_action_missing_details), style = MaterialTheme.typography.bodyMedium)
             }
             KipuPrimaryButton(stringResource(R.string.text_action_review_create),
-                onClick = { onReview?.invoke() }, enabled = onReview != null)
+                onClick = { onReview?.invoke() }, enabled = onReview != null && proposal.merchantSuggestion == null)
         }
     }
 }

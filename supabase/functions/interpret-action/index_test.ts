@@ -171,6 +171,64 @@ Deno.test("subscription grounds the merchant, date, account and category and con
   assertEquals(app.actions, ["consume"]);
 });
 
+Deno.test("recurring receipts stay income even when the model defaults to expense", async () => {
+  for (const verb of ["Recibo", "Cobro"]) {
+    const output = await bodyFor(
+      action("suscripcion", {
+        ...subscription,
+        cuenta: "Visa",
+        categoria: "Comida",
+      }),
+      `${verb} 1000 de honorarios cada mes con mi Visa`,
+    );
+    assertEquals(output.suscripcion.ingreso, true);
+    assertEquals(output.suscripcion.cuenta, null);
+    assertEquals(output.suscripcion.categoria, null);
+  }
+});
+
+Deno.test("a recurring service name is not a payment account", async () => {
+  const output = await bodyFor(
+    action("suscripcion", {
+      ...subscription,
+      comercio: "Visa",
+      comercio_dicho: "Visa",
+      cuenta: "Visa",
+    }),
+    "Pago 80 al mes por mi membresía Visa en enero",
+  );
+  assertEquals(output.suscripcion.cuenta, null);
+});
+
+Deno.test("card payment keeps a credit card out of the origin", async () => {
+  const output = await bodyFor(
+    action("transferencia", {
+      ...transfer,
+      cuenta_origen: "Visa",
+      cuenta_destino: "Visa",
+    }),
+    "Pagué 200 de mi Visa",
+  );
+  assertEquals(output.transferencia.cuenta_origen, null);
+  assertEquals(output.transferencia.cuenta_destino, "Visa");
+});
+
+Deno.test("an empty movement result becomes sin_accion without an extra provider call", async () => {
+  const app = harness([action("movimientos", [])]);
+  const response = await app.request("POST", {
+    ...input,
+    texto: "Nada por registrar",
+  });
+  assertEquals(response.status, 200);
+  assertEquals(await response.json(), {
+    accion: "ninguna",
+    motivo: "sin_accion",
+    ...empty,
+    quota: allowed,
+  });
+  assertEquals(app.actions, ["consume"]);
+});
+
 Deno.test("subscriptions distinguish a recurring calendar day from elapsed days and support recurring income", async () => {
   for (
     const [text, frequency, count, dayOfMonth, date, income] of [

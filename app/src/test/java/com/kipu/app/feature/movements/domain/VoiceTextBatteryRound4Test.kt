@@ -46,6 +46,15 @@ class VoiceTextBatteryRound4Test {
         merchantCatalog = emptyList(),
     )
 
+    @Test(timeout = 5_000)
+    fun longWhitespaceInAnOrdinaryExpenseDoesNotStallSharedExpenseDetection() {
+        val phrase = "gaste 25" + " ".repeat(284) + " en taxi"
+        assertEquals(300, phrase.length)
+        val draft = parser.parse(phrase, context).single()
+        assertEquals(2500L, draft.amountMinor)
+        assertEquals("transport", draft.categoryId)
+    }
+
     @Test
     fun accountAliasesResolveSingleCandidateOrOfferAlternativesNeverGuessingBlindly() {
         // Unique digital wallet -> selected directly

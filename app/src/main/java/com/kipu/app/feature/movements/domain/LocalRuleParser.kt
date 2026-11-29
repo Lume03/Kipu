@@ -214,9 +214,9 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         }
     }
 
-    private data class MovementDate(val date: LocalDate? = null, val future: Boolean = false, val cleanedText: String)
+    internal data class MovementDate(val date: LocalDate? = null, val future: Boolean = false, val cleanedText: String)
 
-    private fun movementDateIn(text: String, today: LocalDate): MovementDate {
+    internal fun movementDateIn(text: String, today: LocalDate): MovementDate {
         if (futureRelative.containsMatchIn(text)) return MovementDate(future = true, cleanedText = text)
         isoDate.find(text)?.let { match ->
             val parsed = runCatching { LocalDate.parse(match.value) }.getOrNull()
@@ -593,7 +593,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             RegexOption.IGNORE_CASE,
         )
         private val sharedExplicitShare = Regex(
-            """(?:(?:s/|(?:us)?\$)\s*)?\d+(?:[.,]\d+)?(?:\s+(?:soles?|lucas?|d[oó]lares?))?\s*([^.;!?\n]{0,55}?)\s*(?:,|y|pero)?\s*(?:mi\s+parte(?:\s+fue|\s+de)?|me\s+toc[oó](?:\s+pagar)?|solo\s+pagu[eé]|pagu[eé]\s+(?:solo\s+mi\s+consumo\s+de|mi\s+parte\s+de)|puse(?:\s+mis)?|aport[eé])\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?""",
+            """(?<![\p{L}\d.,+-])(?:(?:s/|(?:us)?\$)\s*+)?\d++(?:[.,]\d++)?+(?:\s+(?:soles?|lucas?|d[oó]lares?))?\s*+([^.;!?\n]{0,55}?)\s*+(?:,|y|pero)?\s*+(?:mi\s+parte(?:\s+fue|\s+de)?|me\s+toc[oó](?:\s+pagar)?|solo\s+pagu[eé]|pagu[eé]\s+(?:solo\s+mi\s+consumo\s+de|mi\s+parte\s+de)|puse(?:\s+mis)?|aport[eé])\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?""",
             RegexOption.IGNORE_CASE,
         )
         private val sharedOutOfTotal = Regex(

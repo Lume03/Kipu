@@ -3,6 +3,7 @@ package com.kipu.app.feature.movements.presentation
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.RemoteSession
 import com.kipu.app.core.session.SessionCoordinator
+import com.kipu.app.core.navigation.ActionDraftHandoff
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.feature.categories.domain.CategoriesRepository
@@ -23,6 +24,7 @@ import com.kipu.app.feature.movements.data.TextMovementStore
 import com.kipu.app.feature.movements.data.TextMovementWriteException
 import com.kipu.app.feature.movements.data.TextMovementWriteIssue
 import com.kipu.app.feature.movements.domain.DraftField
+import com.kipu.app.feature.movements.domain.ActionProposal
 import com.kipu.app.feature.movements.domain.DraftMerchantDiscovery
 import com.kipu.app.feature.movements.domain.DraftMerchantSuggestion
 import com.kipu.app.feature.movements.domain.DraftAccount
@@ -33,6 +35,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -63,6 +66,7 @@ class TextMovementViewModelTest {
     private val interpretation = mockk<MovementInterpretation>()
     private val categories = mockk<CategoriesRepository>()
     private val discovery = mockk<MerchantDiscoveryRepository>()
+    private val handoff = mockk<ActionDraftHandoff>()
     private lateinit var viewModel: TextMovementViewModel
 
     @Before
@@ -75,11 +79,57 @@ class TextMovementViewModelTest {
             MovementInterpretationResult(parser.parse(secondArg(), thirdArg()))
         }
         viewModel = TextMovementViewModel(session, store, parser, interpretation,
-            categories, SetMerchantCategoryPreference(categories), discovery, SaveMerchantAliasRule(categories), mockk())
+            categories, SetMerchantCategoryPreference(categories), discovery, SaveMerchantAliasRule(categories), handoff)
     }
 
     @After
     fun tearDown() = Dispatchers.resetMain()
+
+    @Test
+    fun accountSwitchBeforeObserverRunsCannotSavePreviousOwnersDraft() = runTest {
+        interpret("Gasté 25 en Yopo con efectivo")
+        runCurrent()
+        viewModel.updateDraft(0) { it.copy(categoryId = "food") }
+        assertTrue(viewModel.state.value.canSave)
+
+        access.value = LocalAccess.Available("other-owner", RemoteSession.Absent)
+        viewModel.save()
+
+        assertFalse(viewModel.state.value.busy)
+        runCurrent()
+        coVerify(exactly = 0) { store.save(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun actionWaitsForMerchantChoiceAndCanUseVerifiedBrandWithoutCatalogId() = runTest {
+        val phrase = "Pago 80 al mes de Jota Ese Be"
+        val proposal = ActionProposal.Subscription(
+            currency = Currency.PEN,
+            merchantSuggestion = DraftMerchantSuggestion("Jota Ese Be", "JVC"),
+        )
+        coEvery { interpretation.interpret(ownerId, phrase, textDraftTestContext, any(), any()) } returns
+            MovementInterpretationResult(proposal)
+        val lookup = CompletableDeferred<List<MerchantSearchCandidate>>()
+        coEvery { discovery.searchInternet("JVC") } coAnswers { lookup.await() }
+        every { handoff.put(any(), ownerId) } returns "draft"
+
+        interpret(phrase)
+        runCurrent()
+        assertNull(viewModel.handOffAction(proposal))
+        lookup.complete(listOf(MerchantSearchCandidate("JVC", "jvc.com", query = "JVC")))
+        runCurrent()
+
+        val reviewed = viewModel.state.value.action as ActionProposal.Subscription
+        assertTrue(reviewed.merchantSuggestion?.verified == true)
+        assertNull(viewModel.handOffAction(reviewed))
+        viewModel.resolveActionMerchant(reviewed, useSuggestion = true)
+        val accepted = viewModel.state.value.action as ActionProposal.Subscription
+        assertNull(accepted.merchantSuggestion)
+        assertEquals("JVC", accepted.merchant?.name)
+        assertNull(accepted.merchant?.id)
+        assertEquals("draft", viewModel.handOffAction(accepted))
+        verify(exactly = 1) { handoff.put(accepted, ownerId) }
+    }
 
     @Test
     fun discoversLogoBeforeReviewAndPublishesOnlyOnSave() = runTest {

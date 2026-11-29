@@ -149,11 +149,16 @@ menores y resuelve nombres inequívocos a identificadores del catálogo local.
 | Acción | Bloque y validaciones |
 | --- | --- |
 | `movimientos` | Entre uno y cinco gastos o ingresos. Cada sugerencia usa los campos y la misma validación de catálogo, comercio, producto y marca aproximada que [`parse-movement`](interpretacion-movimientos-ia.md). «Me plinearon 50» es un ingreso. |
-| `transferencia` | `monto`, `cuenta_origen`, `cuenta_destino`, `fecha`, `nota` (hasta 300 caracteres) y `confianza`. Las cuentas ajenas a `cuentas_detalle` quedan en `null`. Si coincide con el origen, el destino queda en `null`. En un pago de tarjeta, el destino debe ser `tarjeta_credito`. |
+| `transferencia` | `monto`, `cuenta_origen`, `cuenta_destino`, `fecha`, `nota` (hasta 300 caracteres) y `confianza`. Las cuentas ajenas a `cuentas_detalle` y los nombres ambiguos quedan en `null`. El origen excluye las tarjetas de crédito. Si el destino coincide con el origen, queda en `null`. En un pago de tarjeta, el destino debe ser `tarjeta_credito`. |
 | `meta` | `nombre` (hasta 60 caracteres, con palabras de la frase), `monto_objetivo`, `fecha_limite` posterior a `fecha_hoy`, `idea`, `cuenta` y `confianza`. Las claves de `GoalIdea` son `emergency`, `trip`, `tech` y `other`. «En julio» apunta al próximo julio. |
 | `presupuesto` | `nombre` (hasta 60 caracteres), `categorias` (lista que puede estar vacía, filtrada al catálogo), `limite`, `periodo`, `fecha_inicio` y `confianza`. `semanal` y `mensual` mapean a `BudgetPeriodType.WEEKLY` y `MONTHLY`. `personalizado` mapea a `CUSTOM_RANGE`. El formulario completará la fecha final para construir el rango. |
 | `deuda` | `direccion` (`debo` → `PAYABLE`, `me_deben` → `RECEIVABLE`), `contraparte` literal de hasta 60 caracteres, `monto`, `fecha_vencimiento`, `cuenta`, `cuotas` y `confianza`. |
 | `suscripcion` | `comercio_dicho` literal, `comercio`, `comercio_sugerido`, `monto`, `aproximado`, `cuenta`, `categoria`, `frecuencia`, `intervalo` entero de 1 a 365, `dia_mes`, `proxima_fecha` ISO y `ingreso`. La moneda es la del contexto. `frecuencia` admite `semanal`, `mensual`, `anual`, `dias`, `semanas` y `meses`. |
+
+En una suscripción, la cuenta propuesta debe aparecer junto a la indicación del medio de pago.
+Los cobros recurrentes expresados como «recibo» o «cobro» se proponen como ingresos.
+Una lista vacía de movimientos se traduce en `ninguna` con motivo `sin_accion`, salvo si la
+frase indica una acción mixta u otra moneda.
 
 Para una meta, si la frase incluye una fecha ISO válida, se toma esa fecha cuando es futura.
 Si es hoy o ya pasó, el vencimiento queda vacío. «En julio» sin una fecha explícita se resuelve

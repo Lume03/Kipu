@@ -34,6 +34,19 @@ class LocalActionExtractorTest {
         }
     }
 
+    @Test fun `installment purchase excludes the calendar day from the principal`() {
+        val purchase = extract("Compré una tele en 12 cuotas de 100 el 5 de noviembre con mi Visa")
+            as ActionProposal.CreditInstallmentPurchase
+        assertEquals(120_000L, purchase.amountMinor)
+        assertEquals(LocalDate.of(2026, 11, 5), purchase.date)
+    }
+
+    @Test fun `future installment purchases and paid subscriptions cannot become today's expenses`() {
+        val expected = ActionProposal.Unsupported(UnsupportedActionReason.FUTURE_DATE)
+        assertEquals(expected, extract("Compré una tele en 12 cuotas de 100 el 3 de diciembre con mi Visa"))
+        assertEquals(expected, extract("Pagué 80 de Claude el 3 de diciembre y es mensual"))
+    }
+
     @Test fun `missing or repeated accounts leave incomplete transfers`() {
         for ((phrase, origin, destination) in listOf(
             Triple("Transferí 200 a Yape", null, "yape"),

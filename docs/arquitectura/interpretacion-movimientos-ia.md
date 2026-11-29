@@ -76,14 +76,21 @@ La validación del comercio tiene tres niveles.
 
 La clave fonética se calcula igual en Android y en la función. Elimina acentos y separadores,
 convierte secuencias de nombres de letras en siglas («jota ese be» → JSB), aplica equivalencias
-del español como b/v, c/s/z, ll/y y qu/k, y colapsa letras repetidas. Las claves deben empezar
-por la misma letra y sus longitudes pueden diferir hasta en dos caracteres. La distancia OSA
-puede ser de hasta dos ediciones para claves cortas o de hasta un tercio de la longitud de la
-clave mayor, redondeado hacia arriba, si ese límite supera dos.
+del español como b/v, c/s/z, ll/y y qu/k, y colapsa letras repetidas. La primera letra debe
+coincidir en la clave o en el texto normalizado. En la clave también se admite y/j. Si la clave
+más corta tiene hasta dos caracteres, la distancia OSA debe ser cero. Para claves de tres
+caracteres se admiten dos ediciones cuando ambas tienen esa longitud y una en los demás casos.
+Si la clave mayor tiene cuatro caracteres y ambas superan tres, se admite una edición. Para
+claves más largas se admite el mayor valor entre dos y un tercio de la longitud de la clave
+mayor redondeado hacia arriba. La diferencia de longitudes no puede superar ese mismo límite.
+También se prueban variantes sin prefijos y sufijos societarios. Al comparar una palabra
+distintiva con parte de una marca compuesta se exige una clave de al menos cinco caracteres y
+se admite una edición.
 
 Android comprueba primero el nombre sugerido contra el catálogo visible, que incluye comercios
 globales y privados. Si no aparece, usa `merchant-search` con sus límites y su caché habituales.
-Se exige una coincidencia inequívoca del nombre normalizado. Si no existe, la revisión conserva
+Se prioriza la coincidencia exacta del nombre normalizado. También se admiten equivalencias de
+nombre verificables como «Tai Loy» y «Tai Loy SA». Si no hay coincidencia, la revisión conserva
 el comercio literal. En local, cuando el reconocimiento habitual no resuelve el comercio, una
 única coincidencia fonética del catálogo visible puede generar la misma sugerencia.
 El usuario elige la marca o mantiene el nombre dicho antes de guardar. Si acepta la marca,
