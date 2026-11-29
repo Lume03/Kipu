@@ -64,6 +64,8 @@ class MerchantPhoneticsTest(
             arrayOf<Any>("eksboks", "Xbox", true),
             arrayOf<Any>("netflis", "Netflix", true),
             arrayOf<Any>("yoinus", "Joinnus", true),
+            arrayOf<Any>("chatyepete", "ChatGPT", true),
+            arrayOf<Any>("cranchirol", "Crunchyroll", true),
             // Negatives — anti-hallucination traps (32)
             arrayOf<Any>("tambo", "Tottus", false),
             arrayOf<Any>("ropa", "Rappi", false),

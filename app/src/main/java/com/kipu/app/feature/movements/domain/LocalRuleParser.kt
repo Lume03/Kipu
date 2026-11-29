@@ -19,9 +19,15 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             questionWord.containsMatchIn(normalized) || negatedSpend.containsMatchIn(normalized) ||
             LocalActionExtractor.hasOtherCurrency(normalized)
         ) return emptyList()
-        val text = combineTipAmount(
-            resolveCurrencyConversion(
-                resolveSelfCorrections(joinSpokenNumbers(input)),
+        val text = resolveSharedExpense(
+            resolveDiscountAmount(
+                resolveTaxAmount(
+                    combineTipAmount(
+                        resolveCurrencyConversion(
+                            resolveSelfCorrections(joinSpokenNumbers(input)),
+                        ),
+                    ),
+                ),
             ),
         )
         val parts = text.trim().split(separator)
@@ -47,17 +53,112 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         usdToPenConversion.replace(text) { "${it.groupValues[1]} ${it.groupValues[2]}" }
 
     internal fun combineTipAmount(text: String): String =
-        tipAddition.replace(text) { match ->
+        deliveryAndTipAddition.replace(text) { match ->
             val base = MoneyInputParser.parseMinorUnits(match.groupValues[1]) ?: return@replace match.value
             val unit = match.groupValues[2].trim()
-            val tip = MoneyInputParser.parseMinorUnits(match.groupValues[3]) ?: return@replace match.value
-            val explicit = match.groupValues[4].takeIf(String::isNotBlank)?.let(MoneyInputParser::parseMinorUnits)
-            val total = explicit ?: (base + tip)
-            if (total <= 0L || total > MAX_ACTION_AMOUNT_MINOR) return@replace match.value
-            val formatted = if (total % 100L == 0L) (total / 100L).toString()
-            else "${total / 100L}.${(total % 100L).toString().padStart(2, '0')}"
-            if (unit.isEmpty()) formatted else "$formatted $unit"
+            val fee1 = MoneyInputParser.parseMinorUnits(match.groupValues[3]) ?: return@replace match.value
+            val fee2 = match.groupValues[4].takeIf(String::isNotBlank)?.let(MoneyInputParser::parseMinorUnits) ?: 0L
+            val explicit = match.groupValues[5].takeIf(String::isNotBlank)?.let(MoneyInputParser::parseMinorUnits)
+            val total = explicit ?: (base + fee1 + fee2)
+            formatResolvedAmount(total, unit) ?: match.value
+        }.let { combined ->
+            tipAddition.replace(combined) { match ->
+                val base = MoneyInputParser.parseMinorUnits(match.groupValues[1]) ?: return@replace match.value
+                val unit = match.groupValues[2].trim()
+                val tip = MoneyInputParser.parseMinorUnits(match.groupValues[3]) ?: return@replace match.value
+                val explicit = match.groupValues[4].takeIf(String::isNotBlank)?.let(MoneyInputParser::parseMinorUnits)
+                val total = explicit ?: (base + tip)
+                formatResolvedAmount(total, unit) ?: match.value
+            }
         }
+
+    internal fun resolveTaxAmount(text: String): String =
+        explicitIgvAddition.replace(text) { match ->
+            val base = MoneyInputParser.parseMinorUnits(match.groupValues[1]) ?: return@replace match.value
+            val unit = match.groupValues[2].trim()
+            val tax = MoneyInputParser.parseMinorUnits(match.groupValues[3]) ?: return@replace match.value
+            val explicit = match.groupValues[4].takeIf(String::isNotBlank)?.let(MoneyInputParser::parseMinorUnits)
+            formatResolvedAmount(explicit ?: (base + tax), unit) ?: match.value
+        }.let { afterExplicit ->
+            plusIgvPercent.replace(afterExplicit) { match ->
+                val base = MoneyInputParser.parseMinorUnits(match.groupValues[1]) ?: return@replace match.value
+                val unit = match.groupValues[2].trim()
+                val pct = match.groupValues[3].takeIf(String::isNotBlank)?.toLongOrNull() ?: 18L
+                if (pct !in 1L..50L) return@replace match.value
+                val total = (base * (100L + pct) + 50L) / 100L
+                formatResolvedAmount(total, unit) ?: match.value
+            }
+        }
+
+    internal fun resolveDiscountAmount(text: String): String =
+        couponOrderDiscount.replace(text) { match ->
+            val disc = MoneyInputParser.parseMinorUnits(match.groupValues[1]) ?: return@replace match.value
+            val unit = match.groupValues[2].trim().ifEmpty { match.groupValues[4].trim() }
+            val base = MoneyInputParser.parseMinorUnits(match.groupValues[3]) ?: return@replace match.value
+            val total = base - disc
+            formatResolvedAmount(total, unit) ?: match.value
+        }.let { afterCoupon ->
+            fixedAmountDiscount.replace(afterCoupon) { match ->
+                val base = MoneyInputParser.parseMinorUnits(match.groupValues[1]) ?: return@replace match.value
+                val unit = match.groupValues[2].trim().ifEmpty { match.groupValues[4].trim() }
+                val disc = MoneyInputParser.parseMinorUnits(match.groupValues[3]) ?: return@replace match.value
+                val explicit = match.groupValues[5].takeIf(String::isNotBlank)?.let(MoneyInputParser::parseMinorUnits)
+                val total = explicit ?: (base - disc)
+                formatResolvedAmount(total, unit) ?: match.value
+            }
+        }.let { afterFixed ->
+            percentDiscount.replace(afterFixed) { match ->
+                val base = MoneyInputParser.parseMinorUnits(match.groupValues[1]) ?: return@replace match.value
+                val unit = match.groupValues[2].trim()
+                val pct = match.groupValues[3].toLongOrNull() ?: return@replace match.value
+                if (pct !in 1L..99L) return@replace match.value
+                val total = (base * (100L - pct) + 50L) / 100L
+                formatResolvedAmount(total, unit) ?: match.value
+            }
+        }
+
+    internal fun resolveSharedExpense(text: String): String =
+        sharedExplicitShare.replace(text) { match ->
+            val middle = match.groupValues[1].trim()
+            val share = match.groupValues[2].trim()
+            val unit = match.groupValues[3].trim()
+            val amountText = if (unit.isEmpty()) share else "$share $unit"
+            if (middle.isEmpty()) amountText else "$amountText $middle"
+        }.let { afterShare ->
+            sharedOutOfTotal.replace(afterShare) { match ->
+                val verb = match.groupValues[1]
+                val share = match.groupValues[2]
+                val unit = match.groupValues[3].trim()
+                val tail = match.groupValues[4].trim()
+                val amountText = if (unit.isEmpty()) share else "$share $unit"
+                "$verb $amountText $tail".trim()
+            }
+        }.let { afterOutOf ->
+            sharedHalfHalf.replace(afterOutOf) { match ->
+                val total = MoneyInputParser.parseMinorUnits(match.groupValues[1]) ?: return@replace match.value
+                val unit = match.groupValues[2].trim()
+                formatResolvedAmount((total + 1L) / 2L, unit) ?: match.value
+            }
+        }.let { afterHalf ->
+            sharedDivideByN.replace(afterHalf) { match ->
+                val lead = match.groupValues[1]
+                val total = MoneyInputParser.parseMinorUnits(match.groupValues[2]) ?: return@replace match.value
+                val unit = match.groupValues[3].trim()
+                val mid = match.groupValues[4].trim()
+                val count = match.groupValues[5].toLongOrNull() ?: return@replace match.value
+                if (count !in 2L..50L) return@replace match.value
+                val share = (total + count / 2L) / count
+                val formatted = formatResolvedAmount(share, unit) ?: return@replace match.value
+                listOf(lead, formatted, mid).filter { it.isNotBlank() }.joinToString(" ")
+            }
+        }
+
+    private fun formatResolvedAmount(minor: Long, unit: String): String? {
+        if (minor <= 0L || minor > MAX_ACTION_AMOUNT_MINOR) return null
+        val formatted = if (minor % 100L == 0L) (minor / 100L).toString()
+        else "${minor / 100L}.${(minor % 100L).toString().padStart(2, '0')}"
+        return if (unit.isEmpty()) formatted else "$formatted $unit"
+    }
 
     internal fun hasFutureDate(input: String, today: LocalDate): Boolean =
         movementDateIn(normalize(joinSpokenNumbers(input)), today).future
@@ -308,9 +409,14 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val literal = if (merchant == null && effectiveType == MovementType.EXPENSE) {
             (namedMerchant ?: DraftMerchantPhrase.payment(raw).takeIf { product == null })?.takeUnless { candidate ->
                 val name = normalize(candidate)
+                val itemParts = name.split(Regex("\\s+y\\s+"))
                 categories.any { normalize(it.name) == name } ||
                     context.accounts.any { account -> (account.aliases + account.name).any { normalize(it) == name } } ||
                     dictionary.any { (_, keywords) -> keywords.matches(name) } ||
+                    (itemParts.size > 1 && itemParts.all { part ->
+                        dictionary.any { (_, keywords) -> keywords.matches(part) } ||
+                            categories.any { normalize(it.name) == part }
+                    }) ||
                     (isPetPhrase && name.contains("comida"))
             }
         } else null
@@ -412,11 +518,11 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             RegexOption.IGNORE_CASE,
         )
         private val spokenDecimalCurrency = Regex(
-            """\b(\d+|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte|veinti[uú]n[oa]?|veintid[oó]s|veintitr[eé]s|veinticuatro|veinticinco|veintis[eé]is|veintisiete|veintiocho|veintinueve|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\s+(soles?|lucas?)\s+(?:con\s+)?(diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|\d{2})\b""",
+            """\b(\d+|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte|veinti[uú]n[oa]?|veintid[oó]s|veintitr[eé]s|veinticuatro|veinticinco|veintis[eé]is|veintisiete|veintiocho|veintinueve|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\s+(soles?|lucas?)\s+(?:con\s+)?(diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|\d{2})\b(?!\s*(?:%|(?:por ciento|de descuento|off)\b))""",
             RegexOption.IGNORE_CASE,
         )
         private val spokenDecimalCon = Regex(
-            """\b(\d+)\s+con\s+(diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\b""",
+            """\b(\d+)\s+con\s+(diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\b(?!\s*(?:%|(?:por ciento|de descuento|off)\b))""",
             RegexOption.IGNORE_CASE,
         )
         private val spokenBeforeUnit = Regex(
@@ -446,8 +552,48 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         private val clockTime = Regex(
             """\ba\s+las?\s+\d{1,2}(?::\d{2}|\s+y\s+(?:media|cuarto))?(?:\s+de\s+la\s+(?:manana|tarde|noche|madrugada))?\b""",
         )
+        private val deliveryAndTipAddition = Regex(
+            """(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?\s*(?:m[aá]s|\+)\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(?:soles?|lucas?|d[oó]lares?))?\s+de\s+(?:env[ií]o|delivery|despacho)(?:\s*(?:y|m[aá]s|\+)\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(?:soles?|lucas?|d[oó]lares?))?\s+de\s+propina)?(?:\s*,?\s*(?:en\s+)?total\s+(?:de\s+)?(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(?:soles?|lucas?|d[oó]lares?))?)?""",
+            RegexOption.IGNORE_CASE,
+        )
         private val tipAddition = Regex(
-            """(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)\s*(soles?|lucas?|d[oó]lares?)?\s*(?:m[aá]s|\+|y|con)\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)\s*(?:soles?|lucas?|d[oó]lares?)?\s+de\s+propina(?:\s*,?\s*(?:en\s+)?total\s+(?:de\s+)?(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)\s*(?:soles?|lucas?|d[oó]lares?)?)?""",
+            """(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?\s*(?:m[aá]s|\+|y|con)\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(?:soles?|lucas?|d[oó]lares?))?\s+de\s+propina(?:\s*,?\s*(?:en\s+)?total\s+(?:de\s+)?(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(?:soles?|lucas?|d[oó]lares?))?)?""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val explicitIgvAddition = Regex(
+            """(?:subtotal\s+)?(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?\s*(?:m[aá]s|\+)\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(?:soles?|lucas?|d[oó]lares?))?\s+de\s+igv(?:\s*,?\s*(?:en\s+)?total\s+(?:de\s+)?(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(?:soles?|lucas?|d[oó]lares?))?)?""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val plusIgvPercent = Regex(
+            """(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?\s*(?:m[aá]s|\+)\s+(?:(\d{1,2})\s*(?:%|por\s+ciento)\s*(?:de\s+)?)?igv\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val couponOrderDiscount = Regex(
+            """(?:us[eé]\s+)?cup[oó]n\s+de\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?\s+en\s+(?:un\s+)?pedido\s+de\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val fixedAmountDiscount = Regex(
+            """(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?\s*(?:menos|con)\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?\s+de\s+(?:descuento|cup[oó]n)(?:\s*,?\s*(?:total|final)\s+(?:de\s+)?(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(?:soles?|lucas?|d[oó]lares?))?)?""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val percentDiscount = Regex(
+            """(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?\s*(?:con|menos)\s+(\d{1,2})\s*(?:%|por\s+ciento)\s*(?:de\s+descuento|off)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val sharedExplicitShare = Regex(
+            """(?:(?:s/|(?:us)?\$)\s*)?\d+(?:[.,]\d+)?(?:\s+(?:soles?|lucas?|d[oó]lares?))?\s*([^.;!?\n]{0,55}?)\s*(?:,|y|pero)?\s*(?:mi\s+parte(?:\s+fue|\s+de)?|me\s+toc[oó](?:\s+pagar)?|solo\s+pagu[eé]|pagu[eé]\s+(?:solo\s+mi\s+consumo\s+de|mi\s+parte\s+de)|puse(?:\s+mis)?|aport[eé])\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val sharedOutOfTotal = Regex(
+            """\b(puse|pagu[eé]|me\s+toc[oó]|aport[eé])\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?\s+de\s+los\s+(?:(?:s/|(?:us)?\$)\s*)?\d+(?:[.,]\d+)?(?:\s+(?:soles?|lucas?|d[oó]lares?))?\s*(.*)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val sharedHalfHalf = Regex(
+            """\bmitad\s+y\s+mitad\s+de\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val sharedDivideByN = Regex(
+            """\b(dividimos[^.;!?\n]{0,30}?)\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?\s*([^.;!?\n]{0,25}?)\s+entre\s+(\d{1,2})\b(?!\s+(?:amigos|personas)\s+pagu)""",
             RegexOption.IGNORE_CASE,
         )
         private val questionWord = Regex("""\bcuant[oa]s?\b|^(?:cuando|cual(?:es)?|donde|como|que (?:gastos?|movimientos?|saldo|deudas?|metas?))\b""")
@@ -457,7 +603,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         private val explicitNote = Regex("^nota\\s*:?\\s+(.+)$", RegexOption.IGNORE_CASE)
         private val income = Regex("\\b(?:me (?:pagaron|pago|depositaron|deposito|abonaron|abono|yapearon|yapeo|plinearon|plineo|transfirieron|transfirio|devolvieron|devolvio|dieron|reembolsaron|hicieron una devolucion)|cobre|recibi|vendi|ingreso)\\b")
         private val petWord = Regex("\\b(?:perros?|gatos?|mascotas?|veterinari[oa]s?)\\b")
-        private val incomeCategory = word("sueldo|salario|quincena|freelance|honorarios|gratificacion|cts|utilidades|cashback|dividendos|reembolso|devolucion|aguinaldo", false)
+        private val incomeCategory = word("sueldo|salario|quincena|freelance|honorarios|gratificacion|cts|utilidades|cashback|dividendos|reembolso|devolucion|aguinaldo|venta", false)
         private val expense = Regex("\\b(?:gaste|gasto|pague|compre|compreme|consumi|devolvi)\\b")
         private val dollars = Regex("us\\$|\\$|\\b(?:usd|dolares|dolar)\\b")
         private val soles = Regex("s/|\\b(?:pen|soles|sol|lucas|luca)\\b")
@@ -480,11 +626,14 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         private val dictionary = listOf(
             food to word("almuerzo|comida|cena|desayuno|menu|restaurante|cafe|pollo|chifa|cevicheria|polleria|panaderia", literal = false),
             listOf("transporte", "movilidad") to word("taxi|bus|uber|pasaje|gasolina|combi|corredor|metropolitano|mototaxi", false),
-            home to word("luz|agua|alquiler|renta|internet|supermercado|mercado", false),
-            listOf("salud") to word("farmacia|doctor|medicina|consulta", false),
+            listOf("salud") to word("farmacia|botica|doctor|medicina|medicamentos?|consulta|pastillas?|vitaminas?", false),
+            listOf("supermercados", "supermercado", "hogar") to word("supermercado|mercado", false),
+            home to word("luz|agua|alquiler|renta|internet", false),
             listOf("ocio", "ocio y entretenimiento", "entretenimiento") to word("cine|netflix|spotify|concierto", false),
-            listOf("sueldo", "salario", "ingresos") to word("sueldo|salario|quincena", false),
-            listOf("freelance", "honorarios", "ingresos") to word("freelance|proyecto|honorarios", false),
+            listOf("pago de deudas", "deudas", "prestamos", "finanzas y seguros", "bancos") to word("prestamos?|deudas?|cuota\\s+\\d+|amortice|amortizacion|letra\\s+\\d+|devolvi", false),
+            listOf("sueldo", "salario", "ingresos") to word("sueldo|salario|quincena|gratificacion|cts|utilidades|aguinaldo", false),
+            listOf("freelance", "honorarios", "ingresos") to word("freelance|proyecto|honorarios|comision", false),
+            listOf("otros ingresos", "ingresos", "ingresos varios", "general", "otros") to word("propina|vendi|venta|cashback|reembolso|reembolsaron|devolucion|dividendos|alquiler|me debia", false),
         )
         private val amountPrefix = Regex("(?:s/|(?:us)?\\$|\\bpor)$")
         private val amountSuffix = Regex("^(?:sol(?:es)?|lucas?|dolar(?:es)?|pen|usd)\\b")

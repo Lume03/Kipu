@@ -11,6 +11,7 @@ internal object MerchantPhonetics {
     private val initialEs = Regex("""^e(?=s[^aeiou])""")
     private val initialEx = Regex("""^e(?=ks|x[^aeiou])""")
     private val internalGu = Regex("""gu(?=[ao]|ei)""")
+    private val inlineSpelledSuffix = Regex("""((?:be|ce|de|ge|je|ye|ka|pe|te|ve){3,})$""")
     private val englishLongI = Regex("""i([bcdfghjklmnpqrstvwxyz])e$""")
     private val softC = Regex("c(?=[ei])")
     private val diphthongAi = Regex("""(?:ei|ey|ai|ay)""")
@@ -85,6 +86,13 @@ internal object MerchantPhonetics {
         word.replace(initialW, "w")
             .replace(initialEs, "")
             .replace(initialEx, "")
+            .let { w ->
+                if (w.length >= 6) {
+                    inlineSpelledSuffix.replace(w) { match ->
+                        match.groupValues[1].chunked(2).joinToString("") { it.first().toString() }
+                    }
+                } else w
+            }
             .let { if (it.startsWith("ks") && it.length > 2) "x" + it.drop(2) else it }
             .let { if (it.length > 1 && it.endsWith('y')) it.dropLast(1) + "i" else it }
 

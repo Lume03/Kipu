@@ -98,11 +98,16 @@ class MovementInterpretation @Inject constructor(
             ?: LocalActionExtractor.currency(phrase, context, parser)
         val accounts = context.accounts.filter { it.currency == currency }
         val accountNames = accounts.map { it.name }.toCatalog()
+        val singleKnownType = local.singleOrNull()?.takeIf { isMovement && it.typeIdentified }?.type
         val request = MovementAiRequest(
             texto = phrase.trim(),
             fecha_hoy = context.today.toString(),
             categorias = context.categories.filter {
-                intent != LocalIntent.PRESUPUESTO || it.type == null || it.type == MovementType.EXPENSE
+                when {
+                    intent == LocalIntent.PRESUPUESTO -> it.type == null || it.type == MovementType.EXPENSE
+                    singleKnownType == MovementType.INCOME -> it.type == null || it.type == MovementType.INCOME
+                    else -> true
+                }
             }.map { it.name }.toCatalog(),
             cuentas = accountNames,
             moneda = currency.name,

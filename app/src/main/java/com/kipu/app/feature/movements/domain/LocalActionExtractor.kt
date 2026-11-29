@@ -46,7 +46,7 @@ internal object LocalActionExtractor {
     private val weekly = Regex("""\b(?:semanal(?:es)?|al semana|a la semana|por semana|cada semana)\b""")
     private val monthly = Regex("""\b(?:mensual(?:es)?|al mes|por mes|cada mes)\b""")
     private val fortnightly = Regex("""\b(?:quincenal(?:es)?|por quincena|cada quincena)\b""")
-    private val otherCurrency = Regex("""[€£]|\b(?:eur|euros?|gbp|libras esterlinas|mxn|pesos mexicanos|cop|pesos colombianos)\b""")
+    private val otherCurrency = Regex("""[€£¥]|\b(?:eur|euros?|gbp|libras?(?: esterlinas?)?|mxn|pesos mexicanos|cop|pesos colombianos|clp|pesos chilenos|ars|pesos argentinos|jpy|yenes?|yen|brl|reales(?=\s+(?:en|de|por|con|para|hoy|ayer|anteayer|anoche)\b|$)|bob|bolivianos?|chf|francos? suizos?|cad|aud)\b""")
 
     internal fun hasOtherCurrency(phrase: String): Boolean =
         otherCurrency.containsMatchIn(MerchantAliasRules.normalize(phrase))

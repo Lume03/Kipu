@@ -193,6 +193,8 @@ Deno.test("phonetic plausibility matches the Android examples", () => {
       ["eksboks", "Xbox", true],
       ["netflis", "Netflix", true],
       ["yoinus", "Joinnus", true],
+      ["chatyepete", "ChatGPT", true],
+      ["cranchirol", "Crunchyroll", true],
       // Negatives — anti-hallucination traps (32)
       ["tambo", "Tottus", false],
       ["ropa", "Rappi", false],
@@ -532,4 +534,27 @@ Deno.test("invalid schema cannot bypass the global retry cap", async () => {
   });
   assertEquals((await app.request()).status, 502);
   assertEquals(app.calls.length, 1);
+});
+
+Deno.test("foreign bank or card network mention discards mismatched user account", async () => {
+  const app = harness([
+    JSON.stringify({
+      movimientos: [{
+        ...movement,
+        monto: 53,
+        categoria: "Compras",
+        cuenta: "Bfree Visa",
+        nota: "Ropa",
+      }],
+    }),
+  ]);
+  const response = await app.request("POST", {
+    ...input,
+    texto: "pague 53 en ropa con mi tarjeta bbva ayer",
+    categorias: ["Compras"],
+    cuentas: ["Bfree Visa", "Cuenta BCP"],
+  });
+  assertEquals(response.status, 200);
+  const body = await response.json();
+  assertEquals(body.movimientos[0].cuenta, null);
 });

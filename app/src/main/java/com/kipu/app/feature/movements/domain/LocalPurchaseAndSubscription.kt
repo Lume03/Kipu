@@ -19,25 +19,30 @@ internal object LocalPurchaseAndSubscription {
     private val approximate = Regex("""\b(?:aproximadamente|aproximad[oa]s?|unos|unas|mas o menos|alrededor de|cerca de)\b""")
     private val interval = Regex("""\bcada (\d+) (dias?|semanas?|mes(?:es)?|anos?)\b""")
     private val monthlyDay = Regex("""\b(?:(?:todos\s+)?(cada|los)|el)(?: dia)? ([1-9]|[12]\d|3[01])\b(?: de cada mes|(?! de \p{L}))""")
-    private val weekly = Regex("""\b(?:semanal(?:mente)?|(?:cada|por) semana|a la semana|todas las semanas|todos los (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)s?)\b""")
-    private val monthly = Regex("""\b(?:mensual(?:mente)?|(?:cada|al|por) mes|todos los meses)\b""")
-    private val bimonthly = Regex("""\bbimestral(?:mente)?\b""")
-    private val quarterly = Regex("""\btrimestral(?:mente)?\b""")
-    private val semiannual = Regex("""\bsemestral(?:mente)?\b""")
-    private val annual = Regex("""\b(?:anual(?:mente)?|(?:cada|al|por) ano|todos los anos)\b""")
-    private val fortnightly = Regex("""\b(?:quincenal(?:mente)?|cada quincena)\b""")
-    private val subscription = Regex("""\b(?:suscripcion|pago recurrente|membresia)\b""")
+    private val weekly = Regex("""\b(?:semanal(?:es|mente)?|(?:cada|por) semana|a la semana|todas las semanas|todos los (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)s?)\b""")
+    private val monthly = Regex("""\b(?:mensual(?:es|mente)?|(?:cada|al|por) mes|todos los meses)\b""")
+    private val bimonthly = Regex("""\bbimestral(?:es|mente)?\b""")
+    private val quarterly = Regex("""\btrimestral(?:es|mente)?\b""")
+    private val semiannual = Regex("""\bsemestral(?:es|mente)?\b""")
+    private val annual = Regex("""\b(?:anual(?:es|mente)?|(?:cada|al|por) ano|todos los anos)\b""")
+    private val fortnightly = Regex("""\b(?:quincenal(?:es|mente)?|cada quincena)\b""")
+    private val subscription = Regex("""\b(?:suscripcion|suscribeme|suscribirme|suscribete|pago recurrente|membresia)\b""")
     private val ongoing = Regex("""\b(?:(?<!le )pago|abono|renuevo|doy|me (?:cobran|descuentan|pagan|depositan|abonan)|(?:recibo|cobro)(?=\s+(?:unos?\s+|unas?\s+)?(?:(?:s/|(?:us)?\$)\s*)?\d))\b""")
     private val income = Regex("""\b(?:me (?:pagan|depositan|abonan)|(?:recibo|cobro)(?=\s+(?:unos?\s+|unas?\s+)?(?:(?:s/|(?:us)?\$)\s*)?\d))\b""")
     private val paid = Regex("""\b(?:pague|abone|gaste)\b""")
     private val hasAmount = Regex("""\d""")
-    private val accountCue = Regex("""\b(?:(?:con|desde|(?:en|a) (?:mi |la )?cuenta(?: de)?) |en (?=(?:efectivo|cash|sencillo)\b))(.+?)(?=\s+(?:por $amountToken|en \d+ cuotas?|hoy\b|ayer\b|anteayer\b|desde el\b|sin interes|con interes|tea\b|tasa efectiva anual)|$)""")
+    private val accountCue = Regex("""\b(?:(?:con|desde|(?:en|a) (?:mi |la )?cuenta(?: de)?) |en (?=(?:efectivo|cash|sencillo)\b))(.+?)(?=\s+(?:por $amountToken|en \d+ cuotas?|en (?!(?:efectivo|cash|sencillo)\b)[a-z]|hoy\b|ayer\b|anteayer\b|desde el\b|sin interes|con interes|tea\b|tasa efectiva anual)|$)""")
     private val trailingInAccount = Regex("""\s+en (.+)$""")
+    private val months = listOf("enero", "febrero", "marzo", "abril", "mayo", "junio",
+        "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+    private val monthNames = months.joinToString("|")
+    private val dayMonth = Regex("""\b(?:el )?([1-9]|[12]\d|3[01]) de ($monthNames)(?: de (\d{4}))?\b""")
     private val dateCue = Regex("""\b(?:\d{4}-\d{2}-\d{2}|hoy|ayer|anteayer|anoche|manana)\b""")
     private val isoDate = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
     private val pastDay = Regex("""\bel (?:dia )?([1-9]|[12]\d|3[01])\b(?! de \p{L})""")
     private val ownService = Regex("""^tengo (.+?)\s+y\s+(?:pago|me cobran)\b""")
-    private val namePrefix = Regex("""^(?:(?:(?:quiero (?:registrar|crear|programar)|registra|crea|programa) )?(?:mi |la |una )?(?:suscripcion|membresia)(?: (?:a|de))?|pago recurrente|pago|pague|abone|gaste|doy|recibo(?=\s)|cobro(?=\s)|renuevo(?: (?:mi|el|la))?|me (?:cobran|descuentan|pagan|depositan|abonan))\b\s*""")
+    private val namePrefix = Regex("""^(?:(?:(?:quiero (?:registrar|crear|programar)|registra|crea|programa) )?(?:mi |la |una )?(?:suscripcion|membresia)(?: (?:a|de))?|suscribeme a|pago recurrente|pago|pague|abone|gaste|doy|recibo(?=\s)|cobro(?=\s)|renuevo(?: (?:mi|el|la))?|me (?:cobran|descuentan|pagan|depositan|abonan))\b\s*""")
+    private val extraCadence = Regex("""\b(?:mensual(?:es|mente)?|anual(?:es|mente)?|semanal(?:es|mente)?|quincenal(?:es|mente)?|cada (?:mes|semana|quincena|ano)|al (?:mes|ano)|por (?:mes|semana|ano))\b""")
     private val filler = Regex("""^(?:(?:de|del|por|para|el|la|los|las|es|debo|y|seria)\s+)+|\s+(?:(?:y )?(?:se repite|es|son|seria|sera|cuesta|vale|sale|de|por|el|con|total|dividido)\s*)+$""")
     private val cadenceContinuation = Regex("""^(?:(?:es|seria|sera|se repite) )?(?:mensual|semanal|anual|quincenal|cada\b)""")
 
@@ -107,7 +112,7 @@ internal object LocalPurchaseAndSubscription {
         val currency = parser.explicitCurrency(text)
         val paidDay = pastDay.find(withoutCadence).takeIf { previouslyPaid }
         val withoutPaidDay = paidDay?.let { withoutCadence.replaceRange(it.range, " ") } ?: withoutCadence
-        val amountBody = dateCue.replace(withoutPaidDay, " ").replace(approximate, " ").trim()
+        val amountBody = dateCue.replace(dayMonth.replace(withoutPaidDay, " "), " ").replace(approximate, " ").trim()
         val instrument = accountCue.find(amountBody)
         val directAccount = instrument?.value?.let {
             DraftAccountMatcher.find(it, context.accounts, type, currency).selected
@@ -121,11 +126,14 @@ internal object LocalPurchaseAndSubscription {
         val amountText = accountSpan?.let { amountBody.replaceRange(it.range, " ") } ?: amountBody
         val amount = parser.explicitAmount(amountText)
         val literal = ownService.find(amountText)?.groupValues?.get(1)
-            ?: amountSpan.replace(amountText, " ").replace(Regex("\\s+"), " ").trim()
+            ?: amountSpan.replace(amountText, " ")
+                .replace(extraCadence, " ")
+                .replace(Regex("\\s+"), " ").trim()
                 .replace(namePrefix, "").trim()
-                .replace(filler, "").replace(Regex("\\s+"), " ").trim(' ', ',', '.', ';', '?', '!')
+                .replace(filler, "").replace(filler, "")
+                .replace(Regex("\\s+"), " ").trim(' ', ',', '.', ';', '?', '!')
         val (merchant, suggestion) = merchant(literal, context, type)
-        val date = explicitDate(withoutCadence, context.today, parser) ?: paidDay?.groupValues?.get(1)?.toInt()?.let { day ->
+        val date = explicitDate(withoutCadence, context.today, parser, preferFuture = !previouslyPaid) ?: paidDay?.groupValues?.get(1)?.toInt()?.let { day ->
             (0L..2L).firstNotNullOfOrNull { offset ->
                 val month = YearMonth.from(context.today).minusMonths(offset)
                 day.takeIf { it <= month.lengthOfMonth() }?.let(month::atDay)?.takeIf { it <= context.today }
@@ -212,8 +220,22 @@ internal object LocalPurchaseAndSubscription {
                 ?.let(month::atDay)?.takeIf { it >= today }
         }
 
-    private fun explicitDate(text: String, today: LocalDate, parser: LocalRuleParser): LocalDate? =
+    private fun explicitDate(
+        text: String, today: LocalDate, parser: LocalRuleParser, preferFuture: Boolean = false,
+    ): LocalDate? =
         isoDate.find(text)?.value?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?: dayMonth.find(text)?.let { match ->
+                val day = match.groupValues[1].toInt()
+                val month = months.indexOf(match.groupValues[2]) + 1
+                val explicitYear = match.groupValues[3].toIntOrNull()
+                if (explicitYear != null) runCatching { LocalDate.of(explicitYear, month, day) }.getOrNull()
+                else {
+                    val thisYear = runCatching { LocalDate.of(today.year, month, day) }.getOrNull()
+                    if (preferFuture && thisYear != null && thisYear.isBefore(today)) {
+                        runCatching { LocalDate.of(today.year + 1, month, day) }.getOrNull()
+                    } else thisYear
+                }
+            }
             ?: parser.explicitDate(text, today)
             ?: today.plusDays(1).takeIf { Regex("""\bmanana\b""").containsMatchIn(text) }
 }

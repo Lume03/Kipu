@@ -8,14 +8,14 @@ internal object LocalIntentClassifier {
     private val amount = """(?:(?:s/|(?:us)?\$)\s*)?\d+(?:[.,]\d+)*(?: soles| dolares)?"""
     private val existingEntityMutation = Regex("""\b(?:(?:sube|baja|edita|cambia|modifica|elimina|borra|cancela|quita)\s+mi\s+(?:meta|presupuesto|suscripcion|deuda)|(?:abono|abone|retire|puse|meti)\s+.+?\s+(?:a|en|de)\s+mi\s+(?:meta|fondo))\b""")
     private val goal = Regex("""\b(?:(?:quiero |voy a |estoy )?(?:ahorrar|ahorrando|juntar|juntando|guardar|separar)(?: (?:plata|dinero))?(?: (?:unos? )?$amount)? para|quiero ahorrar|voy a ahorrar|estoy ahorrando|quiero juntar|voy a juntar|estoy juntando para|juntar para|guardar (?:plata|dinero) para|meta(?! ads\b)|plan de ahorro|objetivo de ahorro|armar un colchon|sueno con (?:comprarme|comprar|tener|ir|viajar|pagar|armar|hacer)|me gustaria (?:tener|comprarme|comprar|ahorrar|juntar|ir|viajar)|ojala (?:junte|juntar|ahorre|ahorrar|pueda (?:comprarme|comprar|tener|ahorrar|juntar|viajar)))\b|^(?:un )?fondo de emergencia\b|^(?:(?:quiero(?: (?:crear|hacer))?|crea|crear) (?:un )?|(?:un|mi|nuevo) )?plan(?: para\b|$)""")
-    private val budget = Regex("""\b(?:presupuesto|no (?:quiero )?gastar mas de|no pasarme de|tope (?:(?:diario|semanal|quincenal|mensual) )?de|fijar tope|limitar (?:mis )?gastos?|restringir (?:mis )?gastos?|controlar (?:mi |mis )?gastos?|(?:asignar|destinar) $amount (?:al mes|por mes|mensual(?:es)?|a la semana|por semana|semanal(?:es)?|por quincena|quincenal(?:es)?|al dia|diario)|limite de .+? (?:al mes|(?:a la|por) semana|al semana|al dia|por quincena|(?:diari[oa]s?|(?:semanal|quincenal|mensual)(?:es)?))|maximo .+? (?:al mes|mensual(?:es)?) (?:en|para))\b""")
+    private val budget = Regex("""\b(?:presupuesto|no (?:quiero )?gastar mas de|no pasarme de|(?:tope|limite) (?:(?:diario|semanal|quincenal|mensual) )?de|fijar tope|limitar (?:mis )?gastos?|restringir (?:mis )?gastos?|controlar (?:mi |mis )?gastos?|(?:asignar|destinar) $amount (?:al mes|por mes|mensual(?:es)?|a la semana|por semana|semanal(?:es)?|por quincena|quincenal(?:es)?|al dia|diario)|limite de .+? (?:al mes|(?:a la|por) semana|al semana|al dia|por quincena|(?:diari[oa]s?|(?:semanal|quincenal|mensual)(?:es)?))|maximo .+? (?:al mes|mensual(?:es)?) (?:en|para))\b""")
     internal val payableOpening = Regex("""\b(?:me presto|me prestaron|me (?:dio|dieron|otorgo|aprobo) (?:un )?prestamo|pedi prestado|quede debiendo|le debo|debo(?= $amount)|saque (?:un |el |otro )?prestamo)\b""")
     internal val receivableOpening = Regex("""\b(?:le preste|le fie|le adelante|me (?:lo |la |los |las )?deben?|me quedo debiendo)\b""")
     private val loan = Regex("""\bprestamos?\b""")
     private val installment = Regex("""\bcuotas?\b""")
     private val payment = Regex("""\b(?:pague|pago|abono|abone|amortice|amortizo|cancele|liquide|adelante)\b""")
     private val purchase = Regex("""\b(?:compre|gaste)\b""")
-    private val priorInstallments = Regex("""^ya (?:pague|abone) \d+ cuotas?\b""")
+    private val priorInstallments = Regex("""^ya (?:pague|abone|llevo|van) \d+(?: cuotas?)?\b""")
     internal val cardPayment = Regex("""\b(?:pago de |abono a |(?:pague|abone|cancele|liquide) (?:(?:$amount |(?:todo )?(?:mi |el )?(?:saldo|minimo|estado de cuenta) ))?(?:(?:de|a) )?)(?:(?:(?:mi|la) )?((?:[a-z]+ )?(?:tarjeta|visa|mastercard|amex|diners))|(?:mi|la) (\d{4})(?=\s+(?:por|desde|con|en)|$))\b""")
     internal val transfer = Regex("""\b(?:(?:pase(?! por\b)|movi)(?= (?:\S+\s+){0,4}(?:de|desde) (?:\S+\s+){1,4}a | (?:$amount )?(?:de|desde|a) )|mande(?= (?:\S+\s+){0,4}(?:de|desde) (?:\S+\s+){1,4}a )|(?:saque|retire)(?= .+? del cajero\b)|deposite(?= .+? (?:en|a) )|transferi|traspase)\b""")
     private val paidForOtherDebt = Regex("""\bme (?:lo|la|los|las) debe\b""")
@@ -75,7 +75,9 @@ internal object LocalIntentClassifier {
         val allowImplicitDebt = !isInstallmentMovement(text)
         val clauses = text.split(clause).map(String::trim)
         for ((index, part) in clauses.withIndex()) {
-            if (LocalIntent.DEUDA in kinds && priorInstallments.containsMatchIn(part)) continue
+            if ((LocalIntent.DEUDA in kinds || LocalIntent.COMPRA_EN_CUOTAS in kinds) &&
+                priorInstallments.containsMatchIn(part)
+            ) continue
             if (LocalIntent.META in kinds && goalInitialSavings.containsMatchIn(part)) continue
             val cadenceContinuation = clauses.getOrNull(index + 1)?.let(LocalPurchaseAndSubscription::isCadenceContinuation) == true
             val withCadence = if (cadenceContinuation) "$part ${clauses[index + 1]}" else part

@@ -8,9 +8,13 @@ import com.kipu.app.feature.movements.domain.model.MovementType
 internal object DraftAccountMatcher {
     private val payment = Regex("""\b(?:con|desde) (.+?)(?=\s+(?:gaste|pague|compre|recibi|cobre)\b|$)""")
     private val credit = word("credito", "crediticia")
-    private val card = word("tarjeta")
-    private val bank = word("debito", "cuenta bancaria")
+    private val card = word("tarjeta", "card")
+    private val savings = word("ahorro", "ahorros", "cuenta de ahorros", "la de ahorros")
+    private val bank = word("debito", "cuenta bancaria", "cuenta sueldo", "cuenta principal", "cuenta corriente", "cuenta de ahorros", "ahorros", "la de ahorros")
+    private val wallet = word("billetera", "billetera digital", "wallet")
     private val cash = word("efectivo", "cash", "sencillo")
+    private val foreignNetworks = setOf("visa", "mastercard", "amex", "diners", "discover")
+    private val foreignInstitutions = setOf("bcp", "bbva", "interbank", "scotiabank", "banbif", "pichincha", "falabella", "ripley", "bfree")
     private val yape = word("yape", "yapee", "yapeo", "yapeado", "yapeando", "yapear", "yapearon")
     private val plin = word("plin", "plinee", "plineo", "plineado", "plinearon")
     private val weekday = "lunes|martes|miercoles|jueves|viernes|sabado|domingo"
@@ -38,21 +42,43 @@ internal object DraftAccountMatcher {
         val options = accounts.filter { it.accepts(type) && (currency == null || currency == it.currency) }
         val cards = options.filter { it.isCredit }
         val cashOptions = options.filter { it.accountType == AccountType.CASH }
+        val wallets = options.filter { it.accountType == AccountType.DIGITAL_WALLET }
+        val savingsAccounts = options.filter { it.accountType == AccountType.SAVINGS }
         val banks = options.filter { it.accountType == AccountType.BANK || it.accountType == AccountType.SAVINGS }
         val byName = options.mapNotNull { option -> nameScore(query, option)?.let { option to it } }
         val named = best(byName)
         val creditOnly = credit.containsMatchIn(query)
         val debitOnly = bank.containsMatchIn(query) || query == "cuenta"
+        val savingsOnly = savings.containsMatchIn(query)
         val genericCard = query in setOf("tarjeta", "tarjeta de credito", "tarjeta credito", "credito")
+        val ownedNetworks = cards.mapNotNull { it.network?.let(::normalize) }.toSet()
+        val ownedInstitutions = options.flatMap { listOfNotNull(it.name, it.issuer) + it.aliases }
+            .map(::normalize).toSet()
+        val foreignCardMention = foreignNetworks.any { has(query, it) && it !in ownedNetworks } ||
+            foreignInstitutions.any { inst -> has(query, inst) && cards.none { has(normalize(it.name), inst) || normalize(it.issuer.orEmpty()) == inst } }
+        val foreignBankMention = foreignInstitutions.any { inst ->
+            has(query, inst) && ownedInstitutions.none { has(it, inst) }
+        }
         val chosen = when {
             digits.isNotEmpty() -> selectCards(query, cards.filter { it.lastFour in digits })
-            creditOnly || genericCard -> selectCards(query, cards).ifEmpty { cards.takeIf { genericCard }.orEmpty() }
-            card.containsMatchIn(query) && !debitOnly -> selectCards(query, cards).ifEmpty { named.filterNot { it.isCredit } }
+            creditOnly || genericCard -> selectCards(query, cards).ifEmpty {
+                cards.takeIf { (genericCard || !foreignCardMention) }.orEmpty()
+            }
+            card.containsMatchIn(query) && !debitOnly -> selectCards(query, cards).ifEmpty {
+                named.filterNot { it.isCredit }.ifEmpty {
+                    cards.takeIf { !foreignCardMention }.orEmpty()
+                }
+            }
             debitOnly -> best(byName.filter { (account, _) -> account in banks }).ifEmpty {
-                banks.takeIf { query in setOf("debito", "tarjeta de debito", "cuenta", "cuenta bancaria") }.orEmpty()
+                when {
+                    foreignBankMention -> emptyList()
+                    savingsOnly -> savingsAccounts.ifEmpty { banks }
+                    else -> banks
+                }
             }
             yape.containsMatchIn(query) -> namedWallets(options, "yape")
             plin.containsMatchIn(query) -> namedWallets(options, "plin")
+            wallet.containsMatchIn(query) -> best(byName.filter { (account, _) -> account in wallets }).ifEmpty { wallets }
             cash.containsMatchIn(query) -> best(byName.filter { (account, _) -> account in cashOptions })
                 .ifEmpty { cashOptions }
             else -> {
@@ -70,14 +96,22 @@ internal object DraftAccountMatcher {
                 }
             }
         }
-        val numericNames = chosen.flatMap { listOf(it.name) + it.aliases }.map(::normalize)
+        val explicitCashInText = Regex("""\ben\s+(?:efectivo|cash|sencillo)\b""")
+        val chosenFinal = chosen.ifEmpty {
+            if (segment != null && explicitCashInText.containsMatchIn(text)) {
+                cashOptions
+            } else {
+                emptyList()
+            }
+        }
+        val numericNames = chosenFinal.flatMap { listOf(it.name) + it.aliases }.map(::normalize)
             .filter { it.any(Char::isDigit) }.distinct()
         val offset = segment?.range?.first ?: 0
         val amountText = identifiers.distinct().fold(text) { remaining, range ->
             remaining.replaceRange((range.first + offset)..(range.last + offset), "    ")
         }
         val withoutNames = numericNames.fold(amountText) { remaining, name -> word(name).replace(remaining, " ") }
-        return Match(chosen.distinctBy { it.id }, withoutNames)
+        return Match(chosenFinal.distinctBy { it.id }, withoutNames)
     }
 
     private fun selectCards(query: String, cards: List<DraftAccount>): List<DraftAccount> {
