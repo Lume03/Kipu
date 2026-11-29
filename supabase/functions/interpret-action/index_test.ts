@@ -71,6 +71,7 @@ const debt = {
 const subscription = {
   comercio: "Claude",
   comercio_dicho: "Claude",
+  dominio_sugerido: null,
   monto: 80,
   aproximado: true,
   cuenta: null,
@@ -657,6 +658,7 @@ Deno.test("a debt discards a past due date and future movements collapse to sin_
       nota: null,
       comercio: null,
       comercio_dicho: null,
+      dominio_sugerido: null,
       producto: null,
       confianza: 0.9,
     }]),

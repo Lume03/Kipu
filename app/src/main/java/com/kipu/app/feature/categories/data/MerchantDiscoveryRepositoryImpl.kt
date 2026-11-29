@@ -20,7 +20,14 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
-internal data class DiscoveryRequest(val action: String, val query: String? = null, val internet: Boolean = false, val domain: String? = null, val name: String? = null)
+internal data class DiscoveryRequest(
+    val action: String,
+    val query: String? = null,
+    val internet: Boolean = false,
+    val domain: String? = null,
+    val name: String? = null,
+    val suggestedDomain: String? = null,
+)
 @Serializable
 internal data class CandidateDto(val name: String, val domain: String, @SerialName("logo_url") val logoUrl: String? = null, val alreadyInCatalog: Boolean = false, val merchantId: String? = null, val query: String)
 @Serializable
@@ -34,6 +41,43 @@ class MerchantDiscoveryRepositoryImpl @Inject constructor(
     private val sessions: AuthenticatedSessionProvider,
     private val dao: MerchantCatalogDao,
 ) : MerchantDiscoveryRepository {
+    private data class CachedSearch(
+        val candidates: List<MerchantSearchCandidate>,
+        val expiresAtMs: Long,
+    )
+
+    private val cacheLock = Any()
+    private var cacheOwnerId: String? = null
+    private val recentSearches = object : LinkedHashMap<String, CachedSearch>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedSearch>?): Boolean = size > MAX_CACHE_ENTRIES
+    }
+
+    private fun readCache(ownerId: String, key: String, nowMs: Long): List<MerchantSearchCandidate>? = synchronized(cacheLock) {
+        if (cacheOwnerId != ownerId) {
+            recentSearches.clear()
+            cacheOwnerId = ownerId
+            return null
+        }
+        val entry = recentSearches[key] ?: return null
+        if (entry.expiresAtMs <= nowMs) {
+            recentSearches.remove(key)
+            return null
+        }
+        entry.candidates
+    }
+
+    private fun writeCache(ownerId: String, key: String, candidates: List<MerchantSearchCandidate>, nowMs: Long) = synchronized(cacheLock) {
+        if (cacheOwnerId != ownerId) {
+            recentSearches.clear()
+            cacheOwnerId = ownerId
+        }
+        recentSearches[key] = CachedSearch(candidates, nowMs + CACHE_TTL_MS)
+    }
+
+    private fun clearCache() = synchronized(cacheLock) {
+        recentSearches.clear()
+    }
+
     private suspend fun request(request: DiscoveryRequest): DiscoveryResponse {
         val session = sessions.currentSession() ?: error("Inicia sesi\u00f3n para continuar")
         try {
@@ -59,16 +103,34 @@ class MerchantDiscoveryRepositoryImpl @Inject constructor(
         } catch (e: CancellationException) { throw e
         } catch (e: IOException) { throw IllegalStateException("Necesitas conexi\u00f3n a internet para buscar o crear un comercio", e) }
     }
-    override suspend fun searchInternet(query: String): List<MerchantSearchCandidate> =
-        request(DiscoveryRequest("search", query = query, internet = true)).candidates.map {
+    override suspend fun searchInternet(query: String, suggestedDomain: String?): List<MerchantSearchCandidate> {
+        val session = sessions.currentSession() ?: error("Inicia sesi\u00f3n para continuar")
+        val ownerId = session.userId.toString()
+        val normQuery = query.trim().replace(Regex("\\s+"), " ").lowercase()
+        val cleanDomain = suggestedDomain?.trim()?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotBlank() }
+        val key = "$normQuery|${cleanDomain.orEmpty()}"
+        val now = System.currentTimeMillis()
+        readCache(ownerId, key, now)?.let { return it }
+        // If we already cached this query with a different/null domain and it already contains cleanDomain, reuse it.
+        if (cleanDomain != null) {
+            readCache(ownerId, "$normQuery|", now)?.takeIf { list ->
+                list.any { it.domain.equals(cleanDomain, ignoreCase = true) }
+            }?.let { return it }
+        }
+        val candidates = request(
+            DiscoveryRequest("search", query = query, internet = true, suggestedDomain = cleanDomain),
+        ).candidates.map {
             MerchantSearchCandidate(it.name, it.domain, it.logoUrl?.takeIf { url ->
                 runCatching { java.net.URI(url).let { u -> u.scheme == "https" && u.host == "img.logo.dev" && u.userInfo == null && u.port == -1 } }.getOrDefault(false)
             }, it.alreadyInCatalog, it.merchantId, it.query)
         }
+        writeCache(ownerId, key, candidates, System.currentTimeMillis())
+        return candidates
+    }
     override suspend fun add(candidate: MerchantSearchCandidate): MerchantCatalogEntry =
-        persist(request(DiscoveryRequest("add", query = candidate.query, domain = candidate.domain)))
+        persist(request(DiscoveryRequest("add", query = candidate.query, domain = candidate.domain))).also { clearCache() }
     override suspend fun createPrivate(name: String): MerchantCatalogEntry =
-        persist(request(DiscoveryRequest("private", name = name)))
+        persist(request(DiscoveryRequest("private", name = name))).also { clearCache() }
     private suspend fun persist(response: DiscoveryResponse): MerchantCatalogEntry {
         val dto = checkNotNull(response.merchant) { "Respuesta de comercio incompleta" }
         val session = sessions.currentSession() ?: error("Inicia sesi\u00f3n para continuar")
@@ -85,5 +147,10 @@ class MerchantDiscoveryRepositoryImpl @Inject constructor(
             dto.isActive, dto.defaultCategoryId?.let(::CategoryId), dto.priority, dto.logoKey, dto.brandColor,
             MerchantLogoUrlResolver.resolve(BuildConfig.SUPABASE_URL, dto.logoPath),
             MerchantLogoUrlResolver.resolve(BuildConfig.SUPABASE_URL, dto.logoDarkPath), dto.domain)
+    }
+
+    private companion object {
+        const val MAX_CACHE_ENTRIES = 100
+        const val CACHE_TTL_MS = 15L * 60L * 1000L
     }
 }

@@ -27,6 +27,7 @@ const movement = {
   nota: "Cebiche",
   comercio: null,
   comercio_dicho: null,
+  dominio_sugerido: null,
   producto: null,
   confianza: 0.9,
 };
@@ -557,4 +558,45 @@ Deno.test("foreign bank or card network mention discards mismatched user account
   assertEquals(response.status, 200);
   const body = await response.json();
   assertEquals(body.movimientos[0].cuenta, null);
+});
+
+Deno.test("dominio_sugerido is normalized, rejected when malformed, and omitted without merchant", async () => {
+  const valid = harness([JSON.stringify({
+    movimientos: [{
+      ...movement,
+      comercio: "Crisol",
+      comercio_dicho: "Crisol",
+      dominio_sugerido: "WWW.CRISOL.COM.PE",
+    }],
+  })]);
+  const r1 = await (await valid.request("POST", {
+    ...input,
+    texto: "Gaste 59 en Crisol con efectivo",
+  })).json();
+  assertEquals(r1.movimientos[0].dominio_sugerido, "crisol.com.pe");
+
+  const malformed = harness([JSON.stringify({
+    movimientos: [{
+      ...movement,
+      comercio: "Crisol",
+      comercio_dicho: "Crisol",
+      dominio_sugerido: "https://crisol.com.pe/libros",
+    }],
+  })]);
+  const r2 = await (await malformed.request("POST", {
+    ...input,
+    texto: "Gaste 59 en Crisol con efectivo",
+  })).json();
+  assertEquals(r2.movimientos[0].dominio_sugerido, null);
+
+  const noMerchant = harness([JSON.stringify({
+    movimientos: [{
+      ...movement,
+      comercio: null,
+      comercio_dicho: null,
+      dominio_sugerido: "crisol.com.pe",
+    }],
+  })]);
+  const r3 = await (await noMerchant.request("POST", input)).json();
+  assertEquals(r3.movimientos[0].dominio_sugerido, null);
 });

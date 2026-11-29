@@ -6,9 +6,14 @@ import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.navigation.ActionDraftHandoff
 import com.kipu.app.core.session.SessionCoordinator
+import com.kipu.app.feature.categories.data.sync.MerchantLogoPrefetcher
+import com.kipu.app.feature.categories.data.sync.MerchantPublishRetryScheduler
+import com.kipu.app.feature.categories.data.sync.NoOpMerchantLogoPrefetcher
+import com.kipu.app.feature.categories.data.sync.NoOpMerchantPublishRetryScheduler
 import com.kipu.app.feature.categories.domain.CategoriesRepository
 import com.kipu.app.feature.categories.domain.CategoryRules
 import com.kipu.app.feature.categories.domain.MerchantAliasRules
+import com.kipu.app.feature.categories.domain.MerchantCandidateRanker
 import com.kipu.app.feature.categories.domain.MerchantDiscoveryRepository
 import com.kipu.app.feature.categories.domain.MerchantSearchCandidate
 import com.kipu.app.feature.categories.domain.model.MerchantId
@@ -35,8 +40,10 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -89,6 +96,8 @@ class TextMovementViewModel @Inject constructor(
     private val discovery: MerchantDiscoveryRepository,
     private val saveMerchantAliasRule: SaveMerchantAliasRule,
     private val actionDraftHandoff: ActionDraftHandoff,
+    private val logoPrefetcher: MerchantLogoPrefetcher = NoOpMerchantLogoPrefetcher,
+    private val publishRetryScheduler: MerchantPublishRetryScheduler = NoOpMerchantPublishRetryScheduler,
 ) : ViewModel() {
     private val _state = MutableStateFlow(TextMovementState())
     internal val state = _state.asStateFlow()
@@ -159,16 +168,50 @@ class TextMovementViewModel @Inject constructor(
         _state.update { it.copy(busy = true, error = null, interpretationStatus = InterpretationStatus.LOCAL,
             aiQuota = null, requestingAi = false) }
         interpreting = viewModelScope.launch {
+            val prefetched = LinkedHashMap<String, Deferred<List<MerchantSearchCandidate>?>>()
             try {
                 val context = store.loadContext(user)
                 if (user != owner) return@launch
                 val result = interpretation.interpret(user, current.phrase, context, onRequestingAi = {
-                    if (user == owner) _state.update { it.copy(requestingAi = true) }
+                    if (user == owner) {
+                        _state.update { it.copy(requestingAi = true) }
+                        // Kick off Logo.dev search in parallel with Gemini as soon as local rules know a merchant name.
+                        val localPreview = runCatching { parser.parse(current.phrase, context) }.getOrDefault(emptyList())
+                        localPreview.forEach { localDraft ->
+                            val query = localDraft.merchantProvisionalText?.trim()
+                            if (localDraft.merchantId == null && localDraft.merchantSuggestion == null &&
+                                query != null && query.length in 2..60 && !sensitiveMerchant.containsMatchIn(query)
+                            ) {
+                                val key = CategoryRules.normalizeText(query)
+                                if (key.isNotBlank() && key !in prefetched) {
+                                    prefetched[key] = async {
+                                        merchantLookup { discovery.searchInternet(query) }?.also { items ->
+                                            val previewRank = MerchantCandidateRanker.rank(
+                                                query = query,
+                                                candidates = items,
+                                                currency = localDraft.currency,
+                                                categoryHint = context.categories.firstOrNull { it.id == localDraft.categoryId }?.name
+                                                    ?: localDraft.note,
+                                            )
+                                            logoPrefetcher.prefetch(previewRank.autoSelected?.logoUrl ?: previewRank.ranked.firstOrNull()?.logoUrl)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }) { user == owner }
-                if (user != owner) return@launch
+                if (user != owner) {
+                    prefetched.values.forEach { it.cancel() }
+                    return@launch
+                }
                 val drafts = result.drafts.map { draft ->
-                    if (draft.merchantId == null && draft.merchantProvisionalText == null) draft
-                    else draft.copy(merchantDiscovery = DraftMerchantDiscovery.Searching)
+                    if (draft.merchantId == null && draft.merchantProvisionalText == null) {
+                        draft
+                    } else {
+                        val ready = resolveFromCompletedPrefetch(draft, context, prefetched)
+                        draft.copy(merchantDiscovery = ready ?: DraftMerchantDiscovery.Searching)
+                    }
                 }
                 discovering = CoroutineScope(
                     viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]),
@@ -181,11 +224,13 @@ class TextMovementViewModel @Inject constructor(
                         interpretationStatus = result.status,
                         aiQuota = result.quota.takeIf { result.status == InterpretationStatus.AI })
                 }
-                discoverMerchants(user, drafts)
+                discoverMerchants(user, drafts, context, prefetched)
                 if (action is ActionProposal.Draft) verifyActionMerchant(user, action)
             } catch (error: CancellationException) {
+                prefetched.values.forEach { it.cancel() }
                 throw error
             } catch (_: Exception) {
+                prefetched.values.forEach { it.cancel() }
                 if (user == owner) _state.update { it.copy(error = TextMovementError.LOAD_FAILED) }
             } finally {
                 if (user == owner) _state.update { it.copy(busy = false, requestingAi = false) }
@@ -312,15 +357,37 @@ class TextMovementViewModel @Inject constructor(
         }
     }
 
-    private fun discoverMerchants(user: String, drafts: List<MovementDraft>) {
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun resolveFromCompletedPrefetch(
+        draft: MovementDraft,
+        context: MovementDraftContext,
+        prefetched: Map<String, Deferred<List<MerchantSearchCandidate>?>>,
+    ): DraftMerchantDiscovery? {
+        if (draft.merchantId != null || draft.merchantSuggestion != null) return null
+        val query = draft.merchantProvisionalText?.trim() ?: return null
+        val key = CategoryRules.normalizeText(query)
+        val deferred = prefetched[key]?.takeIf { it.isCompleted && !it.isCancelled } ?: return null
+        val candidates = runCatching { deferred.getCompleted() }.getOrNull() ?: return null
+        val suggested = draft.merchantSuggestedDomain
+        // If AI suggested a domain not present in the prefetched results, let discoverMerchants verify it via server.
+        if (suggested != null && candidates.none { it.domain.equals(suggested, ignoreCase = true) }) return null
+        return rankCandidatesForDraft(query, candidates, draft, context)
+    }
+
+    private fun discoverMerchants(
+        user: String,
+        drafts: List<MovementDraft>,
+        context: MovementDraftContext,
+        prefetched: Map<String, Deferred<List<MerchantSearchCandidate>?>> = emptyMap(),
+    ) {
         val review = discovering ?: return
         drafts.filter { it.merchantDiscovery == DraftMerchantDiscovery.Searching }
             .distinctBy { Triple(it.merchantId, it.merchantProvisionalText, it.merchantSuggestion) }
             .forEach { original -> review.launch {
                 val suggestion = original.merchantSuggestion?.let {
-                    if (it.verified) it else merchantLookup { verifyMerchantSuggestion(it) }
+                    if (it.verified) it else merchantLookup { verifyMerchantSuggestion(it, original.merchantSuggestedDomain) }
                 }
-                val result = if (suggestion == null) merchantLookup { lookupMerchant(original) } else null
+                val result = if (suggestion == null) merchantLookup { lookupMerchant(original, context, prefetched) } else null
                 if (owner == user) _state.update { current ->
                     current.copy(drafts = current.drafts.map { draft ->
                         if (draft.merchantDiscovery == DraftMerchantDiscovery.Searching &&
@@ -341,7 +408,10 @@ class TextMovementViewModel @Inject constructor(
         null
     }
 
-    private suspend fun verifyMerchantSuggestion(suggestion: DraftMerchantSuggestion): DraftMerchantSuggestion? {
+    private suspend fun verifyMerchantSuggestion(
+        suggestion: DraftMerchantSuggestion,
+        suggestedDomain: String? = null,
+    ): DraftMerchantSuggestion? {
         val name = suggestion.name
         val normalized = CategoryRules.normalizeText(name)
         if (normalized.isBlank()) return null
@@ -362,38 +432,85 @@ class TextMovementViewModel @Inject constructor(
         if (name.length !in 2..60 || sensitiveMerchant.containsMatchIn(name)) return null
         // Logo.dev often lists several companies under one brand name ("JVC" → jvc.com, jvc-america.com…).
         // Prefer the domain named after the brand, then the provider's top-ranked exact name.
-        val results = discovery.searchInternet(name)
+        val results = if (suggestedDomain != null) {
+            discovery.searchInternet(name, suggestedDomain)
+        } else {
+            discovery.searchInternet(name)
+        }
         val exactNamed = results.filter { CategoryRules.normalizeText(it.name) == normalized }
         val named = exactNamed.ifEmpty {
             results.filter { MerchantPhonetics.matchesVerifiedBrand(name, it.name) }
                 .sortedByDescending { CategoryRules.normalizeText(it.name).length }
         }
+        val ranked = MerchantCandidateRanker.rank(
+            query = name,
+            candidates = named,
+            suggestedDomain = suggestedDomain,
+        ).ranked
         val compact = normalized.replace(" ", "")
-        val candidate = named.firstOrNull { it.domain.substringBefore('.').equals(compact, ignoreCase = true) }
-            ?: named.firstOrNull { candidate ->
+        val candidate = ranked.firstOrNull { suggestedDomain != null && it.domain.equals(suggestedDomain, ignoreCase = true) }
+            ?: ranked.firstOrNull { it.domain.substringBefore('.').equals(compact, ignoreCase = true) }
+            ?: ranked.firstOrNull { candidate ->
                 val clean = CategoryRules.normalizeText(candidate.name).replace(" ", "")
                 clean.length >= 4 && candidate.domain.substringBefore('.').equals(clean, ignoreCase = true)
             }
-            ?: named.firstOrNull() ?: return null
+            ?: ranked.firstOrNull() ?: return null
+        logoPrefetcher.prefetch(candidate.logoUrl)
         return suggestion.copy(name = candidate.name, candidate = candidate)
     }
 
-    private suspend fun lookupMerchant(draft: MovementDraft): DraftMerchantDiscovery? {
+    private suspend fun lookupMerchant(
+        draft: MovementDraft,
+        context: MovementDraftContext,
+        prefetched: Map<String, Deferred<List<MerchantSearchCandidate>?>>,
+    ): DraftMerchantDiscovery? {
         val known = draft.merchantId?.let { categories.getMerchantById(MerchantId(it)) }
         if (draft.merchantId != null && (known?.domain == null || known.logoUrl != null ||
                 known.logoDarkUrl != null || known.logoKey != null)) return null
         val query = known?.name ?: draft.merchantProvisionalText ?: return null
         if (query.length !in 2..60 || sensitiveMerchant.containsMatchIn(query)) return null
-        val candidates = discovery.searchInternet(query)
+        val suggested = draft.merchantSuggestedDomain
+        val key = CategoryRules.normalizeText(query)
+        val prefetchedCandidates = if (known == null) {
+            prefetched[key]?.let { deferred -> runCatching { deferred.await() }.getOrNull() }
+        } else null
+        val candidates = if (prefetchedCandidates != null &&
+            (suggested == null || prefetchedCandidates.any { it.domain.equals(suggested, ignoreCase = true) })
+        ) {
+            prefetchedCandidates
+        } else if (suggested != null) {
+            discovery.searchInternet(query, suggested)
+        } else {
+            discovery.searchInternet(query)
+        }
         if (known != null) {
             return candidates.singleOrNull { it.domain == known.domain && it.merchantId == known.id.value }
-                ?.let { DraftMerchantDiscovery.Selected(it) }
+                ?.let {
+                    logoPrefetcher.prefetch(it.logoUrl)
+                    DraftMerchantDiscovery.Selected(it)
+                }
         }
+        return rankCandidatesForDraft(query, candidates, draft, context)
+    }
+
+    private fun rankCandidatesForDraft(
+        query: String,
+        candidates: List<MerchantSearchCandidate>,
+        draft: MovementDraft,
+        context: MovementDraftContext,
+    ): DraftMerchantDiscovery {
         if (candidates.isEmpty()) return DraftMerchantDiscovery.Private
-        val candidate = candidates.singleOrNull()?.takeIf {
-            it.logoUrl != null && CategoryRules.normalizeText(it.name) == CategoryRules.normalizeText(query)
-        }
-        return candidate?.let { DraftMerchantDiscovery.Selected(it) } ?: DraftMerchantDiscovery.Choices(candidates)
+        val categoryName = context.categories.firstOrNull { it.id == draft.categoryId }?.name ?: draft.note
+        val ranking = MerchantCandidateRanker.rank(
+            query = query,
+            candidates = candidates,
+            currency = draft.currency,
+            categoryHint = categoryName,
+            suggestedDomain = draft.merchantSuggestedDomain,
+        )
+        logoPrefetcher.prefetch(ranking.autoSelected?.logoUrl ?: ranking.ranked.firstOrNull()?.logoUrl)
+        return ranking.autoSelected?.let { DraftMerchantDiscovery.Selected(it) }
+            ?: DraftMerchantDiscovery.Choices(ranking.ranked)
     }
 
     internal fun chooseMerchantLogo(index: Int, candidate: MerchantSearchCandidate, confirmedAlias: String? = null) = updateDraft(index) {
@@ -464,10 +581,18 @@ class TextMovementViewModel @Inject constructor(
         _state.update { it.copy(busy = true, error = null) }
         saving = viewModelScope.launch {
             try {
-                val drafts = current.drafts.map { draft ->
+                val deferredPublishes = mutableListOf<Pair<Int, MerchantSearchCandidate>>()
+                val drafts = current.drafts.mapIndexed { index, draft ->
                     check(owner == user)
                     val merchant = when (val choice = draft.merchantDiscovery) {
-                        is DraftMerchantDiscovery.Selected -> discovery.add(choice.candidate)
+                        is DraftMerchantDiscovery.Selected -> try {
+                            discovery.add(choice.candidate)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            deferredPublishes += index to choice.candidate
+                            null // Save movement with provisional text and retry global publication in background.
+                        }
                         DraftMerchantDiscovery.Private -> try {
                             discovery.createPrivate(requireNotNull(draft.merchantProvisionalText))
                         } catch (error: CancellationException) {
@@ -477,14 +602,29 @@ class TextMovementViewModel @Inject constructor(
                         }
                         else -> null
                     }
-                    if (merchant == null) draft else draft.copy(
-                        merchantId = merchant.id.value, merchantProvisionalText = null, merchantDiscovery = null,
-                    )
+                    val selectedChoice = draft.merchantDiscovery as? DraftMerchantDiscovery.Selected
+                    when {
+                        merchant != null -> draft.copy(
+                            merchantId = merchant.id.value, merchantProvisionalText = null, merchantDiscovery = null,
+                        )
+                        selectedChoice != null -> draft.copy(
+                            merchantId = null,
+                            merchantProvisionalText = selectedChoice.candidate.name,
+                            merchantDiscovery = null,
+                        )
+                        else -> draft
+                    }
                 }
                 check(owner == user)
                 _state.update { it.copy(drafts = drafts) }
                 val ids = store.save(user, drafts, allowDuplicate, current.captureSource)
                 if (user != owner) return@launch
+                deferredPublishes.forEach { (draftIndex, candidate) ->
+                    val movementId = ids.getOrNull(draftIndex) ?: return@forEach
+                    runCatching {
+                        publishRetryScheduler.schedule(user, movementId, drafts[draftIndex].categoryId, candidate)
+                    }
+                }
                 _state.update { it.copy(submitted = true, possibleDuplicate = false) }
                 val notice = TextMovementUndo(user, ids, current.captureSource)
                 expiry?.cancel()

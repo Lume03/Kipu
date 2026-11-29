@@ -195,6 +195,7 @@ class MovementInterpretation @Inject constructor(
                         merchantId = merchantId,
                         merchantProvisionalText = (merchantSuggestion?.spoken ?: provisional).takeIf { merchantId == null },
                         merchantSuggestion = merchantSuggestion,
+                        merchantSuggestedDomain = suggestion.dominio_sugerido.takeIf { merchantId == null && useAiMerchant },
                     )
                 }.filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() ||
                     it.accountId != null || it.accountAlternatives.isNotEmpty() }

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kipu.app.feature.categories.domain.MerchantCandidateRanker
 import com.kipu.app.feature.categories.domain.MerchantSearchCandidate
 import com.kipu.app.ui.theme.rememberKipuColors
 
@@ -235,7 +236,7 @@ private fun MerchantCandidateItem(
                     color = kipuColors.inkPrimary,
                 )
                 Text(
-                    text = if (candidate.alreadyInCatalog) "${candidate.domain} · Ya está en tu catálogo" else candidate.domain,
+                    text = MerchantCandidateRanker.formatDomainWithCountry(candidate.domain, candidate.alreadyInCatalog),
                     style = MaterialTheme.typography.bodySmall,
                     color = kipuColors.inkSecondary,
                 )

@@ -84,7 +84,7 @@ class MerchantPickerDiscoveryTest {
         coVerify(exactly = 0) { discovery.searchInternet(any()) }
         compose.onNodeWithTag("merchant_search_internet").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("merchant_candidate_shop.pe").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("shop.pe").assertExists()
+        compose.onNodeWithText("shop.pe · Perú").assertExists()
         compose.onNodeWithTag("merchant_logo_attribution").assertTextEquals("Logos por Logo.dev")
         compose.onNodeWithTag("merchant_candidate_shop.pe").performClick()
         compose.waitUntil(5_000) { selected != null }
@@ -100,7 +100,7 @@ class MerchantPickerDiscoveryTest {
         compose.onNodeWithTag("merchant_search_input").performTextInput("Tamb")
         compose.onNodeWithTag("merchant_search_internet").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("merchant_candidate_tambo.pe").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("tambo.pe · Ya está en tu catálogo").assertExists()
+        compose.onNodeWithText("tambo.pe · Perú · Ya está en tu catálogo").assertExists()
         compose.onNodeWithTag("merchant_candidate_tambo.pe").performClick()
         assertEquals(tambo, selected)
         coVerify(exactly = 0) { discovery.add(any()) }

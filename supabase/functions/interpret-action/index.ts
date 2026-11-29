@@ -1,4 +1,5 @@
 import {
+  cleanDomain,
   cleanLabel,
   confidence,
   createMovementAiHandler,
@@ -163,6 +164,7 @@ const debt = objectField({
 const subscription = objectField({
   comercio: shortName,
   comercio_dicho: shortName,
+  dominio_sugerido: { ...label, maxLength: 100 },
   monto: amount,
   aproximado: { type: "BOOLEAN" },
   cuenta: label,
@@ -586,13 +588,18 @@ function validateSubscription(value: unknown, payload: ActionInput) {
     income ? "exclude" : undefined,
   );
   const explicitDate = payload.texto.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
+  const merchant = groundedMerchant(
+    value.comercio_dicho,
+    value.comercio,
+    ` ${text} `,
+    true,
+  );
   return {
-    ...groundedMerchant(
-      value.comercio_dicho,
-      value.comercio,
-      ` ${text} `,
-      true,
-    ),
+    ...merchant,
+    dominio_sugerido:
+      merchant.comercio !== null || merchant.comercio_sugerido !== null
+        ? cleanDomain(value.dominio_sugerido)
+        : null,
     monto: value.monto,
     aproximado:
       /\b(?:aproximadamente|aproximad[oa]s?|unos|unas|mas o menos|alrededor de)\b/

@@ -518,6 +518,70 @@ class TextMovementViewModelTest {
         assertEquals(MovementSource.VOICE, viewModel.undo.value?.captureSource)
     }
 
+    @Test
+    fun failedGlobalMerchantAddStillSavesMovementWithProvisionalTextAndSchedulesRetry() = runTest {
+        val retryScheduler = mockk<com.kipu.app.feature.categories.data.sync.MerchantPublishRetryScheduler>(relaxed = true)
+        val prefetcher = mockk<com.kipu.app.feature.categories.data.sync.MerchantLogoPrefetcher>(relaxed = true)
+        val parser = LocalRuleParser()
+        val vm = TextMovementViewModel(
+            session, store, parser, interpretation, categories,
+            SetMerchantCategoryPreference(categories), discovery, SaveMerchantAliasRule(categories), handoff,
+            logoPrefetcher = prefetcher, publishRetryScheduler = retryScheduler,
+        )
+        val logo = MerchantSearchCandidate("Crepier", "crepier.pe", "https://img.logo.dev/crepier.pe", query = "crepier")
+        coEvery { discovery.searchInternet("Crepier") } returns listOf(logo)
+        coEvery { discovery.add(logo) } throws IllegalStateException("offline")
+        coEvery { store.save(ownerId, any(), false, MovementSource.TEXT) } returns listOf("mov-1")
+
+        vm.changePhrase("Gasté 189 en una mochila crepier con efectivo")
+        vm.interpret()
+        runCurrent()
+        verify(atLeast = 1) { prefetcher.prefetch("https://img.logo.dev/crepier.pe") }
+        vm.updateDraft(0) { it.copy(categoryId = "food") }
+        vm.save()
+        runCurrent()
+
+        assertTrue(vm.state.value.submitted)
+        coVerify(exactly = 1) {
+            store.save(ownerId, match {
+                it.single().merchantId == null && it.single().merchantProvisionalText == "Crepier"
+            }, false, MovementSource.TEXT)
+        }
+        verify(exactly = 1) { retryScheduler.schedule(ownerId, "mov-1", "food", logo) }
+    }
+
+    @Test
+    fun parallelPrefetchDuringAiResolvesLogoImmediatelyWhenReviewOpens() = runTest {
+        val phrase = "Gasté 59 en Crisol con efectivo"
+        val aiResponse = CompletableDeferred<MovementInterpretationResult>()
+        val crisolPe = MerchantSearchCandidate("Crisol", "crisol.com.pe", "https://img.logo.dev/crisol.com.pe", query = "crisol")
+        val elCrisol = MerchantSearchCandidate("El Crisol", "elcrisol.net", "https://img.logo.dev/elcrisol.net", query = "crisol")
+        coEvery { discovery.searchInternet("Crisol") } returns listOf(elCrisol, crisolPe)
+        coEvery { interpretation.interpret(ownerId, phrase, textDraftTestContext, any(), any()) } coAnswers {
+            arg<() -> Unit>(3).invoke()
+            aiResponse.await()
+        }
+
+        interpret(phrase)
+        runCurrent()
+        // Merchant search already ran in parallel while AI was still pending!
+        coVerify(exactly = 1) { discovery.searchInternet("Crisol") }
+
+        val parsed = LocalRuleParser().parse(phrase, textDraftTestContext).single().copy(
+            categoryId = "food",
+            merchantSuggestedDomain = "crisol.com.pe",
+        )
+        aiResponse.complete(MovementInterpretationResult(listOf(parsed), InterpretationStatus.AI))
+        runCurrent()
+
+        val draft = viewModel.state.value.drafts.single()
+        assertEquals(DraftMerchantDiscovery.Selected(crisolPe), draft.merchantDiscovery)
+        assertTrue(viewModel.state.value.canSave)
+        // Reused prefetched results without issuing a second search!
+        coVerify(exactly = 1) { discovery.searchInternet("Crisol") }
+        coVerify(exactly = 0) { discovery.add(any()) }
+    }
+
     private fun interpret(text: String) {
         viewModel.changePhrase(text)
         viewModel.interpret()

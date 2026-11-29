@@ -72,6 +72,7 @@ data class MovementDraft(
     val merchantDiscovery: DraftMerchantDiscovery? = null,
     val merchantSuggestion: DraftMerchantSuggestion? = null,
     val confirmedMerchantAlias: String? = null,
+    val merchantSuggestedDomain: String? = null,
 ) {
     fun status(field: DraftField): DraftStatus = when (field) {
         DraftField.TYPE -> if (typeIdentified) DraftStatus.OK else DraftStatus.MISSING

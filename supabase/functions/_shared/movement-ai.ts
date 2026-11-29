@@ -121,6 +121,7 @@ const fields = {
   nota: { ...label, maxLength: 300 },
   comercio: { ...label, maxLength: 60 },
   comercio_dicho: { ...label, maxLength: 60 },
+  dominio_sugerido: { ...label, maxLength: 100 },
   producto: { ...label, maxLength: 120 },
   confianza: { type: "NUMBER", minimum: 0, maximum: 1 },
 };
@@ -175,6 +176,7 @@ export const movementRules =
   "marca real razonablemente cercana y coherente, usa el texto de comercio_dicho en comercio. " +
   "Prioriza el contexto peruano si la moneda es PEN. " +
   "Por ejemplo, para Yopo en Perú el rubro es comida rápida, aunque la frase solo diga Yopo. " +
+  "Si conoces con seguridad el dominio web oficial del comercio (solo host en minúsculas sin https:// ni rutas, p. ej. 'crisol.com.pe', 'platanitos.com', 'figma.com', 'jvc.com'; prefiere el dominio peruano .pe/.com.pe si moneda es PEN y opera en Perú), devuélvelo en dominio_sugerido; si no estás seguro o es un comercio local sin web conocida, devuelve null. " +
   "Elige la categoría más específica de la lista que encaje, o su categoría general disponible " +
   "(por ejemplo, lavandería en Hogar o Servicios si no existe una específica). " +
   "Para pagos de cuotas, préstamos o devoluciones de deuda usa la categoría de deudas o préstamos si existe en categorias, o 'Finanzas y seguros' si está disponible. " +
@@ -607,6 +609,21 @@ function isNearLabel(spoken: string, canonical: string) {
     target.every((word, index) => nearWord(word, source[index]));
 }
 
+const domainPattern =
+  /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+
+export function cleanDomain(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string" || [...value].length > 100) {
+    throw new InvalidModelOutput();
+  }
+  const normalized = value.trim().toLowerCase().replace(/^www\./, "");
+  if (!normalized || normalized.length > 100 || identifier.test(normalized)) {
+    return null;
+  }
+  return domainPattern.test(normalized) ? normalized : null;
+}
+
 export function cleanLabel(value: unknown, maxLength: number) {
   if (value === null) return null;
   if (typeof value !== "string" || [...value].length > maxLength) {
@@ -716,6 +733,9 @@ export function validateMovements(value: unknown, payload: Input) {
       m.comercio,
       phrase,
     );
+    const dominio_sugerido = comercio !== null || comercio_sugerido !== null
+      ? cleanDomain(m.dominio_sugerido)
+      : null;
     const validAccount = typeof m.cuenta === "string" &&
         payload.cuentas.includes(m.cuenta) &&
         accountMatchesBrandConstraint(phrase, m.cuenta)
@@ -735,6 +755,7 @@ export function validateMovements(value: unknown, payload: Input) {
         : null,
       comercio,
       comercio_dicho,
+      dominio_sugerido,
       producto: groundedLabel(m.producto, phrase, 120),
       confianza: m.confianza,
       comercio_sugerido,

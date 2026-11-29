@@ -92,4 +92,34 @@ class MerchantDiscoveryRepositoryTest {
         assertTrue(failure!!.message!!.contains("privado"))
         assertTrue(dao.merchants.isEmpty())
     }
+    @Test fun `recent internet search is cached locally per owner and cleared after add`() = runTest {
+        var calls = 0
+        var activeOwner = owner
+        val dynamicSessions = object : AuthenticatedSessionProvider {
+            override suspend fun currentSession() = AuthenticatedSession(activeOwner, "session-token")
+            override suspend fun refreshSession() = currentSession()
+        }
+        val dao = FakeMerchantCatalogDao()
+        val client = HttpClient(MockEngine {
+            calls++
+            if (calls <= 2) {
+                respond("""{"candidates":[{"name":"Crisol","domain":"crisol.com.pe","query":"crisol","logo_url":"https://img.logo.dev/crisol.com.pe"}]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            } else {
+                respond("""{"merchant":{"id":"crisol-id","name":"Crisol","normalized_name":"crisol","domain":"crisol.com.pe"}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }) {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+            defaultRequest { url("https://kipu.test/") }
+            expectSuccess = false
+        }
+        val repo = MerchantDiscoveryRepositoryImpl(client, dynamicSessions, dao)
+        val first = repo.searchInternet("Crisol")
+        val second = repo.searchInternet("  crisol  ")
+        assertEquals(1, calls)
+        assertEquals(first, second)
+
+        activeOwner = UUID.fromString("f0000000-0000-0000-0000-000000000002")
+        repo.searchInternet("Crisol")
+        assertEquals(2, calls)
+    }
 }

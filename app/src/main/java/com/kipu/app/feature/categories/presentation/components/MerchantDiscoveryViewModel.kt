@@ -45,7 +45,8 @@ class MerchantDiscoveryViewModel @Inject constructor(
         internetJob = viewModelScope.launch {
             try {
                 val result = search(query, internet = true)
-                mutableState.update { it.copy(candidates = result.candidates, isSearching = false) }
+                val ranked = MerchantCandidateRanker.rank(query, result.candidates).ranked
+                mutableState.update { it.copy(candidates = ranked, isSearching = false) }
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) { mutableState.update { it.copy(error = e.message ?: "No pudimos buscar comercios", isSearching = false) } }
         }

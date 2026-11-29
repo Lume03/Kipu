@@ -1,4 +1,5 @@
 import {
+  cleanSuggestedDomain,
   createMerchantSearchHandler,
   type Dependencies,
   normalizeQuery,
@@ -235,4 +236,81 @@ Deno.test("operator switch error is actionable and does not call provider", asyn
       (await r.json()).code === "SHARED_MERCHANT_ADDS_DISABLED",
   );
   assert(f.fetches === 0 && f.syncs === 0);
+});
+
+Deno.test("suggested domain is verified via Logo.dev and merged when missing from query results", async () => {
+  const seenUrls: string[] = [];
+  const f = fixture({
+    fetchImpl: ((input: string | URL | Request) => {
+      const url = String(input);
+      seenUrls.push(url);
+      if (url.includes("q=maestro.com.pe")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              data: [{
+                name: "Maestro Perú",
+                domain: "maestro.com.pe",
+                logo_url: "https://img.logo.dev/maestro.com.pe",
+              }],
+            }),
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: [{
+              name: "Maestro",
+              domain: "go-maestro.com",
+              logo_url: "https://img.logo.dev/go-maestro.com",
+            }],
+          }),
+        ),
+      );
+    }) as typeof fetch,
+  });
+  const p = await (await f.request({
+    query: "Maestro",
+    internet: true,
+    suggestedDomain: "maestro.com.pe",
+  })).json();
+  assert(seenUrls.length === 2);
+  assert(p.candidates[0].domain === "maestro.com.pe");
+  assert(p.candidates[1].domain === "go-maestro.com");
+});
+
+Deno.test("unverified or unrelated suggested domain is never fabricated", async () => {
+  assert(cleanSuggestedDomain("evil.com", "maestro") === null);
+  assert(cleanSuggestedDomain("https://maestro.com.pe/x", "maestro") === null);
+  assert(
+    cleanSuggestedDomain("www.maestro.com.pe", "maestro") === "maestro.com.pe",
+  );
+  const f = fixture({
+    fetchImpl: ((input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("q=maestro.com.pe")) {
+        return Promise.resolve(new Response(JSON.stringify({ data: [] })));
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: [{
+              name: "Maestro",
+              domain: "go-maestro.com",
+              logo_url: "https://img.logo.dev/go-maestro.com",
+            }],
+          }),
+        ),
+      );
+    }) as typeof fetch,
+  });
+  const p = await (await f.request({
+    query: "Maestro",
+    internet: true,
+    suggestedDomain: "maestro.com.pe",
+  })).json();
+  assert(
+    p.candidates.length === 1 && p.candidates[0].domain === "go-maestro.com",
+  );
 });

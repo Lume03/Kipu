@@ -11,6 +11,60 @@ export type Candidate = {
 };
 export const normalizeQuery = (v: string) =>
   v.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+const DOMAIN_REGEX =
+  /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+const MULTI_PART_TLDS = new Set([
+  "com.pe",
+  "org.pe",
+  "edu.pe",
+  "gob.pe",
+  "net.pe",
+  "com.br",
+  "com.co",
+  "com.mx",
+  "com.ar",
+  "com.ec",
+  "com.bo",
+  "com.py",
+  "com.uy",
+  "com.au",
+  "co.uk",
+  "co.za",
+  "co.kr",
+  "ne.jp",
+  "com.tr",
+  "com.ua",
+  "com.pa",
+  "com.do",
+  "com.bd",
+]);
+function domainRootLabel(domain: string): string {
+  const parts = domain.split(".");
+  if (parts.length <= 1) return domain;
+  const lastTwo = parts.slice(-2).join(".");
+  const suffixParts = MULTI_PART_TLDS.has(lastTwo) && parts.length >= 3 ? 2 : 1;
+  return parts[parts.length - 1 - suffixParts] ?? parts[0];
+}
+export function cleanSuggestedDomain(
+  value: unknown,
+  query: string,
+): string | null {
+  if (typeof value !== "string") return null;
+  const domain = value.trim().toLowerCase().replace(/^www\./, "");
+  if (
+    domain.length < 4 || domain.length > 100 || !DOMAIN_REGEX.test(domain) ||
+    /^[0-9]+$/.test(domain.split(".").at(-1)!)
+  ) return null;
+  const sld = domainRootLabel(domain).replace(/[^a-z0-9]/g, "");
+  const norm = query.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const compact = norm.replace(/[^a-z0-9]/g, "");
+  if (compact.length >= 2 && (sld === compact || sld.includes(compact))) {
+    return domain;
+  }
+  const tokens = norm.split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
+  if (tokens.some((t) => sld.includes(t))) return domain;
+  return null;
+}
 export function parseCandidates(payload: unknown): Candidate[] {
   const data = (payload as { data?: unknown })?.data;
   if (!Array.isArray(data)) throw new Error("PROVIDER_UNAVAILABLE");
@@ -20,7 +74,7 @@ export function parseCandidates(payload: unknown): Candidate[] {
     const domain = v.domain.toLowerCase();
     const name = v.name.trim();
     if (
-      !name || /[\u0000-\u001f\u007f]/.test(name) || name.length > 60 ||
+      !name || /\p{Cc}/u.test(name) || name.length > 60 ||
       domain.length > 253 || domains.has(domain) ||
       !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(
         domain,
@@ -97,7 +151,7 @@ export function createMerchantSearchHandler(d: Dependencies) {
       }
       const query = normalizeQuery(b.query);
       if (
-        query.length < 2 || query.length > 60 || /[\u0000-\u001f]/.test(query)
+        query.length < 2 || query.length > 60 || /\p{Cc}/u.test(query)
       ) return json({ code: "INVALID_QUERY" }, 400);
       if (b.action === "add") {
         if (typeof b.domain !== "string") {
@@ -122,18 +176,30 @@ export function createMerchantSearchHandler(d: Dependencies) {
       if (b.action !== undefined && b.action !== "search") {
         return json({ code: "INVALID_REQUEST" }, 400);
       }
-      const catalog = await d.catalog(query, token);
-      if (b.internet !== true) return json({ catalog, candidates: [] });
+      if (b.internet !== true) {
+        const catalog = await d.catalog(query, token);
+        return json({ catalog, candidates: [] });
+      }
+      const suggestedDomain = cleanSuggestedDomain(b.suggestedDomain, query);
+      // Fetch visible catalog in parallel with cache/provider lookup to eliminate sequential DB round-trips.
+      const visiblePromise = d.catalog("", token);
       let candidates = await d.rpc("merchant_search_cache_v1", {
         p_user: user,
         p_query: query,
       }) as Candidate[] | null;
-      if (candidates === null) {
+      let cacheDirty = false;
+      const searchProvider = async (
+        searchTerm: string,
+        limit: number,
+      ): Promise<
+        | { ok: true; items: Candidate[] }
+        | { ok: false; status: number; code: string }
+      > => {
         const url = new URL("https://api.logo.dev/v2/search");
         url.search = new URLSearchParams({
-          q: query,
+          q: searchTerm,
           method: "match",
-          limit: "5",
+          limit: String(limit),
         }).toString();
         const response = await d.fetchImpl(url, {
           headers: { authorization: `Bearer ${d.secret}` },
@@ -142,21 +208,58 @@ export function createMerchantSearchHandler(d: Dependencies) {
         });
         if (!response.ok) {
           await response.body?.cancel();
-          return json({
+          return {
+            ok: false,
+            status: response.status === 429 ? 429 : 503,
             code: response.status === 429
               ? "PROVIDER_RATE_LIMITED"
               : "PROVIDER_UNAVAILABLE",
-          }, response.status === 429 ? 429 : 503);
+          };
         }
-        candidates = parseCandidates(await response.json());
+        return { ok: true, items: parseCandidates(await response.json()) };
+      };
+      if (candidates === null) {
+        const fetched = await searchProvider(query, 5);
+        if (!fetched.ok) {
+          await visiblePromise.catch(() => undefined);
+          return json({ code: fetched.code }, fetched.status);
+        }
+        candidates = fetched.items;
+        cacheDirty = true;
+      }
+      if (
+        suggestedDomain &&
+        !candidates.some((c) => c.domain === suggestedDomain)
+      ) {
+        // Verify AI-suggested domain against Logo.dev; never trust or surface an unverified domain.
+        const verified = await searchProvider(suggestedDomain, 3)
+          .catch(() => null);
+        const match = verified?.ok
+          ? verified.items.find((c) =>
+            c.domain === suggestedDomain && c.logo_url !== null
+          )
+          : undefined;
+        if (match) {
+          candidates = [
+            match,
+            ...candidates.filter((c) => c.domain !== match.domain),
+          ].slice(0, 5);
+          cacheDirty = true;
+        }
+      }
+      if (cacheDirty) {
         await d.rpc("merchant_search_cache_v1", {
           p_user: user,
           p_query: query,
           p_candidates: candidates,
         });
       }
-      // Check exact domain membership against the visible catalog, independently of the name query.
-      const visible = await d.catalog("", token);
+      const visible = await visiblePromise;
+      const cleanQuery = query.replace(/[%*_]/g, "");
+      const catalog = visible.filter((m) =>
+        typeof m.normalized_name === "string" &&
+        m.normalized_name.toLowerCase().includes(cleanQuery)
+      );
       return json({
         catalog,
         candidates: candidates.map((c) => {

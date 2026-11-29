@@ -40,6 +40,7 @@ internal data class MovementAiSuggestion(
     val producto: String? = null,
     val comercio_dicho: String? = null,
     val comercio_sugerido: String? = null,
+    val dominio_sugerido: String? = null,
 )
 
 @Serializable

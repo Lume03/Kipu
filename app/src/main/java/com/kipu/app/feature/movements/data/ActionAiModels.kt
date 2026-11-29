@@ -88,6 +88,7 @@ internal data class ActionAiSubscription(
     val comercio: String? = null,
     val comercio_dicho: String? = null,
     val comercio_sugerido: String? = null,
+    val dominio_sugerido: String? = null,
     val monto: Double? = null,
     val aproximado: Boolean = false,
     val cuenta: String? = null,

@@ -17,7 +17,7 @@ data class MerchantSearchResult(
     val candidates: List<MerchantSearchCandidate> = emptyList(),
 )
 interface MerchantDiscoveryRepository {
-    suspend fun searchInternet(query: String): List<MerchantSearchCandidate>
+    suspend fun searchInternet(query: String, suggestedDomain: String? = null): List<MerchantSearchCandidate>
     suspend fun add(candidate: MerchantSearchCandidate): MerchantCatalogEntry
     suspend fun createPrivate(name: String): MerchantCatalogEntry
 }
