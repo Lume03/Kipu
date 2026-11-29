@@ -9,7 +9,7 @@ import java.time.YearMonth
 internal object LocalPurchaseAndSubscription {
     private val amountToken = """(?:(?:s/|(?:us)?\$)\s*)?\d+(?:[.,]\d+)*(?:\s+(?:sol(?:es)?|lucas?|dolar(?:es)?|pen|usd))?"""
     private val amountSpan = Regex(amountToken)
-    private val installments = Regex("""\b(?:en|a) (\d+) (?:cuotas?|meses(?=\s+sin\s+intereses?))\b(?: de ($amountToken))?""")
+    private val installments = Regex("""\b(?:en|a) (\d+) (?:cuotas?|partes|pagos(?=\s+(?:de\s+$amountToken|sin\s+interes))|meses(?=\s+sin\s+intereses?))\b(?: de ($amountToken))?""")
     private val purchase = Regex("""\b(?:compre|compra|gaste|pague|adquiri|saque)\b""")
     private val debtPayment = Regex("""\b(?:abono|abone|prestamo|deuda)\b""")
     private val nonCreditInstrument = Regex("""\b(?:debito|efectivo|yape|plin)\b""")
@@ -18,7 +18,7 @@ internal object LocalPurchaseAndSubscription {
     private val interest = Regex("""\bcon interes(?:es)?\b""")
     private val approximate = Regex("""\b(?:aproximadamente|aproximad[oa]s?|unos|unas|mas o menos|alrededor de|cerca de)\b""")
     private val interval = Regex("""\bcada (\d+) (dias?|semanas?|mes(?:es)?|anos?)\b""")
-    private val monthlyDay = Regex("""\b(?:(cada|los)|el)(?: dia)? ([1-9]|[12]\d|3[01])\b(?: de cada mes|(?! de \p{L}))""")
+    private val monthlyDay = Regex("""\b(?:(?:todos\s+)?(cada|los)|el)(?: dia)? ([1-9]|[12]\d|3[01])\b(?: de cada mes|(?! de \p{L}))""")
     private val weekly = Regex("""\b(?:semanal(?:mente)?|(?:cada|por) semana|a la semana|todas las semanas|todos los (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)s?)\b""")
     private val monthly = Regex("""\b(?:mensual(?:mente)?|(?:cada|al|por) mes|todos los meses)\b""")
     private val bimonthly = Regex("""\bbimestral(?:mente)?\b""")
@@ -38,7 +38,7 @@ internal object LocalPurchaseAndSubscription {
     private val pastDay = Regex("""\bel (?:dia )?([1-9]|[12]\d|3[01])\b(?! de \p{L})""")
     private val ownService = Regex("""^tengo (.+?)\s+y\s+(?:pago|me cobran)\b""")
     private val namePrefix = Regex("""^(?:(?:(?:quiero (?:registrar|crear|programar)|registra|crea|programa) )?(?:mi |la |una )?(?:suscripcion|membresia)(?: (?:a|de))?|pago recurrente|pago|pague|abone|gaste|doy|recibo(?=\s)|cobro(?=\s)|renuevo(?: (?:mi|el|la))?|me (?:cobran|descuentan|pagan|depositan|abonan))\b\s*""")
-    private val filler = Regex("""^(?:(?:de|del|por|para|el|la|los|las|es|debo|y|seria)\s+)+|\s+(?:(?:y )?(?:se repite|es|son|seria|sera|de|por|el|con|total|dividido)\s*)+$""")
+    private val filler = Regex("""^(?:(?:de|del|por|para|el|la|los|las|es|debo|y|seria)\s+)+|\s+(?:(?:y )?(?:se repite|es|son|seria|sera|cuesta|vale|sale|de|por|el|con|total|dividido)\s*)+$""")
     private val cadenceContinuation = Regex("""^(?:(?:es|seria|sera|se repite) )?(?:mensual|semanal|anual|quincenal|cada\b)""")
 
     fun isPurchase(text: String): Boolean = installments.containsMatchIn(text) &&

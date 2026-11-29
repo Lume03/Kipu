@@ -199,13 +199,13 @@ const instruction = "Interpreta una frase financiera en español peruano. " +
   "'Me plinearon 50' es ingreso en movimientos. " +
   "Una compra en cuotas sigue siendo un gasto en movimientos, incluso si dice 'pagué ... en cuotas'. " +
   "Ejemplo: 'Compré una tele en 12 cuotas de 100 con mi Visa' es movimientos. " +
-  "Si la frase dice pagué, pago, abono, amorticé o adelanté junto a cuota o préstamo y no indica que se abrió una deuda, " +
-  "trátala como gasto en movimientos. 'Pagué la cuota del préstamo, 480' y 'Pagué 300 del préstamo' son movimientos. " +
+  "Si la frase dice pagué, pago, abono, amorticé, adelanté o le devolví junto a cuota, préstamo o deuda y no indica que se abrió una deuda nueva, " +
+  "trátala como gasto en movimientos. 'Pagué la cuota del préstamo, 480', 'Pagué 300 del préstamo' y 'Le devolví 150 a Diego' son movimientos. " +
   "Solo crea entidades nuevas; si la frase pide editar, subir, bajar, eliminar, cancelar, abonar o retirar de una meta, presupuesto, suscripción o fondo existente " +
   "(ej. 'sube mi presupuesto', 'elimina mi suscripción', 'puse 200 en mi fondo de emergencia'), devuelve accion ninguna con motivo sin_accion. " +
   "Para una deuda nueva busca verbos de apertura como me prestó, saqué un préstamo, le presté, le fié, pedí prestado, le debo o me debe. " +
   "'Quiero ahorrar 3000 para un viaje a Cusco en julio' es meta con nombre literal 'viaje a Cusco', " +
-  "idea trip y fecha límite en el próximo julio posterior a fecha_hoy. Un plan de ahorro o frases como 'quiero guardar plata para...' o 'estoy juntando para...' son metas. " +
+  "idea trip y fecha límite en el próximo julio posterior a fecha_hoy. Un plan de ahorro o frases como 'quiero guardar plata para...', 'estoy juntando para...', 'sueño con comprarme...', 'me gustaría tener...' u 'ojalá junte...' son metas. " +
   "'No quiero gastar más de 600 al mes en comida', 'limitar mis gastos', 'tope de', 'no pasarme de' o 'controlar mi gasto' son presupuestos, no suscripciones. " +
   "Los periodos de presupuesto admitidos son diario, semanal, quincenal, mensual y personalizado. " +
   "Si la frase dice 'presupuesto' explícitamente, elige siempre presupuesto aunque sea para vacaciones o un evento. " +

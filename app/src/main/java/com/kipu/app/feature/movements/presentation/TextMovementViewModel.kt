@@ -26,6 +26,7 @@ import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.DraftMerchantDiscovery
 import com.kipu.app.feature.movements.domain.DraftMerchantSuggestion
 import com.kipu.app.feature.movements.domain.LocalRuleParser
+import com.kipu.app.feature.movements.domain.MerchantPhonetics
 import com.kipu.app.feature.movements.domain.MovementDraft
 import com.kipu.app.feature.movements.domain.MovementDraftContext
 import com.kipu.app.feature.movements.domain.model.MovementSource
@@ -337,18 +338,37 @@ class TextMovementViewModel @Inject constructor(
         val name = suggestion.name
         val normalized = CategoryRules.normalizeText(name)
         if (normalized.isBlank()) return null
-        val known = _state.value.context?.merchantCatalog.orEmpty().filter {
-            it.isActive && CategoryRules.normalizeText(it.name) == normalized
+        val catalog = _state.value.context?.merchantCatalog.orEmpty().filter { it.isActive }
+        val known = catalog.filter { CategoryRules.normalizeText(it.name) == normalized }
+            .ifEmpty { catalog.filter { MerchantPhonetics.matchesVerifiedBrand(name, it.name) } }
+        if (known.isNotEmpty()) {
+            val best = known.sortedWith(
+                compareByDescending<com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry> {
+                    it.logoKey != null || it.logoUrl != null
+                }.thenByDescending { it.defaultCategoryId != null }.thenBy { it.name.length },
+            ).first()
+            if (known.all { MerchantPhonetics.matchesVerifiedBrand(best.name, it.name) }) {
+                return suggestion.copy(name = best.name, catalogEntry = best)
+            }
+            return null
         }
-        if (known.isNotEmpty()) return known.singleOrNull()?.let { suggestion.copy(name = it.name, catalogEntry = it) }
         if (name.length !in 2..60 || sensitiveMerchant.containsMatchIn(name)) return null
         // Logo.dev often lists several companies under one brand name ("JVC" → jvc.com, jvc-america.com…).
         // Prefer the domain named after the brand, then the provider's top-ranked exact name.
-        val named = discovery.searchInternet(name).filter { CategoryRules.normalizeText(it.name) == normalized }
+        val results = discovery.searchInternet(name)
+        val exactNamed = results.filter { CategoryRules.normalizeText(it.name) == normalized }
+        val named = exactNamed.ifEmpty {
+            results.filter { MerchantPhonetics.matchesVerifiedBrand(name, it.name) }
+                .sortedByDescending { CategoryRules.normalizeText(it.name).length }
+        }
         val compact = normalized.replace(" ", "")
         val candidate = named.firstOrNull { it.domain.substringBefore('.').equals(compact, ignoreCase = true) }
+            ?: named.firstOrNull { candidate ->
+                val clean = CategoryRules.normalizeText(candidate.name).replace(" ", "")
+                clean.length >= 4 && candidate.domain.substringBefore('.').equals(clean, ignoreCase = true)
+            }
             ?: named.firstOrNull() ?: return null
-        return suggestion.copy(candidate = candidate)
+        return suggestion.copy(name = candidate.name, candidate = candidate)
     }
 
     private suspend fun lookupMerchant(draft: MovementDraft): DraftMerchantDiscovery? {

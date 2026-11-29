@@ -19,7 +19,11 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             questionWord.containsMatchIn(normalized) || negatedSpend.containsMatchIn(normalized) ||
             LocalActionExtractor.hasOtherCurrency(normalized)
         ) return emptyList()
-        val text = joinSpokenNumbers(input)
+        val text = combineTipAmount(
+            resolveCurrencyConversion(
+                resolveSelfCorrections(joinSpokenNumbers(input)),
+            ),
+        )
         val parts = text.trim().split(separator)
         val pieces = parts.map { extract(it, context) }
         val fields = if (pieces.size > 1 && pieces.all { it.amount != null && !it.futureDate }) {
@@ -32,6 +36,28 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             .filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() ||
                 it.accountId != null || it.accountAlternatives.isNotEmpty() }
     }
+
+    internal fun resolveSelfCorrections(text: String): String =
+        numberCorrection.replace(text) { it.groupValues[2] }
+            .let { dateCorrection.replace(it) { m -> m.groupValues[2] } }
+            .let { accountCorrection.replace(it) { m -> m.groupValues[2] } }
+            .let { itemCorrection.replace(it) { m -> m.groupValues[2] } }
+
+    internal fun resolveCurrencyConversion(text: String): String =
+        usdToPenConversion.replace(text) { "${it.groupValues[1]} ${it.groupValues[2]}" }
+
+    internal fun combineTipAmount(text: String): String =
+        tipAddition.replace(text) { match ->
+            val base = MoneyInputParser.parseMinorUnits(match.groupValues[1]) ?: return@replace match.value
+            val unit = match.groupValues[2].trim()
+            val tip = MoneyInputParser.parseMinorUnits(match.groupValues[3]) ?: return@replace match.value
+            val explicit = match.groupValues[4].takeIf(String::isNotBlank)?.let(MoneyInputParser::parseMinorUnits)
+            val total = explicit ?: (base + tip)
+            if (total <= 0L || total > MAX_ACTION_AMOUNT_MINOR) return@replace match.value
+            val formatted = if (total % 100L == 0L) (total / 100L).toString()
+            else "${total / 100L}.${(total % 100L).toString().padStart(2, '0')}"
+            if (unit.isEmpty()) formatted else "$formatted $unit"
+        }
 
     internal fun hasFutureDate(input: String, today: LocalDate): Boolean =
         movementDateIn(normalize(joinSpokenNumbers(input)), today).future
@@ -167,8 +193,10 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             }
             .let { withThousands ->
                 spokenHundreds.replace(withThousands) { match ->
-                    val h = hundreds[normalize(match.groupValues[1])] ?: return@replace match.value
+                    val hWord = normalize(match.groupValues[1])
+                    val h = hundreds[hWord] ?: return@replace match.value
                     val tRaw = match.groupValues[2].trim()
+                    if (hWord == "ciento" && tRaw.isEmpty()) return@replace match.value
                     val t = if (tRaw.isEmpty()) 0L else tRaw.toLongOrNull()
                         ?: spoken[normalize(tRaw)] ?: return@replace match.value
                     (h + t).toString()
@@ -193,6 +221,12 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
                     val cents = centsRaw.toLongOrNull() ?: spoken[normalize(centsRaw)] ?: return@replace match.value
                     if (cents !in 1L..99L) return@replace match.value
                     "$whole.${cents.toString().padStart(2, '0')}"
+                }
+            }
+            .let { withAllDecimals ->
+                spokenBeforeUnit.replace(withAllDecimals) { match ->
+                    val value = spoken[normalize(match.groupValues[1])] ?: return@replace match.value
+                    "$value ${match.groupValues[2]}"
                 }
             }
 
@@ -296,7 +330,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val merchantCleaned = merchant?.name?.takeIf { it.any(Char::isDigit) }?.let {
             word(normalize(it)).replace(payment.amountText, " ")
         } ?: payment.amountText
-        val amountSource = movementDateIn(merchantCleaned, context.today).cleanedText
+        val amountSource = clockTime.replace(movementDateIn(merchantCleaned, context.today).cleanedText, " ")
         return Fields(
             type = type,
             typeIdentified = type != null || product != null || merchant != null || creditOnly ||
@@ -374,15 +408,46 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             RegexOption.IGNORE_CASE,
         )
         private val spokenHundreds = Regex(
-            """\b(doscientos|trescientos|cuatrocientos|quinientos|seiscientos|setecientos|ochocientos|novecientos)(?:\s+(diez|quince|veinte|veinticinco|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|\d{1,2}))?(?=\s+(?:soles?|lucas?|en|de|para|al|por|a|con|desde)|$)""",
+            """\b(ciento|doscientos|trescientos|cuatrocientos|quinientos|seiscientos|setecientos|ochocientos|novecientos)(?:\s+(once|doce|trece|catorce|quince|diecis[eé]is|diecisiete|dieciocho|diecinueve|veinti[uú]n[oa]?|veintid[oó]s|veintitr[eé]s|veinticuatro|veinticinco|veintis[eé]is|veintisiete|veintiocho|veintinueve|diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|\d{1,2}))?(?=\s+(?:soles?|lucas?|en|de|para|al|por|a|con|desde)|$)""",
             RegexOption.IGNORE_CASE,
         )
         private val spokenDecimalCurrency = Regex(
-            """\b(\d+|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|quince|veinte|veinticinco|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\s+(soles?|lucas?)\s+(?:con\s+)?(diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|\d{2})\b""",
+            """\b(\d+|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte|veinti[uú]n[oa]?|veintid[oó]s|veintitr[eé]s|veinticuatro|veinticinco|veintis[eé]is|veintisiete|veintiocho|veintinueve|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\s+(soles?|lucas?)\s+(?:con\s+)?(diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|\d{2})\b""",
             RegexOption.IGNORE_CASE,
         )
         private val spokenDecimalCon = Regex(
             """\b(\d+)\s+con\s+(diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val spokenBeforeUnit = Regex(
+            """\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte|veinti[uú]n[oa]?|veintid[oó]s|veintitr[eé]s|veinticuatro|veinticinco|veintis[eé]is|veintisiete|veintiocho|veintinueve|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien)\s+(soles?|lucas?|d[oó]lares?|de\s+propina)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val numberCorrection = Regex(
+            """\b(\d+(?:[.,]\d+)?)\s*,?\s*(?:no(?:\s+mejor)?|digo|perd[oó]n)\s+(\d+(?:[.,]\d+)?)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val dateCorrection = Regex(
+            """\b(hoy|ayer|anteayer|anoche|(?:el\s+)?(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)(?:\s+pasado)?)\s*,?\s*(?:no(?:\s+mejor)?|digo|perd[oó]n)\s+(hoy|ayer|anteayer|anoche|(?:el\s+)?(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)(?:\s+pasado)?)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val accountCorrection = Regex(
+            """\b((?:con|desde|en)\s+[^,;.!?]{2,28}?)\s*,?\s*(?:no(?:\s+mejor)?|digo|perd[oó]n)\s+((?:con|desde|en)\s+(?:mi\s+|la\s+|el\s+)?(?:yape|plin|efectivo|cash|sencillo|visa|mastercard|tarjeta|cuenta|bcp|bbva|interbank|scotiabank|bfree))""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val itemCorrection = Regex(
+            """\b(en\s+[a-záéíóúñ]{2,20})\s*,?\s*(?:no(?:\s+mejor)?|digo|perd[oó]n)\s+(en\s+[a-záéíóúñ]{2,20})\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val usdToPenConversion = Regex(
+            """(?:(?:us)?\$\s*)?\d+(?:[.,]\d+)?\s*(?:d[oó]lares?|usd)\s+(?:que\s+(?:son|salieron|equivalen\s+a)(?:\s+como)?|al\s+cambio(?:\s+de)?|equivalente\s+a)\s+(?:s/\s*)?(\d+(?:[.,]\d+)?)\s*(soles?|pen)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val clockTime = Regex(
+            """\ba\s+las?\s+\d{1,2}(?::\d{2}|\s+y\s+(?:media|cuarto))?(?:\s+de\s+la\s+(?:manana|tarde|noche|madrugada))?\b""",
+        )
+        private val tipAddition = Regex(
+            """(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)\s*(soles?|lucas?|d[oó]lares?)?\s*(?:m[aá]s|\+|y|con)\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)\s*(?:soles?|lucas?|d[oó]lares?)?\s+de\s+propina(?:\s*,?\s*(?:en\s+)?total\s+(?:de\s+)?(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)\s*(?:soles?|lucas?|d[oó]lares?)?)?""",
             RegexOption.IGNORE_CASE,
         )
         private val questionWord = Regex("""\bcuant[oa]s?\b|^(?:cuando|cual(?:es)?|donde|como|que (?:gastos?|movimientos?|saldo|deudas?|metas?))\b""")
@@ -390,10 +455,10 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         private val modelPrefix = Regex("""\b(?:playstation|ps|iphone|galaxy|pixel|ipad|xbox|switch|windows|serie|version|cuota|numero|nro)$""")
         private val number = Regex("(?<![\\p{L}\\d.,+-])-?\\d+(?:[.,]\\d+)*(?![\\p{L}\\d]|-[\\p{L}])")
         private val explicitNote = Regex("^nota\\s*:?\\s+(.+)$", RegexOption.IGNORE_CASE)
-        private val income = Regex("\\b(?:me (?:pagaron|pago|depositaron|deposito|abonaron|abono|yapearon|yapeo|plinearon|plineo|transfirieron|transfirio|devolvieron|devolvio)|cobre|recibi|vendi|ingreso)\\b")
+        private val income = Regex("\\b(?:me (?:pagaron|pago|depositaron|deposito|abonaron|abono|yapearon|yapeo|plinearon|plineo|transfirieron|transfirio|devolvieron|devolvio|dieron|reembolsaron|hicieron una devolucion)|cobre|recibi|vendi|ingreso)\\b")
         private val petWord = Regex("\\b(?:perros?|gatos?|mascotas?|veterinari[oa]s?)\\b")
-        private val incomeCategory = word("sueldo|salario|quincena|freelance|honorarios", false)
-        private val expense = Regex("\\b(?:gaste|gasto|pague|compre|compreme|consumi)\\b")
+        private val incomeCategory = word("sueldo|salario|quincena|freelance|honorarios|gratificacion|cts|utilidades|cashback|dividendos|reembolso|devolucion|aguinaldo", false)
+        private val expense = Regex("\\b(?:gaste|gasto|pague|compre|compreme|consumi|devolvi)\\b")
         private val dollars = Regex("us\\$|\\$|\\b(?:usd|dolares|dolar)\\b")
         private val soles = Regex("s/|\\b(?:pen|soles|sol|lucas|luca)\\b")
         private val weekdays = mapOf("lunes" to DayOfWeek.MONDAY, "martes" to DayOfWeek.TUESDAY,
@@ -401,7 +466,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             "sabado" to DayOfWeek.SATURDAY, "domingo" to DayOfWeek.SUNDAY)
         private val weekdayNames = weekdays.keys.joinToString("|")
         private val pastWeekday = Regex("""\b(?:(?:el )?($weekdayNames) pasado|el ($weekdayNames)(?!\s+(?:proximo|pasado)\b))\b""")
-        private val futureRelative = Regex("""(?<!esta )\bmanana\b|\b(?:el proximo ($weekdayNames)|($weekdayNames) proximo)\b""")
+        private val futureRelative = Regex("""(?<!(?:esta|la) )\bmanana\b|\b(?:el proximo ($weekdayNames)|($weekdayNames) proximo)\b""")
         private val isoDate = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
         private val daysAgo = Regex("""\bhace (\d+|un) dias?\b""")
         private val months = listOf("enero", "febrero", "marzo", "abril", "mayo", "junio",
@@ -428,7 +493,9 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             "cinco" to 5L, "seis" to 6L, "siete" to 7L, "ocho" to 8L, "nueve" to 9L,
             "diez" to 10L, "once" to 11L, "doce" to 12L, "trece" to 13L, "catorce" to 14L,
             "quince" to 15L, "dieciseis" to 16L, "diecisiete" to 17L, "dieciocho" to 18L,
-            "diecinueve" to 19L, "veinte" to 20L, "veinticinco" to 25L,
+            "diecinueve" to 19L, "veinte" to 20L, "veintiuno" to 21L, "veintiun" to 21L, "veintiuna" to 21L,
+            "veintidos" to 22L, "veintitres" to 23L, "veinticuatro" to 24L, "veinticinco" to 25L,
+            "veintiseis" to 26L, "veintisiete" to 27L, "veintiocho" to 28L, "veintinueve" to 29L,
             "treinta" to 30L, "cuarenta" to 40L, "cincuenta" to 50L, "sesenta" to 60L,
             "setenta" to 70L, "ochenta" to 80L, "noventa" to 90L, "cien" to 100L, "mil" to 1000L,
         )

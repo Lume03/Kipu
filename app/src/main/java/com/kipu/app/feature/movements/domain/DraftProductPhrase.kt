@@ -35,7 +35,7 @@ internal data class DraftProductPhrase(
             RegexOption.IGNORE_CASE,
         )
         private val detail = Regex(
-            """^(?:de (?:algod[oó]n|cer[aá]mica|cuero|tela|mango|fresa|vainilla)|familiar|escolar|pequeñ[oa]|grande|median[oa]|negr[oa]|blanc[oa])\b""",
+            """^(?:de (?:algod[oó]n|cer[aá]mica|cuero|tela|mango|fresa|vainilla)|familiar(?:es)?|escolar(?:es)?|pequeñ[oa]s?|grandes?|median[oa]s?|negr[oa]s?|blanc[oa]s?|a[eé]re[oa]s?|interprovincial(?:es)?|internacional(?:es)?|nacional(?:es)?|deportiv[oa]s?|urban[oa]s?|ejecutiv[oa]s?|gamer|inal[aá]mbric[oa]s?|bluetooth|el[eé]ctric[oa]s?|port[aá]til(?:es)?|inteligentes?|infantil(?:es)?|juvenil(?:es)?|profesional(?:es)?|nuev[oa]s?|usad[oa]s?)\b""",
             RegexOption.IGNORE_CASE,
         )
         private val brandPrefix = Regex("""^(?:de (?:la marca )?|marca |a |al )""", RegexOption.IGNORE_CASE)

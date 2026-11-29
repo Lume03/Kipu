@@ -163,9 +163,11 @@ export const movementRules =
   "como 'cursor', 'netflix' o 'chatgpt', es el comercio, no el producto: devuélvelo como " +
   "comercio con su nombre propio, deja producto en null y clasifica por su rubro, p. ej. " +
   "Cursor es un editor de código con IA, Netflix streaming de video. " +
-  "Si el nombre parece mal escrito o mal transcrito, devuelve en comercio la marca real " +
-  "más cercana que sea coherente con el artículo: 'tele JSB' sugiere JVC, que fabrica " +
-  "televisores, 'celular xiomi' sugiere Xiaomi y 'tlc' sugiere TCL. Si no hay una " +
+  "Si la frase indica un consumo más una propina (p. ej. '80 más 10 de propina' o 'cena de 90 y 10 de propina'), " +
+  "devuelve un solo movimiento con la suma (o el total explícito si se menciona). " +
+  "Si el nombre parece mal escrito, transcrito fonéticamente o deletreado en español, copia el fragmento literal en comercio_dicho y devuelve en comercio la marca real " +
+  "más cercana que sea coherente con el artículo: 'tele JSB' sugiere JVC, 'celular xiomi' sugiere Xiaomi, 'tlc' sugiere TCL, " +
+  "'guaguei' sugiere Huawei, 'eirbienbi' sugiere Airbnb, 'ache y eme' sugiere H&M, 'el yi' sugiere LG, 'pleisteishon' sugiere PlayStation, 'rokis' sugiere Roky's y 'pardo chiken' sugiere Pardos Chicken. Si no hay una " +
   "marca real razonablemente cercana y coherente, usa el texto de comercio_dicho en comercio. " +
   "Prioriza el contexto peruano si la moneda es PEN. " +
   "Por ejemplo, para Yopo en Perú el rubro es comida rápida, aunque la frase solo diga Yopo. " +
@@ -191,56 +193,354 @@ export const labelWords = (value: string) =>
 
 const letterNames = new Map(Object.entries({
   a: "a",
+  b: "b",
+  c: "c",
+  d: "d",
+  e: "e",
+  f: "f",
+  g: "g",
+  h: "h",
+  i: "i",
+  j: "j",
+  k: "k",
+  l: "l",
+  m: "m",
+  n: "n",
+  o: "o",
+  p: "p",
+  q: "q",
+  r: "r",
+  s: "s",
+  t: "t",
+  u: "u",
+  v: "v",
+  w: "w",
+  x: "x",
+  y: "y",
+  z: "z",
+  // Spanish spelled letter names
   be: "b",
   ce: "c",
   de: "d",
-  e: "e",
   efe: "f",
   ge: "g",
+  je: "g",
   hache: "h",
-  i: "i",
+  ache: "h",
   jota: "j",
   ka: "k",
   ele: "l",
   eme: "m",
   ene: "n",
-  o: "o",
   pe: "p",
   cu: "q",
+  ku: "q",
   erre: "r",
+  ere: "r",
   ese: "s",
   te: "t",
-  u: "u",
   ve: "v",
   uve: "v",
   uve_doble: "w",
   equis: "x",
+  ekis: "x",
   ye: "y",
+  i_griega: "y",
   zeta: "z",
+  seta: "z",
+  // English dictated letter names
+  ei: "a",
+  bi: "b",
+  si: "c",
+  di: "d",
+  ef: "f",
+  yi: "g",
+  eich: "h",
+  eish: "h",
+  ai: "i",
+  yei: "j",
+  jei: "j",
+  kei: "k",
+  el: "l",
+  em: "m",
+  en: "n",
+  ou: "o",
+  pi: "p",
+  kiu: "q",
+  ar: "r",
+  es: "s",
+  ti: "t",
+  iu: "u",
+  vi: "v",
+  dobliu: "w",
+  daboliu: "w",
+  eks: "x",
+  guai: "y",
+  wai: "y",
+  zi: "z",
 }));
 
+const genericBrandWords = new Set([
+  "banco",
+  "tienda",
+  "tiendas",
+  "grupo",
+  "pollo",
+  "pizza",
+  "burger",
+  "chicken",
+  "coffee",
+  "cafe",
+  "store",
+  "shop",
+  "express",
+  "market",
+  "super",
+  "supermercado",
+  "centro",
+  "hotel",
+  "club",
+  "casa",
+  "peru",
+  "lima",
+  "america",
+  "digital",
+  "studio",
+  "solutions",
+  "services",
+  "mobile",
+  "movil",
+  "credit",
+  "finance",
+  "airlines",
+  "energy",
+  "energia",
+  "agua",
+  "gas",
+  "salud",
+  "seguro",
+  "seguros",
+  "online",
+  "global",
+  "pro",
+  "plus",
+  "max",
+  "prime",
+  "video",
+  "music",
+  "hogar",
+  "plaza",
+  "real",
+  "mega",
+  "mall",
+  "open",
+  "san",
+  "santa",
+  "don",
+  "dona",
+  "paseo",
+  "parque",
+  "norte",
+  "sur",
+  "este",
+  "oeste",
+  "central",
+  "nacional",
+  "internacional",
+  "peruana",
+  "peruanas",
+  "industrial",
+  "comercial",
+  "ropa",
+  "digo",
+  "nube",
+  "todos",
+  "comida",
+  "vida",
+  "gato",
+  "perro",
+  "almuerzo",
+  "cena",
+  "desayuno",
+  "pasajes",
+  "para",
+  "por",
+  "con",
+  "del",
+  "de",
+  "la",
+  "las",
+  "los",
+  "el",
+  "y",
+  "sa",
+  "sac",
+  "srl",
+  "eirl",
+  "inc",
+  "llc",
+  "ltd",
+  "corp",
+  "co",
+  "pe",
+]);
+
+function tokenizePhonetic(value: string) {
+  const joined = labelWords(value);
+  if (!joined) return [];
+  return joined
+    .replace(
+      /(^| )(?:uve doble|doble uve|doble ve|double u|doble u)(?= |$)/g,
+      "$1uve_doble",
+    )
+    .replace(/(^| )i griega(?= |$)/g, "$1i_griega")
+    .split(" ")
+    .filter(Boolean);
+}
+
+function spelledLetters(tokens: string[]) {
+  if (tokens.length === 0) return null;
+  const filtered = tokens.length >= 3
+    ? tokens.filter((token, i) =>
+      i === 0 || i === tokens.length - 1 || (token !== "y" && token !== "and")
+    )
+    : tokens;
+  const isSpelled = (filtered.length > 1 || filtered[0] === "uve_doble" ||
+    filtered[0] === "i_griega") &&
+    filtered.every((token) => letterNames.has(token));
+  return isSpelled
+    ? filtered.map((token) => letterNames.get(token)!).join("")
+    : null;
+}
+
+function normalizePhoneticWord(word: string) {
+  let adjusted = word
+    .replace(/^(?:gu|hu)(?=[aeiou])/, "w")
+    .replace(/^e(?=s[^aeiou])/, "")
+    .replace(/^e(?=ks|x[^aeiou])/, "");
+  if (adjusted.startsWith("ks") && adjusted.length > 2) {
+    adjusted = `x${adjusted.slice(2)}`;
+  }
+  return adjusted.length > 1 && adjusted.endsWith("y")
+    ? `${adjusted.slice(0, -1)}i`
+    : adjusted;
+}
+
+function phoneticCore(letters: string) {
+  return letters
+    .replace(/gu(?=[ao]|ei)/g, "w")
+    .replace(/i([bcdfghjklmnpqrstvwxyz])e$/, "ai$1")
+    .replaceAll("ph", "f")
+    .replaceAll("th", "t")
+    .replaceAll("sh", "s")
+    .replaceAll("ch", "s")
+    .replaceAll("qu", "k")
+    .replace(/c(?=[ei])/g, "s")
+    .replaceAll("ck", "k")
+    .replaceAll("c", "k")
+    .replaceAll("v", "b")
+    .replaceAll("z", "s")
+    .replace(/(?:ei|ey|ai|ay)/g, "ai")
+    .replaceAll("ll", "y")
+    .replaceAll("ou", "o")
+    .replaceAll("oy", "oi")
+    .replace(/^x(?=[aeiou])/, "s")
+    .replace(/(?<!^)x/g, "ks")
+    .replace(/h(?=[aeiou])|h$/g, "")
+    .replace(/(.)\1+/gu, "$1");
+}
+
 function phoneticKey(value: string) {
-  const words = labelWords(value)
-    .replace(/(^| )(?:uve doble|doble uve|doble ve)(?= |$)/g, "$1uve_doble")
-    .split(" ");
-  const spelled = words.length > 1 || words[0] === "uve_doble";
-  const letters = spelled && words.every((word) => letterNames.has(word))
-    ? words.map((word) => letterNames.get(word)).join("")
-    : words.join("").replaceAll("_", "");
-  return letters.replaceAll("ph", "f").replaceAll("v", "b")
-    .replaceAll("z", "s").replace(/c(?=[ei])/g, "s")
-    .replaceAll("c", "k").replaceAll("qu", "k").replaceAll("ll", "y")
-    .replaceAll("h", "").replace(/^x/, "s").replace(/(.)\1+/gu, "$1");
+  const tokens = tokenizePhonetic(value);
+  if (tokens.length === 0) return "";
+  const spelled = spelledLetters(tokens);
+  if (spelled !== null) return phoneticCore(spelled);
+  const joined = tokens.map(normalizePhoneticWord).join("").replaceAll("_", "");
+  return phoneticCore(joined);
+}
+
+function stripCorporate(value: string) {
+  return labelWords(value)
+    .replace(/^(?:grupo|tiendas)\s+/, "")
+    .replace(/\s+(?:sa|sac|srl|eirl|inc|llc|ltd|corp|co|peru|pe)$/, "")
+    .trim();
+}
+
+function firstRawChar(value: string) {
+  return labelWords(value)[0] ?? null;
+}
+
+function similarKeys(
+  a: string,
+  b: string,
+  rawA: string | null,
+  rawB: string | null,
+  tight = false,
+) {
+  if (!a || !b) return false;
+  const sameFirst = a[0] === b[0] || (rawA !== null && rawA === rawB) ||
+    (a[0] === "y" && b[0] === "j") || (a[0] === "j" && b[0] === "y");
+  if (!sameFirst) return false;
+  const minLen = Math.min(a.length, b.length);
+  const maxLen = Math.max(a.length, b.length);
+  const maxDist = minLen <= 2
+    ? 0
+    : minLen === 3
+    ? (maxLen === 3 ? 2 : 1)
+    : maxLen === 4
+    ? 1
+    : tight
+    ? 1
+    : Math.max(2, Math.ceil(maxLen / 3));
+  if (Math.abs(a.length - b.length) > maxDist) return false;
+  return editDistance(a, b) <= maxDist;
 }
 
 export function phoneticallyPlausible(spoken: string, canonical: string) {
-  const a = phoneticKey(spoken);
-  const b = phoneticKey(canonical);
-  if (!a || !b || a[0] !== b[0] || Math.abs(a.length - b.length) > 2) {
-    return false;
+  if (
+    similarKeys(
+      phoneticKey(spoken),
+      phoneticKey(canonical),
+      firstRawChar(spoken),
+      firstRawChar(canonical),
+    )
+  ) return true;
+  const cleanSpoken = stripCorporate(spoken);
+  const cleanCanonical = stripCorporate(canonical);
+  if (!cleanSpoken || !cleanCanonical) return false;
+  if (
+    similarKeys(
+      phoneticKey(cleanSpoken),
+      phoneticKey(cleanCanonical),
+      firstRawChar(cleanSpoken),
+      firstRawChar(cleanCanonical),
+    )
+  ) return true;
+  if (
+    spelledLetters(tokenizePhonetic(spoken)) !== null ||
+    spelledLetters(tokenizePhonetic(canonical)) !== null
+  ) return false;
+  const spokenWords = cleanSpoken.split(" ").filter(Boolean);
+  const canonicalWords = cleanCanonical.split(" ").filter(Boolean);
+  if (spokenWords.length === 1 && canonicalWords.length > 1) {
+    const sKey = phoneticKey(spokenWords[0]);
+    if (sKey.length < 5 || genericBrandWords.has(spokenWords[0])) return false;
+    return canonicalWords.some((word) =>
+      !genericBrandWords.has(word) && phoneticKey(word).length >= 5 &&
+      similarKeys(sKey, phoneticKey(word), spokenWords[0][0], word[0], true)
+    );
   }
-  const length = Math.max(a.length, b.length);
-  return editDistance(a, b) <= Math.max(2, Math.ceil(length / 3));
+  if (canonicalWords.length === 1 && spokenWords.length === 2) {
+    const cKey = phoneticKey(canonicalWords[0]);
+    if (cKey.length < 5 || genericBrandWords.has(canonicalWords[0])) {
+      return false;
+    }
+    return spokenWords.some((word) =>
+      !genericBrandWords.has(word) && phoneticKey(word).length >= 5 &&
+      similarKeys(phoneticKey(word), cKey, word[0], canonicalWords[0][0], true)
+    );
+  }
+  return false;
 }
 
 // Optimal string alignment distance: counts one adjacent swap as one edit.
