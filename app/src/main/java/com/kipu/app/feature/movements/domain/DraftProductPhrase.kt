@@ -31,7 +31,7 @@ internal data class DraftProductPhrase(
 
         private val intro = Regex("(?:^|\\b(?:compre|pague|gaste|consumi|en|por)\\s*)(?:un|una|el|la|unos|unas)?$")
         private val end = Regex(
-            """\b(?:en|con|desde|para|por|hoy|ayer|anteayer|anoche)\b|\bde (?=(?:[sS]/\s*|\$\s*)?\d)|\bel (?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)\b|(?:[sS]/\s*|\$\s*)?\b\d+(?:[.,]\d+)*(?![\p{L}\d])""",
+            """\b(?:en|con|desde|para|por|a domicilio|hoy|ayer|anteayer|anoche)\b|\bde (?=(?:[sS]/\s*|\$\s*)?\d)|\bel (?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)\b|(?:[sS]/\s*|\$\s*)?\b\d+(?:[.,]\d+)*(?![\p{L}\d])""",
             RegexOption.IGNORE_CASE,
         )
         private val detail = Regex(
@@ -39,7 +39,7 @@ internal data class DraftProductPhrase(
             RegexOption.IGNORE_CASE,
         )
         private val brandPrefix = Regex("""^(?:de (?:la marca )?|marca |a |al )""", RegexOption.IGNORE_CASE)
-        private val unbranded = Regex("""^(?:efectivo|soles?|lucas?|cash|sencillo|tarjeta|cr[eé]dito|d[eé]bito|bcp|yape|plin|teatro|estadio|concierto)$""", RegexOption.IGNORE_CASE)
+        private val unbranded = Regex("""^(?:efectivo|soles?|lucas?|cash|sencillo|tarjeta|cr[eé]dito|d[eé]bito|bcp|yape|plin|teatro|estadio|concierto|domicilio)$""", RegexOption.IGNORE_CASE)
 
         fun find(text: String): DraftProductPhrase? {
             val (product, categories) = rules.mapNotNull { (pattern, categories) ->

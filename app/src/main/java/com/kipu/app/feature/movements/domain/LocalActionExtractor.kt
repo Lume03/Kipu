@@ -12,34 +12,37 @@ import java.time.LocalDate
 
 internal object LocalActionExtractor {
     private val transferDirection = Regex("""\b(de|desde|a) """)
-    private val cardOrigin = Regex("""\s+(?:con|desde)\s+""")
+    private val cardOrigin = Regex("""\s+(?:(?:con|desde)\s+|en (?=(?:efectivo|cash|sencillo)\b))""")
     private val accountCue = Regex("""\b(?:con|desde) (.+)$""")
+    private val trailingIn = Regex("""\s+en (.+)$""")
     private val isoDate = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
     private val dayOfMonth = Regex("""\bel ([1-9]|[12]\d|3[01])\b""")
     private val months = listOf("enero", "febrero", "marzo", "abril", "mayo", "junio",
         "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
     private val monthNames = months.joinToString("|")
+    private val dayRangeMonth = Regex("""\bdel ([1-9]|[12]\d|3[01]) al ([1-9]|[12]\d|3[01]) de ($monthNames)(?: de (\d{4}))?\b""")
     private val month = Regex("""\b(?:(?:el )?([1-9]|[12]\d|3[01]) de|en|para|hasta) ($monthNames)(?: de (\d{4}))?\b""")
     private val nextDay = Regex("""\b(?:manana|el dia siguiente)\b""")
     private val amountStart = """(?:(?:s/|(?:us)?\$|pen|usd)\s*)?\d"""
-    private val goalName = Regex("""\bpara\s+(?:un[ao]?\s+|el\s+|la\s+)?(.+?)(?=\s+(?:de\s+$amountStart|en (?:$monthNames)\b|(?:con|desde|hasta|para el|el \d+|mañana)\b)|[;!?]|$)""", RegexOption.IGNORE_CASE)
+    private val goalName = Regex("""\bpara\s+(?:un[ao]?\s+|el\s+|la\s+)?(.+?)(?=\s+(?:(?:de|por)\s+$amountStart|fecha\s+l[ií]mite\b|en (?:$monthNames)\b|(?:con|desde|hasta|para el|el \d+|mañana)\b|(?:(?:s/|(?:us)?\$|pen|usd)\s*\d|\d{2,}))|[;!?]|$)""", RegexOption.IGNORE_CASE)
     private val emergency = Regex("""\bfondo de emergencia\b""")
     private val trip = Regex("""\b(?:viajes?|vacaciones|escapada)\b""")
     private val tech = Regex("""\b(?:laptop|portatil|computadora|celular|tablet|tecnologia)\b""")
-    private val budgetName = Regex("""\bpresupuesto\s+(?:para|de)\s++(?!$amountStart)(.+?)(?=\s+(?:de\s+$amountStart|en\b|(?:al|por|cada) (?:mes|semana)\b|a la semana\b)|[;!?]|$)""", RegexOption.IGNORE_CASE)
-    private val budgetCategory = Regex("""\b(?:en|para) (.+?)(?=\s+(?:de $amountStart|(?:al|por|cada) (?:mes|semana)\b|a la semana\b|(?:semanal|mensual)(?:es)?\b|(?:desde|hasta)\b)|[;!?]|$)""")
-    private val counterpartyAfter = Regex("""\b(?:a|de|del)\s+(?:(?:el|la|mi)\s+)?+(?!$amountStart|(?:mi cuenta|cuentas?|cuotas?|pr[eé]stamo|pagar|cobrar|devolver|ayer|hoy|anteayer|anoche|ma[nñ]ana|la semana|el mes)\b)(.+?)(?=[,;!?]|\s+(?:le pago|me paga|me devuelve|vence|el \d+|en|con|desde|para|por|$amountStart\d*)\b|$)""", RegexOption.IGNORE_CASE)
+    private val budgetName = Regex("""\bpresupuesto\s+(?:para|de)\s++(?!$amountStart)(.+?)(?=\s+(?:de\s+$amountStart|en\b|(?:al|por|cada) (?:dia|mes|semana|quincena)\b|a la semana\b)|[;!?]|$)""", RegexOption.IGNORE_CASE)
+    private val budgetCategory = Regex("""\b(?:en|para) (.+?)(?=\s+(?:de $amountStart|(?:al|por|cada) (?:dia|mes|semana|quincena)\b|a la semana\b|(?:diari[oa]|semanal|quincenal|mensual)(?:es)?\b|(?:desde|hasta)\b)|[;!?]|$)""")
+    private val counterpartyAfter = Regex("""\b(?:a|de|del)\s+(?:(?:el|la|mi)\s+)?+(?!$amountStart|(?:un[ao]?s?\s+|mi cuenta|cuentas?|cuotas?|pr[eé]stamo|pagar|cobrar|devolver|ayer|hoy|anteayer|anoche|ma[nñ]ana|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|la semana|el mes)\b)(.+?)(?=[,;!?]|\s+(?:(?:y\s+)?(?:le pago|me paga|me devuelve|se los devuelvo)|vence|el \d+|en|con|desde|para|por|$amountStart\d*)\b|$)""", RegexOption.IGNORE_CASE)
     private val lenderBefore = Regex("""^(?:(?:el|la)\s+)?(.+?)\s+me\s+(?:prest[oó]|prestaron|(?:dio|dieron|otorg[oó]|aprob[oó])\s+(?:un\s+)?pr[eé]stamo)(?![\p{L}\p{M}\p{N}_])""", RegexOption.IGNORE_CASE)
-    private val debtorBefore = Regex("""^(.+?)\s+me\s+deben?\b""", RegexOption.IGNORE_CASE)
+    private val debtorBefore = Regex("""^((?:(?!\b(?:puse|pagu[eé]|gast[eé]|compr[eé]|y)\b)[^,;.!?\d])+?)\s+me\s+(?:(?:lo|la|los|las)\s+)?deben?\b""", RegexOption.IGNORE_CASE)
     private val debtAccountCue = Regex("""\b(?:con|desde|(?:en|a) (?:mi |la )?cuenta(?: de)?) (.+)$""")
     private val count = Regex("""\b(\d+) cuotas\b""")
     private val payment = Regex("""\bcuotas(?: (?:semanales|quincenales|mensuales))? de ($amountStart\d*(?:[.,]\d+)*)""")
     private val installmentCue = Regex("""\bcuotas?\b""")
     private val annualInterest = Regex("""\b(?:tea|tasa efectiva anual|interes anual)(?: de)?\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:%|por ciento)""")
     private val previouslyPaid = Regex("""\b(?:ya (?:pague|abone) (\d+) cuotas?|(\d+) cuotas? (?:ya )?pagadas)\b""")
+    private val daily = Regex("""\b(?:diari[oa]s?|al dia|por dia|cada dia)\b""")
     private val weekly = Regex("""\b(?:semanal(?:es)?|al semana|a la semana|por semana|cada semana)\b""")
     private val monthly = Regex("""\b(?:mensual(?:es)?|al mes|por mes|cada mes)\b""")
-    private val fortnightly = Regex("""\b(?:quincenal(?:es)?|cada quincena)\b""")
+    private val fortnightly = Regex("""\b(?:quincenal(?:es)?|por quincena|cada quincena)\b""")
     private val otherCurrency = Regex("""[€£]|\b(?:eur|euros?|gbp|libras esterlinas|mxn|pesos mexicanos|cop|pesos colombianos)\b""")
 
     internal fun hasOtherCurrency(phrase: String): Boolean =
@@ -56,16 +59,18 @@ internal object LocalActionExtractor {
         val body = phrase.take(note?.range?.first ?: phrase.length).trim()
         val text = MerchantAliasRules.normalize(parser.joinSpokenNumbers(body))
         if (otherCurrency.containsMatchIn(text)) return ActionProposal.Unsupported(UnsupportedActionReason.OTHER_CURRENCY)
-        val withoutDates = dayOfMonth.replace(month.replace(isoDate.replace(text, " "), " "), " ").trim()
+        val withoutDates = dayOfMonth.replace(month.replace(dayRangeMonth.replace(isoDate.replace(text, " "), " "), " "), " ").trim()
         val date = actionDate(text, context.today, parser, monthEnd = kind == LocalIntent.META)
         val accounts = context.accounts.filter { it.currency == currency }
         fun findAccount(query: String, candidates: List<DraftAccount> = accounts) =
             DraftAccountMatcher.find(query, candidates, MovementType.EXPENSE, currency)
         val mentionedAccount = accountCue.find(text)?.groupValues?.get(1)?.let { findAccount(it).selected }
+            ?: trailingIn.find(withoutDates)?.groupValues?.get(1)?.let { findAccount(it).selected }
         return when (kind) {
             LocalIntent.TRANSFERENCIA -> extractTransfer(text, note?.groups?.get(1)?.value, context, parser, currency)
             LocalIntent.META -> {
-                val name = goalName.find(phrase)?.groups?.get(1)?.value?.shortName()?.takeUnless {
+                val joinedBody = parser.joinSpokenNumbers(body)
+                val name = goalName.find(joinedBody)?.groups?.get(1)?.value?.shortName()?.takeUnless {
                     MerchantAliasRules.normalize(it) in months || month.matches(MerchantAliasRules.normalize(it))
                 } ?: emergency.find(text)?.value
                 val idea = when {
@@ -81,14 +86,17 @@ internal object LocalActionExtractor {
                 )
             }
             LocalIntent.PRESUPUESTO -> {
+                val joinedBody = parser.joinSpokenNumbers(body)
                 val categoryText = budgetCategory.find(withoutDates)?.groupValues?.get(1)?.trimEnd('.', ',', ' ')
                 val category = resolveBudgetCategory(categoryText, context.categories)
                 ActionProposal.Budget(
                     currency, parser.explicitAmount(withoutDates),
-                    budgetName.find(phrase)?.groups?.get(1)?.value?.shortName() ?: category?.name,
+                    budgetName.find(joinedBody)?.groups?.get(1)?.value?.shortName() ?: category?.name,
                     listOfNotNull(category?.id),
                     when {
+                        daily.containsMatchIn(text) -> BudgetPeriodType.DAILY
                         monthly.containsMatchIn(text) -> BudgetPeriodType.MONTHLY
+                        fortnightly.containsMatchIn(text) -> BudgetPeriodType.BIWEEKLY
                         weekly.containsMatchIn(text) -> BudgetPeriodType.WEEKLY
                         date != null -> BudgetPeriodType.CUSTOM_RANGE
                         else -> null
@@ -188,16 +196,24 @@ internal object LocalActionExtractor {
     }
 
     private fun splitTransfer(text: String): TransferParts {
-        val withoutDates = dayOfMonth.replace(month.replace(isoDate.replace(text, " "), " "), " ").trim()
+        val withoutDates = dayOfMonth.replace(month.replace(dayRangeMonth.replace(isoDate.replace(text, " "), " "), " "), " ").trim()
             .replace(Regex(" +"), " ")
-        val cardName = LocalIntentClassifier.cardPayment.find(withoutDates)?.groups?.get(1)
+        val cardMatch = LocalIntentClassifier.cardPayment.find(withoutDates)
+        val cardName = cardMatch?.groups?.get(1) ?: cardMatch?.groups?.get(2)
         if (cardName != null) {
             val tail = withoutDates.substring(cardName.range.first)
             val source = cardOrigin.find(tail)
+            val destRaw = tail.take(source?.range?.first ?: tail.length)
+            val cleanedDest = if (cardName.value.all(Char::isDigit)) "tarjeta $destRaw"
+                else destRaw.replace(Regex("""\s+(?:por\s+)?(?:(?:s/|(?:us)?\$)\s*)?\d+(?:[.,]\d+)*(?:\s+(?:soles?|dolares?))?$"""), "")
+                    .replace(Regex(" +"), " ").trim()
+            val destAmount = if (destRaw != cleanedDest && !cardName.value.all(Char::isDigit)) {
+                destRaw.removePrefix(cleanedDest).trim()
+            } else ""
             return TransferParts(
-                prefix = withoutDates.take(cardName.range.first),
+                prefix = listOf(withoutDates.take(cardName.range.first), destAmount).filter(String::isNotBlank).joinToString(" "),
                 origin = source?.let { tail.substring(it.range.last + 1) }.orEmpty(),
-                destination = tail.take(source?.range?.first ?: tail.length),
+                destination = cleanedDest,
                 cardPayment = true,
             )
         }
@@ -247,6 +263,15 @@ internal object LocalActionExtractor {
         isoDate.find(text)?.value?.let { return runCatching { LocalDate.parse(it) }.getOrNull() }
         parser.explicitDate(text, today)?.let { return it }
         if (nextDay.containsMatchIn(text)) return today.plusDays(1)
+        dayRangeMonth.find(text)?.let { match ->
+            val startDay = match.groupValues[1].toInt()
+            val number = months.indexOf(match.groupValues[3]) + 1
+            val year = match.groupValues[4].toIntOrNull()
+            return runCatching {
+                val candidate = LocalDate.of(year ?: today.year, number, startDay)
+                if (year != null || candidate.isAfter(today)) candidate else candidate.plusYears(1)
+            }.getOrNull()
+        }
         month.find(text)?.let { match ->
             val day = match.groupValues[1].toIntOrNull()
             val number = months.indexOf(match.groupValues[2]) + 1

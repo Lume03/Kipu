@@ -16,7 +16,8 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val trimmed = input.trim()
         val normalized = normalize(trimmed)
         if (trimmed.isEmpty() || trimmed.contains('¿') || trimmed.endsWith('?') ||
-            questionWord.containsMatchIn(normalized) || LocalActionExtractor.hasOtherCurrency(normalized)
+            questionWord.containsMatchIn(normalized) || negatedSpend.containsMatchIn(normalized) ||
+            LocalActionExtractor.hasOtherCurrency(normalized)
         ) return emptyList()
         val text = joinSpokenNumbers(input)
         val parts = text.trim().split(separator)
@@ -34,6 +35,13 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
 
     internal fun hasFutureDate(input: String, today: LocalDate): Boolean =
         movementDateIn(normalize(joinSpokenNumbers(input)), today).future
+
+    internal fun hasMovementSignal(input: String): Boolean {
+        val text = normalize(joinSpokenNumbers(input))
+        if (negatedSpend.containsMatchIn(text)) return false
+        return expense.containsMatchIn(text) || income.containsMatchIn(text) ||
+            amount(movementDateIn(text, LocalDate.of(2026, 1, 1)).cleanedText) != null
+    }
 
     private fun propagateTrailingModifiers(pieces: List<Fields>): List<Fields> {
         val last = pieces.last()
@@ -147,11 +155,44 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
                 spokenThousands.replace(joined) { match ->
                     val leadRaw = match.groupValues[1].trim()
                     val tailRaw = (match.groupValues[2].ifEmpty { match.groupValues[4] }).trim()
+                    val extraRaw = (match.groupValues[3].ifEmpty { match.groupValues[5] }).trim()
                     val lead = if (leadRaw.isEmpty()) 1L else leadRaw.toLongOrNull()
                         ?: spoken[normalize(leadRaw)] ?: return@replace match.value
                     val tail = if (tailRaw.isEmpty()) 0L else tailRaw.toLongOrNull()
                         ?: hundreds[normalize(tailRaw)] ?: return@replace match.value
-                    (lead * 1000L + tail).toString()
+                    val extra = if (extraRaw.isEmpty()) 0L else extraRaw.toLongOrNull()
+                        ?: spoken[normalize(extraRaw)] ?: return@replace match.value
+                    (lead * 1000L + tail + extra).toString()
+                }
+            }
+            .let { withThousands ->
+                spokenHundreds.replace(withThousands) { match ->
+                    val h = hundreds[normalize(match.groupValues[1])] ?: return@replace match.value
+                    val tRaw = match.groupValues[2].trim()
+                    val t = if (tRaw.isEmpty()) 0L else tRaw.toLongOrNull()
+                        ?: spoken[normalize(tRaw)] ?: return@replace match.value
+                    (h + t).toString()
+                }
+            }
+            .let { withHundreds ->
+                spokenDecimalCurrency.replace(withHundreds) { match ->
+                    val wholeRaw = match.groupValues[1].trim()
+                    val unit = match.groupValues[2]
+                    val centsRaw = match.groupValues[3].trim()
+                    val whole = wholeRaw.toLongOrNull() ?: spoken[normalize(wholeRaw)] ?: return@replace match.value
+                    val cents = centsRaw.toLongOrNull() ?: spoken[normalize(centsRaw)] ?: return@replace match.value
+                    if (cents !in 1L..99L) return@replace match.value
+                    "$whole.${cents.toString().padStart(2, '0')} $unit"
+                }
+            }
+            .let { withCurrencyDecimals ->
+                spokenDecimalCon.replace(withCurrencyDecimals) { match ->
+                    val wholeRaw = match.groupValues[1].trim()
+                    val centsRaw = match.groupValues[2].trim()
+                    val whole = wholeRaw.toLongOrNull() ?: spoken[normalize(wholeRaw)] ?: return@replace match.value
+                    val cents = centsRaw.toLongOrNull() ?: spoken[normalize(centsRaw)] ?: return@replace match.value
+                    if (cents !in 1L..99L) return@replace match.value
+                    "$whole.${cents.toString().padStart(2, '0')}"
                 }
             }
 
@@ -329,10 +370,24 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             "setecientos" to 700L, "ochocientos" to 800L, "novecientos" to 900L,
         )
         private val spokenThousands = Regex(
-            """(?:(?<![\p{L}\d])(\d{1,3}|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|quince|veinte|treinta|cuarenta|cincuenta)\s+mil(?:\s+(cien|doscientos|trescientos|cuatrocientos|quinientos|seiscientos|setecientos|ochocientos|novecientos|\d{3}))?|\b()mil\s+(cien|doscientos|trescientos|cuatrocientos|quinientos|seiscientos|setecientos|ochocientos|novecientos|\d{3}))(?![\p{L}\d])""",
+            """(?:(?<![\p{L}\d])(\d{1,3}|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|quince|veinte|treinta|cuarenta|cincuenta)\s+mil(?:\s+(cien|ciento|doscientos|trescientos|cuatrocientos|quinientos|seiscientos|setecientos|ochocientos|novecientos|\d{3}))?(?:\s+(diez|quince|veinte|veinticinco|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|\d{1,2}))?|\bmil\s+(cien|ciento|doscientos|trescientos|cuatrocientos|quinientos|seiscientos|setecientos|ochocientos|novecientos|\d{3})(?:\s+(diez|quince|veinte|veinticinco|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|\d{1,2}))?)(?![\p{L}\d])""",
             RegexOption.IGNORE_CASE,
         )
-        private val questionWord = Regex("""\bcuant[oa]s?\b""")
+        private val spokenHundreds = Regex(
+            """\b(doscientos|trescientos|cuatrocientos|quinientos|seiscientos|setecientos|ochocientos|novecientos)(?:\s+(diez|quince|veinte|veinticinco|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|\d{1,2}))?(?=\s+(?:soles?|lucas?|en|de|para|al|por|a|con|desde)|$)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val spokenDecimalCurrency = Regex(
+            """\b(\d+|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|quince|veinte|veinticinco|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\s+(soles?|lucas?)\s+(?:con\s+)?(diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|\d{2})\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val spokenDecimalCon = Regex(
+            """\b(\d+)\s+con\s+(diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val questionWord = Regex("""\bcuant[oa]s?\b|^(?:cuando|cual(?:es)?|donde|como|que (?:gastos?|movimientos?|saldo|deudas?|metas?))\b""")
+        private val negatedSpend = Regex("""\bno (?:gaste|pague|compre)\b.*\b(?:nada|ni un|cero)\b|^\s*cero gastos\b""")
+        private val modelPrefix = Regex("""\b(?:playstation|ps|iphone|galaxy|pixel|ipad|xbox|switch|windows|serie|version|cuota|numero|nro)$""")
         private val number = Regex("(?<![\\p{L}\\d.,+-])-?\\d+(?:[.,]\\d+)*(?![\\p{L}\\d]|-[\\p{L}])")
         private val explicitNote = Regex("^nota\\s*:?\\s+(.+)$", RegexOption.IGNORE_CASE)
         private val income = Regex("\\b(?:me (?:pagaron|pago|depositaron|deposito|abonaron|abono|yapearon|yapeo|plinearon|plineo|transfirieron|transfirio|devolvieron|devolvio)|cobre|recibi|vendi|ingreso)\\b")
@@ -358,7 +413,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         private val food = listOf("comida", "alimentacion", "restaurantes")
         private val home = listOf("hogar", "vivienda", "supermercado", "supermercados", "servicios del hogar")
         private val dictionary = listOf(
-            food to word("almuerzo|comida|cena|desayuno|menu|restaurante|cafe|pollo", literal = false),
+            food to word("almuerzo|comida|cena|desayuno|menu|restaurante|cafe|pollo|chifa|cevicheria|polleria|panaderia", literal = false),
             listOf("transporte", "movilidad") to word("taxi|bus|uber|pasaje|gasolina|combi|corredor|metropolitano|mototaxi", false),
             home to word("luz|agua|alquiler|renta|internet|supermercado|mercado", false),
             listOf("salud") to word("farmacia|doctor|medicina|consulta", false),
@@ -371,7 +426,9 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         private val spoken = mapOf(
             "un" to 1L, "una" to 1L, "uno" to 1L, "dos" to 2L, "tres" to 3L, "cuatro" to 4L,
             "cinco" to 5L, "seis" to 6L, "siete" to 7L, "ocho" to 8L, "nueve" to 9L,
-            "diez" to 10L, "quince" to 15L, "veinte" to 20L,
+            "diez" to 10L, "once" to 11L, "doce" to 12L, "trece" to 13L, "catorce" to 14L,
+            "quince" to 15L, "dieciseis" to 16L, "diecisiete" to 17L, "dieciocho" to 18L,
+            "diecinueve" to 19L, "veinte" to 20L, "veinticinco" to 25L,
             "treinta" to 30L, "cuarenta" to 40L, "cincuenta" to 50L, "sesenta" to 60L,
             "setenta" to 70L, "ochenta" to 80L, "noventa" to 90L, "cien" to 100L, "mil" to 1000L,
         )
@@ -383,7 +440,10 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         private fun String.has(text: String): Boolean = text.isNotBlank() && word(text).containsMatchIn(this)
 
         private fun amount(text: String): Long? {
-            val values = number.findAll(text).toList()
+            val values = number.findAll(text).filterNot { match ->
+                val before = text.substring(0, match.range.first).trimEnd()
+                modelPrefix.containsMatchIn(before)
+            }.toList()
             val marked = values.filter { match ->
                 val before = text.substring(0, match.range.first).trimEnd()
                 val after = text.substring(match.range.last + 1).trimStart()

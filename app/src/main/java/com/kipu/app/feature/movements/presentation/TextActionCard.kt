@@ -56,6 +56,7 @@ internal fun TextActionCard(
             UnsupportedActionReason.MIXED -> R.string.text_action_mixed
             UnsupportedActionReason.NO_ACTION -> R.string.text_action_unknown
             UnsupportedActionReason.OTHER_CURRENCY -> R.string.text_action_other_currency
+            UnsupportedActionReason.FUTURE_DATE -> R.string.text_action_future_date
         }
         KipuCard(Modifier.fillMaxWidth(), borderColor = colors.borderSubtle) {
             Text(stringResource(message), modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
@@ -95,7 +96,9 @@ internal fun TextActionCard(
                 context.categories.filter { it.id in proposal.categoryIds }.joinToString { it.name } == name
             },
             when (proposal.period) {
+                BudgetPeriodType.DAILY -> stringResource(R.string.text_action_daily)
                 BudgetPeriodType.WEEKLY -> stringResource(R.string.text_action_weekly)
+                BudgetPeriodType.BIWEEKLY -> stringResource(R.string.text_action_biweekly)
                 BudgetPeriodType.MONTHLY -> stringResource(R.string.text_action_monthly)
                 BudgetPeriodType.CUSTOM_RANGE -> stringResource(R.string.text_action_custom_period)
                 else -> null

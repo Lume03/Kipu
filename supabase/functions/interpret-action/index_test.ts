@@ -554,6 +554,16 @@ Deno.test("a budget filters unknown categories and removes repeats", async () =>
   assertEquals(output.presupuesto.categorias, ["Comida", "Transporte"]);
 });
 
+Deno.test("a budget accepts diario and quincenal periods", async () => {
+  for (const periodo of ["diario", "quincenal"] as const) {
+    const output = await bodyFor(
+      action("presupuesto", { ...budget, periodo }),
+      `Presupuesto ${periodo} de 100 en comida`,
+    );
+    assertEquals(output.presupuesto.periodo, periodo);
+  }
+});
+
 Deno.test("a debt loses an invented counterparty and a payment below the principal", async () => {
   const output = await bodyFor(
     action("deuda", {

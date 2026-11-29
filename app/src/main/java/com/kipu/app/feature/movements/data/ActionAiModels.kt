@@ -162,7 +162,9 @@ internal fun ActionAiResponse.toProposal(
             draft.copy(
                 amountMinor = draft.amountMinor ?: it.limite.toMinor(), name = draft.name ?: it.nombre,
                 categoryIds = draft.categoryIds.ifEmpty { categories.distinct() }, period = draft.period ?: when (it.periodo) {
+                    "diario" -> BudgetPeriodType.DAILY
                     "semanal" -> BudgetPeriodType.WEEKLY
+                    "quincenal" -> BudgetPeriodType.BIWEEKLY
                     "mensual" -> BudgetPeriodType.MONTHLY
                     "personalizado" -> BudgetPeriodType.CUSTOM_RANGE
                     else -> null

@@ -137,6 +137,7 @@
     <string name="text_action_mixed">Separa la frase y prueba una acción a la vez.</string>
     <string name="text_action_unknown">No pude identificar una acción. Prueba con una frase más específica.</string>
     <string name="text_action_other_currency">Indica el monto en soles o dólares.</string>
+    <string name="text_action_future_date">La fecha está en el futuro. Registra el gasto cuando ocurra o programa un pago recurrente.</string>
     <string name="text_action_missing_details">Faltan datos en la frase.</string>
     <string name="text_action_origin">Origen: %1$s</string>
     <string name="text_action_destination">Destino: %1$s</string>
@@ -151,7 +152,9 @@
     <string name="text_action_start">Empieza: %1$s</string>
     <string name="text_action_categories">Categorías: %1$s</string>
     <string name="text_action_counterparty">Contraparte: %1$s</string>
+    <string name="text_action_daily">Diario</string>
     <string name="text_action_weekly">Semanal</string>
+    <string name="text_action_biweekly">Quincenal</string>
     <string name="text_action_monthly">Mensual</string>
     <string name="text_action_custom_period">Período personalizado</string>
     <string name="text_action_payable">Por pagar</string>

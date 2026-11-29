@@ -46,7 +46,24 @@ class MovementInterpretationTest {
     fun futureMovementStopsLocallyWithoutCallingAi() = runTest {
         val result = interpret("Gasté 50 en taxi mañana")
         assertEquals(InterpretationStatus.LOCAL, result.status)
-        assertTrue(result.drafts.isEmpty())
+        assertEquals(ActionProposal.Unsupported(UnsupportedActionReason.FUTURE_DATE), result.proposal)
+        val chat = interpret("Creo que voy a gastar mucho mañana")
+        assertEquals(InterpretationStatus.LOCAL, chat.status)
+        assertTrue(chat.drafts.isEmpty())
+        assertNoRequests()
+    }
+
+    @Test
+    fun existingEntityMutationsReturnNoActionLocallyWithoutCallingAi() = runTest {
+        for (phrase in listOf(
+            "puse 200 en mi fondo de emergencia",
+            "sube mi presupuesto de comida a 800",
+            "elimina mi suscripcion de Netflix",
+        )) {
+            val result = interpret(phrase)
+            assertEquals(InterpretationStatus.LOCAL, result.status)
+            assertEquals(ActionProposal.Unsupported(UnsupportedActionReason.NO_ACTION), result.proposal)
+        }
         assertNoRequests()
     }
 

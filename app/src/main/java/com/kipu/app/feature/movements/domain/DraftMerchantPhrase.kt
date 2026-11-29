@@ -9,19 +9,27 @@ internal object DraftMerchantPhrase {
     private val payment = Regex("""\b(?:a|por) (?![\d$])(.+)""", RegexOption.IGNORE_CASE)
     private val article = Regex("""^(?:el|la|los|las|un|una|unos|unas) """, RegexOption.IGNORE_CASE)
     private val indefiniteItem = Regex("""^(?:un|una|unos|unas) (?!tienda\b|local\b|restaurante\b|caf[eé]\b|cafeter[ií]a\b|bar\b|hotel\b|botica\b|farmacia\b|ferreter[ií]a\b|bodega\b|puesto\b)""", RegexOption.IGNORE_CASE)
+    private val timeOfDay = Regex("""^(?:la\s+)?(?:ma[nñ]ana|tarde|noche|madrugada)\b""", RegexOption.IGNORE_CASE)
+    private val clauseVerbOrTransport = Regex("""\b(?:gast[eé]|pagu[eé]|compr[eé]|fui|tom[eé])\b|^(?:taxi|bus|combi|almuerzo|cena|desayuno|men[uú])\s+(?:al?|en|con|para|y)\b""", RegexOption.IGNORE_CASE)
+    private val culinaryOrAdverbial = Regex(
+        """^(?:(?:la|lo)\s+(?:brasa|plancha|parrilla|carta|pobre|huanca[ií]na|chalaca|norte[nñ]a|criolla|italiana|diabla|le[nñ]a|piedra|vista)|domicilio|cuotas?|plazos?|cr[eé]dito)\b""",
+        RegexOption.IGNORE_CASE,
+    )
     private val aliasStop = Regex("""\s+(?:con|desde|hoy|ayer|anteayer|anoche)\b""", RegexOption.IGNORE_CASE)
     private val stop = Regex(
         """\s+(?:con|desde|hoy|ayer|anteayer|anoche|antes de ayer|efectivo|cash|sencillo|el (?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo))\b[\s\S]*$""",
         RegexOption.IGNORE_CASE,
     )
-    private val trailingAmount = Regex("""\s+(?:[sS]/\s*|\$\s*)?\d+(?:[.,]\d+)*(?:\s+(?:soles?|lucas?|d[oó]lares?))?$""", RegexOption.IGNORE_CASE)
-    private val notMerchant = setOf("efectivo", "sencillo", "cash", "credito", "debito", "cuotas", "yape", "plin")
+    private val trailingAmount = Regex("""\s+(?:(?:de|por)\s+)?(?:[sS]/\s*|\$\s*)?\d+(?:[.,]\d+)*(?:\s+(?:soles?|lucas?|d[oó]lares?))?$""", RegexOption.IGNORE_CASE)
+    private val notMerchant = setOf("efectivo", "sencillo", "cash", "credito", "debito", "cuotas", "yape", "plin", "domicilio", "chifa")
 
     fun location(text: String): String? {
         val last = Regex("""\ben (?![\d$])""", RegexOption.IGNORE_CASE).findAll(text).toList().asReversed()
         return last.firstNotNullOfOrNull { match ->
             val tail = text.substring(match.range.last + 1)
-            if (indefiniteItem.containsMatchIn(tail)) return@firstNotNullOfOrNull null
+            if (indefiniteItem.containsMatchIn(tail) || timeOfDay.containsMatchIn(tail) ||
+                clauseVerbOrTransport.containsMatchIn(tail)
+            ) return@firstNotNullOfOrNull null
             clean(tail)
         }
     }
@@ -46,7 +54,9 @@ internal object DraftMerchantPhrase {
 
     private fun extract(text: String, pattern: Regex): String? {
         val raw = pattern.find(text)?.groupValues?.get(1) ?: return null
-        if (indefiniteItem.containsMatchIn(raw)) return null
+        if (indefiniteItem.containsMatchIn(raw) || culinaryOrAdverbial.containsMatchIn(raw) ||
+            clauseVerbOrTransport.containsMatchIn(raw)
+        ) return null
         return clean(raw)
     }
 

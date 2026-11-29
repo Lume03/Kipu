@@ -13,28 +13,32 @@ internal object LocalPurchaseAndSubscription {
     private val purchase = Regex("""\b(?:compre|compra|gaste|pague|adquiri|saque)\b""")
     private val debtPayment = Regex("""\b(?:abono|abone|prestamo|deuda)\b""")
     private val nonCreditInstrument = Regex("""\b(?:debito|efectivo|yape|plin)\b""")
-    private val noInterest = Regex("""\b(?:sin intereses?|(?:tea )?0 ?%)""")
-    private val tea = Regex("""\b(?:tea|tasa efectiva anual|interes anual)(?: de)?\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:%|por ciento)?""")
+    private val noInterest = Regex("""\b(?:sin interes(?:es)?|(?:tea )?0 ?%)""")
+    private val tea = Regex("""\b(?:con )?(?:tea|tasa efectiva anual|interes anual)(?: de)?\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:%|por ciento)?""")
     private val interest = Regex("""\bcon interes(?:es)?\b""")
-    private val approximate = Regex("""\b(?:aproximadamente|aproximad[oa]s?|unos|unas|mas o menos|alrededor de)\b""")
+    private val approximate = Regex("""\b(?:aproximadamente|aproximad[oa]s?|unos|unas|mas o menos|alrededor de|cerca de)\b""")
     private val interval = Regex("""\bcada (\d+) (dias?|semanas?|mes(?:es)?|anos?)\b""")
     private val monthlyDay = Regex("""\b(?:(cada|los)|el)(?: dia)? ([1-9]|[12]\d|3[01])\b(?: de cada mes|(?! de \p{L}))""")
     private val weekly = Regex("""\b(?:semanal(?:mente)?|(?:cada|por) semana|a la semana|todas las semanas|todos los (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)s?)\b""")
     private val monthly = Regex("""\b(?:mensual(?:mente)?|(?:cada|al|por) mes|todos los meses)\b""")
+    private val bimonthly = Regex("""\bbimestral(?:mente)?\b""")
+    private val quarterly = Regex("""\btrimestral(?:mente)?\b""")
+    private val semiannual = Regex("""\bsemestral(?:mente)?\b""")
     private val annual = Regex("""\b(?:anual(?:mente)?|(?:cada|al|por) ano|todos los anos)\b""")
     private val fortnightly = Regex("""\b(?:quincenal(?:mente)?|cada quincena)\b""")
     private val subscription = Regex("""\b(?:suscripcion|pago recurrente|membresia)\b""")
-    private val ongoing = Regex("""\b(?:(?<!le )pago|abono|renuevo|me (?:cobran|descuentan|pagan|depositan|abonan))\b""")
-    private val income = Regex("""\bme (?:pagan|depositan|abonan)\b""")
+    private val ongoing = Regex("""\b(?:(?<!le )pago|abono|renuevo|doy|me (?:cobran|descuentan|pagan|depositan|abonan)|(?:recibo|cobro)(?=\s+(?:unos?\s+|unas?\s+)?(?:(?:s/|(?:us)?\$)\s*)?\d))\b""")
+    private val income = Regex("""\b(?:me (?:pagan|depositan|abonan)|(?:recibo|cobro)(?=\s+(?:unos?\s+|unas?\s+)?(?:(?:s/|(?:us)?\$)\s*)?\d))\b""")
     private val paid = Regex("""\b(?:pague|abone|gaste)\b""")
     private val hasAmount = Regex("""\d""")
     private val accountCue = Regex("""\b(?:(?:con|desde|(?:en|a) (?:mi |la )?cuenta(?: de)?) |en (?=(?:efectivo|cash|sencillo)\b))(.+?)(?=\s+(?:por $amountToken|en \d+ cuotas?|hoy\b|ayer\b|anteayer\b|desde el\b|sin interes|con interes|tea\b|tasa efectiva anual)|$)""")
+    private val trailingInAccount = Regex("""\s+en (.+)$""")
     private val dateCue = Regex("""\b(?:\d{4}-\d{2}-\d{2}|hoy|ayer|anteayer|anoche|manana)\b""")
     private val isoDate = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
     private val pastDay = Regex("""\bel (?:dia )?([1-9]|[12]\d|3[01])\b(?! de \p{L})""")
     private val ownService = Regex("""^tengo (.+?)\s+y\s+(?:pago|me cobran)\b""")
-    private val namePrefix = Regex("""^(?:(?:(?:quiero (?:registrar|crear|programar)|registra|crea|programa) )?(?:mi |la |una )?(?:suscripcion|membresia)(?: (?:a|de))?|pago recurrente|pago|pague|abone|gaste|renuevo(?: (?:mi|el|la))?|me (?:cobran|descuentan|pagan|depositan|abonan))\b\s*""")
-    private val filler = Regex("""^(?:(?:de|del|por|para|el|la|los|las|es|debo|y|seria)\s+)+|\s+(?:(?:y )?(?:se repite|es|son|seria|sera|de|por|el)\s*)+$""")
+    private val namePrefix = Regex("""^(?:(?:(?:quiero (?:registrar|crear|programar)|registra|crea|programa) )?(?:mi |la |una )?(?:suscripcion|membresia)(?: (?:a|de))?|pago recurrente|pago|pague|abone|gaste|doy|recibo(?=\s)|cobro(?=\s)|renuevo(?: (?:mi|el|la))?|me (?:cobran|descuentan|pagan|depositan|abonan))\b\s*""")
+    private val filler = Regex("""^(?:(?:de|del|por|para|el|la|los|las|es|debo|y|seria)\s+)+|\s+(?:(?:y )?(?:se repite|es|son|seria|sera|de|por|el|con|total|dividido)\s*)+$""")
     private val cadenceContinuation = Regex("""^(?:(?:es|seria|sera|se repite) )?(?:mensual|semanal|anual|quincenal|cada\b)""")
 
     fun isPurchase(text: String): Boolean = installments.containsMatchIn(text) &&
@@ -54,7 +58,7 @@ internal object LocalPurchaseAndSubscription {
 
     private fun cadenceMatch(text: String): Pair<Regex, MatchResult>? {
         val previouslyPaid = paid.containsMatchIn(text)
-        return sequenceOf(interval, monthlyDay, fortnightly, weekly, monthly, annual)
+        return sequenceOf(interval, monthlyDay, fortnightly, bimonthly, quarterly, semiannual, weekly, monthly, annual)
             .firstNotNullOfOrNull { pattern ->
                 pattern.findAll(text).firstOrNull {
                     pattern != monthlyDay || !previouslyPaid || it.isExplicitMonthlyDay()
@@ -82,6 +86,9 @@ internal object LocalPurchaseAndSubscription {
             }
             monthlyDay -> SubscriptionCadence(SubscriptionFrequency.MONTHLY, dayOfMonth = value.groupValues[2].toInt())
             fortnightly -> SubscriptionCadence(SubscriptionFrequency.DAYS, 15)
+            bimonthly -> SubscriptionCadence(SubscriptionFrequency.MONTHS, 2)
+            quarterly -> SubscriptionCadence(SubscriptionFrequency.MONTHS, 3)
+            semiannual -> SubscriptionCadence(SubscriptionFrequency.MONTHS, 6)
             weekly -> SubscriptionCadence(SubscriptionFrequency.WEEKLY)
             monthly -> SubscriptionCadence(SubscriptionFrequency.MONTHLY)
             else -> SubscriptionCadence(SubscriptionFrequency.ANNUALLY)
@@ -102,10 +109,16 @@ internal object LocalPurchaseAndSubscription {
         val withoutPaidDay = paidDay?.let { withoutCadence.replaceRange(it.range, " ") } ?: withoutCadence
         val amountBody = dateCue.replace(withoutPaidDay, " ").replace(approximate, " ").trim()
         val instrument = accountCue.find(amountBody)
-        val account = instrument?.value?.let {
+        val directAccount = instrument?.value?.let {
             DraftAccountMatcher.find(it, context.accounts, type, currency).selected
         }
-        val amountText = instrument?.let { amountBody.replaceRange(it.range, " ") } ?: amountBody
+        val inAccountMatch = if (directAccount == null) trailingInAccount.find(amountBody) else null
+        val inAccount = inAccountMatch?.groupValues?.get(1)?.let {
+            DraftAccountMatcher.find(it, context.accounts, type, currency).selected
+        }
+        val account = directAccount ?: inAccount
+        val accountSpan = instrument ?: inAccountMatch.takeIf { inAccount != null }
+        val amountText = accountSpan?.let { amountBody.replaceRange(it.range, " ") } ?: amountBody
         val amount = parser.explicitAmount(amountText)
         val literal = ownService.find(amountText)?.groupValues?.get(1)
             ?: amountSpan.replace(amountText, " ").replace(Regex("\\s+"), " ").trim()
@@ -172,9 +185,12 @@ internal object LocalPurchaseAndSubscription {
             merchantSuggestion = movement?.merchantSuggestion,
             categoryId = movement?.categoryId,
             date = explicitDate(text, context.today, parser)?.takeIf { it <= context.today },
-            note = note ?: product?.note ?: amountSpan.replace(purchaseText, " ").trim()
+            note = note ?: product?.note ?: amountSpan.replace(purchaseText, " ")
+                .replace(Regex("""\b(?:total|dividido)\b"""), " ")
+                .replace(Regex("""\s+"""), " ").trim()
                 .replace(Regex("""^(?:compre|compra|gaste|pague|adquiri|saque)\s+(?:(?:una?|el|la)\s+)?"""), "")
-                .replace(filler, "").trim().replaceFirstChar(Char::uppercaseChar).take(300).ifBlank { null },
+                .replace(filler, "").replace(Regex("""\s+(?:de|por)(?=\s+en\b|$)|\s+con$"""), "").replace(Regex("""\s+"""), " ")
+                .trim().replaceFirstChar(Char::uppercaseChar).take(300).ifBlank { null },
         )
     }
 

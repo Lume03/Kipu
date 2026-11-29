@@ -9,7 +9,7 @@ import java.time.LocalDate
 
 internal const val MAX_ACTION_AMOUNT_MINOR = 99_999_999_999L
 
-internal enum class UnsupportedActionReason { MIXED, NO_ACTION, OTHER_CURRENCY }
+internal enum class UnsupportedActionReason { MIXED, NO_ACTION, OTHER_CURRENCY, FUTURE_DATE }
 
 internal sealed interface ActionProposal {
     data class Movements(val drafts: List<MovementDraft>) : ActionProposal

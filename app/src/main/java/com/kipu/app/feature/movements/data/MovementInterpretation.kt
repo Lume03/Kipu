@@ -53,13 +53,21 @@ class MovementInterpretation @Inject constructor(
         isCurrentOwner: () -> Boolean,
     ): MovementInterpretationResult {
         val joinedPhrase = parser.joinSpokenNumbers(phrase)
+        if (LocalIntentClassifier.isExistingEntityMutation(joinedPhrase)) {
+            return MovementInterpretationResult(ActionProposal.Unsupported(UnsupportedActionReason.NO_ACTION))
+        }
         val intent = LocalIntentClassifier.classify(joinedPhrase)
         val isMovement = intent == LocalIntent.MOVIMIENTOS
         if (isMovement && LocalActionExtractor.hasOtherCurrency(joinedPhrase)) {
             return MovementInterpretationResult(ActionProposal.Unsupported(UnsupportedActionReason.OTHER_CURRENCY))
         }
         if (isMovement && parser.hasFutureDate(joinedPhrase, context.today)) {
-            return MovementInterpretationResult(emptyList())
+            val futureProposal = if (parser.hasMovementSignal(joinedPhrase)) {
+                ActionProposal.Unsupported(UnsupportedActionReason.FUTURE_DATE)
+            } else {
+                ActionProposal.Movements(emptyList())
+            }
+            return MovementInterpretationResult(futureProposal)
         }
         val proposal = withContext(Dispatchers.Default) {
             if (isMovement) ActionProposal.Movements(parser.parse(phrase, context))
