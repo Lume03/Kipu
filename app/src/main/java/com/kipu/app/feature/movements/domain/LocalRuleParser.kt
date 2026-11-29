@@ -389,10 +389,13 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val payment = DraftAccountMatcher.find(text, context.accounts, effectiveType, currency)
         val categories = context.categories.filter { it.type == null || it.type == effectiveType }
         val product = DraftProductPhrase.find(raw).takeIf { effectiveType == MovementType.EXPENSE }
+        val deliveryBrand = MovementLexicon.uberFoodBrand.find(text)?.value
+            ?.takeIf { MovementLexicon.foodDeliveryCue.containsMatchIn(text) }
         val transitMetroPhrase = transitMetro.containsMatchIn(text)
         val merchantSource = if (transitMetroPhrase) transitMetro.replace(raw, "transporte publico") else raw
-        val merchant = if (product == null) context.resolveMerchant(merchantSource, effectiveType)
-            else product.merchant?.let { context.resolveMerchant(it, effectiveType) }
+        val merchant = (if (product == null) context.resolveMerchant(merchantSource, effectiveType)
+            else product.merchant?.let { context.resolveMerchant(it, effectiveType) })
+            ?.takeUnless { deliveryBrand != null && normalize(it.name) == "uber" }
         val matched = categories.filter { text.has(normalize(it.name)) }
         val exact = matched.filter { candidate -> matched.none { it.parentId == candidate.id } }
         val ranked = exact.groupBy { it.name.length + if (text.has(normalize(it.parentName.orEmpty()))) 1000 else 0 }
@@ -406,7 +409,8 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val ambiguousShop = shopWords.firstOrNull { text.has(it) }
         val isPetPhrase = MovementLexicon.petCue.containsMatchIn(text)
         val isIncome = effectiveType == MovementType.INCOME
-        val rule = MovementLexicon.categoryRules.mapNotNull { entry ->
+        val rule = if (deliveryBrand != null && !isIncome) MovementLexicon.foodCategories to "delivery"
+        else MovementLexicon.categoryRules.mapNotNull { entry ->
             when {
                 entry.isIncome != isIncome -> null
                 isPetPhrase && entry.isFood -> null
@@ -414,7 +418,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             }
         }.minByOrNull { (_, _, pos) -> pos }?.let { (names, value, _) -> names to value }
             ?: if (transitMetroPhrase && !isIncome) listOf("transporte", "movilidad") to "metro" else null
-        val namedMerchant = if (product == null) DraftMerchantPhrase.location(raw) else product.merchant
+        val namedMerchant = deliveryBrand ?: if (product == null) DraftMerchantPhrase.location(raw) else product.merchant
         val literal = if (merchant == null && effectiveType == MovementType.EXPENSE) {
             (namedMerchant ?: DraftMerchantPhrase.payment(raw).takeIf { product == null })?.takeUnless { candidate ->
                 val name = normalize(candidate)
@@ -430,6 +434,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             }
         } else null
         val merchantSuggestion = literal?.let { DraftMerchantPhrase.suggest(it, context.merchantCatalog) }
+            ?.takeUnless { deliveryBrand != null && normalize(it.name) == "uber" }
         val alternatives = when {
             category != null -> emptyList()
             preferred.size > 1 -> preferred.map { it.id }
@@ -651,7 +656,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         private fun String.has(text: String): Boolean = text.isNotBlank() && word(text).containsMatchIn(this)
 
         private fun amount(text: String): Long? {
-            val cleaned = MovementLexicon.promoRatio.replace(text, " ")
+            val cleaned = MovementLexicon.numberedGameTitle.replace(MovementLexicon.promoRatio.replace(text, " "), " ")
             val values = number.findAll(cleaned).filterNot { match ->
                 val before = cleaned.substring(0, match.range.first).trimEnd()
                 val after = cleaned.substring(match.range.last + 1).trimStart()

@@ -246,7 +246,10 @@ internal fun TextMovementScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp)) {
                     if (reviewing) {
                         val label = when (state.blockingField) {
-                            DraftField.AMOUNT -> stringResource(R.string.text_movement_block_amount)
+                            DraftField.AMOUNT -> stringResource(
+                                if (state.drafts.firstOrNull { it.blockingField == DraftField.AMOUNT }?.amountAlternativeMinor != null)
+                                    R.string.text_movement_review_amount else R.string.text_movement_block_amount,
+                            )
                             DraftField.CATEGORY -> stringResource(R.string.text_movement_block_category)
                             DraftField.ACCOUNT -> stringResource(R.string.text_movement_block_account)
                             else -> when {
@@ -330,9 +333,9 @@ internal fun TextMovementScreen(
 
     if (voiceEntry) {
         VoiceMovementSheet(
-            onTranscript = { text ->
+            onTranscript = { text, alternatives ->
                 voiceEntry = false
-                viewModel.interpretVoice(text)
+                viewModel.interpretVoice(text, alternatives)
             },
             onWrite = { voiceEntry = false; voiceOnlyEntry = false },
             onCancel = { voiceEntry = false; if (voiceOnlyEntry) close() },

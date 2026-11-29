@@ -77,6 +77,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.R
 import com.kipu.app.ui.component.KipuPrimaryButton
+import com.kipu.app.feature.movements.domain.SpeechHypothesis
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.KipuModalSystemBars
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
@@ -85,7 +86,7 @@ import kotlin.math.sin
 /** Full-screen dictation: permission, listening with a live transcript, and its recoverable states. */
 @Composable
 internal fun VoiceMovementSheet(
-    onTranscript: (String) -> Unit,
+    onTranscript: (String, List<SpeechHypothesis>) -> Unit,
     onWrite: () -> Unit,
     onCancel: () -> Unit,
     viewModel: VoiceMovementViewModel = hiltViewModel(),
@@ -115,8 +116,9 @@ internal fun VoiceMovementSheet(
     LaunchedEffect(state.stage) {
         if (state.stage == VoiceStage.COMPLETE) {
             val text = state.transcript
+            val alternatives = state.alternatives
             viewModel.cancel()
-            onTranscript(text)
+            onTranscript(text, alternatives)
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {

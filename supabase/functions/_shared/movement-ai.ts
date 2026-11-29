@@ -115,6 +115,12 @@ export const label = { type: "STRING", nullable: true };
 const fields = {
   tipo: { type: "STRING", enum: ["gasto", "ingreso"] },
   monto: { type: "NUMBER", minimum: 0, maximum: moneyMax, nullable: true },
+  monto_alternativo: {
+    type: "NUMBER",
+    minimum: 0,
+    maximum: moneyMax,
+    nullable: true,
+  },
   categoria: label,
   cuenta: label,
   fecha: { ...label, format: "date" },
@@ -146,6 +152,20 @@ export const untrustedInputRules =
 
 export const movementRules =
   "Devuelve monto en unidades de moneda, con hasta dos decimales. Usa null si falta un dato. " +
+  "Conserva el importe literal en monto incluso si parece inverosímil. Solo si el contexto indica " +
+  "con fuerza un error de dictado, ofrece monto_alternativo derivado de ese mismo importe sin cambiar monto. " +
+  "Ejemplos: '3590 por Left 4 Dead' conserva 3590 y propone 35.90; '3590 por un videojuego de PC' " +
+  "conserva 3590 y propone 35.90; '14500 en un videojuego' conserva 14500 y propone 145.00; '990 en un taxi' " +
+  "conserva 990 y propone 9.90; '1250 en café' conserva 1250 y propone 12.50; '2490 por un almuerzo' o " +
+  "'1275 en una cena' conservan 2490/1275 y proponen 24.90/12.75; '45 90 en un almuerzo' conserva " +
+  "45 y propone 45.90; '12 con 50 en café' conserva 12 y propone 12.50; 'treinta y cinco noventa " +
+  "en un café' conserva 35 y propone 35.90. En compras cotidianas individuales en PEN (café, menú, " +
+  "desayuno, almuerzo, cena, taxi o un videojuego individual), si el monto tiene 3 a 5 dígitos sin " +
+  "separador y dividir entre 100 da un precio cotidiano, ofrece ese monto_alternativo. Se permite insertar " +
+  "el separador decimal, unir las partes dictadas con decimales o quitar un cero duplicado. Para un importe " +
+  "ya bien formado o plausible —como una laptop por 3590, una cámara por 3490, un alquiler de 1250, un " +
+  "televisor por 2499, muebles, viajes, salud, educación o un gasto grupal/empresarial ('para el grupo', " +
+  "'de la empresa', 'para el evento')—, monto_alternativo es null. " +
   "Resuelve fechas relativas respecto a fecha_hoy; si no se menciona fecha, usa null. " +
   "No devuelvas movimientos con fecha futura posterior a fecha_hoy; si el gasto o ingreso es futuro, devuelve movimientos vacíos. " +
   "Distingue el artículo o servicio comprado (producto) de la tienda o marca (comercio). " +
@@ -174,6 +194,14 @@ export const movementRules =
   "más cercana que sea coherente con el artículo: 'tele JSB' sugiere JVC, 'celular xiomi' sugiere Xiaomi, 'tlc' sugiere TCL, " +
   "'guaguei' sugiere Huawei, 'eirbienbi' sugiere Airbnb, 'ache y eme' sugiere H&M, 'el yi' sugiere LG, 'pleisteishon' sugiere PlayStation, 'rokis' sugiere Roky's y 'pardo chiken' sugiere Pardos Chicken. Si no hay una " +
   "marca real razonablemente cercana y coherente, usa el texto de comercio_dicho en comercio. " +
+  "Si el producto es un videojuego y la tienda transcrita se parece a Steam, Epic Games, GOG, " +
+  "PlayStation Store, Xbox o Nintendo eShop, puedes sugerir la plataforma por el juego y la pronunciación. " +
+  "Por ejemplo, 'Left 4 Dead en Sting' sugiere Steam. 'Concierto de Sting' o 'tienda Sting' se conservan. " +
+  "En un pedido de comida, 'Uber its' sugiere Uber Eats, y para un viaje en auto conserva Uber. " +
+  "Si una app o billetera (como Yape o Plin) aparece explícitamente con 'en' como lugar de compra ('en Yape', " +
+  "'dentro de la app en Yape') junto con otro medio de pago (p. ej. 'con efectivo'), devuélvela como " +
+  "comercio (y corrige errores leves como 'Yapé', 'Yapi' o 'Yappe' a Yape). Cuando aparece con 'con' " +
+  "('con Yape', 'con Plin'), es solo medio de pago (cuenta), nunca comercio. " +
   "Prioriza el contexto peruano si la moneda es PEN. " +
   "Por ejemplo, para Yopo en Perú el rubro es comida rápida, aunque la frase solo diga Yopo. " +
   "Si conoces con seguridad el dominio web oficial del comercio (solo host en minúsculas sin https:// ni rutas, p. ej. 'crisol.com.pe', 'platanitos.com', 'figma.com', 'jvc.com'; prefiere el dominio peruano .pe/.com.pe si moneda es PEN y opera en Perú), devuélvelo en dominio_sugerido; si no estás seguro o es un comercio local sin web conocida, devuelve null. " +
@@ -659,11 +687,49 @@ export function confidence(value: unknown): value is number {
     value >= 0 && value <= 1;
 }
 
+const contextualBrands = new Map<string, RegExp>([
+  [
+    "steam",
+    /\b(?:left 4 dead|portal 2|half life|counter strike|videojuego|juego (?:de|para) pc)\b/,
+  ],
+  ["epic games", /\b(?:fortnite|videojuego|juego (?:de|para) pc)\b/],
+  ["gog", /\b(?:videojuego|juego (?:de|para) pc)\b/],
+  ["playstation store", /\b(?:videojuego|ps[45]|juego digital)\b/],
+  ["xbox", /\b(?:videojuego|game pass|juego digital)\b/],
+  ["nintendo eshop", /\b(?:videojuego|switch|juego digital)\b/],
+  ["spotify", /\b(?:musica|playlist|listas de reproduccion|podcast)\b/],
+]);
+
+function contextuallyPlausible(
+  spoken: string,
+  canonical: string,
+  phrase: string,
+) {
+  const context = contextualBrands.get(labelWords(canonical));
+  if (!context?.test(phrase)) return false;
+  if (phrase.includes(" tienda " + labelWords(spoken) + " ")) return false;
+  if (
+    labelWords(canonical) === "steam" &&
+    /\b(?:cantante|concierto|album|disco|musica|vinilo)\b/.test(phrase)
+  ) return false;
+  const a = phoneticKey(spoken);
+  const b = phoneticKey(canonical);
+  if (Math.min(a.length, b.length) < 4 || a.slice(0, 2) !== b.slice(0, 2)) {
+    return false;
+  }
+  const nasalEnding = /^[ei].*(?:ng|n|m)$/;
+  const distance = editDistance(a, b);
+  return distance <= 2 ||
+    (distance === 3 && nasalEnding.test(a.slice(2)) &&
+      nasalEnding.test(b.slice(2)));
+}
+
 export function groundedMerchant(
   spokenValue: unknown,
   canonicalValue: unknown,
   phrase: string,
   requireSpoken = false,
+  useProductContext = false,
 ) {
   const rawSpoken = groundedLabel(spokenValue, phrase, 60);
   const spoken = rawSpoken !== null &&
@@ -676,12 +742,124 @@ export function groundedMerchant(
       ? !requireSpoken && containsNear(phrase, labelWords(canonical))
       : isNearLabel(labelWords(spoken), labelWords(canonical)));
   const suggested = !direct && spoken !== null && canonical !== null &&
-    phoneticallyPlausible(spoken, canonical);
+    (phoneticallyPlausible(spoken, canonical) ||
+      (useProductContext && contextuallyPlausible(spoken, canonical, phrase)));
   return {
     comercio: direct ? canonical : spoken,
     comercio_dicho: spoken,
     comercio_sugerido: suggested ? canonical : null,
   };
+}
+
+const teens =
+  "diez once doce trece catorce quince dieciseis diecisiete dieciocho diecinueve"
+    .split(" ");
+const units = "uno dos tres cuatro cinco seis siete ocho nueve".split(" ");
+const tens = "veinte treinta cuarenta cincuenta sesenta setenta ochenta noventa"
+  .split(" ");
+const numberWords = new Map([
+  ...units.map((word, i) => [word, i + 1] as const),
+  ...teens.map((word, i) => [word, i + 10] as const),
+  ...tens.map((word, i) => [word, 20 + i * 10] as const),
+  ["un", 1] as const,
+  ["una", 1] as const,
+]);
+const amountPart = "(?:[1-9]\\d{0,2}|(?:" + tens.join("|") + ")\\s+y\\s+(?:" +
+  units.join("|") + ")|" + [...numberWords.keys()].join("|") + ")";
+const splitAmount = new RegExp(
+  "(?<![\\p{L}\\d.,+-])(" + amountPart + ")\\s+(?:con\\s+)?(\\d{2}|" +
+    [...teens, ...tens].join("|") +
+    ")(?![\\p{L}\\d.,%]|\\s+(?:por ciento|de descuento))",
+  "gu",
+);
+
+function parseAmountPart(value: string): number {
+  if (/^\d+$/.test(value)) return Number(value);
+  return value.split(/\s+y\s+/).reduce(
+    (total, word) => total + (numberWords.get(word) ?? 0),
+    0,
+  );
+}
+
+function separatedAmounts(normalized: string) {
+  return Array.from(normalized.matchAll(splitAmount), ([, first, second]) => {
+    const whole = parseAmountPart(first);
+    return { whole, minor: whole * 100 + parseAmountPart(second) };
+  }).filter(({ whole, minor }) => minor > whole * 100);
+}
+
+function normalizeAmountText(text: string) {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+const plausibleLargePurchase =
+  /\b(?:laptop|notebook|televisor|tv|computadora|consola|camara|refrigerador|lavadora|lavavajillas|tarjeta grafica|moto usada|alquiler|renta)\b|\b(?:por|compre)\s+(?:un|el)\s+comedor\b/;
+
+function validateAmountAlternative(
+  base: number | null,
+  alternative: unknown,
+  text: string,
+) {
+  if (
+    base === null || !money(alternative) || alternative === null ||
+    base === alternative || !Number.isInteger(base)
+  ) return null;
+  const normalized = normalizeAmountText(text);
+  const keepLargePurchase = base >= 1_000 &&
+    plausibleLargePurchase.test(normalized);
+  for (
+    const [literal] of normalized.matchAll(
+      /(?<![\p{L}\d.,+-])[1-9]\d{2,8}(?![\p{L}\d.,%-])/gu,
+    )
+  ) {
+    if (Number(literal) !== base || keepLargePurchase) continue;
+    const duplicateZeroRemoved = Array.from(
+      literal.matchAll(/0(?=0)/g),
+      ({ index }) => Number(literal.slice(0, index) + literal.slice(index + 1)),
+    ).includes(alternative);
+    if (
+      (literal.length <= 5 && Math.round(alternative * 100) === base) ||
+      duplicateZeroRemoved
+    ) {
+      return alternative;
+    }
+  }
+  for (const { whole, minor } of separatedAmounts(normalized)) {
+    if (
+      (base === whole || base === minor) &&
+      Math.round(alternative * 100) === minor
+    ) return alternative;
+  }
+  return null;
+}
+
+function movementAmounts(
+  base: number | null,
+  alternative: unknown,
+  text: string,
+  allowReview: boolean,
+) {
+  const accepted = validateAmountAlternative(base, alternative, text);
+  if (
+    accepted !== null || base === null || Number.isInteger(base) || !allowReview
+  ) {
+    return { monto: base, monto_alternativo: accepted };
+  }
+  // If Gemini already joined the cents, recover the whole part so the user still sees both reads.
+  const normalized = normalizeAmountText(text);
+  const minor = Math.round(base * 100);
+  const matches = separatedAmounts(normalized).filter((amount) =>
+    amount.minor === minor
+  );
+  const explicitDecimal = /(?<![\d.,])\d+[.,]\d{2}(?![\d.,])/g;
+  const hasExplicit = Array.from(
+    normalized.matchAll(explicitDecimal),
+    ([value]) => Math.round(Number(value.replace(",", ".")) * 100),
+  ).includes(minor);
+  if (matches.length === 1 && !hasExplicit) {
+    return { monto: matches[0].whole, monto_alternativo: base };
+  }
+  return { monto: base, monto_alternativo: null };
 }
 
 const accountBrands = [
@@ -708,6 +886,20 @@ function accountMatchesBrandConstraint(phrase: string, account: string) {
   return mentioned.some((brand) => accountWords.includes(` ${brand} `));
 }
 
+const walletMerchantBrands = ["yape", "plin"];
+
+function isPaymentOnlyWalletMerchant(
+  merchant: string | null,
+  phrase: string,
+) {
+  if (merchant === null) return false;
+  const key = labelWords(merchant);
+  if (!walletMerchantBrands.includes(key)) return false;
+  const venue = new RegExp(`\\ben (?:la app )?${key.slice(0, 3)}\\w*\\b`);
+  const payment = new RegExp(`\\b(?:con|por|via) ${key}\\b`);
+  return payment.test(phrase) && !venue.test(phrase);
+}
+
 export function validateMovements(value: unknown, payload: Input) {
   if (
     !record(value) || Object.keys(value).length !== 1 ||
@@ -716,9 +908,13 @@ export function validateMovements(value: unknown, payload: Input) {
     throw new InvalidModelOutput();
   }
   const phrase = ` ${labelWords(payload.texto)} `;
+  const singleMovement = value.movimientos.length === 1;
   return value.movimientos.map((m: unknown) => {
     if (
-      !record(m) || Object.keys(m).length !== Object.keys(fields).length ||
+      !record(m) || Object.keys(m).some((key) => !Object.hasOwn(fields, key)) ||
+      Object.keys(fields).some((key) =>
+        key !== "monto_alternativo" && !Object.hasOwn(m, key)
+      ) ||
       (m.tipo !== "gasto" && m.tipo !== "ingreso") ||
       !money(m.monto) ||
       (m.categoria !== null && typeof m.categoria !== "string") ||
@@ -728,11 +924,22 @@ export function validateMovements(value: unknown, payload: Input) {
         (typeof m.nota !== "string" || [...m.nota].length > 300)) ||
       !confidence(m.confianza)
     ) throw new InvalidModelOutput();
-    const { comercio, comercio_dicho, comercio_sugerido } = groundedMerchant(
+    const grounded = groundedMerchant(
       m.comercio_dicho,
       m.comercio,
       phrase,
+      false,
+      m.tipo === "gasto",
     );
+    const paymentOnlyWallet = isPaymentOnlyWalletMerchant(
+      grounded.comercio_sugerido ?? grounded.comercio,
+      phrase,
+    );
+    const comercio = paymentOnlyWallet ? null : grounded.comercio;
+    const comercio_dicho = paymentOnlyWallet ? null : grounded.comercio_dicho;
+    const comercio_sugerido = paymentOnlyWallet
+      ? null
+      : grounded.comercio_sugerido;
     const dominio_sugerido = comercio !== null || comercio_sugerido !== null
       ? cleanDomain(m.dominio_sugerido)
       : null;
@@ -743,7 +950,12 @@ export function validateMovements(value: unknown, payload: Input) {
       : null;
     return {
       tipo: m.tipo,
-      monto: m.monto,
+      ...movementAmounts(
+        m.monto,
+        m.monto_alternativo,
+        payload.texto,
+        m.tipo === "gasto" && singleMovement,
+      ),
       categoria: typeof m.categoria === "string" &&
           payload.categorias.includes(m.categoria)
         ? m.categoria

@@ -21,6 +21,7 @@ const input = {
 const movement = {
   tipo: "gasto",
   monto: 30,
+  monto_alternativo: null,
   categoria: "Comida",
   cuenta: "Efectivo",
   fecha: null,
@@ -110,6 +111,112 @@ async function merchantResult(
     row.producto,
   ];
 }
+
+Deno.test("a larger phonetic distance only qualifies with a compatible brand context", async () => {
+  assertEquals(
+    await merchantResult("Compré Left 4 Dead en Sting", "Steam", "Sting"),
+    [
+      "Sting",
+      "Sting",
+      "Steam",
+      null,
+    ],
+  );
+  for (
+    const phrase of [
+      "Pagué el concierto de Sting",
+      "Compré un vinilo de Sting",
+      "Compré una mochila en Sting",
+      "Compré un videojuego en la tienda Sting",
+      "Compré un videojuego en Stork",
+    ]
+  ) {
+    const literal = phrase.endsWith("Stork") ? "Stork" : "Sting";
+    assertEquals(await merchantResult(phrase, "Steam", literal), [
+      literal,
+      literal,
+      null,
+      null,
+    ]);
+  }
+});
+
+Deno.test("a phonetic delivery brand preserves the entire literal", async () => {
+  assertEquals(
+    await merchantResult(
+      "Pagué delivery de pollo en Uber its",
+      "Uber Eats",
+      "Uber its",
+    ),
+    ["Uber its", "Uber its", "Uber Eats", null],
+  );
+});
+
+Deno.test("a wallet used as payment method is not returned as merchant unless named as venue", async () => {
+  assertEquals(
+    await merchantResult("Pagué 3490 por una cámara con Yape", "Yape", "Yape"),
+    [null, null, null, null],
+  );
+  assertEquals(
+    await merchantResult(
+      "Pagué 39 por una recarga dentro de la app en Yape con efectivo",
+      "Yape",
+      "Yape",
+    ),
+    ["Yape", "Yape", null, null],
+  );
+});
+
+Deno.test("amount alternatives preserve the primary and must be derived from the phrase", async () => {
+  const cases = [
+    ["gasté 3590 en Left 4 Dead", 3590, 35.90, 35.90],
+    ["pagué 1250 por un café", 1250, 12.50, 12.50],
+    ["pagué 990 por un taxi", 990, 9.90, 9.90],
+    ["pagué 45 90 por el menú", 45, 45.90, 45.90],
+    ["pagué 12 con 50 por un café", 12, 12.50, 12.50],
+    ["pagué treinta y cinco noventa en un menú", 35, 35.90, 35.90],
+    ["pagué ochenta y nueve noventa en un menú", 89, 89.90, 89.90],
+    ["pagué 2000 en un taxi", 2000, 200, 200],
+    ["pagué 100200 en un ajuste", 100200, 10020, 10020],
+    ["pagué 1250 por un café", 1250, 15.20, null],
+    ["pagué 1250 por un café", 1250, 12.502, null],
+    ["pagué 359 por un café", 3590, 35.90, null],
+    ["pagué 3,590.00 por una laptop", 3590, 35.90, null],
+    ["pagué 3590 por una laptop", 3590, 35.90, null],
+    ["pagué 3490 por una cámara", 3490, 34.90, null],
+    ["pagué 5990 por una moto usada", 5990, 59.90, null],
+    ["pagué 2990 por un comedor", 2990, 29.90, null],
+    ["pagué 1250 en un comedor", 1250, 12.50, 12.50],
+    ["pagué 45 con 90 por ciento de descuento", 45, 45.90, null],
+  ] as const;
+  for (const [texto, monto, monto_alternativo, expected] of cases) {
+    const response = await harness([JSON.stringify({
+      movimientos: [{ ...movement, monto, monto_alternativo }],
+    })]).request("POST", { ...input, texto });
+    assertEquals(response.status, 200);
+    const [result] = (await response.json()).movimientos;
+    assertEquals([result.monto, result.monto_alternativo], [monto, expected]);
+  }
+});
+
+Deno.test("a decimal inferred from separate words or digits still requires review", async () => {
+  for (
+    const [texto, expected] of [
+      ["Pagué 12 con 50 en café", [12, 12.50]],
+      ["Pagué doce cincuenta en café", [12, 12.50]],
+      ["Pagué 12,50 en café", [12.50, null]],
+      ["Pagué 12.50 en café, doce con cincuenta", [12.50, null]],
+    ] as const
+  ) {
+    const app = harness([JSON.stringify({
+      movimientos: [{ ...movement, monto: 12.50 }],
+    })]);
+    const response = await app.request("POST", { ...input, texto });
+    assertEquals(response.status, 200);
+    const [draft] = (await response.json()).movimientos;
+    assertEquals([draft.monto, draft.monto_alternativo], expected);
+  }
+});
 
 Deno.test("a transposition in the literal fragment is corrected without a suggestion", async () => {
   assertEquals(await merchantResult("compré un televisor tlc", "TCL", "tlc"), [

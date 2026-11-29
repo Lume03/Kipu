@@ -154,7 +154,22 @@ internal fun TextMovementDraftCard(
             enabled = !busy,
         )
 
-        InlineAmount(draft, busy, expense) { minor -> edit { it.copy(amountMinor = minor) } }
+        InlineAmount(draft, busy || draft.amountAlternativeMinor != null, expense) { minor -> edit { it.copy(amountMinor = minor) } }
+        val original = draft.amountMinor
+        val alternative = draft.amountAlternativeMinor
+        if (original != null && alternative != null) {
+            val symbol = draft.currency?.symbol() ?: "S/"
+            val suggested = "$symbol " + formatMinorUnits(alternative)
+            val kept = "$symbol " + formatMinorUnits(original)
+            DraftAlternatives(
+                options = listOf(
+                    "alternative" to suggested,
+                    "original" to stringResource(R.string.text_movement_keep_amount, kept),
+                ),
+                question = stringResource(R.string.text_movement_amount_suggestion, suggested),
+                busy = busy,
+            ) { viewModel.chooseAmount(index, it == "alternative") }
+        }
 
         KipuFieldGroup {
             KipuFieldRow(
@@ -519,7 +534,7 @@ private fun CorrectionBar(index: Int, busy: Boolean, viewModel: TextMovementView
     )
     if (dictating) {
         VoiceMovementSheet(
-            onTranscript = { text ->
+            onTranscript = { text, _ ->
                 dictating = false
                 correctionError = !viewModel.correct(index, text)
                 correction = text.takeIf { correctionError }.orEmpty()

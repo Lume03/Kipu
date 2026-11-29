@@ -57,6 +57,9 @@
     <string name="text_movement_note">Nota</string>
     <string name="text_movement_missing_amount">No encontré un monto. Toca para escribirlo.</string>
     <string name="text_movement_block_amount">Falta el monto</string>
+    <string name="text_movement_review_amount">Confirma el monto</string>
+    <string name="text_movement_amount_suggestion">¿Fueron %1$s?</string>
+    <string name="text_movement_keep_amount">Mantener %1$s</string>
     <string name="text_movement_block_category">Elige la categoría</string>
     <string name="text_movement_block_account">Elige la cuenta</string>
     <string name="text_movement_choose_category">¿Cuál es?</string>

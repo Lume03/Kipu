@@ -42,6 +42,10 @@ internal object MovementLexicon {
 
     val foodCategories = listOf("comida", "alimentacion", "restaurantes")
     val homeCategories = listOf("hogar", "vivienda", "servicios del hogar")
+    val numberedGameTitle = word("left 4 dead(?: 2)?|portal 2|half life 2|resident evil [2-8]|counter strike 2")
+    val videoGameCue = word("videojuegos?|juegos? (?:de pc|para pc|digitales?)|steam|playstation|nintendo eshop|xbox")
+    val foodDeliveryCue = word("delivery|pedido|comida a domicilio")
+    val uberFoodBrand = word("uber\\s+(?:eats|eets|its?)")
 
     val petCue = word("perros?|gatos?|mascotas?|veterinari[oa]s?|croquetas|arena para gatos?")
 
@@ -117,6 +121,10 @@ internal object MovementLexicon {
             keywords = word("luz|agua|alquiler|renta|internet|gas|lavanderia|ferreteria|gasfitero|electricista|cerrajero"),
         ),
         // Entertainment, events & trips
+        CategoryEntry(
+            categoryNames = listOf("videojuegos", "ocio", "ocio y entretenimiento"),
+            keywords = videoGameCue,
+        ),
         CategoryEntry(
             categoryNames = listOf("ocio", "ocio y entretenimiento", "entretenimiento"),
             keywords = word("cine|netflix|spotify|concierto|teatro|estadio|paseo|viaje|vacaciones|excursion"),

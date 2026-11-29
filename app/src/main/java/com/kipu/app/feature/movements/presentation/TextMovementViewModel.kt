@@ -33,7 +33,9 @@ import com.kipu.app.feature.movements.domain.DraftMerchantSuggestion
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.MerchantPhonetics
 import com.kipu.app.feature.movements.domain.MovementDraft
+import com.kipu.app.feature.movements.domain.MovementAmountReview
 import com.kipu.app.feature.movements.domain.MovementDraftContext
+import com.kipu.app.feature.movements.domain.SpeechHypothesis
 import com.kipu.app.feature.movements.domain.model.MovementSource
 import com.kipu.app.feature.movements.domain.model.MovementType
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -68,6 +70,7 @@ internal data class TextMovementState(
     val interpretationStatus: InterpretationStatus = InterpretationStatus.LOCAL,
     val aiQuota: MovementAiQuota? = null,
     val requestingAi: Boolean = false,
+    val speechAlternatives: List<SpeechHypothesis> = emptyList(),
 ) {
     val blockingField: DraftField?
         get() = drafts.firstNotNullOfOrNull { it.blockingField }
@@ -147,15 +150,18 @@ class TextMovementViewModel @Inject constructor(
         if (_state.value.busy || (reviewOwner != null && reviewOwner != user)) return
         reviewOwner = user
         _state.update {
-            it.copy(phrase = phrase, error = null, interpretationStatus = InterpretationStatus.LOCAL, aiQuota = null)
+            it.copy(phrase = phrase, captureSource = MovementSource.TEXT, speechAlternatives = emptyList(),
+                error = null, interpretationStatus = InterpretationStatus.LOCAL, aiQuota = null)
         }
     }
 
-    fun interpretVoice(phrase: String) {
+    fun interpretVoice(phrase: String, alternatives: List<SpeechHypothesis> = emptyList()) {
         val user = owner ?: return
         if (_state.value.busy || (reviewOwner != null && reviewOwner != user)) return
         reviewOwner = user
-        _state.update { it.copy(phrase = phrase, captureSource = MovementSource.VOICE, error = null) }
+        _state.update {
+            it.copy(phrase = phrase, captureSource = MovementSource.VOICE, error = null, speechAlternatives = alternatives)
+        }
         interpret()
     }
 
@@ -205,7 +211,10 @@ class TextMovementViewModel @Inject constructor(
                     prefetched.values.forEach { it.cancel() }
                     return@launch
                 }
-                val drafts = result.drafts.map { draft ->
+                val reviewed = if (current.captureSource == MovementSource.VOICE) {
+                    MovementAmountReview.applyVoice(current.phrase, result.drafts, current.speechAlternatives, context, parser)
+                } else result.drafts
+                val drafts = reviewed.map { draft ->
                     if (draft.merchantId == null && draft.merchantProvisionalText == null) {
                         draft
                     } else {
@@ -563,13 +572,22 @@ class TextMovementViewModel @Inject constructor(
         }
     }
 
+    fun chooseAmount(index: Int, acceptAlternative: Boolean) {
+        updateDraft(index) { draft ->
+            val alternative = draft.amountAlternativeMinor ?: return@updateDraft draft
+            draft.copy(amountMinor = if (acceptAlternative) alternative else draft.amountMinor, amountAlternativeMinor = null)
+        }
+    }
+
     fun correct(index: Int, text: String): Boolean {
         val context = _state.value.context ?: return false
         val original = _state.value.drafts.getOrNull(index) ?: return false
         if (_state.value.busy) return false
         val corrected = parser.correct(text, original, context)
         if (corrected == original) return false
-        updateDraft(index) { corrected }
+        updateDraft(index) {
+            if (corrected.amountMinor == original.amountMinor) corrected else corrected.copy(amountAlternativeMinor = null)
+        }
         return true
     }
 

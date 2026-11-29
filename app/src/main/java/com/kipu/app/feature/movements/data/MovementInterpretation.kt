@@ -11,7 +11,9 @@ import com.kipu.app.feature.movements.domain.LocalIntent
 import com.kipu.app.feature.movements.domain.LocalIntentClassifier
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.MovementDraft
+import com.kipu.app.feature.movements.domain.MovementAmountReview
 import com.kipu.app.feature.movements.domain.MovementDraftContext
+import com.kipu.app.feature.movements.domain.MovementLexicon
 import com.kipu.app.feature.movements.domain.UnsupportedActionReason
 import com.kipu.app.feature.movements.domain.model.MovementType
 import java.time.LocalDate
@@ -78,6 +80,7 @@ class MovementInterpretation @Inject constructor(
         if (isMovement) {
             if (local.isNotEmpty() && local.none { draft ->
                 aiFields.any { draft.status(it) == DraftStatus.MISSING } ||
+                    (local.size == 1 && MovementAmountReview.needsAi(phrase, draft, context, parser)) ||
                     (draft.merchantId == null && draft.merchantProvisionalText != null &&
                         draft.merchantSuggestion == null && draft.categoryAlternatives.isEmpty() &&
                         draft.note.isNotBlank() && !draft.note.equals(draft.merchantProvisionalText, ignoreCase = true))
@@ -161,11 +164,19 @@ class MovementInterpretation @Inject constructor(
                     val product = suggestion.producto?.takeIf { type == MovementType.EXPENSE }
                     val useAiMerchant = type == MovementType.EXPENSE && base.merchantId == null
                     val merchantName = suggestion.comercio?.takeIf { useAiMerchant }
-                    val resolvedMerchant = merchantName?.let { context.resolveMerchant(it, type) }
+                    val canonical = suggestion.comercio_sugerido
+                    val resolvedMerchant = merchantName?.let { name ->
+                        context.resolveMerchant(name, type)?.takeUnless { match ->
+                            val matched = MerchantAliasRules.normalize(match.name)
+                            val requested = MerchantAliasRules.normalize(name)
+                            (matched == "uber" && MovementLexicon.uberFoodBrand.matches(requested)) ||
+                                (canonical != null && matched != requested &&
+                                    matched != MerchantAliasRules.normalize(canonical))
+                        }
+                    }
                     val merchantId = base.merchantId ?: resolvedMerchant?.id
                     val merchantSuggestion = if (merchantId == null && useAiMerchant) {
                         val spoken = suggestion.comercio_dicho
-                        val canonical = suggestion.comercio_sugerido
                         if (spoken != null && canonical != null) DraftMerchantSuggestion(spoken, canonical)
                         else base.merchantSuggestion?.takeIf {
                             merchantName == null || MerchantAliasRules.normalize(merchantName) == MerchantAliasRules.normalize(it.spoken)
@@ -185,6 +196,11 @@ class MovementInterpretation @Inject constructor(
                         type = type,
                         typeIdentified = base.typeIdentified || suggestedType != null,
                         amountMinor = base.amountMinor ?: suggestedAmount,
+                        amountAlternativeMinor = suggestion.monto_alternativo
+                            ?.takeIf { it.isFinite() && it > 0 && it <= 999_999_999.99 }
+                            ?.let { (it * 100).roundToLong() }
+                            ?.takeIf { it > 0 && suggestedAmount != null && it != suggestedAmount &&
+                                (base.amountMinor == null || base.amountMinor == suggestedAmount) },
                         categoryId = base.categoryId ?: (merchantCategory ?: category)?.id
                             .takeIf { base.categoryAlternatives.isEmpty() },
                         accountId = base.accountId ?: account?.id.takeIf { base.accountAlternatives.isEmpty() },

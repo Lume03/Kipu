@@ -7,6 +7,7 @@ import com.kipu.app.feature.movements.domain.ActionProposal
 import com.kipu.app.feature.movements.domain.DraftCategory
 import com.kipu.app.feature.movements.domain.DraftMerchant
 import com.kipu.app.feature.movements.domain.DraftField
+import com.kipu.app.feature.movements.domain.DraftStatus
 import com.kipu.app.feature.movements.domain.MovementDraftContext
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.SubscriptionFrequency
@@ -114,6 +115,67 @@ class MovementInterpretationTest {
         assertEquals(InterpretationStatus.LOCAL, transfer.status)
         assertEquals(ActionProposal.Transfer(Currency.PEN, 3000, "bcp", "cash"), transfer.proposal)
         assertNoRequests()
+    }
+
+    @Test
+    fun aiAddsASeparateAmountChoiceToACompleteTypedDraft() = runTest {
+        coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.parse("owner", any()) } returns MovementAiResponse(
+            listOf(MovementAiSuggestion("gasto", 1250.0, monto_alternativo = 12.50)),
+            quota.copy(used = 1),
+        )
+        val draft = interpret("Pagué 1250 en café con efectivo").drafts.single()
+        assertEquals(125_000L, draft.amountMinor)
+        assertEquals(1_250L, draft.amountAlternativeMinor)
+        assertEquals(DraftStatus.REVIEW, draft.status(DraftField.AMOUNT))
+    }
+
+    @Test
+    fun aFoodDeliveryMerchantDoesNotResolveToTheRideService() = runTest {
+        val contextWithUber = context.copy(resolveMerchant = { text, _ ->
+            if (text.contains("uber", ignoreCase = true)) DraftMerchant("uber", "Uber", "transport") else null
+        })
+        coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.parse("owner", any()) } returns MovementAiResponse(
+            listOf(MovementAiSuggestion("gasto", 29.9, comercio = "uber its",
+                comercio_dicho = "Uber its", comercio_sugerido = "Uber Eats")),
+            quota.copy(used = 1),
+        )
+
+        val delivery = interpret("Gasté 29.90 por un delivery de pollo en Uber its con efectivo", contextWithUber).drafts.single()
+        assertNull(delivery.merchantId)
+        assertEquals("Uber Eats", delivery.merchantSuggestion?.name)
+        assertEquals("food", delivery.categoryId)
+        val ride = interpret("Pagué 29.90 por un taxi en Uber con efectivo", contextWithUber).drafts.single()
+        assertEquals("uber", ride.merchantId)
+    }
+
+    @Test
+    fun compactVideoGameOver600CallsAiWhile299StaysLocal() = runTest {
+        coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.parse("owner", any()) } returns MovementAiResponse(
+            listOf(MovementAiSuggestion("gasto", 690.0, monto_alternativo = 6.90)),
+            quota.copy(used = 1),
+        )
+        val high = interpret("Gasté 690 por un videojuego de PC con efectivo").drafts.single()
+        assertEquals(69_000L, high.amountMinor)
+        assertEquals(690L, high.amountAlternativeMinor)
+
+        val normal = interpret("Compré un videojuego digital por 299 hoy con efectivo").drafts.single()
+        assertEquals(29_900L, normal.amountMinor)
+        assertNull(normal.amountAlternativeMinor)
+    }
+
+    @Test
+    fun serverAmountChoiceCannotBeAttachedToADifferentLocalAmount() = runTest {
+        coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)
+        coEvery { api.parse("owner", any()) } returns MovementAiResponse(
+            listOf(MovementAiSuggestion("gasto", 900.0, monto_alternativo = 9.0)),
+            quota.copy(used = 1),
+        )
+        val draft = interpret("Pagué 1250 en café con efectivo").drafts.single()
+        assertEquals(125_000L, draft.amountMinor)
+        assertNull(draft.amountAlternativeMinor)
     }
 
     @Test

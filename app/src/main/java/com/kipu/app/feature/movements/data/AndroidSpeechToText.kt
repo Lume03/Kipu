@@ -12,6 +12,7 @@ import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import com.kipu.app.feature.movements.domain.SpeechEvent
+import com.kipu.app.feature.movements.domain.SpeechHypothesis
 import com.kipu.app.feature.movements.domain.SpeechToText
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -80,7 +81,7 @@ private class AndroidSpeechRecognitionEngine(private val context: Context) : Spe
                     emit(SpeechEvent.Partial(text))
                 }
 
-                override fun onResults(results: Bundle?) = emit(SpeechEvent.Final(results.bestText()))
+                override fun onResults(results: Bundle?) = emit(results.toFinalSpeechEvent())
                 override fun onEndOfSpeech() = emit(SpeechEvent.EndOfSpeech)
 
                 override fun onError(error: Int) = emit(when (error) {
@@ -148,6 +149,7 @@ private class AndroidSpeechRecognitionEngine(private val context: Context) : Spe
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         language?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         // Leave room for a natural pause ("gasté 35… en almuerzo"); recognizers that ignore these keep their defaults.
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2_500L)
@@ -157,4 +159,17 @@ private class AndroidSpeechRecognitionEngine(private val context: Context) : Spe
 
     private fun Bundle?.bestText(): String =
         this?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+}
+
+internal fun Bundle?.toFinalSpeechEvent(): SpeechEvent.Final {
+    val results = this?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+    val scores = this?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+    fun confidence(index: Int) = scores?.getOrNull(index)?.takeIf { it in 0f..1f }
+    val primary = results.firstOrNull().orEmpty()
+    val alternatives = results.drop(1).mapIndexedNotNull { index, text ->
+        SpeechHypothesis(text.trim(), confidence(index + 1)).takeIf {
+            it.text.isNotBlank() && !it.text.equals(primary.trim(), ignoreCase = true)
+        }
+    }.distinctBy { it.text }
+    return SpeechEvent.Final(primary, alternatives, confidence(0))
 }

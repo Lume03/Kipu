@@ -3,6 +3,7 @@ package com.kipu.app.feature.movements.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kipu.app.feature.movements.domain.SpeechEvent
+import com.kipu.app.feature.movements.domain.SpeechHypothesis
 import com.kipu.app.feature.movements.domain.SpeechToText
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -21,6 +22,7 @@ data class VoiceState(
     val transcript: String = "",
     val canRequestPermission: Boolean = false,
     val usesSystemProvider: Boolean = false,
+    val alternatives: List<SpeechHypothesis> = emptyList(),
 )
 
 @HiltViewModel
@@ -84,7 +86,8 @@ class VoiceMovementViewModel @Inject constructor(private val speech: SpeechToTex
             }
             is SpeechEvent.Final -> {
                 val text = event.text.trim().ifBlank { heard() }
-                if (text.isBlank()) settle(VoiceStage.NO_SPEECH) else settle(VoiceStage.COMPLETE, text)
+                if (text.isBlank()) settle(VoiceStage.NO_SPEECH)
+                else settle(VoiceStage.COMPLETE, text, event.alternatives)
             }
             SpeechEvent.EndOfSpeech -> processing()
             // On-device recognizers often close with an empty final or NO_MATCH after streaming partials;
@@ -124,9 +127,9 @@ class VoiceMovementViewModel @Inject constructor(private val speech: SpeechToTex
         if (text.isBlank()) settle(VoiceStage.NO_SPEECH) else settle(VoiceStage.COMPLETE, text)
     }
 
-    private fun settle(stage: VoiceStage, text: String = "") {
+    private fun settle(stage: VoiceStage, text: String = "", alternatives: List<SpeechHypothesis> = emptyList()) {
         release()
-        _state.value = VoiceState(stage, transcript = text)
+        _state.value = VoiceState(stage, transcript = text, alternatives = alternatives)
     }
 
     private fun release() {

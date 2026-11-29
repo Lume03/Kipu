@@ -147,6 +147,31 @@ async function bodyFor(output: unknown, texto = input.texto) {
   return response.json();
 }
 
+Deno.test("a movement from interpret-action carries the same amount and brand review", async () => {
+  const output = await bodyFor(
+    action("movimientos", [{
+      tipo: "gasto",
+      monto: 3590,
+      monto_alternativo: 35.90,
+      categoria: null,
+      cuenta: null,
+      fecha: null,
+      nota: null,
+      comercio: "Steam",
+      comercio_dicho: "Sting",
+      dominio_sugerido: "steampowered.com",
+      producto: "Left 4 Dead",
+      confianza: 0.9,
+    }]),
+    "Gasté 3590 comprando Left 4 Dead en Sting",
+  );
+  const [draft] = output.movimientos;
+  assertEquals(
+    [draft.monto, draft.monto_alternativo, draft.comercio_sugerido],
+    [3590, 35.90, "Steam"],
+  );
+});
+
 Deno.test("subscription grounds the merchant, date, account and category and consumes the shared quota", async () => {
   const output = action("suscripcion", {
     ...subscription,

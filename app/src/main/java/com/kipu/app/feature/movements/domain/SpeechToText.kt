@@ -13,7 +13,11 @@ sealed interface SpeechEvent {
     object Preparing : SpeechEvent
     object Ready : SpeechEvent
     data class Partial(val text: String) : SpeechEvent
-    data class Final(val text: String) : SpeechEvent
+    data class Final(
+        val text: String,
+        val alternatives: List<SpeechHypothesis> = emptyList(),
+        val confidence: Float? = null,
+    ) : SpeechEvent
     data object EndOfSpeech : SpeechEvent
     data object NoMatch : SpeechEvent
     data object Error : SpeechEvent
@@ -21,3 +25,5 @@ sealed interface SpeechEvent {
     data object SystemProviderRequired : SpeechEvent
     data object Unavailable : SpeechEvent
 }
+
+data class SpeechHypothesis(val text: String, val confidence: Float? = null)

@@ -29,6 +29,7 @@ import com.kipu.app.feature.movements.domain.DraftMerchantDiscovery
 import com.kipu.app.feature.movements.domain.DraftMerchantSuggestion
 import com.kipu.app.feature.movements.domain.DraftAccount
 import com.kipu.app.feature.movements.domain.LocalRuleParser
+import com.kipu.app.feature.movements.domain.SpeechHypothesis
 import com.kipu.app.feature.movements.domain.textDraftTestContext
 import com.kipu.app.feature.movements.domain.model.MovementSource
 import io.mockk.coEvery
@@ -98,6 +99,46 @@ class TextMovementViewModelTest {
         assertFalse(viewModel.state.value.busy)
         runCurrent()
         coVerify(exactly = 0) { store.save(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun recognizerAlternativeReachesReviewAndBlocksSaveUntilAChoice() = runTest {
+        val primary = "Pagué 590 en café con efectivo"
+        for ((hypothesis, accept, amount) in listOf(
+            Triple("Pagué 5.90 en café con efectivo", true, 590L),
+            Triple("Pagué 5 con 90 en café con efectivo", false, 59_000L),
+        )) {
+            viewModel.interpretVoice(primary, listOf(SpeechHypothesis(hypothesis, .8f)))
+            runCurrent()
+            assertEquals(primary, viewModel.state.value.phrase)
+            assertEquals(59_000L, viewModel.state.value.drafts.single().amountMinor)
+            assertEquals(590L, viewModel.state.value.drafts.single().amountAlternativeMinor)
+            assertFalse(viewModel.state.value.canSave)
+            viewModel.save()
+            runCurrent()
+            coVerify(exactly = 0) { store.save(any(), any(), any(), any()) }
+            viewModel.chooseAmount(0, accept)
+            assertEquals(amount, viewModel.state.value.drafts.single().amountMinor)
+            assertTrue(viewModel.state.value.canSave)
+        }
+    }
+
+    @Test
+    fun compactAmountRuleIsVoiceOnlyAndLeavesOrdinaryLargePurchasesAlone() = runTest {
+        val phrase = "Pagué 1250 en café con efectivo"
+        viewModel.interpretVoice(phrase)
+        runCurrent()
+        assertEquals(1250L, viewModel.state.value.drafts.single().amountAlternativeMinor)
+        viewModel.editPhrase()
+        interpret(phrase)
+        runCurrent()
+        assertNull(viewModel.state.value.drafts.single().amountAlternativeMinor)
+
+        for (legitimate in listOf("una laptop por 3590", "alquiler de 1250", "TV por 2499")) {
+            viewModel.interpretVoice("Pagué $legitimate con efectivo")
+            runCurrent()
+            assertNull(viewModel.state.value.drafts.single().amountAlternativeMinor)
+        }
     }
 
     @Test
