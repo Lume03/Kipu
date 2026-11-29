@@ -33,9 +33,8 @@ internal object LocalPurchaseAndSubscription {
     private val hasAmount = Regex("""\d""")
     private val accountCue = Regex("""\b(?:(?:con|desde|(?:en|a) (?:mi |la )?cuenta(?: de)?) |en (?=(?:efectivo|cash|sencillo)\b))(.+?)(?=\s+(?:por $amountToken|en \d+ cuotas?|en (?!(?:efectivo|cash|sencillo)\b)[a-z]|hoy\b|ayer\b|anteayer\b|desde el\b|sin interes|con interes|tea\b|tasa efectiva anual)|$)""")
     private val trailingInAccount = Regex("""\s+en (.+)$""")
-    private val months = listOf("enero", "febrero", "marzo", "abril", "mayo", "junio",
-        "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
-    private val monthNames = months.joinToString("|")
+    private val months = MovementLexicon.months
+    private val monthNames = MovementLexicon.monthNames
     private val dayMonth = Regex("""\b(?:el )?([1-9]|[12]\d|3[01]) de ($monthNames)(?: de (\d{4}))?\b""")
     private val dateCue = Regex("""\b(?:\d{4}-\d{2}-\d{2}|hoy|ayer|anteayer|anoche|manana)\b""")
     private val isoDate = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
@@ -53,10 +52,16 @@ internal object LocalPurchaseAndSubscription {
     fun isCadenceContinuation(text: String): Boolean =
         cadenceContinuation.containsMatchIn(text) && !ongoing.containsMatchIn(text) && !paid.containsMatchIn(text)
 
+    private val paidRecurrence = Regex(
+        """\b(?:(?:y\s+)?(?:es|seria|sera|se repite)\s+(?:mensual|semanal|quincenal|anual|bimestral|trimestral|semestral|cada)|cada\s+(?:\d+|mes|semana|quincena|ano)|todos\s+los\s+|al\s+(?:mes|ano)|por\s+(?:mes|semana|quincena|ano)|(?:mensual|semanal|quincenal|anual|bimestral|trimestral|semestral)mente|de\s+cada\s+mes)\b""",
+    )
+
     fun isSubscription(text: String): Boolean {
         val schedule = cadenceMatch(text)
         val explicitCadence = schedule != null && (schedule.first != monthlyDay || schedule.second.isExplicitMonthlyDay())
-        if (paid.containsMatchIn(text)) return schedule != null
+        if (paid.containsMatchIn(text)) {
+            return schedule != null && (subscription.containsMatchIn(text) || paidRecurrence.containsMatchIn(text))
+        }
         return subscription.containsMatchIn(text) ||
             (schedule != null && (ongoing.containsMatchIn(text) || explicitCadence && hasAmount.containsMatchIn(text)))
     }

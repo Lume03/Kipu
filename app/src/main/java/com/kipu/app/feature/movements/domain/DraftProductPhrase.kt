@@ -31,15 +31,15 @@ internal data class DraftProductPhrase(
 
         private val intro = Regex("(?:^|\\b(?:compre|pague|gaste|consumi|en|por)\\s*)(?:un|una|el|la|unos|unas)?$")
         private val end = Regex(
-            """\b(?:en|con|desde|para|por|a domicilio|hoy|ayer|anteayer|anoche)\b|\bde (?=(?:[sS]/\s*|\$\s*)?\d)|\bel (?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)\b|(?:[sS]/\s*|\$\s*)?\b\d+(?:[.,]\d+)*(?![\p{L}\d])""",
+            """\b(?:en|con|desde|para|por|y|e|o|a domicilio|a media|trabajando|saliendo|yendo|de cumplea[nñ]os|de aniversario|hoy|ayer|anteayer|anoche)\b|\bde (?=(?:[sS]/\s*|\$\s*)?\d)|\bel (?:${MovementLexicon.weekdayNames})\b|(?:[sS]/\s*|\$\s*)?\b\d+(?:[.,]\d+)*(?![\p{L}\d])""",
             RegexOption.IGNORE_CASE,
         )
         private val detail = Regex(
-            """^(?:de (?:algod[oó]n|cer[aá]mica|cuero|tela|mango|fresa|vainilla)|familiar(?:es)?|escolar(?:es)?|pequeñ[oa]s?|grandes?|median[oa]s?|negr[oa]s?|blanc[oa]s?|a[eé]re[oa]s?|interprovincial(?:es)?|internacional(?:es)?|nacional(?:es)?|deportiv[oa]s?|urban[oa]s?|ejecutiv[oa]s?|gamer|inal[aá]mbric[oa]s?|bluetooth|el[eé]ctric[oa]s?|port[aá]til(?:es)?|inteligentes?|infantil(?:es)?|juvenil(?:es)?|profesional(?:es)?|nuev[oa]s?|usad[oa]s?)\b""",
+            """^(?:de (?:algod[oó]n|cer[aá]mica|cuero|tela|mango|fresa|vainilla)|familiar(?:es)?|escolar(?:es)?|cuadriculad[oa]s?|rayad[oa]s?|american[oa]s?|expres[oa]s?|helad[oa]s?|caliente(?:s)?|cortad[oa]s?|pequeñ[oa]s?|grandes?|median[oa]s?|negr[oa]s?|blanc[oa]s?|a[eé]re[oa]s?|interprovincial(?:es)?|internacional(?:es)?|nacional(?:es)?|deportiv[oa]s?|urban[oa]s?|ejecutiv[oa]s?|gamer|inal[aá]mbric[oa]s?|bluetooth|el[eé]ctric[oa]s?|port[aá]til(?:es)?|inteligentes?|infantil(?:es)?|juvenil(?:es)?|profesional(?:es)?|nuev[oa]s?|usad[oa]s?)\b""",
             RegexOption.IGNORE_CASE,
         )
         private val brandPrefix = Regex("""^(?:de (?:la marca )?|marca |a |al )""", RegexOption.IGNORE_CASE)
-        private val unbranded = Regex("""^(?:efectivo|soles?|lucas?|cash|sencillo|tarjeta|cr[eé]dito|d[eé]bito|bcp|yape|plin|teatro|estadio|concierto|domicilio)$""", RegexOption.IGNORE_CASE)
+        private val gerund = Regex("""\b\p{L}{3,}(?:ando|iendo)\b""", RegexOption.IGNORE_CASE)
 
         fun find(text: String): DraftProductPhrase? {
             val (product, categories) = rules.mapNotNull { (pattern, categories) ->
@@ -52,7 +52,11 @@ internal data class DraftProductPhrase(
             val suffix = rest.take(end.find(rest)?.range?.first ?: rest.length).trim(' ', '.', ',', '!', '?')
             val description = detail.find(suffix)?.value.orEmpty()
             val brand = suffix.drop(description.length).trim().replace(brandPrefix, "")
-                .takeIf { it.length in 2..60 && it.any(Char::isLetter) && !unbranded.matches(it) }
+                .takeIf {
+                    it.length in 2..60 && it.any(Char::isLetter) &&
+                        !gerund.containsMatchIn(it) &&
+                        !MovementLexicon.isNonMerchantCandidate(it)
+                }
                 ?.replaceFirstChar(Char::uppercaseChar)
             val note = listOf(product.value, description).filter(String::isNotEmpty).joinToString(" ")
                 .replaceFirstChar(Char::uppercaseChar)

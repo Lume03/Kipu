@@ -4,7 +4,6 @@ import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.categories.domain.MerchantAliasRules
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.core.finance.domain.MoneyInputParser
-import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.TemporalAdjusters
@@ -24,7 +23,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
                 resolveTaxAmount(
                     combineTipAmount(
                         resolveCurrencyConversion(
-                            resolveSelfCorrections(joinSpokenNumbers(input)),
+                            resolveSelfCorrections(joinSpokenNumbers(collapseWordStutters(input))),
                         ),
                     ),
                 ),
@@ -42,6 +41,9 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             .filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() ||
                 it.accountId != null || it.accountAlternatives.isNotEmpty() }
     }
+
+    internal fun collapseWordStutters(text: String): String =
+        stutteredWord.replace(text) { it.groupValues[1] }
 
     internal fun resolveSelfCorrections(text: String): String =
         numberCorrection.replace(text) { it.groupValues[2] }
@@ -387,7 +389,9 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         val payment = DraftAccountMatcher.find(text, context.accounts, effectiveType, currency)
         val categories = context.categories.filter { it.type == null || it.type == effectiveType }
         val product = DraftProductPhrase.find(raw).takeIf { effectiveType == MovementType.EXPENSE }
-        val merchant = if (product == null) context.resolveMerchant(raw, effectiveType)
+        val transitMetroPhrase = transitMetro.containsMatchIn(text)
+        val merchantSource = if (transitMetroPhrase) transitMetro.replace(raw, "transporte publico") else raw
+        val merchant = if (product == null) context.resolveMerchant(merchantSource, effectiveType)
             else product.merchant?.let { context.resolveMerchant(it, effectiveType) }
         val matched = categories.filter { text.has(normalize(it.name)) }
         val exact = matched.filter { candidate -> matched.none { it.parentId == candidate.id } }
@@ -400,11 +404,16 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             categories.any { it.id == id } && (preferred.isEmpty() || preferred.any { it.id == id })
         }
         val ambiguousShop = shopWords.firstOrNull { text.has(it) }
-        val isPetPhrase = petWord.containsMatchIn(text)
-        val rule = dictionary.firstNotNullOfOrNull { (names, keywords) ->
-            if (isPetPhrase && names === food) null
-            else keywords.find(text)?.value?.let { names to it }
-        }
+        val isPetPhrase = MovementLexicon.petCue.containsMatchIn(text)
+        val isIncome = effectiveType == MovementType.INCOME
+        val rule = MovementLexicon.categoryRules.mapNotNull { entry ->
+            when {
+                entry.isIncome != isIncome -> null
+                isPetPhrase && entry.isFood -> null
+                else -> entry.keywords.find(text)?.let { m -> Triple(entry.categoryNames, m.value, m.range.first) }
+            }
+        }.minByOrNull { (_, _, pos) -> pos }?.let { (names, value, _) -> names to value }
+            ?: if (transitMetroPhrase && !isIncome) listOf("transporte", "movilidad") to "metro" else null
         val namedMerchant = if (product == null) DraftMerchantPhrase.location(raw) else product.merchant
         val literal = if (merchant == null && effectiveType == MovementType.EXPENSE) {
             (namedMerchant ?: DraftMerchantPhrase.payment(raw).takeIf { product == null })?.takeUnless { candidate ->
@@ -412,9 +421,9 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
                 val itemParts = name.split(Regex("\\s+y\\s+"))
                 categories.any { normalize(it.name) == name } ||
                     context.accounts.any { account -> (account.aliases + account.name).any { normalize(it) == name } } ||
-                    dictionary.any { (_, keywords) -> keywords.matches(name) } ||
+                    MovementLexicon.isNonMerchantCandidate(name) ||
                     (itemParts.size > 1 && itemParts.all { part ->
-                        dictionary.any { (_, keywords) -> keywords.matches(part) } ||
+                        MovementLexicon.isNonMerchantCandidate(part) ||
                             categories.any { normalize(it.name) == part }
                     }) ||
                     (isPetPhrase && name.contains("comida"))
@@ -425,7 +434,10 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             category != null -> emptyList()
             preferred.size > 1 -> preferred.map { it.id }
             ambiguousShop != null && effectiveType == MovementType.EXPENSE ->
-                listOfNotNull(findCategory(categories, food), findCategory(categories, home)).distinct()
+                listOfNotNull(
+                    findCategory(categories, MovementLexicon.foodCategories),
+                    findCategory(categories, MovementLexicon.homeCategories),
+                ).distinct()
             rule != null -> listOfNotNull(findCategory(categories, rule.first))
             else -> emptyList()
         }
@@ -596,45 +608,28 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             """\b(dividimos[^.;!?\n]{0,30}?)\s+(?:(?:s/|(?:us)?\$)\s*)?(\d+(?:[.,]\d+)?)(?:\s+(soles?|lucas?|d[oó]lares?))?\s*([^.;!?\n]{0,25}?)\s+entre\s+(\d{1,2})\b(?!\s+(?:amigos|personas)\s+pagu)""",
             RegexOption.IGNORE_CASE,
         )
+        private val stutteredWord = Regex("""\b([\p{L}]{2,})\s+\1\b""", RegexOption.IGNORE_CASE)
+        private val transitMetro = Regex("""\b(?:linea\s+\d+\s+del|estacion(?:es)?\s+del|tren\s+del|pasaje(?:s)?\s+del)\s+metro\b""", RegexOption.IGNORE_CASE)
         private val questionWord = Regex("""\bcuant[oa]s?\b|^(?:cuando|cual(?:es)?|donde|como|que (?:gastos?|movimientos?|saldo|deudas?|metas?))\b""")
         private val negatedSpend = Regex("""\bno (?:gaste|pague|compre)\b.*\b(?:nada|ni un|cero)\b|^\s*cero gastos\b""")
-        private val modelPrefix = Regex("""\b(?:playstation|ps|iphone|galaxy|pixel|ipad|xbox|switch|windows|serie|version|cuota|numero|nro)$""")
         private val number = Regex("(?<![\\p{L}\\d.,+-])-?\\d+(?:[.,]\\d+)*(?![\\p{L}\\d]|-[\\p{L}])")
         private val explicitNote = Regex("^nota\\s*:?\\s+(.+)$", RegexOption.IGNORE_CASE)
         private val income = Regex("\\b(?:me (?:pagaron|pago|depositaron|deposito|abonaron|abono|yapearon|yapeo|plinearon|plineo|transfirieron|transfirio|devolvieron|devolvio|dieron|reembolsaron|hicieron una devolucion)|cobre|recibi|vendi|ingreso)\\b")
-        private val petWord = Regex("\\b(?:perros?|gatos?|mascotas?|veterinari[oa]s?)\\b")
-        private val incomeCategory = word("sueldo|salario|quincena|freelance|honorarios|gratificacion|cts|utilidades|cashback|dividendos|reembolso|devolucion|aguinaldo|venta", false)
+        private val incomeCategory = MovementLexicon.incomeCategoryCue
         private val expense = Regex("\\b(?:gaste|gasto|pague|compre|compreme|consumi|devolvi)\\b")
         private val dollars = Regex("us\\$|\\$|\\b(?:usd|dolares|dolar)\\b")
         private val soles = Regex("s/|\\b(?:pen|soles|sol|lucas|luca)\\b")
-        private val weekdays = mapOf("lunes" to DayOfWeek.MONDAY, "martes" to DayOfWeek.TUESDAY,
-            "miercoles" to DayOfWeek.WEDNESDAY, "jueves" to DayOfWeek.THURSDAY, "viernes" to DayOfWeek.FRIDAY,
-            "sabado" to DayOfWeek.SATURDAY, "domingo" to DayOfWeek.SUNDAY)
-        private val weekdayNames = weekdays.keys.joinToString("|")
+        private val weekdays = MovementLexicon.weekdays
+        private val weekdayNames = MovementLexicon.weekdayNames
         private val pastWeekday = Regex("""\b(?:(?:el )?($weekdayNames) pasado|el ($weekdayNames)(?!\s+(?:proximo|pasado)\b))\b""")
         private val futureRelative = Regex("""(?<!(?:esta|la) )\bmanana\b|\b(?:el proximo ($weekdayNames)|($weekdayNames) proximo)\b""")
         private val isoDate = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
         private val daysAgo = Regex("""\bhace (\d+|un) dias?\b""")
-        private val months = listOf("enero", "febrero", "marzo", "abril", "mayo", "junio",
-            "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
-        private val monthNames = months.joinToString("|")
+        private val months = MovementLexicon.months
+        private val monthNames = MovementLexicon.monthNames
         private val dayOfMonthName = Regex("""\b(?:el )?([1-9]|[12]\d|3[01]) de ($monthNames)(?: de (\d{4}))?\b""")
         private val dayOfMonthOnly = Regex("""\bel ([1-9]|[12]\d|3[01])\b(?!\s*(?:de\s+(?:$monthNames)|sol(?:es)?|lucas?|dolar(?:es)?|%|por ciento))""")
         private val shopWords = listOf("tambo", "wong")
-        private val food = listOf("comida", "alimentacion", "restaurantes")
-        private val home = listOf("hogar", "vivienda", "supermercado", "supermercados", "servicios del hogar")
-        private val dictionary = listOf(
-            food to word("almuerzo|comida|cena|desayuno|menu|restaurante|cafe|pollo|chifa|cevicheria|polleria|panaderia", literal = false),
-            listOf("transporte", "movilidad") to word("taxi|bus|uber|pasaje|gasolina|combi|corredor|metropolitano|mototaxi", false),
-            listOf("salud") to word("farmacia|botica|doctor|medicina|medicamentos?|consulta|pastillas?|vitaminas?", false),
-            listOf("supermercados", "supermercado", "hogar") to word("supermercado|mercado", false),
-            home to word("luz|agua|alquiler|renta|internet", false),
-            listOf("ocio", "ocio y entretenimiento", "entretenimiento") to word("cine|netflix|spotify|concierto", false),
-            listOf("pago de deudas", "deudas", "prestamos", "finanzas y seguros", "bancos") to word("prestamos?|deudas?|cuota\\s+\\d+|amortice|amortizacion|letra\\s+\\d+|devolvi", false),
-            listOf("sueldo", "salario", "ingresos") to word("sueldo|salario|quincena|gratificacion|cts|utilidades|aguinaldo", false),
-            listOf("freelance", "honorarios", "ingresos") to word("freelance|proyecto|honorarios|comision", false),
-            listOf("otros ingresos", "ingresos", "ingresos varios", "general", "otros") to word("propina|vendi|venta|cashback|reembolso|reembolsaron|devolucion|dividendos|alquiler|me debia", false),
-        )
         private val amountPrefix = Regex("(?:s/|(?:us)?\\$|\\bpor)$")
         private val amountSuffix = Regex("^(?:sol(?:es)?|lucas?|dolar(?:es)?|pen|usd)\\b")
         private val spoken = mapOf(
@@ -656,20 +651,23 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         private fun String.has(text: String): Boolean = text.isNotBlank() && word(text).containsMatchIn(this)
 
         private fun amount(text: String): Long? {
-            val values = number.findAll(text).filterNot { match ->
-                val before = text.substring(0, match.range.first).trimEnd()
-                modelPrefix.containsMatchIn(before)
+            val cleaned = MovementLexicon.promoRatio.replace(text, " ")
+            val values = number.findAll(cleaned).filterNot { match ->
+                val before = cleaned.substring(0, match.range.first).trimEnd()
+                val after = cleaned.substring(match.range.last + 1).trimStart()
+                MovementLexicon.nonMoneyNumberPrefix.containsMatchIn(before) ||
+                    MovementLexicon.nonMoneyQuantitySuffix.containsMatchIn(after)
             }.toList()
             val marked = values.filter { match ->
-                val before = text.substring(0, match.range.first).trimEnd()
-                val after = text.substring(match.range.last + 1).trimStart()
+                val before = cleaned.substring(0, match.range.first).trimEnd()
+                val after = cleaned.substring(match.range.last + 1).trimStart()
                 amountPrefix.containsMatchIn(before) || amountSuffix.containsMatchIn(after)
             }
             val raw = (marked.singleOrNull() ?: values.singleOrNull())?.value
             if (raw == null) {
-                if (text.has("medio sol")) return 50L
+                if (cleaned.has("medio sol")) return 50L
                 return spoken.entries.firstOrNull { (word, _) ->
-                    text.has("$word soles") || text.has("$word sol") || text.has("$word lucas") || text.has("$word luca")
+                    cleaned.has("$word soles") || cleaned.has("$word sol") || cleaned.has("$word lucas") || cleaned.has("$word luca")
                 }?.value?.times(100)
             }
             return MoneyInputParser.parseMinorUnits(raw)?.takeIf { it > 0 }

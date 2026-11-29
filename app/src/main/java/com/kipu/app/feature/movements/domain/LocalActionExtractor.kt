@@ -17,9 +17,8 @@ internal object LocalActionExtractor {
     private val trailingIn = Regex("""\s+en (.+)$""")
     private val isoDate = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
     private val dayOfMonth = Regex("""\bel ([1-9]|[12]\d|3[01])\b""")
-    private val months = listOf("enero", "febrero", "marzo", "abril", "mayo", "junio",
-        "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
-    private val monthNames = months.joinToString("|")
+    private val months = MovementLexicon.months
+    private val monthNames = MovementLexicon.monthNames
     private val dayRangeMonth = Regex("""\bdel ([1-9]|[12]\d|3[01]) al ([1-9]|[12]\d|3[01]) de ($monthNames)(?: de (\d{4}))?\b""")
     private val month = Regex("""\b(?:(?:el )?([1-9]|[12]\d|3[01]) de|en|para|hasta) ($monthNames)(?: de (\d{4}))?\b""")
     private val nextDay = Regex("""\b(?:manana|el dia siguiente)\b""")
@@ -33,7 +32,7 @@ internal object LocalActionExtractor {
     private val tech = Regex("""\b(?:laptop|portatil|computadora|celular|tablet|tecnologia)\b""")
     private val budgetName = Regex("""\bpresupuesto\s+(?:para|de)\s++(?!$amountStart)(.+?)(?=\s+(?:de\s+$amountStart|en\b|(?:al|por|cada) (?:dia|mes|semana|quincena)\b|a la semana\b)|[;!?]|$)""", RegexOption.IGNORE_CASE)
     private val budgetCategory = Regex("""\b(?:en|para) (.+?)(?=\s+(?:de $amountStart|(?:al|por|cada) (?:dia|mes|semana|quincena)\b|a la semana\b|(?:diari[oa]|semanal|quincenal|mensual)(?:es)?\b|(?:desde|hasta)\b)|[;!?]|$)""")
-    private val counterpartyAfter = Regex("""\b(?:a|al|de|del)\s+(?:(?:el|la|mi)\s+)?+(?!$amountStart|(?:un[ao]?s?\s+|mi cuenta|cuentas?|cuotas?|pr[eé]stamo|pagar|cobrar|devolver|ayer|hoy|anteayer|anoche|ma[nñ]ana|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|la semana|el mes|$monthNames)\b)(.+?)(?=[,;!?]|\s+(?:(?:y\s+)?(?:le pago|me paga|me devuelve|se los devuelvo)|vence|el \d+|en|con|desde|para|por|$amountStart\d*)\b|$)""", RegexOption.IGNORE_CASE)
+    private val counterpartyAfter = Regex("""\b(?:a|al|de|del)\s+(?:(?:el|la|mi)\s+)?+(?!$amountStart|(?:un[ao]?s?\s+|mi cuenta|cuentas?|cuotas?|pr[eé]stamo|pagar|cobrar|devolver|ayer|hoy|anteayer|anoche|ma[nñ]ana|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|la semana|el mes|$monthNames)\b)(.+?)(?=[,;!?]|\s+(?:(?:y\s+)?(?:le pago|me paga|me devuelve|se los devuelvo)|vence|porque|xq|el \d+|en|con|desde|para|por|$amountStart\d*)\b|$)""", RegexOption.IGNORE_CASE)
     private val lenderBefore = Regex("""^(?:(?:el|la)\s+)?(.+?)\s+me\s+(?:prest[oó]|prestaron|(?:dio|dieron|otorg[oó]|aprob[oó])\s+(?:un\s+)?pr[eé]stamo)(?![\p{L}\p{M}\p{N}_])""", RegexOption.IGNORE_CASE)
     private val debtorBefore = Regex("""^((?:(?!\b(?:puse|pagu[eé]|gast[eé]|compr[eé]|y)\b)[^,;.!?\d])+?)\s+me\s+(?:qued[oó]\s+debiendo|(?:(?:lo|la|los|las)\s+)?deben?)\b""", RegexOption.IGNORE_CASE)
     private val debtAccountCue = Regex("""\b(?:con|desde|(?:en|a) (?:mi |la )?cuenta(?: de)?) (.+)$""")

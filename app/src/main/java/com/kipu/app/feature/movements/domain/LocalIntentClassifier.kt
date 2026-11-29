@@ -17,11 +17,11 @@ internal object LocalIntentClassifier {
     private val purchase = Regex("""\b(?:compre|gaste)\b""")
     private val priorInstallments = Regex("""^ya (?:pague|abone|llevo|van) \d+(?: cuotas?)?\b""")
     internal val cardPayment = Regex("""\b(?:pago de |abono a |(?:pague|abone|cancele|liquide) (?:(?:$amount |(?:todo )?(?:mi |el )?(?:saldo|minimo|estado de cuenta) ))?(?:(?:de|a) )?)(?:(?:(?:mi|la) )?((?:[a-z]+ )?(?:tarjeta|visa|mastercard|amex|diners))|(?:mi|la) (\d{4})(?=\s+(?:por|desde|con|en)|$))\b""")
-    internal val transfer = Regex("""\b(?:(?:pase(?! por\b)|movi)(?= (?:\S+\s+){0,4}(?:de|desde) (?:\S+\s+){1,4}a | (?:$amount )?(?:de|desde|a) )|mande(?= (?:\S+\s+){0,4}(?:de|desde) (?:\S+\s+){1,4}a )|(?:saque|retire)(?= .+? del cajero\b)|deposite(?= .+? (?:en|a) )|transferi|traspase)\b""")
+    internal val transfer = Regex("""\b(?:(?:pase(?! por\b)|movi)(?= (?:\S+\s+){0,4}(?:de|desde) (?:\S+\s+){1,4}a | (?:$amount )?(?:de|desde|a) )|mande(?= (?:\S+\s+){0,4}(?:de|desde) (?:\S+\s+){1,4}a )|(?:saque|retire)(?= .+? del cajero\b)|deposite(?= .+? (?:en|a) )|(?:hacer|hice|ise) (?:una )?transferencia|transferi|traspase)\b""")
     private val paidForOtherDebt = Regex("""\bme (?:lo|la|los|las) debe\b""")
     private val goalInitialSavings = Regex("""^(?:ya (?:tengo|junte|llevo|ahorre)|empiezo con|empezando con)\b""")
     private val movement = Regex("""\b(?:gaste|compre|consumi|pague|cobre|recibi|me (?:pagaron|depositaron|abonaron|yapearon|plinearon))\b""")
-    private val clause = Regex("""[;!?]|,(?!\d)|\.(?=\s|$)|\b(?:y|ademas|tambien)\b""")
+    private val clause = Regex("""[;!?]|,(?!\d)|\.(?=\s|$)|\b(?:y|ademas|tambien|tmb)\b""")
     internal val actionNote = Regex("""\b(?:con\s+)?(?:nota|concepto)(?:\s*:\s*|\s+)(.+)$""", RegexOption.IGNORE_CASE)
 
     fun classify(phrase: String): LocalIntent {

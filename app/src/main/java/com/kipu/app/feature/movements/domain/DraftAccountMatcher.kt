@@ -17,7 +17,7 @@ internal object DraftAccountMatcher {
     private val foreignInstitutions = setOf("bcp", "bbva", "interbank", "scotiabank", "banbif", "pichincha", "falabella", "ripley", "bfree")
     private val yape = word("yape", "yapee", "yapeo", "yapeado", "yapeando", "yapear", "yapearon")
     private val plin = word("plin", "plinee", "plineo", "plineado", "plinearon")
-    private val weekday = "lunes|martes|miercoles|jueves|viernes|sabado|domingo"
+    private val weekday = MovementLexicon.weekdayNames
     private val relativeDate = Regex("""\s+(?:hoy|anteayer|ayer|anoche|esta manana|esta noche|el (?:$weekday)|(?:$weekday) pasado)$""")
     private val article = Regex("""^(?:la|el|mi|una|un) """)
     private val digitCue = Regex("""(?:\b(?:tarjeta|visa|mastercard|amex|diners|terminad[ao] en)(?: de credito)?\s+|[•*]+)(\d{4})(?![a-z0-9]|[.,]\d)""")

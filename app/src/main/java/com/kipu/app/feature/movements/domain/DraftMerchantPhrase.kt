@@ -17,13 +17,13 @@ internal object DraftMerchantPhrase {
     )
     private val aliasStop = Regex("""\s+(?:con|desde|hoy|ayer|anteayer|anoche)\b""", RegexOption.IGNORE_CASE)
     private val stop = Regex(
-        """\s+(?:con|desde|hoy|ayer|anteayer|anoche|antes de ayer|antes de|despu[eé]s de|porque|para no|para tener|cuando|donde|mientras|y adem[aá]s|pagando|usando|cancelando|(?:en\s+)?(?:efectivo|cash|sencillo)|el (?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|fin de semana|d[ií]a de))\b[\s\S]*$""",
+        """\s+(?:con|desde|hoy|ayer|anteayer|anoche|antes de ayer|antes de|despu[eé]s de|porque|xq|q|que|para|por|cuando|donde|mientras|y adem[aá]s|pagando|usando|cancelando|(?:en\s+)?(?:efectivo|cash|sencillo)|el (?:${MovementLexicon.weekdayNames}|fin de semana|d[ií]a de))\b[\s\S]*$""",
         RegexOption.IGNORE_CASE,
     )
+    private val destinationPhrase = Regex("""^(?:(?:mi|la|el)\s+)?(?:casa|trabajo|oficina|facu|universidad|colegio|aeropuerto|seguro)\b""", RegexOption.IGNORE_CASE)
     private val trailingAmount = Regex("""\s+(?:(?:de|por)\s+)?(?:[sS]/\s*|\$\s*)?\d+(?:[.,]\d+)*(?:\s+(?:soles?|lucas?|d[oó]lares?))?$""", RegexOption.IGNORE_CASE)
-    private val notMerchant = setOf("efectivo", "sencillo", "cash", "credito", "debito", "cuotas", "yape", "plin", "billetera", "domicilio", "chifa", "ropa", "digo", "nube", "todos", "paseo", "viaje", "turron")
 
-    private val narrativeTail = Regex("""\s+(?:porque|antes de|despu[eé]s de|cuando|mientras|y adem[aá]s)\b[\s\S]*$""", RegexOption.IGNORE_CASE)
+    private val narrativeTail = Regex("""\s+(?:porque|xq|antes de|despu[eé]s de|cuando|mientras|y adem[aá]s)\b[\s\S]*$""", RegexOption.IGNORE_CASE)
 
     fun location(text: String): String? {
         val mainClause = text.replace(narrativeTail, "")
@@ -63,7 +63,7 @@ internal object DraftMerchantPhrase {
     private fun extract(text: String, pattern: Regex): String? {
         val raw = pattern.find(text)?.groupValues?.get(1) ?: return null
         if (indefiniteItem.containsMatchIn(raw) || culinaryOrAdverbial.containsMatchIn(raw) ||
-            clauseVerbOrTransport.containsMatchIn(raw)
+            clauseVerbOrTransport.containsMatchIn(raw) || destinationPhrase.containsMatchIn(raw)
         ) return null
         return clean(raw)
     }
@@ -77,7 +77,7 @@ internal object DraftMerchantPhrase {
             .takeIf { candidate ->
                 candidate.length in 2..60 && candidate.any(Char::isLetter) &&
                     candidate.split(Regex("\\s+")).size <= 4 &&
-                    MerchantAliasRules.normalize(candidate) !in notMerchant
+                    !MovementLexicon.isNonMerchantCandidate(candidate)
             }
             ?.replaceFirstChar(Char::uppercaseChar)
 }

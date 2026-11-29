@@ -172,8 +172,12 @@ class MovementInterpretation @Inject constructor(
                     val merchantCategory = resolvedMerchant?.categoryId?.let { id ->
                         context.categories.singleOrNull { it.id == id && (it.type == null || it.type == type) }
                     }
-                    val provisional = merchantName ?: base.merchantProvisionalText?.takeUnless {
-                        product != null && MerchantAliasRules.normalize(it) == MerchantAliasRules.normalize(product)
+                    val provisional = merchantName ?: base.merchantProvisionalText?.takeUnless { prev ->
+                        (product != null && MerchantAliasRules.normalize(prev) == MerchantAliasRules.normalize(product)) ||
+                            (suggestion.comercio == null && suggestion.comercio_dicho == null &&
+                                base.merchantSuggestion == null &&
+                                (category != null || product != null) &&
+                                !phrase.contains(prev))
                     }
                     base.copy(
                         type = type,
@@ -194,7 +198,8 @@ class MovementInterpretation @Inject constructor(
                     it.accountId != null || it.accountAlternatives.isNotEmpty() }
             } else local
             val completed = drafts.ifEmpty { local }
-            if (completed == local) return result.copy(status = InterpretationStatus.UNAVAILABLE)
+            val hadMissingAiField = local.isEmpty() || local.any { draft -> aiFields.any { draft.status(it) == DraftStatus.MISSING } }
+            if (completed == local && hadMissingAiField) return result.copy(status = InterpretationStatus.UNAVAILABLE)
             return MovementInterpretationResult(completed, InterpretationStatus.AI, response.quota)
         } catch (error: CancellationException) {
             throw error
