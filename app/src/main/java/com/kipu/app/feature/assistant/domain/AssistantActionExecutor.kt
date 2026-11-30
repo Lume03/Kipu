@@ -141,6 +141,9 @@ class AssistantActionExecutor @Inject constructor(
                     missingMovementField = draft.drafts.firstNotNullOfOrNull {
                         if (it.typeIdentified) it.blockingField?.name else DraftField.TYPE.name
                     },
+                    avatar = draft.drafts.firstOrNull()?.let {
+                        context.avatar(it.merchantId, it.merchantProvisionalText, it.categoryId)
+                    },
                 )
                 is ActionProposal.Budget -> CreationPreview(payload.copy(presupuesto = payload.presupuesto?.copy(
                     nombre = draft.name, categorias = draft.categoryIds.mapNotNull { id -> context.categories.firstOrNull { it.id == id }?.name },
@@ -148,11 +151,11 @@ class AssistantActionExecutor @Inject constructor(
                 is ActionProposal.Subscription -> CreationPreview(payload.copy(suscripcion = payload.suscripcion?.copy(
                     comercio = draft.concept ?: draft.merchant?.name, comercio_sugerido = null,
                     categoria = context.categories.firstOrNull { it.id == draft.categoryId }?.name,
-                )))
+                )), avatar = context.avatar(draft.merchant?.id, draft.merchant?.name, draft.categoryId))
                 is ActionProposal.CreditInstallmentPurchase -> CreationPreview(payload.copy(compra_en_cuotas = payload.compra_en_cuotas?.copy(
                     nota = draft.note, categoria = context.categories.firstOrNull { it.id == draft.categoryId }?.name,
                     cuenta = context.accounts.firstOrNull { it.id == draft.cardId }?.name,
-                )))
+                )), avatar = context.avatar(draft.merchant?.id, draft.merchant?.name, draft.categoryId))
                 else -> null
             }
         } catch (error: CancellationException) {
@@ -198,7 +201,7 @@ class AssistantActionExecutor @Inject constructor(
                     if (row.monto?.minorUnits != payment.expectedAmountMinor || row.moneda != payment.currency ||
                         row.fecha != payment.dueDate.toString()) return null
                     ProposalReview(row.nombre, row.moneda, row.monto?.minorUnits, row.fecha,
-                        effectiveDate = minOf(payment.dueDate, LocalDate.now(LIMA_BUSINESS_ZONE)).toString())
+                        effectiveDate = minOf(payment.dueDate, LocalDate.now(LIMA_BUSINESS_ZONE)).toString(), avatar = row.avatar)
                 }
                 is AssistantAction.CloseBudget -> {
                     val row = data.filterIsInstance<AssistantToolData.Budgets>().flatMap { it.presupuestos }
@@ -217,7 +220,7 @@ class AssistantActionExecutor @Inject constructor(
         val row = data.filterIsInstance<AssistantToolData.Movements>().flatMap { it.movimientos }
             .filter { it.id == id }.distinct().singleOrNull() ?: return null
         val head = maintenance.getRevisionHead(owner, id) ?: return null
-        return ProposalReview(row.nombre, row.moneda, row.monto.minorUnits, row.fecha, head.commandBaseRevision)
+        return ProposalReview(row.nombre, row.moneda, row.monto.minorUnits, row.fecha, head.commandBaseRevision, avatar = row.avatar)
             .takeIf { head.matches(it) }
     }
 
@@ -524,4 +527,14 @@ class AssistantActionExecutor @Inject constructor(
     private fun changed(): Nothing = reject(AssistantActionError.CHANGED)
     private fun reject(error: AssistantActionError = AssistantActionError.REJECTED): Nothing = throw ActionRejected(error)
     private class ActionRejected(val error: AssistantActionError) : Exception()
+}
+
+private fun MovementDraftContext.avatar(merchantId: String?, provisional: String?, categoryId: String?): AssistantAvatar {
+    val merchant = merchantCatalog.firstOrNull { it.id.value == merchantId }
+    return AssistantAvatar(
+        merchantId = merchantId, merchantName = merchant?.name ?: provisional,
+        logoKey = merchant?.logoKey, logoUrl = merchant?.logoUrl,
+        logoDarkUrl = merchant?.logoDarkUrl, brandColor = merchant?.brandColor,
+        categoryId = categoryId, categoryIcon = categories.firstOrNull { it.id == categoryId }?.icon,
+    )
 }

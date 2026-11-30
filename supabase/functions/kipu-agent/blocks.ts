@@ -9,6 +9,7 @@ import {
   actionInput,
   availableMoneyQuestion,
   expectedPaymentQuestion,
+  expenseRanking,
   id,
   includes,
   type Input,
@@ -340,6 +341,45 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
     return totals.length
       ? `Tu dinero disponible es de ${currencyList.format(totals)}.`
       : "No pude obtener el total de dinero disponible.";
+  }
+  const ranking = expenseRanking(input);
+  if (
+    result.herramienta === "resumen_gastos" &&
+    ranking?.name === "resumen_gastos"
+  ) {
+    const merchant = ranking.args.agrupar_por === "comercio";
+    const [first] = withRows(result, "filas")
+      .filter((row) =>
+        !merchant || (row.id !== "sin_asignar" && row.nombre !== "Sin asignar")
+      )
+      .sort((a, b) => Number(b.monto) - Number(a.monto));
+    if (!first) {
+      return merchant
+        ? "No encontré gastos con comercio identificado en el periodo consultado."
+        : "No encontré gastos por categoría en el periodo consultado.";
+    }
+    const period = ({
+      este_mes: "este mes",
+      mes_pasado: "el mes pasado",
+      esta_semana: "esta semana",
+      este_anio: "este año",
+      ultimos_30_dias: "en los últimos 30 días",
+    })[ranking.args.periodo];
+    const amount = amounts([first], "monto")[0];
+    return merchant
+      ? `Donde más gastas ${period} es ${first.nombre}: ${amount}.`
+      : `La categoría en la que más gastas ${period} es ${first.nombre}: ${amount}.`;
+  }
+  if (
+    result.herramienta === "buscar_movimientos" &&
+    result.datos.orden === "monto_desc"
+  ) {
+    const [first] = withRows(result, "movimientos");
+    return first
+      ? `Tu gasto más grande fue ${first.nombre}: ${
+        amounts([first], "monto")[0]
+      }.`
+      : "No encontré gastos en el periodo consultado.";
   }
   if (result.herramienta === "saldos") {
     const filter = namedBalanceQuestion(input);

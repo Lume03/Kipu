@@ -70,6 +70,7 @@ internal data class ToolArguments(
     val direccion: String? = null,
     val solo_tarjetas: Boolean = false,
     val finalizados: Boolean = false,
+    val orden: String? = null,
 )
 
 @Serializable
@@ -122,6 +123,7 @@ data class ProposalReview(
     val accountName: String? = null,
     val progressMinor: Long? = null,
     val effectiveDate: String? = null,
+    val avatar: AssistantAvatar? = null,
 )
 
 enum class CardKind(val wireName: String, val tool: String = wireName) {
@@ -184,6 +186,7 @@ internal data class CreationPreview(
     val payload: ActionAiResponse,
     val movementCategoryIds: List<String?>? = null,
     val missingMovementField: String? = null,
+    val avatar: AssistantAvatar? = null,
 )
 
 enum class CreationKind(val wireName: String) {

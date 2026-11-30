@@ -1152,49 +1152,77 @@ fun TransactionIconAvatar(
     modifier: Modifier = Modifier,
 ) {
     val tx = item.transaction
+    MovementRowAvatar(
+        merchantId = tx.merchantId, merchantName = item.merchantName,
+        logoKey = item.merchantLogoKey, logoUrl = item.merchantLogoUrl,
+        logoDarkUrl = item.merchantLogoDarkUrl, brandColor = item.merchantBrandColor,
+        categoryIcon = item.categoryIcon.takeIf { tx.type != MovementType.TRANSFER }, paymentChannel = tx.paymentChannel,
+        merchantAvatarAllowed = !isVoided && tx.type != MovementType.TRANSFER,
+        iconBg = iconBg, iconTint = iconTint, modifier = modifier,
+        fallbackIcon = when (tx.type) {
+            MovementType.INCOME -> Icons.Rounded.SouthWest
+            MovementType.EXPENSE -> Icons.Rounded.NorthEast
+            MovementType.TRANSFER -> Icons.Rounded.SwapHoriz
+        },
+    )
+}
 
-    val drawableId = MerchantLogoDrawables.resolve(item.merchantLogoKey)
-
-    val remoteLogoUrl = item.merchantLogoUrl
-    val categoryIcon = item.categoryIcon?.takeIf(String::isNotBlank)
-    val walletBrand = when (tx.paymentChannel) {
+@Composable
+internal fun MovementRowAvatar(
+    merchantId: String?,
+    merchantName: String?,
+    logoKey: String?,
+    logoUrl: String?,
+    logoDarkUrl: String?,
+    brandColor: String?,
+    categoryIcon: String?,
+    paymentChannel: String?,
+    merchantAvatarAllowed: Boolean,
+    fallbackIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconBg: Color,
+    iconTint: Color,
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 44.dp,
+) {
+    val drawableId = MerchantLogoDrawables.resolve(logoKey)
+    val walletBrand = when (paymentChannel) {
         WalletPaymentChannel.YAPE.name -> KipuBrand.YAPE
         WalletPaymentChannel.PLIN.name -> KipuBrand.PLIN
         else -> null
     }
     val avatarPresentation = movementAvatarPresentation(
-        merchantAvatarAllowed = !isVoided && tx.type != MovementType.TRANSFER,
-        merchantName = item.merchantName,
-        hasUsableMerchantLogo = drawableId != 0 || remoteLogoUrl != null || item.merchantLogoDarkUrl != null,
-        hasLinkedMerchant = tx.merchantId != null,
-        categoryIcon = categoryIcon.takeIf { tx.type != MovementType.TRANSFER },
+        merchantAvatarAllowed = merchantAvatarAllowed,
+        merchantName = merchantName,
+        hasUsableMerchantLogo = drawableId != 0 || logoUrl != null || logoDarkUrl != null,
+        hasLinkedMerchant = merchantId != null,
+        categoryIcon = categoryIcon,
         paidWithWallet = walletBrand != null,
     )
 
     when (avatarPresentation) {
         MovementAvatarPresentation.MERCHANT_AVATAR -> MerchantAvatar(
             drawableId = drawableId,
-            remoteLogoUrl = remoteLogoUrl,
-            remoteDarkLogoUrl = item.merchantLogoDarkUrl,
+            remoteLogoUrl = logoUrl,
+            remoteDarkLogoUrl = logoDarkUrl,
             profile = getMerchantVisualProfile(
-                item.merchantName?.takeIf(String::isNotBlank) ?: "Comercio",
-                item.merchantBrandColor,
+                merchantName?.takeIf(String::isNotBlank) ?: "Comercio",
+                brandColor,
             ),
-            size = 44.dp,
+            size = size,
             modifier = modifier,
         )
         MovementAvatarPresentation.WALLET_LOGO -> BrandLogo(
             brand = walletBrand,
             fallbackName = walletBrand?.displayName.orEmpty(),
             contentDescription = null,
-            size = 44.dp,
+            size = size,
             modifier = modifier,
         )
         MovementAvatarPresentation.MERCHANT_INITIALS -> MerchantAvatar(
             drawableId = 0,
             remoteLogoUrl = null,
-            profile = getMerchantVisualProfile(item.merchantName.orEmpty(), item.merchantBrandColor),
-            size = 44.dp,
+            profile = getMerchantVisualProfile(merchantName.orEmpty(), brandColor),
+            size = size,
             modifier = modifier,
         )
         MovementAvatarPresentation.CATEGORY_ICON -> MovementCategoryIconAvatar(
@@ -1202,19 +1230,14 @@ fun TransactionIconAvatar(
             background = iconBg,
             tint = iconTint,
             shape = movementAvatarShape,
-            size = 44.dp,
-            iconSize = 22.dp,
+            size = size,
+            iconSize = size * 0.5f,
             modifier = modifier,
         )
         MovementAvatarPresentation.TYPE_ICON -> {
-            val fallbackIcon = when (tx.type) {
-                MovementType.INCOME -> Icons.Rounded.SouthWest
-                MovementType.EXPENSE -> Icons.Rounded.NorthEast
-                MovementType.TRANSFER -> Icons.Rounded.SwapHoriz
-            }
             Box(
                 modifier = modifier
-                    .size(44.dp)
+                    .size(size)
                     .clip(movementAvatarShape)
                     .background(iconBg),
                 contentAlignment = Alignment.Center,

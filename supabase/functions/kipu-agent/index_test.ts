@@ -147,6 +147,99 @@ const round = (
   };
 };
 
+Deno.test("expense rankings use the requested grouping and summarize the first real entry", async () => {
+  for (
+    const [phrase, group, limit, summary] of [
+      [
+        "¿En qué comercio gasto más?",
+        "comercio",
+        undefined,
+        "Donde más gastas este mes es Tambo: S/ 45.20.",
+      ],
+      [
+        "Top 3 comercios del mes",
+        "comercio",
+        3,
+        "Donde más gastas este mes es Tambo: S/ 45.20.",
+      ],
+      [
+        "¿En qué categoría gasto más este mes?",
+        "categoria",
+        undefined,
+        "La categoría en la que más gastas este mes es Alimentación: S/ 72.30.",
+      ],
+    ] as const
+  ) {
+    const agent = mock([]);
+    const { body: first } = await agent.post(phrase);
+    equals(first.llamadas[0].herramienta, "resumen_gastos");
+    equals(first.llamadas[0].argumentos, {
+      periodo: { desde: "2026-11-01", hasta: "2026-11-30" },
+      moneda: "PEN",
+      agrupar_por: group,
+      ...(limit && { limite: limit }),
+    });
+    const gastos = group === "comercio"
+      ? [
+        { id: "sin_asignar", nombre: "Sin asignar", monto: 200 },
+        { id: "tambo", nombre: "Tambo", monto: 45.2 },
+        { id: "starbucks", nombre: "Starbucks", monto: 12.3 },
+      ]
+      : [{ id: "comida", nombre: "Alimentación", monto: 72.3 }];
+    const { body } = await agent.post(
+      phrase,
+      round(
+        first,
+        result(first, {
+          totales: [{ moneda: "PEN", total: 257.5 }],
+          filas: gastos.map((row) => ({ ...row, color: null, moneda: "PEN" })),
+        }),
+      ),
+    );
+    equals(body.bloques[0], txt(summary));
+    equals(body.bloques[1].tipo, "resumen_gastos");
+    equals(body.bloques[1].enlace, "analysis");
+    equals(agent.requests.length, 0);
+  }
+});
+
+Deno.test("largest expense requests amount order and avoids claiming it on legacy clients", async () => {
+  const phrase = "¿Cuál fue mi gasto más grande?";
+  for (const ordered of [true, false]) {
+    const agent = mock([]);
+    const { body: first } = await agent.post(phrase);
+    equals(first.llamadas[0].argumentos, {
+      periodo: { desde: "2026-11-01", hasta: "2026-11-30" },
+      moneda: "PEN",
+      tipo: "gasto",
+      orden: "monto_desc",
+      limite: 1,
+    });
+    const { body } = await agent.post(
+      phrase,
+      round(
+        first,
+        result(first, {
+          movimientos: [{
+            id: "compra",
+            nombre: "Tambo",
+            moneda: "PEN",
+            tipo: "gasto",
+            fecha: "2026-11-08",
+            monto: 45.2,
+          }],
+          ...(ordered && { orden: "monto_desc" }),
+        }),
+      ),
+    );
+    const summary = ordered
+      ? "Tu gasto más grande fue Tambo: S/ 45.20."
+      : "Actualiza Kipu para consultar tu gasto más grande.";
+    equals(body.bloques[0], txt(summary));
+    equals(body.bloques[1]?.tipo, ordered ? "lista_movimientos" : undefined);
+  }
+});
+
 Deno.test("named card debt uses the dashboard debt and the requested card ID", async () => {
   const agent = mock([]);
   const phrase = "¿Cuánto debo en Visa?";

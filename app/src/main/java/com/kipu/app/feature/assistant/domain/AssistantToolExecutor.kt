@@ -9,6 +9,9 @@ import com.kipu.app.feature.analytics.data.AnalyticsRepository
 import com.kipu.app.feature.analytics.domain.AnalyticsCalculator
 import com.kipu.app.feature.analytics.domain.AnalyticsFilters
 import com.kipu.app.feature.analytics.domain.AnalyticsPeriod
+import com.kipu.app.feature.analytics.domain.AnalyticsFilterOptions
+import com.kipu.app.feature.analytics.domain.MerchantVisual
+import com.kipu.app.feature.analytics.domain.OperatingExpenseClassification
 import com.kipu.app.feature.assistant.data.*
 import com.kipu.app.feature.budgets.domain.BudgetOutcome
 import com.kipu.app.feature.budgets.domain.BudgetRepository
@@ -16,6 +19,7 @@ import com.kipu.app.feature.budgets.domain.BudgetStatus
 import com.kipu.app.feature.budgets.domain.GetBudgetConsumption
 import com.kipu.app.feature.capture.domain.ExpectedPaymentStatus
 import com.kipu.app.feature.capture.domain.ExpectedPaymentStore
+import com.kipu.app.feature.categories.domain.CategoriesRepository
 import com.kipu.app.feature.categories.domain.MerchantAliasRules
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
@@ -28,6 +32,7 @@ import com.kipu.app.feature.goals.domain.model.GoalStatus
 import com.kipu.app.feature.home.domain.NetWorthSummary
 import com.kipu.app.feature.home.domain.ObserveNetWorthSummary
 import com.kipu.app.feature.movements.domain.MovementRepository
+import com.kipu.app.feature.movements.domain.model.TransactionItem
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.model.TransactionStatus
 import com.kipu.app.feature.recurrences.domain.RecurrenceRepository
@@ -52,6 +57,7 @@ class AssistantToolExecutor @Inject constructor(
     private val goals: GoalRepository,
     private val budgets: BudgetRepository,
     private val consumption: GetBudgetConsumption,
+    private val catalog: CategoriesRepository,
 ) {
     internal suspend fun execute(owner: String, call: AgentCall, today: LocalDate, zone: ZoneId): ToolSnapshot {
         val arguments = call.argumentos
@@ -117,17 +123,33 @@ class AssistantToolExecutor @Inject constructor(
                 safeAgentLabel(option?.name, "Sin asignar"),
                 option?.color?.takeIf { it.matches(Regex("#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?")) },
                 currency, amount.minor(), option?.icon,
+                option?.merchant?.avatar(),
             )
-        }.sortedByDescending { it.monto.minorUnits }.take(20)
-        return AssistantToolData.Expenses(totals, grouped)
+        }.sortedWith(compareByDescending<Expense> { it.monto.minorUnits }.thenBy { it.nombre }.thenBy { it.id })
+        val missingMerchants = if (args.agrupar_por == "comercio") grouped.filter { it.avatar == null }
+            .groupBy { it.moneda }.map { (currency, entries) ->
+                ExpenseTotal(currency, entries.sumOf { it.monto.minorUnits }.minor())
+            } else emptyList()
+        val ranked = if (args.agrupar_por == "comercio") grouped.filter { it.avatar != null } else grouped
+        val rowsForCard = if (args.agrupar_por == "categoria" && args.limite == null && totals.size > 1) {
+            ranked.groupBy { it.moneda }.values.flatMap { it.take(20 / totals.size) }
+        } else ranked.take(args.limite ?: 20)
+        return AssistantToolData.Expenses(totals, rowsForCard, args.agrupar_por, missingMerchants, args.limite)
     }
 
     private suspend fun search(owner: String, args: ToolArguments, zone: ZoneId): AssistantToolData.Movements {
         val period = args.periodo?.inZone(zone)
+        val largest = args.orden == "monto_desc"
+        val byDate = compareByDescending<TransactionItem> { it.transaction.occurredAt }.thenBy { it.transaction.id }
+        val order = if (largest) compareByDescending<TransactionItem> { it.transaction.amountMinor }.then(byDate) else byDate
         val rows = movements.observeTransactions(owner).first().asSequence().filter { item ->
             val tx = item.transaction
             tx.status != TransactionStatus.VOIDED && tx.status != TransactionStatus.FAILED && validAgentId(tx.id) &&
                 (period == null || tx.occurredAt in period.fromMillis until period.toExclusiveMillis) &&
+                (args.moneda == null || tx.currency == args.moneda) &&
+                (!largest || OperatingExpenseClassification.includes(
+                    tx.type.name, tx.status.name, tx.syncStatus.name, tx.operationKind, tx.legacyKind,
+                )) &&
                 (args.tipo == null || tx.type.wireType() == args.tipo) &&
                 (args.categoria_id == null || tx.categoryId == args.categoria_id) &&
                 (args.comercio_id == null || tx.merchantId == args.comercio_id) &&
@@ -135,13 +157,13 @@ class AssistantToolExecutor @Inject constructor(
                 (args.texto == null || listOf(item.merchantName, item.categoryName, item.sourceAccountAlias,
                     item.destinationAccountAlias, item.cardAlias, tx.merchantProvisionalText, tx.note)
                     .any { it?.contains(args.texto, ignoreCase = true) == true })
-        }.sortedByDescending { it.transaction.occurredAt }.take(requireNotNull(args.limite)).map { item ->
+        }.sortedWith(order).take(requireNotNull(args.limite)).map { item ->
             val tx = item.transaction
             val date = Instant.ofEpochMilli(tx.occurredAt).atZone(zone).toLocalDate()
             Movement(tx.id, safeAgentLabel(item.merchantName ?: item.categoryName, "Movimiento"),
-                date.toString(), tx.type.wireType(), tx.currency, tx.amountMinor.minor())
+                date.toString(), tx.type.wireType(), tx.currency, tx.amountMinor.minor(), item.avatar())
         }.toList()
-        return AssistantToolData.Movements(rows)
+        return AssistantToolData.Movements(rows, args.orden)
     }
 
     private suspend fun balances(owner: String, args: ToolArguments): AssistantToolData.Balances {
@@ -178,20 +200,39 @@ class AssistantToolExecutor @Inject constructor(
     private suspend fun payments(owner: String, today: LocalDate, args: ToolArguments): AssistantToolData.Payments {
         val horizon = args.periodo?.let { LocalDate.parse(it.desde)..LocalDate.parse(it.hasta) }
             ?: (today..today.plusDays(requireNotNull(args.dias)))
-        val installments = if (args.texto != null) emptyList() else dues(owner).first().rows.filter {
+        val dueRows = if (args.texto != null) emptyList() else dues(owner).first().rows.filter {
             it.status != DueStatus.PAID && it.obligationType == DebtObligationType.PAYABLE && it.dueDate in horizon
-        }.map {
+        }
+        val purchases = if (dueRows.any { it.purchaseId != null }) {
+            movements.observeTransactions(owner).first().associateBy { it.transaction.id }
+        } else emptyMap()
+        val installments = dueRows.map {
             Payment(it.id, safeAgentLabel(it.title, "Vencimiento"), it.outstanding.currency.name,
                 if (it.origin == DueOrigin.CARD || it.installmentNumber != null) "cuota" else "deuda",
-                it.dueDate.toString(), it.outstanding.minor())
+                it.dueDate.toString(), it.outstanding.minor(), purchases[it.purchaseId]?.avatar(),
+                it.installmentNumber, it.installmentCount.takeIf { count -> count > 0 })
         }
         val rules = recurrences.observeAll(owner).first().filter { it.status == RecurrenceStatus.ACTIVE }.associateBy { it.id }
-        val expected = expectedPayments.observeByOwner(owner).first().filter {
+        val pending = expectedPayments.observeByOwner(owner).first().filter {
             it.status == ExpectedPaymentStatus.EXPECTED && it.dueDate in horizon && it.recurrenceId in rules
-        }.map {
+        }
+        val options = if (pending.isEmpty()) AnalyticsFilterOptions() else analytics.observeFilterOptions(owner).first()
+        val merchants = if (pending.isEmpty()) emptyMap() else catalog.observeMerchantCatalog().first().associateBy { it.id.value }
+        val categories = options.categories.associateBy { it.id }
+        val expected = pending.map {
             val template = rules.getValue(it.recurrenceId).templateTransaction
+            val category = categories[template.paymentTemplateValue("category_id")]
+            val merchantId = template.paymentTemplateValue("merchant_id")
+            val merchant = merchants[merchantId]
+            val avatar = AssistantAvatar(
+                merchantId = merchantId,
+                merchantName = merchant?.name ?: template.paymentTemplateValue("merchant_provisional_text"),
+                logoKey = merchant?.logoKey, logoUrl = merchant?.logoUrl,
+                logoDarkUrl = merchant?.logoDarkUrl, brandColor = merchant?.brandColor,
+                categoryId = category?.id, categoryIcon = category?.icon,
+            )
             Payment(it.id, safeAgentLabel(template.paymentTemplateValue("concept"), "Pago esperado"),
-                it.currency, "pago_esperado", it.dueDate.toString(), it.expectedAmountMinor?.minor())
+                it.currency, "pago_esperado", it.dueDate.toString(), it.expectedAmountMinor?.minor(), avatar)
         }.filter { args.texto == null || " ${agentEntityKey(it.nombre)} ".contains(" ${agentEntityKey(args.texto)} ") }
         val cards = if (args.texto != null) emptyList() else dashboard().first().creditCards.filter {
             it.card.userId.value == owner && !it.card.isArchived && it.debt.minorUnits > 0
@@ -260,6 +301,17 @@ class AssistantToolExecutor @Inject constructor(
         })
     }
 }
+
+private fun MerchantVisual.avatar() = AssistantAvatar(
+    merchantId = id, merchantName = name, logoKey = logoKey, logoUrl = logoUrl,
+    logoDarkUrl = logoDarkUrl, brandColor = brandColor,
+)
+
+private fun TransactionItem.avatar() = AssistantAvatar(
+    merchantId = transaction.merchantId, merchantName = merchantName, logoKey = merchantLogoKey,
+    logoUrl = merchantLogoUrl, logoDarkUrl = merchantLogoDarkUrl, brandColor = merchantBrandColor,
+    categoryId = transaction.categoryId, categoryIcon = categoryIcon, paymentChannel = transaction.paymentChannel,
+)
 
 private fun AgentPeriod.inZone(zone: ZoneId) = AnalyticsPeriod(LocalDate.parse(desde), LocalDate.parse(hasta), zone)
 private fun Long.minor() = AssistantMoney(this)

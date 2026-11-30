@@ -185,6 +185,21 @@ para consultar un rango de fechas en lugar del horizonte de `dias`. «Marca como
 pagado mi Internet de este mes» consulta las ocurrencias pendientes del mes y
 propone resolverla si el nombre identifica un solo pago.
 
+Los rankings explícitos de comercio y categoría consultan `resumen_gastos` en
+la moneda solicitada o predeterminada y aceptan `limite` de 1 a 20. Android
+ordena por gasto neto y excluye los gastos sin comercio identificado del
+ranking comercial. Esos importes siguen en el total y se muestran al pie.
+`buscar_movimientos` acepta `orden: "monto_desc"` con `tipo: "gasto"` y
+`moneda`. Ordena los gastos operativos por el importe registrado en el
+movimiento antes de aplicar `limite`. Android devuelve `datos.orden` al aplicar
+ese orden. El servidor requiere esa confirmación para identificar el mayor gasto.
+Si la pregunta omite el periodo, estas consultas usan el mes actual.
+
+Los snapshots locales guardan opcionalmente la agrupación y los datos de
+presentación de comercio, categoría y cuotas. Android utiliza los mismos
+avatares que Movimientos y excluye esos datos de la continuación enviada al
+servidor. Los snapshots anteriores conservan sus campos y los iconos de respaldo.
+
 ## Respuestas y bloques
 
 ```json
@@ -213,6 +228,8 @@ resultado puede venir de cualquier ronda del mensaje actual.
 Cuando la respuesta incluye una tarjeta de datos, el servidor construye una
 oración a partir del total o de un campo de la fila correspondiente del
 resultado referenciado. Formatea los montos como `S/ 50.50` y `$ 50.50`.
+En los rankings explícitos la oración identifica el primer comercio, categoría
+o movimiento y su importe.
 Los títulos, etiquetas y sugerencias del modelo que acompañan a la tarjeta se
 admiten sin cifras. La respuesta cierra con dos o tres sugerencias. Las
 consultas de dinero disponible usan los totales explícitos de

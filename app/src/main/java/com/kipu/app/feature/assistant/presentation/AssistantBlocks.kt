@@ -8,6 +8,7 @@ import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -59,6 +60,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -83,6 +88,8 @@ import androidx.compose.ui.unit.dp
 import com.kipu.app.R
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.assistant.data.AssistantAction
+import com.kipu.app.feature.assistant.data.AssistantAvatar
+import com.kipu.app.feature.assistant.data.Expense
 import com.kipu.app.feature.assistant.domain.confirmBlocker
 import com.kipu.app.feature.assistant.data.AssistantBlock
 import com.kipu.app.feature.assistant.data.AssistantToolData
@@ -94,6 +101,7 @@ import com.kipu.app.feature.categories.presentation.resolveCategoryIcon
 import com.kipu.app.feature.budgets.domain.BudgetConsumption
 import com.kipu.app.feature.goals.domain.GoalProgressCalculator
 import com.kipu.app.feature.movements.domain.LocalRuleParser
+import com.kipu.app.feature.movements.presentation.MovementRowAvatar
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.component.formatMinorUnits
@@ -159,11 +167,11 @@ private fun plainAmount(minor: Long, currency: String?): String =
 
 @Composable
 private fun ProgressBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
-    val colors = rememberCalmEmeraldColors()
-    Box(modifier.fillMaxWidth().height(8.dp).background(colors.pillTrack, RoundedCornerShape(4.dp))) {
-        if (fraction > 0f) {
-            Box(Modifier.fillMaxWidth(fraction.coerceIn(0.02f, 1f)).height(8.dp).background(color, RoundedCornerShape(4.dp)))
-        }
+    val track = rememberCalmEmeraldColors().pillTrack
+    Canvas(modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))) {
+        drawRect(track)
+        val width = size.width * fraction.coerceIn(0f, 1f)
+        if (width > 0f) drawRoundRect(color, size = Size(width, size.height), cornerRadius = CornerRadius(size.height / 2))
     }
 }
 
@@ -172,6 +180,17 @@ private fun IconTile(icon: ImageVector, background: Color, tint: Color, size: In
     Box(Modifier.size(size.dp).background(background, RoundedCornerShape((size * 0.32f).dp)), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size((size * 0.52f).dp))
     }
+}
+
+@Composable
+private fun ChatAvatar(avatar: AssistantAvatar?, icon: ImageVector, background: Color, tint: Color, size: Int = 36) {
+    MovementRowAvatar(
+        merchantId = avatar?.merchantId, merchantName = avatar?.merchantName,
+        logoKey = avatar?.logoKey, logoUrl = avatar?.logoUrl, logoDarkUrl = avatar?.logoDarkUrl,
+        brandColor = avatar?.brandColor, categoryIcon = avatar?.categoryIcon,
+        paymentChannel = avatar?.paymentChannel, merchantAvatarAllowed = true,
+        fallbackIcon = icon, iconBg = background, iconTint = tint, size = size.dp,
+    )
 }
 
 /** Human name of a route from the server contract or the action executor, used for "Ver en …" and "Ir a …". */
@@ -334,30 +353,80 @@ private fun EmptyRows() = Muted(stringResource(R.string.assistant_card_empty))
 private fun ExpensesContent(data: AssistantToolData.Expenses) {
     val colors = rememberCalmEmeraldColors()
     val tones = rememberPastelTones()
+    val masked = LocalBalanceMasked.current
+    val category = data.agrupacion == "categoria" && data.rankingLimit == null
+    if (data.totales.isEmpty()) return EmptyRows()
     data.totales.forEach { total ->
+        val ranking = data.filas.filter { it.moneda == total.moneda }
+        val first = if (category) ranking.take(5) else ranking
+        val others = if (category) (total.total.minorUnits - first.sumOf { it.monto.minorUnits }).coerceAtLeast(0) else 0
+        val rows = first.mapIndexed { index, row ->
+            row to (row.color?.let(::parseHexColor) ?: tones.at(index).fill)
+        }
         Amount(
             total.total.minorUnits, total.moneda,
             style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
         )
-    }
-    if (data.filas.isEmpty()) return EmptyRows()
-    val max = data.filas.groupBy { it.moneda }.mapValues { (_, rows) -> rows.maxOf { it.monto.minorUnits }.coerceAtLeast(1L) }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        data.filas.forEachIndexed { index, row ->
-            val bar = row.color?.let(::parseHexColor) ?: tones.at(index).fill
-            Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.icon?.takeIf(String::isNotBlank)?.let {
-                        Icon(resolveCategoryIcon(it), contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.size(18.dp))
-                    }
-                    Text(
-                        assistantDisplayText(row.nombre), style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                    )
-                    Amount(row.monto.minorUnits, row.moneda, fontWeight = FontWeight.SemiBold)
+        val totalMinor = total.total.minorUnits.coerceAtLeast(1)
+        val otherColor = colors.secondaryMuted
+        if (category && !masked && rows.isNotEmpty()) {
+            Canvas(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp))) {
+                var left = 0f
+                rows.forEach { (row, color) ->
+                    val width = size.width * (row.monto.minorUnits.toFloat() / totalMinor)
+                    drawRect(color, topLeft = Offset(left, 0f), size = Size(width, size.height))
+                    left += width
                 }
-                ProgressBar(row.monto.minorUnits.toFloat() / (max[row.moneda] ?: 1L), bar)
+                if (others > 0) drawRect(otherColor, topLeft = Offset(left, 0f), size = Size((size.width - left).coerceAtLeast(0f), size.height))
             }
+        }
+        rows.forEach { (row, color) ->
+            ExpenseLine(row.nombre, row.monto.minorUnits, row.moneda, row, color.takeIf { category }, totalMinor)
+        }
+        if (others > 0) ExpenseLine(
+            stringResource(R.string.assistant_card_other_categories), others, total.moneda, null, otherColor, totalMinor,
+        )
+        if (rows.isEmpty() && others == 0L) EmptyRows()
+        data.sin_comercio.firstOrNull { it.moneda == total.moneda }?.let {
+            Muted(stringResource(R.string.assistant_card_unidentified_merchant, plainAmount(it.total.minorUnits, it.moneda)))
+        }
+    }
+}
+
+@Composable
+private fun ExpenseLine(
+    name: String, minor: Long, currency: String, row: Expense?, legendColor: Color?, total: Long,
+) {
+    val colors = rememberCalmEmeraldColors()
+    val masked = LocalBalanceMasked.current
+    val largeFont = LocalDensity.current.fontScale >= 1.3f
+    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (legendColor != null) {
+                Box(Modifier.size(10.dp).background(legendColor, CircleShape))
+            }
+            if (row?.avatar != null) {
+                ChatAvatar(row.avatar, Icons.Rounded.NorthEast, colors.expenseBg, colors.expenseText)
+            } else row?.icon?.takeIf(String::isNotBlank)?.let {
+                Icon(resolveCategoryIcon(it), contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.size(18.dp))
+            }
+            RowName(name, Modifier.weight(1f))
+            if (!largeFont) ExpenseFigure(minor, currency, total.takeIf { legendColor != null && !masked })
+        }
+        if (largeFont) Box(Modifier.align(Alignment.End)) {
+            ExpenseFigure(minor, currency, total.takeIf { legendColor != null && !masked })
+        }
+    }
+}
+
+@Composable
+private fun ExpenseFigure(minor: Long, currency: String, total: Long?) {
+    Column(horizontalAlignment = Alignment.End) {
+        Amount(minor, currency, fontWeight = FontWeight.SemiBold)
+        if (total != null) {
+            val percent = java.text.NumberFormat.getPercentInstance(Locale.forLanguageTag("es-PE"))
+                .apply { maximumFractionDigits = 1 }.format(minor.toDouble() / total)
+            Muted(percent)
         }
     }
 }
@@ -491,7 +560,7 @@ private fun MovementsContent(data: AssistantToolData.Movements) {
             Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            IconTile(type.icon(), tone.background, tone.tint)
+            ChatAvatar(movement.avatar.takeUnless { type == FlowType.TRANSFER }, type.icon(), tone.background, tone.tint)
             Column(Modifier.weight(1f)) {
                 RowName(movement.nombre)
                 relativeDate(movement.fecha)?.let { Muted(it) }
@@ -516,12 +585,14 @@ private fun PaymentsContent(data: AssistantToolData.Payments) {
             Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            IconTile(icon, colors.warningBg, colors.warningText)
+            ChatAvatar(payment.avatar, icon, colors.warningBg, colors.warningText)
             Column(Modifier.weight(1f)) {
                 RowName(payment.nombre)
                 Muted(listOfNotNull(
                     relativeDate(payment.fecha)?.let { stringResource(R.string.assistant_card_due, it.lowercase()) },
-                    stringResource(label),
+                    if (payment.numero_cuota != null && payment.total_cuotas != null) {
+                        stringResource(R.string.assistant_payment_installment_position, payment.numero_cuota, payment.total_cuotas)
+                    } else stringResource(label),
                 ).joinToString(" · "))
             }
             payment.monto?.let { Amount(it.minorUnits, payment.moneda) }
@@ -533,6 +604,7 @@ private fun PaymentsContent(data: AssistantToolData.Payments) {
 @Composable
 private fun GoalsContent(data: AssistantToolData.Goals) {
     val colors = rememberCalmEmeraldColors()
+    val masked = LocalBalanceMasked.current
     if (data.metas.isEmpty()) return EmptyRows()
     data.metas.forEach { goal ->
         val percent = if (goal.objetivo.minorUnits > 0) {
@@ -548,10 +620,12 @@ private fun GoalsContent(data: AssistantToolData.Goals) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 IconTile(Icons.Rounded.Flag, colors.incomeBg, colors.primaryDeep, size = 32)
                 RowName(goal.nombre, Modifier.weight(1f))
-                Text("${percent.stripTrailingZeros().toPlainString()} %", style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold, color = colors.primaryText)
+                if (!masked) {
+                    Text("${percent.stripTrailingZeros().toPlainString()} %", style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold, color = colors.primaryText)
+                }
             }
-            ProgressBar(percent.movePointLeft(2).toFloat(), if (goal.estado == "completada") colors.incomeEmerald else colors.primaryDeep)
+            if (!masked) ProgressBar(percent.movePointLeft(2).toFloat(), if (goal.estado == "completada") colors.incomeEmerald else colors.primaryDeep)
             Muted(listOfNotNull(
                 stringResource(R.string.assistant_card_of, plainAmount(goal.ahorrado.minorUnits, goal.moneda),
                     plainAmount(goal.objetivo.minorUnits, goal.moneda)),
@@ -566,10 +640,12 @@ private fun BudgetsContent(data: AssistantToolData.Budgets) {
     val colors = rememberCalmEmeraldColors()
     if (data.presupuestos.isEmpty()) return EmptyRows()
     data.presupuestos.forEach { budget ->
-        val remaining = BudgetConsumption(budget.limite.minorUnits, budget.consumido.minorUnits).remainingMinor
-        val fraction = if (budget.limite.minorUnits > 0) budget.consumido.minorUnits.toFloat() / budget.limite.minorUnits else 0f
+        val consumption = BudgetConsumption(budget.limite.minorUnits, budget.consumido.minorUnits)
+        val remaining = consumption.remainingMinor
+        val fraction = consumption.percentBps / 10_000f
         val (barColor, status) = when {
-            fraction >= 1f -> colors.expenseCoral to R.string.assistant_card_over_limit
+            consumption.isExceeded -> colors.expenseCoral to R.string.assistant_card_over_limit
+            remaining == 0L -> colors.expenseCoral to R.string.assistant_card_limit_reached
             fraction >= 0.8f -> colors.nearLimitOrange to R.string.assistant_card_near_limit
             else -> colors.primaryDeep to null
         }
@@ -578,7 +654,7 @@ private fun BudgetsContent(data: AssistantToolData.Budgets) {
                 IconTile(Icons.Rounded.PieChart, colors.incomeBg, colors.primaryDeep, size = 32)
                 RowName(budget.nombre, Modifier.weight(1f))
                 if (!LocalBalanceMasked.current) {
-                    Text("${(fraction * 100).toInt().coerceAtLeast(0)} %", style = MaterialTheme.typography.labelLarge,
+                    Text("${consumption.percentWhole} %", style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold, color = colors.primaryText)
                 }
             }
@@ -592,7 +668,7 @@ private fun BudgetsContent(data: AssistantToolData.Budgets) {
                 status?.let {
                     // Text label next to the color, so the state never depends on color alone.
                     Text(stringResource(it), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                        color = if (fraction >= 1f) colors.expenseText else colors.warningText)
+                        color = if (consumption.isExceeded) colors.expenseText else colors.warningText)
                 }
             }
             Muted(stringResource(
@@ -636,23 +712,28 @@ private fun DebtsContent(data: AssistantToolData.Debts) {
 private fun CashFlowContent(data: AssistantToolData.CashFlow) {
     val colors = rememberCalmEmeraldColors()
     val tones = rememberPastelTones()
+    val masked = LocalBalanceMasked.current
     if (data.totales.isEmpty()) return EmptyRows()
     data.totales.forEach { total ->
+        val maximum = maxOf(total.ingresos.minorUnits, total.gastos.minorUnits, 1L)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
-                Triple(R.string.assistant_card_income, total.ingresos.minorUnits, tones.at(0)),
-                Triple(R.string.assistant_card_expense, total.gastos.minorUnits, tones.at(4)),
-                Triple(R.string.assistant_card_net, total.ahorro_neto.minorUnits, tones.at(1)),
-            ).forEach { (label, minor, tone) ->
-                Row(
-                    Modifier.fillMaxWidth().background(tone.tile, RoundedCornerShape(14.dp))
+                Triple(R.string.assistant_card_income, total.ingresos.minorUnits, colors.incomeEmerald),
+                Triple(R.string.assistant_card_expense, total.gastos.minorUnits, colors.expenseCoral),
+                Triple(R.string.assistant_card_net, total.ahorro_neto.minorUnits, null),
+            ).forEach { (label, minor, bar) ->
+                Column(
+                    Modifier.fillMaxWidth().background(tones.at(1).tile, RoundedCornerShape(14.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp).semantics(mergeDescendants = true) {},
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(stringResource(label), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                        color = tone.ink, modifier = Modifier.weight(1f))
-                    Amount(minor, total.moneda, color = if (minor < 0) colors.expenseText else colors.primaryText,
-                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(label), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                            color = colors.primaryText, modifier = Modifier.weight(1f))
+                        Amount(minor, total.moneda, color = if (minor < 0) colors.expenseText else colors.primaryText,
+                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                    }
+                    if (bar != null && !masked) ProgressBar(minor.toFloat() / maximum, bar)
                 }
             }
         }
@@ -970,21 +1051,28 @@ private fun ProposalCard(
         else -> ""
     }
     val destructive = view.tone == ProposalTone.DESTRUCTIVE
+    val avatar = (proposal.action as? AssistantAction.Creation)?.preview?.avatar ?: proposal.review?.avatar
+    val largeFont = LocalDensity.current.fontScale >= 1.3f
     BlockSurface {
         Row(
             Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            IconTile(view.icon, tone.background, tone.tint, size = 48)
+            if (avatar == null) IconTile(view.icon, tone.background, tone.tint, size = 48)
+            else ChatAvatar(avatar, view.icon, tone.background, tone.tint, size = 48)
             Column(Modifier.weight(1f)) {
                 Text(assistantDisplayText(view.title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = colors.primaryText,
                     modifier = Modifier.semantics { heading() })
                 view.subtitle?.let { Muted(it) }
             }
-            view.amount?.let {
+            if (!largeFont) view.amount?.let {
                 Amount(it, view.currency, color = tone.amount, prefix = prefix,
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
+        }
+        if (largeFont) view.amount?.let {
+            Amount(it, view.currency, modifier = Modifier.align(Alignment.End), color = tone.amount, prefix = prefix,
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         }
         if (view.rows.isNotEmpty()) {
             HorizontalDivider(color = colors.borderSubtle)

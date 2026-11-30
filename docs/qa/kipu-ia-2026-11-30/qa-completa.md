@@ -286,3 +286,33 @@ La prueba se hizo en la aplicación release del Galaxy A16. La primera pasada re
 | Ayuda | [Calendario financiero](capturas/qa-completa-qa12-oscuro-ayuda.png) |
 
 Al terminar, el A16 quedó con el tema Claro de Kipu, importes visibles, escala de fuente 0.9, rotación bloqueada en vertical y escalas de animación en 1. Wi-Fi y datos móviles quedaron activados.
+
+## Ronda 4: rankings, gráficos, logos y seguridad
+
+La prueba de partida se hizo con la aplicación anterior y `kipu-agent` v13 en el Galaxy A16 de QA. El chat respondió «El gasto total fue de S/ 961.39 y $ 8.42» a «¿En qué comercio gasto más?» y colocó «Sin asignar» (S/ 563.65) como primer comercio. El gráfico anterior utilizaba una barra por fila. [Comercios antes](capturas/qa4-antes-comercios-claro.png) · [Categorías antes](capturas/qa4-antes-categorias-claro.png) · [Propuesta antes](capturas/qa4-antes-propuesta-tambo-claro.png)
+
+- El servidor consulta los rankings explícitos por comercio, categoría o movimiento y redacta la primera oración desde el importe de la primera posición. Usa el mes actual y la moneda seleccionada cuando la pregunta omite esos filtros.
+- El chat usa los avatares de Movimientos en propuestas, movimientos, comercios del ranking y vencimientos vinculados. El ranking de comercios coloca los importes sin comercio identificado al pie.
+- El resumen por categoría muestra una barra segmentada con las cinco primeras categorías y «Otros» por moneda. Cada entrada muestra importe y porcentaje. El flujo compara ingresos y gastos por moneda. Metas y presupuestos muestran su avance y respetan «Ocultar importes».
+- Pasaron `deno check`, `deno lint` y 286 pruebas de Edge Functions. Supabase confirmó `kipu-agent` v14 activo. La comprobación del endpoint sin credenciales devolvió HTTP 401.
+- Pasaron `:app:compileDebugKotlin` y las 31 pruebas focalizadas del asistente. La release con R8 y firma de depuración se instaló en el A16 con `adb install -r` y `speed-profile`. El analizador Lint de Android falló al resolver `AccountsNavigation.kt`. La segunda compilación excluyó solo `lintVitalRelease`.
+
+### Nuevos registros de la cuenta QA
+
+Los gastos de esta tabla se confirmaron desde el chat y quedaron guardados el 30 de noviembre en QA IA BBVA.
+
+| Descripción | Comercio | Importe | Categoría de la propuesta | Confirmación |
+| --- | --- | --- | --- | --- |
+| QA IA R4 Tambo | Tambo | S/ 21.45 | Tiendas de conveniencia | [Chat](capturas/qa4-tambo-confirmado.png) |
+| QA IA R4 Starbucks | Starbucks | S/ 24.65 | Cafeterías | [Chat](capturas/qa4-starbucks-confirmado.png) |
+| QA IA R4 Uber | Uber | S/ 16.87 | Taxi y movilidad por aplicativo | [Chat](capturas/qa4-uber-confirmado.png) |
+| QA IA R4 Rappi | Rappi | S/ 37.24 | Delivery y agregadores | [Chat](capturas/qa4-rappi-confirmado.png) |
+| QA IA R4 Netflix | Netflix | S/ 29.90 | Streaming de video | [Chat](capturas/qa4-netflix-confirmado.png) |
+| QA IA R4 Plaza Vea | Plaza Vea | S/ 48.36 | Supermercados | [Chat](capturas/qa4-plaza-vea-confirmado.png) |
+
+[Movimientos en claro](capturas/qa4-movimientos-inventario-claro.png) · [Movimientos en oscuro](capturas/qa4-movimientos-inventario-oscuro.png)
+
+| Compra en QA IA Visa | Importe | Cuotas | Verificación |
+| --- | --- | --- | --- |
+| QA IA R4 Licuadora · Plaza Vea | S/ 90.30 | 3 sin intereses | «Revisar y guardar» abrió el formulario con tres cuotas. El detalle guardado mostró Plaza Vea, QA IA Visa y Supermercados. [Formulario claro](capturas/qa4-cuotas3-formulario-claro.png) · [Formulario oscuro](capturas/qa4-cuotas3-formulario-oscuro.png) · [Detalle claro](capturas/qa4-cuotas3-movimiento-claro.png) · [Detalle oscuro](capturas/qa4-cuotas3-movimiento-oscuro.png) |
+| QA IA R4 Licuadora · Plaza Vea | S/ 90.30 | 12 sin intereses | Al probar la edición de cuotas, se abrió la propuesta anterior, que seguía visible en el chat. Seleccioné 12 cuotas en su formulario y se guardó un segundo registro de prueba. [Formulario claro](capturas/qa4-cuotas12-formulario-claro.png) · [Formulario oscuro](capturas/qa4-cuotas12-formulario-oscuro.png) · [Registros claro](capturas/qa4-cuotas-movimientos-claro.png) · [Registros oscuro](capturas/qa4-cuotas-movimientos-oscuro.png) |

@@ -8,6 +8,7 @@ import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 
@@ -31,10 +32,16 @@ object AssistantMoneySerializer : KSerializer<AssistantMoney> {
 @Serializable
 sealed interface AssistantToolData {
     @Serializable
-    data class Expenses(val totales: List<ExpenseTotal>, val filas: List<Expense>) : AssistantToolData
+    data class Expenses(
+        val totales: List<ExpenseTotal>,
+        val filas: List<Expense>,
+        val agrupacion: String? = null,
+        val sin_comercio: List<ExpenseTotal> = emptyList(),
+        val rankingLimit: Int? = null,
+    ) : AssistantToolData
 
     @Serializable
-    data class Movements(val movimientos: List<Movement>) : AssistantToolData
+    data class Movements(val movimientos: List<Movement>, val orden: String? = null) : AssistantToolData
 
     @Serializable
     data class Balances(
@@ -63,6 +70,20 @@ sealed interface AssistantToolData {
     data class Unavailable(val error: String = "no_disponible") : AssistantToolData
 }
 
+/** Local display metadata from the same catalog and movement projection used by Movimientos. */
+@Serializable
+data class AssistantAvatar(
+    val merchantId: String? = null,
+    val merchantName: String? = null,
+    val logoKey: String? = null,
+    val logoUrl: String? = null,
+    val logoDarkUrl: String? = null,
+    val brandColor: String? = null,
+    val categoryId: String? = null,
+    val categoryIcon: String? = null,
+    val paymentChannel: String? = null,
+)
+
 @Serializable
 data class ExpenseTotal(
     val moneda: String,
@@ -77,6 +98,7 @@ data class Expense(
     val moneda: String,
     val monto: AssistantMoney,
     val icon: String? = null,
+    val avatar: AssistantAvatar? = null,
 )
 
 @Serializable
@@ -87,6 +109,7 @@ data class Movement(
     val tipo: String,
     val moneda: String,
     val monto: AssistantMoney,
+    val avatar: AssistantAvatar? = null,
 )
 
 @Serializable
@@ -120,6 +143,9 @@ data class Payment(
     val tipo: String,
     val fecha: String,
     val monto: AssistantMoney?,
+    val avatar: AssistantAvatar? = null,
+    val numero_cuota: Int? = null,
+    val total_cuotas: Int? = null,
 )
 
 @Serializable
@@ -167,13 +193,24 @@ internal data class ToolSnapshot(val id: String, val tool: String, val data: Ass
     fun wireResult(): AgentToolResult {
         val encoded = wireJson.encodeToJsonElement<AssistantToolData>(data) as JsonObject
         val fields = encoded - "type"
-        val wire = if (data is AssistantToolData.Expenses) {
-            fields + ("filas" to wireJson.encodeToJsonElement(data.filas.map {
-                JsonObject((wireJson.encodeToJsonElement(it) as JsonObject) - "icon")
-            }))
-        } else fields
+        val wire = when (data) {
+            is AssistantToolData.Expenses -> fields - "agrupacion" - "sin_comercio" - "rankingLimit" +
+                ("filas" to encoded.rowsWithoutDisplayFields("filas", "icon", "avatar"))
+            is AssistantToolData.Movements -> (if (data.orden == null) fields - "orden" else fields) +
+                ("movimientos" to encoded.rowsWithoutDisplayFields("movimientos", "avatar"))
+            is AssistantToolData.Payments -> fields +
+                ("pagos" to encoded.rowsWithoutDisplayFields("pagos", "avatar", "numero_cuota", "total_cuotas"))
+            else -> fields
+        }
         return AgentToolResult(id, tool, JsonObject(wire))
     }
+}
+
+private fun JsonObject.rowsWithoutDisplayFields(key: String, vararg fields: String): JsonArray {
+    val names = fields.toSet()
+    return JsonArray((getValue(key) as JsonArray).map {
+        JsonObject((it as JsonObject) - names)
+    })
 }
 
 private val wireJson = Json { encodeDefaults = true }

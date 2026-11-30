@@ -144,6 +144,63 @@ export function expectedPaymentQuestion(question: string) {
     : null;
 }
 
+export function expenseRanking(input: Input) {
+  const words = labelWords(input.conversacion.at(-1)!.texto)
+    .replace(/ en (?:soles|dolares|pen|usd)$/, "");
+  const range =
+    "(este mes|del mes|el mes pasado|mes pasado|esta semana|este ano|en los ultimos 30 dias)";
+  const top = words.match(
+    new RegExp(
+      `^(?:dame el |muestrame el )?top(?: (20|1[0-9]|[1-9]))? (comercios|categorias)(?: ${range})?$`,
+    ),
+  );
+  const group = words.match(
+    new RegExp(
+      `^(?:en que (comercio|categoria) gasto mas|cual (?:es|fue) (?:el comercio|la categoria) (?:donde|en (?:el|la) que) (?:gasto|gaste) mas)(?: ${range})?$`,
+    ),
+  );
+  const movement = words.match(
+    new RegExp(
+      `^(?:cual (?:es|fue) mi (?:gasto mas grande|mayor gasto)|cual (?:es|fue) mi gasto mayor)(?: ${range})?$`,
+    ),
+  );
+  if (!top && !group && !movement) return null;
+  const when = top?.[3] ?? group?.[2] ?? movement?.[1];
+  const periodo = when?.includes("pasado")
+    ? "mes_pasado"
+    : when === "esta semana"
+    ? "esta_semana"
+    : when === "este ano"
+    ? "este_anio"
+    : when?.includes("30 dias")
+    ? "ultimos_30_dias"
+    : "este_mes";
+  const moneda = input.catalogos.moneda;
+  if (movement) {
+    return {
+      name: "buscar_movimientos" as const,
+      args: { periodo, moneda, tipo: "gasto", orden: "monto_desc", limite: 1 },
+      card: "lista_movimientos",
+      route: "movements/history",
+    };
+  }
+  const agrupar_por = top?.[2] === "categorias" || group?.[1] === "categoria" ||
+      words.startsWith("cual") && words.includes("la categoria")
+    ? "categoria"
+    : "comercio";
+  return {
+    name: "resumen_gastos" as const,
+    args: {
+      periodo,
+      moneda,
+      agrupar_por,
+      ...(top?.[1] && { limite: Number(top[1]) }),
+    },
+    card: "resumen_gastos",
+    route: "analysis",
+  };
+}
+
 const allowedKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
   Object.keys(value).every((key) => keys.includes(key));
 
@@ -316,6 +373,7 @@ const tools = {
       ...coin,
       agrupar_por: enumeration(groups),
       ...filters,
+      limite: int(20),
     },
     required: ["periodo", "agrupar_por"],
   },
@@ -324,8 +382,10 @@ const tools = {
     properties: {
       texto: string,
       ...filters,
+      ...coin,
       periodo: periodSchema,
       tipo: enumeration(movementTypes),
+      orden: enumeration(["monto_desc"]),
       limite: int(20),
     },
     required: ["limite"],
@@ -462,6 +522,9 @@ export function parseCall(
     cuenta_id: () => catalogs.cuentas.some(({ id }) => id === args.cuenta_id),
     texto: () => text(args.texto, 100),
     tipo: () => includes(movementTypes, args.tipo),
+    orden: () =>
+      args.orden === "monto_desc" && args.tipo === "gasto" &&
+      includes(catalogs.monedas, args.moneda),
     limite: () => integer(args.limite, 1, 20),
     dias: () => integer(args.dias, 1, 90),
     solo_tarjetas: () => typeof args.solo_tarjetas === "boolean",
@@ -612,6 +675,13 @@ export function parseResults(
               projected.some((row) => row?.moneda !== call.argumentos.moneda)))
         ) return null;
         datos[key] = projected;
+      }
+      if (
+        call.herramienta === "buscar_movimientos" &&
+        call.argumentos.orden === "monto_desc" &&
+        received.datos.orden === "monto_desc"
+      ) {
+        datos.orden = "monto_desc";
       }
     }
     results.push({

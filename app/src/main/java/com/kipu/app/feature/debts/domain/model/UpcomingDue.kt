@@ -28,6 +28,7 @@ data class UpcomingDue(
     val installmentCount: Int = 0,
     val settledOn: LocalDate? = null,
     val canSettle: Boolean = false,
+    val purchaseId: String? = null,
 ) {
     fun period(today: LocalDate): DuePeriod = when {
         status == DueStatus.PAID -> DuePeriod.RECENTLY_PAID
@@ -118,6 +119,7 @@ fun buildUpcomingDues(
             description = card.description, dueDate = card.dueDate, outstanding = card.outstanding, total = card.total,
             status = status(remaining, card.dueDate), obligationType = DebtObligationType.PAYABLE,
             installmentNumber = card.installmentNumber, installmentCount = card.installmentsCount, settledOn = settledOn,
+            purchaseId = card.purchaseId,
         )
     }
     return UpcomingDuesSnapshot((debtRows + cardRows).sortedWith(compareBy({ it.dueDate }, { it.id })), debts, today)
