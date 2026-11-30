@@ -100,6 +100,9 @@ data class MovementDraft(
             .firstOrNull { status(it) != DraftStatus.OK }
 }
 
+internal data class PrefilledMovementDraft(val draft: MovementDraft, val isCard: Boolean) :
+    com.kipu.app.core.navigation.ActionDraft
+
 data class MovementDraftContext(
     val today: LocalDate,
     val categories: List<DraftCategory>,

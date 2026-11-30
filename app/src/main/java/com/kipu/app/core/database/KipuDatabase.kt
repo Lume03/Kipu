@@ -165,12 +165,15 @@ import com.kipu.app.feature.settings.data.local.UserProfileCacheEntity
         CaptureSourceEventEntity::class,
         CaptureCandidateEntity::class,
         ExpectedPaymentEntity::class,
+        com.kipu.app.feature.assistant.data.AssistantConversation::class,
+        com.kipu.app.feature.assistant.data.AssistantMessageEntity::class,
     ],
-    version = 45,
+    version = 46,
     exportSchema = true,
 )
 @TypeConverters(DatabaseConverters::class)
 abstract class KipuDatabase : RoomDatabase() {
+    abstract fun assistantHistoryDao(): com.kipu.app.feature.assistant.data.AssistantHistoryDao
     abstract fun analyticsDao(): com.kipu.app.feature.analytics.data.AnalyticsDao
     abstract fun statementImportDao(): StatementImportDao
     abstract fun statementImportMatchingDao(): StatementImportMatchingDao

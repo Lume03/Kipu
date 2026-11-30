@@ -1657,3 +1657,24 @@ val MIGRATION_44_45 = object : Migration(44, 45) {
         db.execSQL("ALTER TABLE debt_installments ADD COLUMN planned_interest_minor INTEGER")
     }
 }
+
+val MIGRATION_45_46 = object : Migration(45, 46) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS assistant_conversation (
+                id TEXT NOT NULL PRIMARY KEY, ownerId TEXT NOT NULL, title TEXT NOT NULL,
+                createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, origin TEXT NOT NULL
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_assistant_conversation_ownerId_updatedAt ON assistant_conversation (ownerId, updatedAt)")
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS assistant_message (
+                id TEXT NOT NULL PRIMARY KEY, conversationId TEXT NOT NULL, role TEXT NOT NULL,
+                text TEXT NOT NULL, blocksJson TEXT NOT NULL, toolResultsJson TEXT NOT NULL,
+                createdAt INTEGER NOT NULL, status TEXT NOT NULL,
+                FOREIGN KEY (conversationId) REFERENCES assistant_conversation (id) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_assistant_message_conversationId_createdAt ON assistant_message (conversationId, createdAt)")
+    }
+}

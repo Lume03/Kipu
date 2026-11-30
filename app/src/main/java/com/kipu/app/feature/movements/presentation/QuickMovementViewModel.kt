@@ -644,18 +644,21 @@ class QuickMovementViewModel @Inject constructor(
         if (appliedTo != null) {
             return if (appliedTo == owner) state.copy(isFromActionDraft = true) else QuickMovementUiState()
         }
-        val draft = actionDraftHandoff.take(id.removePrefix("expense-"), owner) as? ActionProposal.Draft
+        val handoff = actionDraftHandoff.take(id.removePrefix("expense-"), owner)
+        val draft = handoff as? ActionProposal.Draft
+        val movement = handoff as? com.kipu.app.feature.movements.domain.PrefilledMovementDraft
         val date = when (draft) {
             is ActionProposal.Transfer -> draft.date
             is ActionProposal.CreditInstallmentPurchase -> draft.date
             is ActionProposal.Subscription -> draft.paidOn
-            else -> null
+            else -> movement?.draft?.date
         }
         val zone = if (draft is ActionProposal.Subscription) com.kipu.app.core.di.LIMA_BUSINESS_ZONE else ZoneId.systemDefault()
         val occurredAt = date?.atStartOfDay(zone)?.toInstant()?.toEpochMilli()
         val base = state.copy(
-            amountText = draft?.amountMinor?.let { java.math.BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty(),
-            currency = draft?.currency?.name ?: state.currency,
+            amountText = (draft?.amountMinor ?: movement?.draft?.amountMinor)
+                ?.let { java.math.BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty(),
+            currency = (draft?.currency ?: movement?.draft?.currency)?.name ?: state.currency,
             occurredAt = occurredAt ?: state.occurredAt,
             isDateManuallySelected = occurredAt != null,
             isFromActionDraft = true,
@@ -710,7 +713,21 @@ class QuickMovementViewModel @Inject constructor(
                     amountMode = if (draft.approximate) "APPROXIMATE" else "FIXED",
                 ),
             )
-            else -> base.copy(type = if (id.startsWith("expense-")) MovementType.EXPENSE else MovementType.TRANSFER)
+            else -> if (movement == null) {
+                base.copy(type = if (id.startsWith("expense-")) MovementType.EXPENSE else MovementType.TRANSFER)
+            } else movement.draft.let {
+                base.copy(
+                    type = it.type,
+                    selectedSourceAccountId = it.accountId.takeUnless { movement.isCard },
+                    selectedSourceCardId = it.accountId.takeIf { movement.isCard },
+                    selectedCategoryId = it.categoryId,
+                    selectedMerchantId = it.merchantId,
+                    merchantProvisionalText = it.merchantProvisionalText,
+                    merchantName = it.merchantProvisionalText.orEmpty(),
+                    note = it.note,
+                    isMoreDetailsExpanded = it.note.isNotBlank() || it.merchantProvisionalText != null,
+                )
+            }
         }
         return prefill.also {
             persistForm(it)

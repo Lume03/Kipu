@@ -1,0 +1,423 @@
+package com.kipu.app.feature.assistant.presentation
+
+import android.content.Context
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.kipu.app.core.session.LocalAccess
+import com.kipu.app.core.session.SessionCoordinator
+import com.kipu.app.feature.assistant.data.*
+import com.kipu.app.feature.assistant.domain.*
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.UUID
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+
+enum class AssistantRole { USER, ASSISTANT }
+enum class AssistantMessageStatus { PENDING, READY, FAILED }
+
+data class AssistantMessage(
+    val id: String,
+    val role: AssistantRole,
+    val text: String,
+    val blocks: List<AssistantBlock>,
+    val createdAt: Long,
+    val status: AssistantMessageStatus,
+)
+
+data class AssistantProposalId(val messageId: String, val blockIndex: Int)
+
+sealed interface AssistantProposalState {
+    data object Idle : AssistantProposalState
+    data object Confirming : AssistantProposalState
+    data object Done : AssistantProposalState
+    data class Failed(val error: AssistantActionError) : AssistantProposalState
+}
+
+data class AssistantUiState(
+    val origin: AssistantOrigin,
+    val conversationId: String? = null,
+    val messages: List<AssistantMessage> = emptyList(),
+    val progress: AssistantProgress = AssistantProgress.IDLE,
+    val error: AssistantError? = null,
+    val availabilityError: AssistantError? = null,
+    val quota: AssistantQuota? = null,
+    val suggestions: List<AssistantSuggestion> = AssistantSuggestions.forOrigin(origin),
+    val proposals: Map<AssistantProposalId, AssistantProposalState> = emptyMap(),
+    val history: List<AssistantConversation> = emptyList(),
+    /** True when retry can use the current turn instead of reserving another monthly unit. */
+    val canResumeTurn: Boolean = false,
+) {
+    val sending get() = progress != AssistantProgress.IDLE
+}
+
+sealed interface AssistantEvent {
+    data class Navigate(val route: String) : AssistantEvent
+    data class PrefillInput(val text: String) : AssistantEvent
+}
+
+@HiltViewModel
+class AssistantViewModel @Inject constructor(
+    private val savedStateHandle: SavedStateHandle,
+    @ApplicationContext private val context: Context,
+    private val session: SessionCoordinator,
+    private val agent: KipuAgentSession,
+    private val history: AssistantHistory,
+    private val actions: AssistantActionExecutor,
+) : ViewModel() {
+    private val initialOrigin = AssistantOrigin.fromWire(savedStateHandle[ARG_ORIGIN])
+    private val _state = MutableStateFlow(AssistantUiState(initialOrigin))
+    val state = _state.asStateFlow()
+
+    private val _events = Channel<AssistantEvent>(Channel.BUFFERED)
+    val events = _events.receiveAsFlow()
+
+    private val owner get() = (session.localAccess.value as? LocalAccess.Available)?.userId
+    private var messagesJob: Job? = null
+    private var quotaJob: Job? = null
+    private var turnJob: Job? = null
+    private var actionJob: Job? = null
+    private var turnGeneration = 0L
+    private var retryMessageId: String? = null
+    private var continuation: PendingContinuation? = null
+
+    init {
+        viewModelScope.launch {
+            session.localAccess.map { (it as? LocalAccess.Available)?.userId }
+                .distinctUntilChanged().collectLatest { userId ->
+                    resetConversation()
+                    quotaJob?.cancel()
+                    actionJob?.cancel()
+                    while (_events.tryReceive().isSuccess) {
+                        // Discard events emitted for the previous access state.
+                    }
+                    _state.value = AssistantUiState(initialOrigin)
+                    if (userId == null) return@collectLatest
+                    val previous = savedStateHandle.get<String>(ACTIVE_CONVERSATION)
+                    if (previous != null && history.get(userId, previous) != null) openConversation(previous)
+                    launch {
+                        history.list(userId).collect { rows -> _state.update { it.copy(history = rows) } }
+                    }
+                    launch {
+                        agent.observeConsent(userId).collect {
+                            if (!it) {
+                                continuation = null
+                                _state.update { state -> state.copy(canResumeTurn = false) }
+                            }
+                            refreshQuota()
+                        }
+                    }
+                }
+        }
+    }
+
+    fun refreshQuota() {
+        val user = owner ?: return
+        quotaJob?.cancel()
+        quotaJob = viewModelScope.launch {
+            val result = agent.quota(user)
+            if (owner == user && !_state.value.sending) {
+                _state.update { it.copy(quota = result.quota, availabilityError = result.error) }
+            }
+        }
+    }
+
+    fun useSuggestion(suggestion: AssistantSuggestion) {
+        val title = context.getString(suggestion.titleRes)
+        if (suggestion.requiresInput) _events.trySend(AssistantEvent.PrefillInput(title.removeSuffix("…")))
+        else sendText(title)
+    }
+
+    fun sendText(text: String) {
+        val message = text.trim()
+        if (message.isEmpty()) return
+        if (!validAgentText(message, 1200)) {
+            _state.update { it.copy(error = AssistantError.INVALID_MESSAGE) }
+            return
+        }
+        send(message, null)
+    }
+
+    fun retry() {
+        val current = _state.value
+        val last = current.messages.lastOrNull()?.takeIf {
+            it.role == AssistantRole.USER && it.status != AssistantMessageStatus.READY
+        } ?: return
+        if (continuation?.expired() == true) {
+            continuation = null
+            _state.update { it.copy(error = AssistantError.TOKEN_EXPIRED, canResumeTurn = false) }
+            return
+        }
+        send(last.text, last.id)
+    }
+
+    private fun send(text: String, replacingId: String?) {
+        val user = owner ?: return
+        val current = _state.value
+        if (current.sending || actionJob?.isActive == true) return
+        if (replacingId == null || replacingId != retryMessageId) continuation = null
+        val retry = continuation
+        val generation = ++turnGeneration
+        _state.update { it.copy(progress = AssistantProgress.SENDING, error = null, canResumeTurn = false) }
+        turnJob = viewModelScope.launch {
+            var messageId = replacingId
+            try {
+                val conversationId = current.conversationId
+                    ?: history.create(user, text.title(), current.origin.wireName).id.also { watch(user, it, current.origin) }
+                val id = messageId ?: UUID.randomUUID().toString().also { messageId = it }
+                if (replacingId == null) {
+                    history.append(user, message(id, conversationId, USER, text, PENDING))
+                } else history.status(user, id, PENDING)
+                val context = history.open(user, conversationId).first().filter {
+                    it.id != id && it.status != PENDING && it.status != FAILED
+                }
+                    .mapNotNull(::toAgentMessage) + AgentMessage(USER, text)
+                when (val response = agent.turn(user, current.origin, context, retry) { progress ->
+                    _state.update { it.copy(progress = progress) }
+                }) {
+                    is AssistantTurn.Answer -> {
+                        val snapshots = response.results.associateBy { it.id }
+                        val blocks = response.blocks.filter { raw ->
+                            when (val block = raw.toBlock(snapshots)) {
+                                null -> false
+                                is AssistantBlock.Proposal -> actions.supports(block.action)
+                                else -> true
+                            }
+                        }
+                        val replyText = blocks.filter { it.string("tipo") == "texto" }
+                            .mapNotNull { it.string("texto") }.joinToString("\n")
+                        val reply = message(UUID.randomUUID().toString(), conversationId, ASSISTANT, replyText, READY).copy(
+                            blocksJson = agentJson.encodeToString(blocks),
+                            toolResultsJson = agentJson.encodeToString(response.results.filter { snapshot ->
+                                blocks.any { it.string("id_llamada") == snapshot.id }
+                            }),
+                        )
+                        history.finishTurn(user, id, reply)
+                        continuation = null
+                        retryMessageId = null
+                        _state.update { it.copy(quota = response.quota, availabilityError = null) }
+                    }
+                    is AssistantTurn.Failed -> {
+                        history.status(user, id, FAILED)
+                        retryMessageId = id
+                        continuation = response.continuation
+                        _state.update {
+                            it.copy(error = response.error, quota = response.quota ?: it.quota, canResumeTurn = continuation != null)
+                        }
+                    }
+                }
+            } catch (error: CancellationException) {
+                withContext(NonCancellable) {
+                    messageId?.let { runCatching { history.failPendingTurn(user, it) } }
+                }
+                throw error
+            } catch (_: Exception) {
+                if (owner == user && turnGeneration == generation) {
+                    messageId?.let { runCatching { history.status(user, it, FAILED) } }
+                    _state.update { it.copy(error = AssistantError.UNAVAILABLE) }
+                }
+            } finally {
+                if (owner == user && turnGeneration == generation) _state.update { it.copy(progress = AssistantProgress.IDLE) }
+            }
+        }
+    }
+
+    fun confirmAction(id: AssistantProposalId) = act(id, confirm = true)
+    fun editAction(id: AssistantProposalId) = act(id, confirm = false)
+
+    private fun act(id: AssistantProposalId, confirm: Boolean) {
+        val user = owner ?: return
+        val current = _state.value
+        if (current.sending || actionJob?.isActive == true) return
+        val messageIndex = current.messages.indexOfFirst { it.id == id.messageId }
+        val proposal = current.messages.getOrNull(messageIndex)?.blocks?.getOrNull(id.blockIndex) as? AssistantBlock.Proposal ?: return
+        val status = current.proposals[id]
+        if (status == AssistantProposalState.Done || status == AssistantProposalState.Confirming) return
+        if (confirm && status == AssistantProposalState.Failed(AssistantActionError.INTERRUPTED)) return
+        val phrase = current.messages.take(messageIndex).lastOrNull { it.role == AssistantRole.USER }?.text.orEmpty()
+        proposalStatus(id, AssistantProposalState.Confirming)
+        actionJob = viewModelScope.launch {
+            var claimed = false
+            try {
+                if (confirm) {
+                    claimed = history.claimAction(user, id.messageId)
+                    if (!claimed) {
+                        proposalStatus(id, AssistantProposalState.Failed(AssistantActionError.CHANGED))
+                        return@launch
+                    }
+                }
+                val outcome = if (confirm) actions.confirm(user, proposal.action, phrase, id.messageId)
+                    else actions.editRoute(user, proposal.action, phrase)
+                when (outcome) {
+                    AssistantActionResult.Done -> {
+                        history.status(user, id.messageId, ACTION_DONE)
+                        proposalStatus(id, AssistantProposalState.Done)
+                    }
+                    is AssistantActionResult.Navigate -> {
+                        if (claimed) history.status(user, id.messageId, READY)
+                        proposalStatus(id, AssistantProposalState.Idle)
+                        if (owner == user && _state.value.conversationId == current.conversationId) {
+                            _events.send(AssistantEvent.Navigate(outcome.route))
+                        }
+                    }
+                    is AssistantActionResult.Failed -> {
+                        if (claimed) history.status(user, id.messageId, READY)
+                        proposalStatus(id, AssistantProposalState.Failed(outcome.error))
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                proposalStatus(id, AssistantProposalState.Failed(AssistantActionError.REJECTED))
+            }
+        }
+    }
+
+    private fun proposalStatus(id: AssistantProposalId, status: AssistantProposalState) =
+        _state.update { state ->
+            if (state.messages.any { it.id == id.messageId }) state.copy(proposals = state.proposals + (id to status))
+            else state
+        }
+
+    fun newConversation() {
+        if (actionJob?.isActive == true) return
+        resetConversation()
+        savedStateHandle.remove<String>(ACTIVE_CONVERSATION)
+        _state.update { it.copy(
+            origin = initialOrigin, conversationId = null, messages = emptyList(), progress = AssistantProgress.IDLE,
+            error = null, suggestions = AssistantSuggestions.forOrigin(initialOrigin), proposals = emptyMap(), canResumeTurn = false,
+        ) }
+    }
+
+    fun openConversation(id: String) {
+        val user = owner ?: return
+        if (actionJob?.isActive == true) return
+        resetConversation()
+        messagesJob = viewModelScope.launch {
+            val conversation = history.get(user, id) ?: return@launch
+            watch(user, id, AssistantOrigin.fromWire(conversation.origin))
+        }
+    }
+
+    fun renameConversation(id: String, title: String) {
+        val user = owner ?: return
+        if (title.isBlank()) return
+        viewModelScope.launch { history.rename(user, id, title.title()) }
+    }
+
+    fun deleteConversation(id: String) {
+        val user = owner ?: return
+        if (actionJob?.isActive == true) return
+        if (_state.value.conversationId == id) newConversation()
+        viewModelScope.launch { history.delete(user, id) }
+    }
+
+    fun deleteAllConversations() {
+        val user = owner ?: return
+        if (actionJob?.isActive == true) return
+        newConversation()
+        viewModelScope.launch { history.deleteAll(user) }
+    }
+
+    private fun watch(owner: String, id: String, origin: AssistantOrigin) {
+        messagesJob?.cancel()
+        savedStateHandle[ACTIVE_CONVERSATION] = id
+        _state.update { it.copy(origin = origin, conversationId = id, messages = emptyList(),
+            suggestions = AssistantSuggestions.forOrigin(origin), proposals = emptyMap()) }
+        messagesJob = viewModelScope.launch {
+            history.open(owner, id).collect { rows ->
+                val messages = rows.map(::toUiMessage)
+                val stored = rows.zip(messages).flatMap { (row, message) ->
+                    message.blocks.mapIndexedNotNull { index, block ->
+                        if (block !is AssistantBlock.Proposal) null else AssistantProposalId(row.id, index) to when (row.status) {
+                            ACTION_DONE -> AssistantProposalState.Done
+                            ACTION_CLAIMED -> if (actionJob?.isActive == true) AssistantProposalState.Confirming
+                            else AssistantProposalState.Failed(AssistantActionError.INTERRUPTED)
+                            else -> AssistantProposalState.Idle
+                        }
+                    }
+                }.toMap()
+                _state.update { current ->
+                    val statuses = stored.mapValues { (key, status) ->
+                        if (status == AssistantProposalState.Idle) current.proposals[key] ?: status else status
+                    }
+                    current.copy(messages = messages, proposals = statuses)
+                }
+            }
+        }
+    }
+
+    private fun resetConversation() {
+        turnGeneration++
+        turnJob?.cancel()
+        messagesJob?.cancel()
+        retryMessageId = null
+        continuation = null
+        _state.update { it.copy(progress = AssistantProgress.IDLE, error = null, canResumeTurn = false) }
+    }
+
+    private fun toUiMessage(row: AssistantMessageEntity): AssistantMessage {
+        val snapshots = runCatching { agentJson.decodeFromString<List<ToolSnapshot>>(row.toolResultsJson) }
+            .getOrDefault(emptyList()).associateBy { it.id }
+        val blocks = runCatching { agentJson.decodeFromString<List<JsonObject>>(row.blocksJson) }
+            .getOrDefault(emptyList()).mapNotNull { it.toBlock(snapshots) }
+            .filter { it !is AssistantBlock.Proposal || actions.supports(it.action) }
+        return AssistantMessage(
+            row.id, if (row.role == USER) AssistantRole.USER else AssistantRole.ASSISTANT, row.text, blocks, row.createdAt,
+            when (row.status) {
+                FAILED -> AssistantMessageStatus.FAILED
+                PENDING -> if (_state.value.sending) AssistantMessageStatus.PENDING else AssistantMessageStatus.FAILED
+                else -> AssistantMessageStatus.READY
+            },
+        )
+    }
+
+    private fun toAgentMessage(row: AssistantMessageEntity): AgentMessage? {
+        val message = toUiMessage(row)
+        val summaries = message.blocks.mapNotNull { block ->
+            when (block) {
+                is AssistantBlock.Card -> block.title ?: block.kind.wireName.replace('_', ' ')
+                is AssistantBlock.Proposal -> block.summary
+                is AssistantBlock.Help -> "Pasos de ayuda"
+                is AssistantBlock.Suggestions -> "Sugerencias de seguimiento"
+                is AssistantBlock.Link -> block.label
+                is AssistantBlock.Text -> null
+            }
+        }.filter { validAgentText(it, 180) }.take(8)
+        val text = row.text.replace(Regex("[\\r\\n]+"), " ").limit(1200).trim()
+        return text.takeIf(String::isNotBlank)?.let { AgentMessage(row.role, it, summaries.takeIf { it.isNotEmpty() }) }
+    }
+
+    private fun message(id: String, conversation: String, role: String, text: String, status: String) =
+        AssistantMessageEntity(id, conversation, role, text, "[]", "[]", System.currentTimeMillis(), status)
+
+    private fun String.title() = trim().limit(80).trimEnd()
+    private fun String.limit(max: Int) = substring(0, offsetByCodePoints(0, codePointCount(0, length).coerceAtMost(max)))
+
+    companion object {
+        const val ARG_ORIGIN = "origin"
+        private const val ACTIVE_CONVERSATION = "assistant.conversationId"
+        private const val USER = "usuario"
+        private const val ASSISTANT = "asistente"
+        private const val READY = "ready"
+        private const val PENDING = "pending"
+        private const val FAILED = "failed"
+        private const val ACTION_CLAIMED = "action_claimed"
+        private const val ACTION_DONE = "action_done"
+    }
+}

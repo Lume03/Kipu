@@ -3,14 +3,17 @@ package com.kipu.app.core.session
 import com.kipu.app.core.logging.SecureLog
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 @Singleton
 class SessionCoordinatorImpl @Inject constructor(
     private val movementSyncScheduler: com.kipu.app.feature.movements.data.sync.MovementSyncScheduler?,
     private val instrumentSyncScheduler: com.kipu.app.feature.accounts.data.sync.InstrumentSyncScheduler? = null,
+    private val clearAssistantHistory: dagger.Lazy<com.kipu.app.feature.assistant.data.ClearAssistantHistory>? = null,
 ) : SessionCoordinator {
     constructor() : this(null)
 
@@ -30,7 +33,11 @@ class SessionCoordinatorImpl @Inject constructor(
         val previous = _currentOwner?.verifiedUserId
         if (previous != userId) { isLocked = true; protectionResolved = false }
         _currentOwner = LocalOwner(userId, explicitlySignedOut = false)
-        if (previous != null && previous != userId) cancelOwnerSync(previous)
+        if (previous != null && previous != userId) {
+            _localAccess.value = LocalAccess.Protected(userId, "APP_LOCKED")
+            cancelOwnerSync(previous)
+            deleteAssistantHistory(previous)
+        }
         if (isLocked) {
             _localAccess.value = LocalAccess.Protected(userId, "APP_LOCKED")
         } else {
@@ -45,14 +52,21 @@ class SessionCoordinatorImpl @Inject constructor(
         _currentOwner = null
         isLocked = true
         protectionResolved = false
-        if (previous != null) cancelOwnerSync(previous)
         _localAccess.value = LocalAccess.NoOwner
+        if (previous != null) {
+            cancelOwnerSync(previous)
+            deleteAssistantHistory(previous)
+        }
         SecureLog.i("SessionCoordinator", "Active owner cleared (explicit=$explicit)")
     }
 
     private fun cancelOwnerSync(owner: String) {
         movementSyncScheduler?.cancelSync(owner)
         instrumentSyncScheduler?.cancelSync(owner)
+    }
+
+    private suspend fun deleteAssistantHistory(owner: String) = withContext(NonCancellable) {
+        clearAssistantHistory?.get()?.invoke(owner)
     }
 
     override suspend fun updateRemoteSession(session: RemoteSession) {

@@ -141,82 +141,7 @@ class MovementInterpretation @Inject constructor(
             if (!isCurrentOwner() || !consent.enabled(owner)) return result
             response.code.blockedStatus()?.let { return result.copy(status = it) }
             if (response.quota == null) return result.copy(status = InterpretationStatus.UNAVAILABLE)
-            val explicitDate = parser.movementDateIn(MerchantAliasRules.normalize(joinedPhrase), context.today).date
-            val drafts = if (local.isEmpty() || local.size == response.movimientos.size) {
-                response.movimientos.mapIndexed { index, suggestion ->
-                    val known = local.getOrNull(index)
-                    val suggestedAmount = suggestion.monto?.let { (it * 100).roundToLong() }
-                    if (local.size > 1 && (known?.amountMinor == null || known.amountMinor != suggestedAmount ||
-                        local.count { it.amountMinor == suggestedAmount } != 1)) return@mapIndexed requireNotNull(known)
-                    val suggestedType = when (suggestion.tipo) {
-                        "ingreso" -> MovementType.INCOME
-                        "gasto" -> MovementType.EXPENSE
-                        else -> null
-                    }
-                    val type = known?.type?.takeIf { known.typeIdentified }
-                        ?: suggestedType ?: known?.type ?: MovementType.EXPENSE
-                    val category = context.categories.singleOrNull {
-                        it.name.trim() == suggestion.categoria && (it.type == null || it.type == type)
-                    }
-                    val account = accounts.singleOrNull {
-                        it.name.trim() == suggestion.cuenta && (!it.isCredit || type == MovementType.EXPENSE)
-                    }
-                    val base = known ?: MovementDraft(type = type, date = context.today, typeIdentified = false)
-                    val product = suggestion.producto?.takeIf { type == MovementType.EXPENSE }
-                    val useAiMerchant = type == MovementType.EXPENSE && base.merchantId == null
-                    val merchantName = suggestion.comercio?.takeIf { useAiMerchant }
-                    val canonical = suggestion.comercio_sugerido
-                    val resolvedMerchant = merchantName?.let { name ->
-                        context.resolveMerchant(name, type)?.takeUnless { match ->
-                            val matched = MerchantAliasRules.normalize(match.name)
-                            val requested = MerchantAliasRules.normalize(name)
-                            (matched == "uber" && MovementLexicon.uberFoodBrand.matches(requested)) ||
-                                (canonical != null && matched != requested &&
-                                    matched != MerchantAliasRules.normalize(canonical))
-                        }
-                    }
-                    val merchantId = base.merchantId ?: resolvedMerchant?.id
-                    val merchantSuggestion = if (merchantId == null && useAiMerchant) {
-                        val spoken = suggestion.comercio_dicho
-                        if (spoken != null && canonical != null) DraftMerchantSuggestion(spoken, canonical)
-                        else base.merchantSuggestion?.takeIf {
-                            merchantName == null || MerchantAliasRules.normalize(merchantName) == MerchantAliasRules.normalize(it.spoken)
-                        }
-                    } else null
-                    val merchantCategory = resolvedMerchant?.categoryId?.let { id ->
-                        context.categories.singleOrNull { it.id == id && (it.type == null || it.type == type) }
-                    }
-                    val provisional = merchantName ?: base.merchantProvisionalText?.takeUnless { prev ->
-                        (product != null && MerchantAliasRules.normalize(prev) == MerchantAliasRules.normalize(product)) ||
-                            (suggestion.comercio == null && suggestion.comercio_dicho == null &&
-                                base.merchantSuggestion == null &&
-                                (category != null || product != null) &&
-                                !phrase.contains(prev))
-                    }
-                    base.copy(
-                        type = type,
-                        typeIdentified = base.typeIdentified || suggestedType != null,
-                        amountMinor = base.amountMinor ?: suggestedAmount,
-                        amountAlternativeMinor = suggestion.monto_alternativo
-                            ?.takeIf { it.isFinite() && it > 0 && it <= 999_999_999.99 }
-                            ?.let { (it * 100).roundToLong() }
-                            ?.takeIf { it > 0 && suggestedAmount != null && it != suggestedAmount &&
-                                (base.amountMinor == null || base.amountMinor == suggestedAmount) },
-                        categoryId = base.categoryId ?: (merchantCategory ?: category)?.id
-                            .takeIf { base.categoryAlternatives.isEmpty() },
-                        accountId = base.accountId ?: account?.id.takeIf { base.accountAlternatives.isEmpty() },
-                        currency = base.currency ?: account?.currency ?: currency.takeIf { known == null },
-                        date = if (known != null && (local.size > 1 || explicitDate != null)) known.date
-                            else suggestion.fecha?.let(LocalDate::parse) ?: base.date,
-                        note = product?.replaceFirstChar(Char::uppercaseChar) ?: base.note.ifBlank { suggestion.nota.orEmpty() },
-                        merchantId = merchantId,
-                        merchantProvisionalText = (merchantSuggestion?.spoken ?: provisional).takeIf { merchantId == null },
-                        merchantSuggestion = merchantSuggestion,
-                        merchantSuggestedDomain = suggestion.dominio_sugerido.takeIf { merchantId == null && useAiMerchant },
-                    )
-                }.filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() ||
-                    it.accountId != null || it.accountAlternatives.isNotEmpty() }
-            } else local
+            val drafts = mergeMovementSuggestions(phrase, joinedPhrase, context, accounts, currency, local, response.movimientos)
             val completed = drafts.ifEmpty { local }
             val hadMissingAiField = local.isEmpty() || local.any { draft -> aiFields.any { draft.status(it) == DraftStatus.MISSING } }
             if (completed == local && hadMissingAiField) return result.copy(status = InterpretationStatus.UNAVAILABLE)
@@ -226,6 +151,93 @@ class MovementInterpretation @Inject constructor(
         } catch (_: Exception) {
             return result.copy(status = if (network.isOnline()) InterpretationStatus.UNAVAILABLE else InterpretationStatus.OFFLINE)
         }
+    }
+
+    internal fun mergeMovementSuggestions(
+        phrase: String,
+        joinedPhrase: String,
+        context: MovementDraftContext,
+        accounts: List<com.kipu.app.feature.movements.domain.DraftAccount>,
+        currency: com.kipu.app.core.finance.domain.model.Currency,
+        local: List<MovementDraft>,
+        suggestions: List<MovementAiSuggestion>,
+    ): List<MovementDraft> {
+        val explicitDate = parser.movementDateIn(MerchantAliasRules.normalize(joinedPhrase), context.today).date
+        return if (local.isEmpty() || local.size == suggestions.size) {
+            suggestions.mapIndexed { index, suggestion ->
+                val known = local.getOrNull(index)
+                val suggestedAmount = suggestion.monto?.let { (it * 100).roundToLong() }
+                if (local.size > 1 && (known?.amountMinor == null || known.amountMinor != suggestedAmount ||
+                    local.count { it.amountMinor == suggestedAmount } != 1)) return@mapIndexed requireNotNull(known)
+                val suggestedType = when (suggestion.tipo) {
+                    "ingreso" -> MovementType.INCOME
+                    "gasto" -> MovementType.EXPENSE
+                    else -> null
+                }
+                val type = known?.type?.takeIf { known.typeIdentified }
+                    ?: suggestedType ?: known?.type ?: MovementType.EXPENSE
+                val category = context.categories.singleOrNull {
+                    it.name.trim() == suggestion.categoria && (it.type == null || it.type == type)
+                }
+                val account = accounts.singleOrNull {
+                    it.name.trim() == suggestion.cuenta && (!it.isCredit || type == MovementType.EXPENSE)
+                }
+                val base = known ?: MovementDraft(type = type, date = context.today, typeIdentified = false)
+                val product = suggestion.producto?.takeIf { type == MovementType.EXPENSE }
+                val useAiMerchant = type == MovementType.EXPENSE && base.merchantId == null
+                val merchantName = suggestion.comercio?.takeIf { useAiMerchant }
+                val canonical = suggestion.comercio_sugerido
+                val resolvedMerchant = merchantName?.let { name ->
+                    context.resolveMerchant(name, type)?.takeUnless { match ->
+                        val matched = MerchantAliasRules.normalize(match.name)
+                        val requested = MerchantAliasRules.normalize(name)
+                        (matched == "uber" && MovementLexicon.uberFoodBrand.matches(requested)) ||
+                            (canonical != null && matched != requested &&
+                                matched != MerchantAliasRules.normalize(canonical))
+                    }
+                }
+                val merchantId = base.merchantId ?: resolvedMerchant?.id
+                val merchantSuggestion = if (merchantId == null && useAiMerchant) {
+                    val spoken = suggestion.comercio_dicho
+                    if (spoken != null && canonical != null) DraftMerchantSuggestion(spoken, canonical)
+                    else base.merchantSuggestion?.takeIf {
+                        merchantName == null || MerchantAliasRules.normalize(merchantName) == MerchantAliasRules.normalize(it.spoken)
+                    }
+                } else null
+                val merchantCategory = resolvedMerchant?.categoryId?.let { id ->
+                    context.categories.singleOrNull { it.id == id && (it.type == null || it.type == type) }
+                }
+                val provisional = merchantName ?: base.merchantProvisionalText?.takeUnless { prev ->
+                    (product != null && MerchantAliasRules.normalize(prev) == MerchantAliasRules.normalize(product)) ||
+                        (suggestion.comercio == null && suggestion.comercio_dicho == null &&
+                            base.merchantSuggestion == null &&
+                            (category != null || product != null) &&
+                            !phrase.contains(prev))
+                }
+                base.copy(
+                    type = type,
+                    typeIdentified = base.typeIdentified || suggestedType != null,
+                    amountMinor = base.amountMinor ?: suggestedAmount,
+                    amountAlternativeMinor = suggestion.monto_alternativo
+                        ?.takeIf { it.isFinite() && it > 0 && it <= 999_999_999.99 }
+                        ?.let { (it * 100).roundToLong() }
+                        ?.takeIf { it > 0 && suggestedAmount != null && it != suggestedAmount &&
+                            (base.amountMinor == null || base.amountMinor == suggestedAmount) },
+                    categoryId = base.categoryId ?: (merchantCategory ?: category)?.id
+                        .takeIf { base.categoryAlternatives.isEmpty() },
+                    accountId = base.accountId ?: account?.id.takeIf { base.accountAlternatives.isEmpty() },
+                    currency = base.currency ?: account?.currency ?: currency.takeIf { known == null },
+                    date = if (known != null && (local.size > 1 || explicitDate != null)) known.date
+                        else suggestion.fecha?.let(LocalDate::parse) ?: base.date,
+                    note = product?.replaceFirstChar(Char::uppercaseChar) ?: base.note.ifBlank { suggestion.nota.orEmpty() },
+                    merchantId = merchantId,
+                    merchantProvisionalText = (merchantSuggestion?.spoken ?: provisional).takeIf { merchantId == null },
+                    merchantSuggestion = merchantSuggestion,
+                    merchantSuggestedDomain = suggestion.dominio_sugerido.takeIf { merchantId == null && useAiMerchant },
+                )
+            }.filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() ||
+                it.accountId != null || it.accountAlternatives.isNotEmpty() }
+        } else local
     }
 
     private fun String?.blockedStatus(): InterpretationStatus? = when (this) {

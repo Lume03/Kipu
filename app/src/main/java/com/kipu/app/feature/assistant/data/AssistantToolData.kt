@@ -1,0 +1,174 @@
+package com.kipu.app.feature.assistant.data
+
+import java.math.BigDecimal
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+
+/** Room and UI use minor units. The Edge Function receives numbers in currency units. */
+@JvmInline
+@Serializable(with = AssistantMoneySerializer::class)
+value class AssistantMoney(val minorUnits: Long)
+
+object AssistantMoneySerializer : KSerializer<AssistantMoney> {
+    override val descriptor = PrimitiveSerialDescriptor("AssistantMoney", PrimitiveKind.DOUBLE)
+
+    override fun serialize(encoder: Encoder, value: AssistantMoney) {
+        require(value.minorUnits in -99_999_999_999L..99_999_999_999L)
+        encoder.encodeDouble(BigDecimal.valueOf(value.minorUnits, 2).toDouble())
+    }
+
+    override fun deserialize(decoder: Decoder): AssistantMoney =
+        AssistantMoney(BigDecimal.valueOf(decoder.decodeDouble()).movePointRight(2).longValueExact())
+}
+
+@Serializable
+sealed interface AssistantToolData {
+    @Serializable
+    data class Expenses(val totales: List<ExpenseTotal>, val filas: List<Expense>) : AssistantToolData
+
+    @Serializable
+    data class Movements(val movimientos: List<Movement>) : AssistantToolData
+
+    @Serializable
+    data class Balances(val cuentas: List<AccountBalance>, val tarjetas: List<CardBalance>, val patrimonio: List<Worth>) : AssistantToolData
+
+    @Serializable
+    data class Payments(val pagos: List<Payment>) : AssistantToolData
+
+    @Serializable
+    data class Goals(val metas: List<Goal>) : AssistantToolData
+
+    @Serializable
+    data class Budgets(val presupuestos: List<Budget>) : AssistantToolData
+
+    @Serializable
+    data class Debts(val deudas: List<Debt>) : AssistantToolData
+
+    @Serializable
+    data class CashFlow(val totales: List<FlowTotal>) : AssistantToolData
+
+    @Serializable
+    data class Unavailable(val error: String = "no_disponible") : AssistantToolData
+}
+
+@Serializable
+data class ExpenseTotal(
+    val moneda: String,
+    val total: AssistantMoney,
+)
+
+@Serializable
+data class Expense(
+    val id: String,
+    val nombre: String,
+    val color: String?,
+    val moneda: String,
+    val monto: AssistantMoney,
+    val icon: String? = null,
+)
+
+@Serializable
+data class Movement(
+    val id: String,
+    val nombre: String,
+    val fecha: String,
+    val tipo: String,
+    val moneda: String,
+    val monto: AssistantMoney,
+)
+
+@Serializable
+data class AccountBalance(
+    val id: String,
+    val nombre: String,
+    val moneda: String,
+    val saldo: AssistantMoney,
+)
+
+@Serializable
+data class CardBalance(
+    val id: String,
+    val nombre: String,
+    val moneda: String,
+    val disponible: AssistantMoney?,
+    val deuda: AssistantMoney,
+)
+
+@Serializable
+data class Worth(
+    val moneda: String,
+    val monto: AssistantMoney,
+)
+
+@Serializable
+data class Payment(
+    val id: String,
+    val nombre: String,
+    val moneda: String,
+    val tipo: String,
+    val fecha: String,
+    val monto: AssistantMoney?,
+)
+
+@Serializable
+data class Goal(
+    val id: String,
+    val nombre: String,
+    val moneda: String,
+    val estado: String,
+    val ahorrado: AssistantMoney,
+    val objetivo: AssistantMoney,
+)
+
+@Serializable
+data class Budget(
+    val id: String,
+    val nombre: String,
+    val moneda: String,
+    val consumido: AssistantMoney,
+    val limite: AssistantMoney,
+    val desde: String,
+    val hasta: String,
+)
+
+@Serializable
+data class Debt(
+    val id: String,
+    val nombre: String,
+    val moneda: String,
+    val direccion: String,
+    val saldo_pendiente: AssistantMoney,
+    val proxima_fecha: String?,
+    val proxima_cuota: AssistantMoney?,
+)
+
+@Serializable
+data class FlowTotal(
+    val moneda: String,
+    val ingresos: AssistantMoney,
+    val gastos: AssistantMoney,
+    val ahorro_neto: AssistantMoney,
+)
+
+@Serializable
+internal data class ToolSnapshot(val id: String, val tool: String, val data: AssistantToolData) {
+    fun wireResult(): AgentToolResult {
+        val encoded = wireJson.encodeToJsonElement<AssistantToolData>(data) as JsonObject
+        val fields = encoded - "type"
+        val wire = if (data is AssistantToolData.Expenses) {
+            fields + ("filas" to wireJson.encodeToJsonElement(data.filas.map {
+                JsonObject((wireJson.encodeToJsonElement(it) as JsonObject) - "icon")
+            }))
+        } else fields
+        return AgentToolResult(id, tool, JsonObject(wire))
+    }
+}
+
+private val wireJson = Json { encodeDefaults = true }

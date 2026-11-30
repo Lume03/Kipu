@@ -1,0 +1,202 @@
+package com.kipu.app.feature.assistant.data
+
+import com.kipu.app.feature.movements.data.ActionAiResponse
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+
+internal val agentJson = Json { ignoreUnknownKeys = true }
+
+@Serializable
+data class AssistantQuota(val used: Int, val limit: Int, val reset_on: String? = null, val code: String? = null) {
+    val remaining: Int get() = (limit - used).coerceAtLeast(0)
+}
+
+@Serializable
+internal data class AgentRequest(
+    val conversacion: List<AgentMessage>,
+    val pantalla: String,
+    val fecha_local: String,
+    val zona_horaria: String,
+    val catalogos: AgentCatalogs,
+    val ronda: AgentRound? = null,
+)
+
+@Serializable
+internal data class AgentMessage(
+    val rol: String,
+    val texto: String,
+    val bloques_resumen: List<String>? = null,
+)
+
+@Serializable
+internal data class AgentCatalogs(
+    val cuentas: List<AgentCatalogEntry>,
+    val categorias: List<AgentCatalogEntry>,
+    val comercios: List<AgentCatalogEntry>,
+    val monedas: List<String>,
+    val moneda: String,
+)
+
+@Serializable
+internal data class AgentCatalogEntry(val id: String, val nombre: String, val tipo: String? = null)
+
+@Serializable
+internal data class AgentRound(val turn_token: String, val resultados: List<AgentToolResult>)
+
+@Serializable
+internal data class AgentCall(val id_llamada: String, val herramienta: String, val argumentos: ToolArguments)
+
+@Serializable
+internal data class AgentToolResult(val id_llamada: String, val herramienta: String, val datos: JsonObject)
+
+@Serializable
+internal data class ToolArguments(
+    val periodo: AgentPeriod? = null,
+    val moneda: String? = null,
+    val agrupar_por: String? = null,
+    val categoria_id: String? = null,
+    val comercio_id: String? = null,
+    val cuenta_id: String? = null,
+    val texto: String? = null,
+    val tipo: String? = null,
+    val limite: Int? = null,
+    val dias: Long? = null,
+    val estado: String? = null,
+    val direccion: String? = null,
+)
+
+@Serializable
+internal data class AgentPeriod(val desde: String, val hasta: String)
+
+@Serializable
+internal sealed interface AgentReply {
+    @Serializable
+    data class Tools(val turn_token: String, val llamadas: List<AgentCall>) : AgentReply
+
+    @Serializable
+    data class Answer(val bloques: List<JsonObject>, val cuota: AssistantQuota) : AgentReply
+}
+
+@Serializable
+internal data class AgentStatus(val code: String? = null, val retryable: Boolean = false, val quota: AssistantQuota? = null)
+
+sealed interface AssistantBlock {
+    @Serializable
+    data class Text(@SerialName("texto") val text: String) : AssistantBlock
+
+    data class Card(val kind: CardKind, val title: String?, val route: String?, val data: AssistantToolData) : AssistantBlock
+
+    data class Proposal(val action: AssistantAction, val summary: String) : AssistantBlock
+
+    @Serializable
+    data class Help(
+        @SerialName("articulo_id") val articleId: String,
+        @SerialName("pasos") val steps: List<String>,
+        @SerialName("ruta_destino") val route: String,
+    ) : AssistantBlock
+
+    @Serializable
+    data class Suggestions(@SerialName("opciones") val options: List<String>) : AssistantBlock
+
+    @Serializable
+    data class Link(@SerialName("ruta") val route: String, @SerialName("etiqueta") val label: String) : AssistantBlock
+}
+
+enum class CardKind(val wireName: String, val tool: String = wireName) {
+    EXPENSES("resumen_gastos"), BALANCES("saldos"), MOVEMENTS("lista_movimientos", "buscar_movimientos"),
+    PAYMENTS("proximos_pagos"), GOALS("metas"), BUDGETS("presupuestos"), DEBTS("deudas"), CASH_FLOW("flujo"),
+}
+
+@Serializable
+private data class CardReference(
+    @SerialName("id_llamada") val callId: String,
+    @SerialName("titulo") val title: String? = null,
+    @SerialName("enlace") val route: String? = null,
+)
+
+sealed interface AssistantAction {
+    class Creation internal constructor(val kind: CreationKind, internal val payload: ActionAiResponse) : AssistantAction
+
+    @Serializable
+    data class VoidMovement(@SerialName("movimiento_id") val movementId: String) : AssistantAction
+
+    @Serializable
+    data class Recategorize(
+        @SerialName("movimiento_id") val movementId: String,
+        @SerialName("categoria_id") val categoryId: String,
+    ) : AssistantAction
+
+    @Serializable
+    data class Contribute(
+        @SerialName("meta_id") val goalId: String,
+        @SerialName("monto") val amount: AssistantMoney,
+        @SerialName("cuenta_id") val accountId: String? = null,
+    ) : AssistantAction
+
+    @Serializable
+    data class PayCard(
+        @SerialName("tarjeta_id") val cardId: String,
+        @SerialName("monto") val amount: AssistantMoney? = null,
+        @SerialName("cuenta_origen_id") val accountId: String? = null,
+    ) : AssistantAction
+
+    @Serializable
+    data class ResolvePayment(@SerialName("pago_id") val paymentId: String) : AssistantAction
+
+    @Serializable
+    data class ArchiveGoal(@SerialName("meta_id") val goalId: String) : AssistantAction
+
+    @Serializable
+    data class DeleteGoal(@SerialName("meta_id") val goalId: String) : AssistantAction
+
+    @Serializable
+    data class PauseBudget(@SerialName("presupuesto_id") val budgetId: String) : AssistantAction
+
+    @Serializable
+    data class CloseBudget(@SerialName("presupuesto_id") val budgetId: String) : AssistantAction
+}
+
+enum class CreationKind(val wireName: String) {
+    MOVEMENTS("movimientos"), TRANSFER("transferencia"), GOAL("meta"), BUDGET("presupuesto"),
+    DEBT("deuda"), SUBSCRIPTION("suscripcion"), INSTALLMENTS("compra_en_cuotas"),
+}
+
+internal fun JsonObject.string(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull
+
+private inline fun <reified T> JsonObject.decode(): T = agentJson.decodeFromJsonElement(this)
+
+internal fun JsonObject.toBlock(results: Map<String, ToolSnapshot>): AssistantBlock? = runCatching {
+    val type = string("tipo")
+    when (type) {
+        "texto" -> decode<AssistantBlock.Text>()
+        "sugerencias" -> decode<AssistantBlock.Suggestions>()
+        "pasos_ayuda" -> decode<AssistantBlock.Help>()
+        "enlace" -> decode<AssistantBlock.Link>()
+        "propuesta_accion" -> proposal()?.let { AssistantBlock.Proposal(it, requireNotNull(string("resumen"))) }
+        else -> CardKind.entries.firstOrNull { it.wireName == type }?.let { kind ->
+            val reference = decode<CardReference>()
+            results[reference.callId]?.takeIf { it.tool == kind.tool && it.data !is AssistantToolData.Unavailable }?.let {
+                AssistantBlock.Card(kind, reference.title, reference.route, it.data)
+            }
+        }
+    }
+}.getOrNull()
+
+private fun JsonObject.proposal(): AssistantAction? = when (val action = string("accion")) {
+    "anular_movimiento" -> decode<AssistantAction.VoidMovement>()
+    "recategorizar_movimiento" -> decode<AssistantAction.Recategorize>()
+    "aportar_meta" -> decode<AssistantAction.Contribute>()
+    "pagar_tarjeta" -> decode<AssistantAction.PayCard>()
+    "resolver_pago_esperado" -> decode<AssistantAction.ResolvePayment>()
+    "archivar_meta" -> decode<AssistantAction.ArchiveGoal>()
+    "eliminar_meta_vacia" -> decode<AssistantAction.DeleteGoal>()
+    "pausar_presupuesto" -> decode<AssistantAction.PauseBudget>()
+    "cerrar_presupuesto" -> decode<AssistantAction.CloseBudget>()
+    else -> CreationKind.entries.firstOrNull { it.wireName == action }
+        ?.let { AssistantAction.Creation(it, decode<ActionAiResponse>()) }
+}
