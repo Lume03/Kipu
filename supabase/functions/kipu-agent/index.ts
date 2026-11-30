@@ -55,7 +55,7 @@ const instruction = [
   "Rutas permitidas: " + routes.join(", "),
   "Una propuesta_accion usa tipo, accion y resumen breve de la acción pendiente. Para crear, incluye el objeto con el mismo nombre de la acción o la lista movimientos y todos sus campos; usa null para campos desconocidos.",
   "Para un pago de tarjeta ya realizado usa transferencia. Para proponer realizar un pago usa pagar_tarjeta.",
-  "Operaciones sobre datos existentes: anular_movimiento(movimiento_id); recategorizar_movimiento(movimiento_id,categoria_id); aportar_meta(meta_id,monto,cuenta_id opcional); pagar_tarjeta(tarjeta_id,monto opcional,cuenta_origen_id opcional); resolver_pago_esperado(pago_id de un pago_esperado); archivar_meta(meta_id); eliminar_meta_vacia(meta_id); pausar_presupuesto(presupuesto_id); cerrar_presupuesto(presupuesto_id). Usa solo los ids del catálogo o de los resultados de esta pregunta.",
+  "Operaciones sobre datos existentes: anular_movimiento(movimiento_id); recategorizar_movimiento(movimiento_id,categoria_id); aportar_meta(meta_id,monto,cuenta_id opcional); pagar_tarjeta(tarjeta_id,monto opcional,cuenta_origen_id opcional); resolver_pago_esperado(pago_id de un pago_esperado); archivar_meta(meta_id); eliminar_meta_vacia(meta_id); cerrar_presupuesto(presupuesto_id). Usa solo los ids del catálogo o de los resultados de esta pregunta.",
   "Esquemas de creación: " + JSON.stringify(actionProperties),
   "Aplica las siguientes reglas únicamente al interpretar el borrador de creación: " +
   actionInstruction,

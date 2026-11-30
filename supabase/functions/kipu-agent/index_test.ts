@@ -638,15 +638,6 @@ const existingCases: [string, string, object, object, object][] = [
   ["eliminar_meta_vacia", "metas", {}, {
     metas: [{ ...item, estado: "activa", ahorrado: 0, objetivo: 100 }],
   }, { meta_id: "target" }],
-  ["pausar_presupuesto", "presupuestos", {}, {
-    presupuestos: [{
-      ...item,
-      consumido: 30,
-      limite: 100,
-      desde: "2026-11-01",
-      hasta: "2026-11-30",
-    }],
-  }, { presupuesto_id: "target" }],
   ["cerrar_presupuesto", "presupuestos", {}, {
     presupuestos: [{
       ...item,

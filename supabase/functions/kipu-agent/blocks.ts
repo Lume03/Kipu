@@ -36,7 +36,6 @@ const existingActions = {
   resolver_pago_esperado: ["pago_id"],
   archivar_meta: ["meta_id"],
   eliminar_meta_vacia: ["meta_id"],
-  pausar_presupuesto: ["presupuesto_id"],
   cerrar_presupuesto: ["presupuesto_id"],
 } as const;
 
@@ -58,7 +57,6 @@ const proposalLabels: Record<
   resolver_pago_esperado: "Marcar pago esperado como resuelto",
   archivar_meta: "Archivar meta",
   eliminar_meta_vacia: "Eliminar meta vacía",
-  pausar_presupuesto: "Pausar presupuesto",
   cerrar_presupuesto: "Cerrar presupuesto",
 };
 

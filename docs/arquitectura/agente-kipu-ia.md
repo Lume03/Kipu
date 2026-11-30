@@ -244,7 +244,6 @@ uso al confirmar, incluso si cambian los datos desde la consulta.
 | `resolver_pago_esperado`   | `pago_id`                             | `proximos_pagos.pagos` con `tipo:"pago_esperado"`.                                                                           |
 | `archivar_meta`            | `meta_id`                             | `metas.metas`.                                                                                                               |
 | `eliminar_meta_vacia`      | `meta_id`                             | `metas.metas` con `ahorrado:0`. El caso de uso confirma que siga vacía.                                                      |
-| `pausar_presupuesto`       | `presupuesto_id`                      | `presupuestos.presupuestos`.                                                                                                 |
 | `cerrar_presupuesto`       | `presupuesto_id`                      | `presupuestos.presupuestos`.                                                                                                 |
 
 ## Destinos autorizados

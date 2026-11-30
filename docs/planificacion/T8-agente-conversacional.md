@@ -14,7 +14,7 @@ Un chat a pantalla completa, **Kipu IA**, donde la persona conversa solo sobre s
 2. **Hacer cosas**: todo lo que T7 ya crea (gastos, ingresos, transferencias, pagos de tarjeta, metas,
    presupuestos, deudas, suscripciones, compras en cuotas) y, además, las operaciones que ya tienen un
    caso de uso en la app: anular un movimiento, recategorizarlo, aportar a una meta, pagar una tarjeta,
-   marcar un pago esperado como resuelto, archivar una meta, pausar o cerrar un presupuesto.
+   marcar un pago esperado como resuelto, archivar una meta, cerrar un presupuesto.
 3. **Explicar la app**: «¿Cómo agrego una tarjeta de débito?» responde con pasos y un botón que abre esa
    pantalla.
 
@@ -101,7 +101,7 @@ propios números, no los del modelo.
 | Pagar tarjeta | `PayCreditCard` | formulario de pago |
 | Resolver pago esperado | `ResolveExpectedPayment` | próximos vencimientos |
 | Archivar meta / eliminar meta vacía | `ArchiveGoal` / `DeleteEmptyGoal` | detalle de la meta |
-| Pausar / cerrar presupuesto | `BudgetLifecycleUseCases` | detalle del presupuesto |
+| Cerrar presupuesto | `FinishBudget` | detalle del presupuesto |
 
 El worker de datos confirma la lista contra el código real; lo que no exista se elimina de la tabla.
 
