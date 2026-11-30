@@ -26,17 +26,19 @@ object GoalProgressCalculator {
                 Math.addExact(total, event.delta.minorUnits)
             }
         val reserved = Money(reservedMinor, goal.currency)
-        val percentage = BigDecimal.valueOf(reservedMinor)
-            .multiply(HUNDRED)
-            .divide(BigDecimal.valueOf(goal.target.minorUnits), 2, RoundingMode.HALF_UP)
         return GoalProgress(
             goalId = goal.id,
             reserved = reserved,
             target = goal.target,
-            progressPercent = percentage,
+            progressPercent = progressPercent(reservedMinor, goal.target.minorUnits),
             status = statusFor(goal.status, goal.target, reserved),
         )
     }
+
+    fun progressPercent(reservedMinor: Long, targetMinor: Long): BigDecimal =
+        BigDecimal.valueOf(reservedMinor)
+            .multiply(HUNDRED)
+            .divide(BigDecimal.valueOf(targetMinor), 2, RoundingMode.HALF_UP)
 
     fun statusFor(currentStatus: GoalStatus, target: Money, reserved: Money): GoalStatus {
         require(target.currency == reserved.currency) { "Goal amount currency mismatch" }

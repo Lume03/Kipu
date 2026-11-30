@@ -376,6 +376,19 @@ class MovementInterpretationTest {
     }
 
     @Test
+    fun keepsTheExplicitNoteWhenAiAlsoIdentifiesAProduct() {
+        val phrase = "Hoy gasté 10.51 soles en Alimentación con efectivo, nota QA IA Merienda"
+        val draft = interpreter.mergeMovementSuggestions(
+            phrase, phrase, context, context.accounts, Currency.PEN, emptyList(),
+            listOf(MovementAiSuggestion(
+                "gasto", 10.51, "Alimentación", nota = "QA IA Merienda", producto = "merienda",
+            )),
+        ).single()
+
+        assertEquals("QA IA Merienda", draft.note)
+    }
+
+    @Test
     fun missingTypeCanBeFilledWhenAmountAndGeneralCategoryAreKnown() = runTest {
         val neutralContext = context.copy(categories = context.categories + DraftCategory("other", "Varios"))
         coEvery { api.quota("owner") } returns MovementAiResponse(quota = quota)

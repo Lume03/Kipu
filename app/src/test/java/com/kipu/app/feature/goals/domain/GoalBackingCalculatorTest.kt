@@ -12,6 +12,12 @@ import org.junit.Test
 
 class GoalBackingCalculatorTest {
     @Test
+    fun progressRetainsFractionsBelowOnePercent() {
+        val percent = GoalProgressCalculator.progressPercent(2_000, 250_000)
+        assertEquals("0.8", percent.stripTrailingZeros().toPlainString())
+    }
+
+    @Test
     fun oneGoalAggregatesSuccessiveReservationsFromTwoAccounts() {
         val goal = com.kipu.app.feature.goals.domain.model.Goal(
             id = "goal-1", userId = "user-1", name = "Viaje", target = Money(100_000, Currency.PEN),

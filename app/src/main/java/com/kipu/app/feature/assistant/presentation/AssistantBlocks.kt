@@ -91,6 +91,7 @@ import com.kipu.app.feature.assistant.data.CreationKind
 import com.kipu.app.feature.assistant.domain.AssistantActionError
 import com.kipu.app.feature.categories.presentation.parseHexColor
 import com.kipu.app.feature.categories.presentation.resolveCategoryIcon
+import com.kipu.app.feature.goals.domain.GoalProgressCalculator
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
@@ -533,7 +534,9 @@ private fun GoalsContent(data: AssistantToolData.Goals) {
     val colors = rememberCalmEmeraldColors()
     if (data.metas.isEmpty()) return EmptyRows()
     data.metas.forEach { goal ->
-        val fraction = if (goal.objetivo.minorUnits > 0) goal.ahorrado.minorUnits.toFloat() / goal.objetivo.minorUnits else 0f
+        val percent = if (goal.objetivo.minorUnits > 0) {
+            GoalProgressCalculator.progressPercent(goal.ahorrado.minorUnits.coerceAtLeast(0), goal.objetivo.minorUnits)
+        } else java.math.BigDecimal.ZERO
         val status = when (goal.estado) {
             "completada" -> R.string.assistant_goal_completed
             "archivada" -> R.string.assistant_goal_archived
@@ -544,10 +547,10 @@ private fun GoalsContent(data: AssistantToolData.Goals) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 IconTile(Icons.Rounded.Flag, colors.incomeBg, colors.primaryDeep, size = 32)
                 RowName(goal.nombre, Modifier.weight(1f))
-                Text("${(fraction * 100).toInt().coerceAtLeast(0)} %", style = MaterialTheme.typography.labelLarge,
+                Text("${percent.stripTrailingZeros().toPlainString()} %", style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold, color = colors.primaryText)
             }
-            ProgressBar(fraction, if (goal.estado == "completada") colors.incomeEmerald else colors.primaryDeep)
+            ProgressBar(percent.movePointLeft(2).toFloat(), if (goal.estado == "completada") colors.incomeEmerald else colors.primaryDeep)
             Muted(listOfNotNull(
                 stringResource(R.string.assistant_card_of, plainAmount(goal.ahorrado.minorUnits, goal.moneda),
                     plainAmount(goal.objetivo.minorUnits, goal.moneda)),

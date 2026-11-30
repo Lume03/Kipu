@@ -184,6 +184,12 @@ class MovementInterpretation @Inject constructor(
                 }
                 val base = known ?: MovementDraft(type = type, date = context.today, typeIdentified = false)
                 val product = suggestion.producto?.takeIf { type == MovementType.EXPENSE }
+                val explicitNote = suggestion.nota?.takeIf { note ->
+                    note.isNotBlank() && Regex(
+                        """\bnota\s*:?\s+["«]?${Regex.escape(note)}(?![\p{L}\p{N}])""",
+                        RegexOption.IGNORE_CASE,
+                    ).containsMatchIn(phrase)
+                }
                 val useAiMerchant = type == MovementType.EXPENSE && base.merchantId == null
                 val merchantName = suggestion.comercio?.takeIf { useAiMerchant }
                 val canonical = suggestion.comercio_sugerido
@@ -229,7 +235,8 @@ class MovementInterpretation @Inject constructor(
                     currency = base.currency ?: account?.currency ?: currency.takeIf { known == null },
                     date = if (known != null && (local.size > 1 || explicitDate != null)) known.date
                         else suggestion.fecha?.let(LocalDate::parse) ?: base.date,
-                    note = product?.replaceFirstChar(Char::uppercaseChar) ?: base.note.ifBlank { suggestion.nota.orEmpty() },
+                    note = explicitNote ?: product?.replaceFirstChar(Char::uppercaseChar)
+                        ?: base.note.ifBlank { suggestion.nota.orEmpty() },
                     merchantId = merchantId,
                     merchantProvisionalText = (merchantSuggestion?.spoken ?: provisional).takeIf { merchantId == null },
                     merchantSuggestion = merchantSuggestion,
