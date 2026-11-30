@@ -80,6 +80,12 @@ enabled = true
 # The handler validates the user's bearer token through Supabase Auth.
 verify_jwt = false
 
+[functions.kipu-agent]
+enabled = true
+# The handler validates the user's bearer token through Supabase Auth.
+verify_jwt = false
+static_files = ["./functions/kipu-agent/help/*.md"]
+
 [functions.delete-account]
 enabled = true
 # The handler verifies Auth and supports receipt reconciliation after Auth removal.

@@ -1,0 +1,533 @@
+import { accountTypes, type ActionInput } from "../_shared/action-ai.ts";
+import { cleanLabel, date, money, record } from "../_shared/movement-ai.ts";
+
+const screens = [
+  "dinero",
+  "movimientos",
+  "planificacion",
+  "analisis",
+  "otro",
+] as const;
+const currencies = ["PEN", "USD"] as const;
+const goalStates = ["activa", "completada", "archivada", "bloqueada"] as const;
+const debtDirections = ["debo", "me_deben"] as const;
+const movementTypes = ["gasto", "ingreso", "transferencia"] as const;
+const groups = ["categoria", "comercio", "cuenta"] as const;
+const keywords = [
+  "este_mes",
+  "mes_pasado",
+  "esta_semana",
+  "ultimos_30_dias",
+  "este_anio",
+] as const;
+
+export const includes = <T extends string>(
+  values: readonly T[],
+  value: unknown,
+): value is T =>
+  typeof value === "string" && (values as readonly string[]).includes(value);
+export const id = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,99}$/.test(value);
+export const text = (value: unknown, length: number): value is string =>
+  typeof value === "string" && [...value].length <= length &&
+  value === cleanLabel(value, length);
+export const integer = (
+  value: unknown,
+  min: number,
+  max: number,
+): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= min &&
+  value <= max;
+export const positive = (value: unknown): value is number =>
+  money(value) && value !== null;
+const signedMoney = (value: unknown): value is number =>
+  typeof value === "number" && (value === 0 || positive(Math.abs(value)));
+const nonnegative = (value: unknown): value is number =>
+  value === 0 || positive(value);
+const nullable = (check: Validator): Validator => (value) =>
+  value === null || check(value);
+
+type Currency = typeof currencies[number];
+type AccountType = typeof accountTypes[number];
+type Catalog = { id: string; nombre: string };
+type Account = Catalog & { tipo: AccountType };
+type Catalogs = {
+  cuentas: Account[];
+  categorias: Catalog[];
+  comercios: Catalog[];
+  monedas: Currency[];
+  moneda: Currency;
+};
+type Message = {
+  rol: "usuario" | "asistente";
+  texto: string;
+  bloques_resumen?: string[];
+};
+export type Input = {
+  conversacion: Message[];
+  pantalla: typeof screens[number];
+  fecha_local: string;
+  zona_horaria: string;
+  catalogos: Catalogs;
+};
+export type AgentRequest = {
+  input: Input;
+  ronda?: { turn_token: string; resultados: unknown[] };
+};
+const allowedKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
+  Object.keys(value).every((key) => keys.includes(key));
+
+function catalog<T extends Catalog>(
+  items: unknown,
+  parse: (entry: Record<string, unknown>, base: Catalog) => T | null,
+) {
+  if (!Array.isArray(items) || items.length > 100) return null;
+  const output: T[] = [];
+  const seen = new Set<string>();
+  for (const entry of items) {
+    if (
+      !record(entry) || !id(entry.id) || !text(entry.nombre, 120) ||
+      seen.has(entry.id)
+    ) return null;
+    const parsed = parse(entry, { id: entry.id, nombre: entry.nombre });
+    if (!parsed) return null;
+    output.push(parsed);
+    seen.add(parsed.id);
+  }
+  return output;
+}
+
+export function parseRequest(value: unknown): AgentRequest | null {
+  if (
+    !record(value) ||
+    !allowedKeys(value, [
+      "conversacion",
+      "pantalla",
+      "fecha_local",
+      "zona_horaria",
+      "catalogos",
+      "ronda",
+    ]) ||
+    !Array.isArray(value.conversacion) || value.conversacion.length < 1 ||
+    value.conversacion.length > 12 ||
+    !includes(screens, value.pantalla) || !date(value.fecha_local) ||
+    value.fecha_local < "1900-01-01" || value.fecha_local > "9998-12-31" ||
+    typeof value.zona_horaria !== "string" || value.zona_horaria.length > 80 ||
+    !/^[a-zA-Z][a-zA-Z0-9_+/-]*$/.test(value.zona_horaria) ||
+    !record(value.catalogos)
+  ) return null;
+  try {
+    new Intl.DateTimeFormat("es-PE", { timeZone: value.zona_horaria });
+  } catch {
+    return null;
+  }
+  const messages: Message[] = [];
+  for (const item of value.conversacion) {
+    if (
+      !record(item) ||
+      !allowedKeys(item, ["rol", "texto", "bloques_resumen"]) ||
+      (item.rol !== "usuario" && item.rol !== "asistente") ||
+      typeof item.texto !== "string" ||
+      !text(item.texto.replace(/\r?\n/g, " "), 1200)
+    ) return null;
+    const summaries = item.bloques_resumen;
+    if (
+      summaries !== undefined &&
+      (item.rol !== "asistente" || !Array.isArray(summaries) ||
+        summaries.length > 8 ||
+        !summaries.every((summary: unknown) => text(summary, 180)))
+    ) return null;
+    messages.push({
+      rol: item.rol,
+      texto: item.texto,
+      ...(summaries && { bloques_resumen: summaries }),
+    });
+  }
+  if (messages.at(-1)?.rol !== "usuario") return null;
+  const catalogs = value.catalogos;
+  const plainCatalog = (entry: Record<string, unknown>, base: Catalog) =>
+    allowedKeys(entry, ["id", "nombre"]) ? base : null;
+  const cuentas = catalog(
+    catalogs.cuentas,
+    (entry, base) =>
+      allowedKeys(entry, ["id", "nombre", "tipo"]) &&
+        includes(accountTypes, entry.tipo)
+        ? { ...base, tipo: entry.tipo }
+        : null,
+  );
+  const categorias = catalog(catalogs.categorias, plainCatalog);
+  const comercios = catalog(catalogs.comercios, plainCatalog);
+  const monedas: unknown = catalogs.monedas;
+  if (
+    !allowedKeys(catalogs, [
+      "cuentas",
+      "categorias",
+      "comercios",
+      "monedas",
+      "moneda",
+    ]) ||
+    !cuentas || !categorias || !comercios || !Array.isArray(monedas) ||
+    monedas.length < 1 || monedas.length > 2 ||
+    new Set(monedas).size !== monedas.length ||
+    !monedas.every((m): m is Currency => includes(currencies, m))
+  ) return null;
+  const moneda = catalogs.moneda ??
+    (monedas.includes("PEN") ? "PEN" : monedas[0]);
+  if (!includes(monedas, moneda)) return null;
+
+  const round = value.ronda;
+  if (
+    round !== undefined &&
+    (!record(round) || !allowedKeys(round, ["turn_token", "resultados"]) ||
+      typeof round.turn_token !== "string" ||
+      !Array.isArray(round.resultados) || round.resultados.length > maxCalls)
+  ) return null;
+  return {
+    input: {
+      conversacion: messages,
+      pantalla: value.pantalla,
+      fecha_local: value.fecha_local,
+      zona_horaria: value.zona_horaria,
+      catalogos: { cuentas, categorias, comercios, monedas, moneda },
+    },
+    ...(round &&
+      {
+        ronda: {
+          turn_token: round.turn_token as string,
+          resultados: round.resultados as unknown[],
+        },
+      }),
+  };
+}
+
+export function actionInput(input: Input): ActionInput {
+  return {
+    texto: input.conversacion.at(-1)!.texto,
+    fecha_hoy: input.fecha_local,
+    moneda: input.catalogos.moneda,
+    cuentas: [...new Set(input.catalogos.cuentas.map(({ nombre }) => nombre))],
+    categorias: [
+      ...new Set(input.catalogos.categorias.map(({ nombre }) => nombre)),
+    ],
+    cuentas_detalle: input.catalogos.cuentas.map(({ nombre, tipo }) => ({
+      nombre,
+      tipo,
+    })),
+  };
+}
+
+const periodRange = {
+  type: "OBJECT",
+  properties: {
+    desde: { type: "STRING", format: "date" },
+    hasta: { type: "STRING", format: "date" },
+  },
+  required: ["desde", "hasta"],
+};
+const string = { type: "STRING" };
+const enumeration = (values: readonly string[]) => ({
+  ...string,
+  enum: values,
+});
+const periodSchema = { anyOf: [periodRange, enumeration(keywords)] };
+const int = (maximum: number) => ({ type: "INTEGER", minimum: 1, maximum });
+const filters = {
+  categoria_id: string,
+  comercio_id: string,
+  cuenta_id: string,
+};
+const coin = { moneda: enumeration(currencies) };
+
+const tools = {
+  resumen_gastos: {
+    description: "Resume gastos y agrupaciones del usuario en un periodo.",
+    properties: {
+      periodo: periodSchema,
+      ...coin,
+      agrupar_por: enumeration(groups),
+      ...filters,
+    },
+    required: ["periodo", "agrupar_por"],
+  },
+  buscar_movimientos: {
+    description: "Busca movimientos concretos y devuelve sus identificadores.",
+    properties: {
+      texto: string,
+      ...filters,
+      periodo: periodSchema,
+      tipo: enumeration(movementTypes),
+      limite: int(20),
+    },
+    required: ["limite"],
+  },
+  saldos: {
+    description: "Consulta cuentas, tarjetas y patrimonio.",
+    properties: coin,
+    required: [],
+  },
+  proximos_pagos: {
+    description: "Consulta pagos esperados, vencimientos y cuotas próximos.",
+    properties: { dias: int(90) },
+    required: ["dias"],
+  },
+  metas: {
+    description: "Consulta las metas de ahorro y su avance.",
+    properties: { estado: enumeration(goalStates) },
+    required: [],
+  },
+  presupuestos: {
+    description: "Consulta el uso de los presupuestos.",
+    properties: { periodo: periodSchema },
+    required: [],
+  },
+  deudas: {
+    description: "Consulta las deudas del usuario.",
+    properties: { direccion: enumeration(debtDirections) },
+    required: [],
+  },
+  flujo: {
+    description: "Consulta ingresos, gastos y ahorro neto.",
+    properties: { periodo: periodSchema },
+    required: ["periodo"],
+  },
+  ayuda_app: {
+    description: "Busca pasos verificados para usar Kipu.",
+    properties: { tema: string },
+    required: ["tema"],
+  },
+};
+
+export type ToolName = keyof typeof tools;
+export type PhoneTool = Exclude<ToolName, "ayuda_app">;
+export type Call = {
+  id_llamada: string;
+  herramienta: ToolName;
+  argumentos: Record<string, unknown>;
+};
+export type ToolResult = {
+  id_llamada: string;
+  herramienta: ToolName;
+  datos: Record<string, unknown>;
+};
+export const maxCalls = 4;
+export const functionDeclarations = Object.entries(tools).map((
+  [name, tool],
+) => ({
+  name,
+  description: tool.description,
+  parameters: {
+    type: "OBJECT",
+    properties: tool.properties,
+    required: tool.required,
+  },
+}));
+
+export function resolvePeriod(value: unknown, today: string) {
+  if (record(value)) {
+    return allowedKeys(value, ["desde", "hasta"]) && date(value.desde) &&
+        date(value.hasta) && value.desde <= value.hasta
+      ? { desde: value.desde, hasta: value.hasta }
+      : null;
+  }
+  const local = new Date(today);
+  const year = local.getUTCFullYear();
+  const month = local.getUTCMonth();
+  const day = local.getUTCDate();
+  const iso = (m: number, d: number) =>
+    new Date(Date.UTC(year, m, d)).toISOString().slice(0, 10);
+  switch (value) {
+    case "este_mes":
+      return { desde: iso(month, 1), hasta: iso(month + 1, 0) };
+    case "mes_pasado":
+      return { desde: iso(month - 1, 1), hasta: iso(month, 0) };
+    case "esta_semana": {
+      const monday = day - (local.getUTCDay() + 6) % 7;
+      return { desde: iso(month, monday), hasta: iso(month, monday + 6) };
+    }
+    case "ultimos_30_dias":
+      return { desde: iso(month, day - 29), hasta: today };
+    case "este_anio":
+      return { desde: iso(0, 1), hasta: iso(11, 31) };
+    default:
+      return null;
+  }
+}
+
+export function parseCall(
+  name: unknown,
+  args: unknown,
+  input: Input,
+): Call | null {
+  if (
+    typeof name !== "string" || !Object.hasOwn(tools, name) || !record(args)
+  ) return null;
+  const herramienta = name as ToolName;
+  const tool = tools[herramienta];
+  if (
+    !allowedKeys(args, Object.keys(tool.properties)) ||
+    !tool.required.every((key) => Object.hasOwn(args, key))
+  ) return null;
+
+  const catalogs = input.catalogos;
+  const period = Object.hasOwn(args, "periodo")
+    ? resolvePeriod(args.periodo, input.fecha_local)
+    : undefined;
+  const valid = {
+    periodo: () => period !== null,
+    moneda: () => includes(catalogs.monedas, args.moneda),
+    agrupar_por: () => includes(groups, args.agrupar_por),
+    categoria_id: () =>
+      catalogs.categorias.some(({ id }) => id === args.categoria_id),
+    comercio_id: () =>
+      catalogs.comercios.some(({ id }) => id === args.comercio_id),
+    cuenta_id: () => catalogs.cuentas.some(({ id }) => id === args.cuenta_id),
+    texto: () => text(args.texto, 100),
+    tipo: () => includes(movementTypes, args.tipo),
+    limite: () => integer(args.limite, 1, 20),
+    dias: () => integer(args.dias, 1, 90),
+    estado: () => includes(goalStates, args.estado),
+    direccion: () => includes(debtDirections, args.direccion),
+    tema: () => text(args.tema, 120),
+  };
+  if (!Object.keys(args).every((key) => valid[key as keyof typeof valid]())) {
+    return null;
+  }
+  return {
+    id_llamada: crypto.randomUUID(),
+    herramienta,
+    argumentos: { ...args, ...(period && { periodo: period }) },
+  };
+}
+
+type Validator = (value: unknown) => boolean;
+type Shape = Record<string, Validator>;
+const label: Validator = (value) => text(value, 120);
+const currency: Validator = (value) => includes(currencies, value);
+const color: Validator = nullable((value) =>
+  typeof value === "string" && /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(value)
+);
+const paymentTypes = ["pago_esperado", "cuota", "tarjeta", "deuda"] as const;
+
+const balance = { id, nombre: label, moneda: currency };
+const shapes = {
+  resumen_gastos: {
+    totales: { moneda: currency, total: nonnegative },
+    filas: { id, nombre: label, color, moneda: currency, monto: nonnegative },
+  },
+  buscar_movimientos: {
+    movimientos: {
+      id,
+      nombre: label,
+      fecha: date,
+      tipo: (value) => includes(movementTypes, value),
+      moneda: currency,
+      monto: nonnegative,
+    },
+  },
+  saldos: {
+    cuentas: { ...balance, saldo: signedMoney },
+    tarjetas: {
+      ...balance,
+      disponible: nullable(signedMoney),
+      deuda: nonnegative,
+    },
+    patrimonio: { moneda: currency, monto: signedMoney },
+  },
+  proximos_pagos: {
+    pagos: {
+      ...balance,
+      tipo: (value) => includes(paymentTypes, value),
+      fecha: date,
+      monto: nullable(nonnegative),
+    },
+  },
+  metas: {
+    metas: {
+      ...balance,
+      estado: (value) => includes(goalStates, value),
+      ahorrado: nonnegative,
+      objetivo: positive,
+    },
+  },
+  presupuestos: {
+    presupuestos: {
+      ...balance,
+      consumido: nonnegative,
+      limite: positive,
+      desde: date,
+      hasta: date,
+    },
+  },
+  deudas: {
+    deudas: {
+      ...balance,
+      direccion: (value) => includes(debtDirections, value),
+      saldo_pendiente: nonnegative,
+      proxima_fecha: nullable(date),
+      proxima_cuota: nullable(nonnegative),
+    },
+  },
+  flujo: {
+    totales: {
+      moneda: currency,
+      ingresos: nonnegative,
+      gastos: nonnegative,
+      ahorro_neto: signedMoney,
+    },
+  },
+} satisfies Record<PhoneTool, Record<string, Shape>>;
+
+function projectRow(row: unknown, shape: Shape) {
+  if (!record(row)) return null;
+  const fields: Record<string, unknown> = {};
+  for (const [key, check] of Object.entries(shape)) {
+    if (!check(row[key])) return null;
+    fields[key] = row[key];
+  }
+  return fields;
+}
+
+export function parseResults(
+  value: unknown[],
+  calls: Call[],
+): ToolResult[] | null {
+  if (value.length !== calls.length) return null;
+  const results: ToolResult[] = [];
+  for (const call of calls) {
+    if (call.herramienta === "ayuda_app") return null;
+    const received = value.find((item) =>
+      record(item) && item.id_llamada === call.id_llamada
+    );
+    if (
+      !record(received) || received.herramienta !== call.herramienta ||
+      !allowedKeys(received, ["id_llamada", "herramienta", "datos"]) ||
+      !record(received.datos)
+    ) return null;
+    const datos: Record<string, unknown> = {};
+    if (
+      received.datos.error === "no_disponible" &&
+      Object.keys(received.datos).length === 1
+    ) {
+      datos.error = received.datos.error;
+    } else {
+      for (const [key, shape] of Object.entries(shapes[call.herramienta])) {
+        const rows = received.datos[key];
+        const limit = key === "totales" || key === "patrimonio"
+          ? 2
+          : call.herramienta === "buscar_movimientos"
+          ? Number(call.argumentos.limite)
+          : 20;
+        if (!Array.isArray(rows) || rows.length > limit) return null;
+        const projected = rows.map((row) => projectRow(row, shape));
+        if (projected.some((row) => row === null)) return null;
+        datos[key] = projected;
+      }
+    }
+    results.push({
+      id_llamada: call.id_llamada,
+      herramienta: call.herramienta,
+      datos,
+    });
+  }
+  return results;
+}
