@@ -14,26 +14,29 @@ function fixture(overrides: Partial<Dependencies> = {}) {
   const calls: string[] = [];
   const d: Dependencies = {
     secret: "secret",
-    authenticate: async () => "u",
-    catalog: async () => [],
-    rpc: async (n) => {
+    authenticate: () => Promise.resolve("u"),
+    catalog: () => Promise.resolve([]),
+    rpc: (n) => {
       calls.push(n);
-      return null;
+      return Promise.resolve(null);
     },
-    fetchImpl: (async () => {
+    fetchImpl: () => {
       fetches++;
-      return new Response(
-        JSON.stringify({
-          data: [{
-            name: "Brand",
-            domain: "brand.test",
-            logo_url: "https://img.logo.dev/brand.test",
-          }],
-        }),
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: [{
+              name: "Brand",
+              domain: "brand.test",
+              logo_url: "https://img.logo.dev/brand.test",
+            }],
+          }),
+        ),
       );
-    }) as typeof fetch,
-    sync: async () => {
+    },
+    sync: () => {
       syncs++;
+      return Promise.resolve();
     },
     ...overrides,
   };
@@ -65,7 +68,7 @@ Deno.test("missing auth rejected", async () => {
   assert(f.fetches === 0);
 });
 Deno.test("invalid JWT rejected", async () => {
-  const f = fixture({ authenticate: async () => null });
+  const f = fixture({ authenticate: () => Promise.resolve(null) });
   assert((await f.request({ query: "brand", internet: true })).status === 401);
 });
 Deno.test("local search does not call provider or quota", async () => {
@@ -82,8 +85,13 @@ Deno.test("explicit search normalizes and caches", async () => {
 });
 Deno.test("cache hit and domain membership", async () => {
   const f = fixture({
-    rpc: async () => [{ name: "Brand", domain: "brand.test", logo_url: null }],
-    catalog: async () => [{ id: "id", domain: "brand.test" }],
+    rpc: () =>
+      Promise.resolve([{
+        name: "Brand",
+        domain: "brand.test",
+        logo_url: null,
+      }]),
+    catalog: () => Promise.resolve([{ id: "id", domain: "brand.test" }]),
   });
   const p = await (await f.request({ query: "brand", internet: true })).json();
   assert(f.fetches === 0 && p.candidates[0].merchantId === "id");
@@ -102,9 +110,7 @@ for (
 ) {
   Deno.test(label + " sanitized", async () => {
     const f = fixture({
-      rpc: async () => {
-        throw new Error(error);
-      },
+      rpc: () => Promise.reject(new Error(error)),
     });
     const r = await f.request({
       action: "add",
@@ -117,8 +123,7 @@ for (
 }
 Deno.test("provider 429 sanitized", async () => {
   const f = fixture({
-    fetchImpl: (async () =>
-      new Response("secret", { status: 429 })) as typeof fetch,
+    fetchImpl: () => Promise.resolve(new Response("secret", { status: 429 })),
   });
   const r = await f.request({ query: "brand", internet: true });
   assert(r.status === 429);
@@ -126,9 +131,7 @@ Deno.test("provider 429 sanitized", async () => {
 });
 Deno.test("network failure sanitized", async () => {
   const f = fixture({
-    fetchImpl: (async () => {
-      throw new Error("secret");
-    }) as typeof fetch,
+    fetchImpl: () => Promise.reject(new Error("secret")),
   });
   const r = await f.request({ query: "brand", internet: true });
   assert(r.status === 503);
@@ -137,7 +140,7 @@ Deno.test("network failure sanitized", async () => {
 Deno.test("only newly inserted merchant triggers download", async () => {
   let created = true;
   const f = fixture({
-    rpc: async () => ({ id: "id", needs_logo_sync: created }),
+    rpc: () => Promise.resolve({ id: "id", needs_logo_sync: created }),
   });
   await f.request({ action: "add", query: "brand", domain: "brand.test" });
   created = false;
@@ -145,7 +148,7 @@ Deno.test("only newly inserted merchant triggers download", async () => {
   assert(f.syncs === 1);
 });
 Deno.test("private never calls provider", async () => {
-  const f = fixture({ rpc: async () => ({ id: "id" }) });
+  const f = fixture({ rpc: () => Promise.resolve({ id: "id" }) });
   assert(
     (await f.request({ action: "private", name: "My shop" })).status === 200,
   );
@@ -166,26 +169,29 @@ Deno.test("domain and preview validation", () => {
 Deno.test("pending existing merchant retry returns fresh published logo by ID", async () => {
   let synced = false;
   const f = fixture({
-    rpc: async () => ({
-      id: "miniso",
-      domain: "miniso.test",
-      needs_logo_sync: true,
-    }),
-    sync: async () => {
+    rpc: () =>
+      Promise.resolve({
+        id: "miniso",
+        domain: "miniso.test",
+        needs_logo_sync: true,
+      }),
+    sync: () => {
       synced = true;
+      return Promise.resolve();
     },
-    merchant: async (id) => {
-      assert(synced && id === "miniso");
-      return {
+    merchant: (id) => {
+      if (!synced || id !== "miniso") {
+        return Promise.reject(new Error("Unexpected merchant lookup"));
+      }
+      return Promise.resolve({
         id,
         domain: "miniso.test",
         logo_path: "logo-dev/miniso.test/v1.webp",
         logo_status: "READY",
-      };
+      });
     },
-    catalog: async () => {
-      throw new Error("must not scan a paginated catalog");
-    },
+    catalog: () =>
+      Promise.reject(new Error("must not scan a paginated catalog")),
   });
   const r = await f.request({
     action: "add",
@@ -200,15 +206,14 @@ Deno.test("pending existing merchant retry returns fresh published logo by ID", 
 });
 Deno.test("logo failure retains merchant ID and domain without inventing a logo", async () => {
   const f = fixture({
-    rpc: async () => ({
-      id: "miniso",
-      domain: "miniso.test",
-      needs_logo_sync: true,
-    }),
-    sync: async () => {
-      throw new Error("provider unavailable");
-    },
-    merchant: async () => undefined,
+    rpc: () =>
+      Promise.resolve({
+        id: "miniso",
+        domain: "miniso.test",
+        needs_logo_sync: true,
+      }),
+    sync: () => Promise.reject(new Error("provider unavailable")),
+    merchant: () => Promise.resolve(undefined),
   });
   const body = await (await f.request({
     action: "add",
@@ -222,9 +227,7 @@ Deno.test("logo failure retains merchant ID and domain without inventing a logo"
 });
 Deno.test("operator switch error is actionable and does not call provider", async () => {
   const f = fixture({
-    rpc: async () => {
-      throw new Error("SHARED_MERCHANT_ADDS_DISABLED");
-    },
+    rpc: () => Promise.reject(new Error("SHARED_MERCHANT_ADDS_DISABLED")),
   });
   const r = await f.request({
     action: "add",

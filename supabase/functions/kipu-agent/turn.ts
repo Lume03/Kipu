@@ -34,16 +34,18 @@ const decode = (encoded: string) =>
 const maxTokenChars = 400 * 1024;
 export const maxRounds = 3;
 
-export async function requestHash(input: Input) {
+export async function sha256(value: string) {
   return encode(
     new Uint8Array(
       await crypto.subtle.digest(
         "SHA-256",
-        encoder.encode(JSON.stringify(input)),
+        encoder.encode(value),
       ),
     ),
   );
 }
+
+export const requestHash = (input: Input) => sha256(JSON.stringify(input));
 
 export function createTurnSigner(secret: string) {
   const bytes = encoder.encode(secret);

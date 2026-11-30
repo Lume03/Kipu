@@ -6,6 +6,7 @@ import {
 } from "../_shared/movement-ai.ts";
 import {
   actionInput,
+  availableMoneyQuestion,
   id,
   includes,
   type Input,
@@ -208,15 +209,21 @@ function mentionedAmounts(value: string) {
   });
 }
 
-function grounding(input: Input, results: ToolResult[]) {
+function grounding(
+  input: Input,
+  results: ToolResult[],
+  includeQuestion = true,
+) {
   const latest = input.conversacion.at(-1)!.texto;
   const numeric = new Set<string>();
   const add = (amount: string, currency: string) => {
     numeric.add(amount);
     numeric.add(currency + " " + amount);
   };
-  for (const { amount, currency } of mentionedAmounts(latest)) {
-    if (currency !== "?") add(amount, currency ?? input.catalogos.moneda);
+  if (includeQuestion) {
+    for (const { amount, currency } of mentionedAmounts(latest)) {
+      if (currency !== "?") add(amount, currency ?? input.catalogos.moneda);
+    }
   }
   for (const result of results) {
     if (result.herramienta === "ayuda_app") continue;
@@ -242,6 +249,69 @@ function grounding(input: Input, results: ToolResult[]) {
       numeric.has(currency ? currency + " " + amount : amount)
     );
   };
+}
+
+const dataSummaries = {
+  resumen_gastos: ["totales", "total", "El gasto total fue de"],
+  saldos: ["patrimonio", "monto", "Tu patrimonio neto es de"],
+  buscar_movimientos: ["movimientos", "monto", "El primer movimiento es de"],
+  proximos_pagos: [
+    "pagos",
+    "monto",
+    "El próximo pago con monto informado es de",
+  ],
+  metas: ["metas", "ahorrado", "El ahorro de la primera meta es de"],
+  presupuestos: [
+    "presupuestos",
+    "consumido",
+    "El consumo del primer presupuesto es de",
+  ],
+  deudas: ["deudas", "saldo_pendiente", "El saldo de la primera deuda es de"],
+  flujo: ["totales", "ahorro_neto", "El ahorro neto fue de"],
+} satisfies Record<PhoneTool, [string, string, string]>;
+const dataSuggestions = {
+  resumen_gastos: ["¿Y el mes pasado?", "¿Y por categoría?"],
+  saldos: ["¿Cuánto debo en mis tarjetas?", "Ver mis próximos pagos"],
+  buscar_movimientos: ["¿Y el mes pasado?", "Ver el resumen de mis gastos"],
+  proximos_pagos: ["Ver mis deudas pendientes", "¿Cuánto tengo disponible?"],
+  metas: ["Ver mis metas activas", "Crear una meta de ahorro"],
+  presupuestos: ["¿Y el mes pasado?", "Crear un presupuesto"],
+  deudas: ["¿Qué me deben?", "Ver mis próximos pagos"],
+  flujo: ["¿Y el mes pasado?", "Ver mis gastos por categoría"],
+} satisfies Record<PhoneTool, string[]>;
+const moneyFormat = new Intl.NumberFormat("es-PE", {
+  maximumFractionDigits: 2,
+});
+const currencyList = new Intl.ListFormat("es-PE");
+
+function amounts(rows: Record<string, unknown>[], field: string) {
+  return rows.filter((row) => typeof row[field] === "number").map((row) =>
+    `${row.moneda} ${moneyFormat.format(row[field] as number)}`
+  );
+}
+
+function summary(result: ToolResult, availableMoney: boolean) {
+  if (availableMoney) {
+    const totals = amounts(withRows(result, "disponible"), "monto");
+    return totals.length
+      ? `Tu dinero disponible es de ${currencyList.format(totals)}.`
+      : "No pude obtener el total de dinero disponible.";
+  }
+  const [key, field, prefix] = dataSummaries[result.herramienta as PhoneTool];
+  const values = amounts(withRows(result, key), field);
+  if (values.length) {
+    const figure = key === "totales" || key === "patrimonio"
+      ? currencyList.format(values)
+      : values[0];
+    return `${prefix} ${figure}.`;
+  }
+  if (result.herramienta === "saldos") {
+    const [balance] = amounts(withRows(result, "cuentas"), "saldo");
+    if (balance) return `El saldo de la primera cuenta es de ${balance}.`;
+    const [debt] = amounts(withRows(result, "tarjetas"), "deuda");
+    if (debt) return `La deuda de la primera tarjeta es de ${debt}.`;
+  }
+  return "La consulta no devolvió cifras para mostrar.";
 }
 
 export function responseBlocks(
@@ -277,6 +347,7 @@ export function responseBlocks(
   }
 
   const output: Block[] = [];
+  const displayed: ToolResult[] = [];
   let remaining = 3;
   let hasProposal = false;
   for (const block of candidates) {
@@ -293,12 +364,12 @@ export function responseBlocks(
       });
     } else if (Object.hasOwn(dataBlocks, tipo)) {
       const tool = dataBlocks[tipo as keyof typeof dataBlocks];
-      if (
-        results.some((result) =>
-          result.herramienta === tool &&
-          result.id_llamada === block.id_llamada && !result.datos.error
-        )
-      ) {
+      const result = results.find((result) =>
+        result.herramienta === tool &&
+        result.id_llamada === block.id_llamada && !result.datos.error
+      );
+      if (result) {
+        displayed.push(result);
         output.push({
           tipo,
           id_llamada: block.id_llamada,
@@ -332,28 +403,85 @@ export function responseBlocks(
     }
   }
 
-  if (hasProposal) {
-    return [
-      {
-        tipo: "texto",
-        texto: "Revisa la propuesta en Kipu antes de continuar.",
-      },
-      ...output.filter(({ tipo }) => tipo !== "texto"),
-    ];
-  }
-  if (candidates.some(({ tipo }) => tipo === "propuesta_accion")) {
-    return [
-      {
-        tipo: "texto",
-        texto: "No pude preparar la propuesta. ¿Puedes darme más detalles?",
-      },
-      ...output.filter(({ tipo }) => tipo !== "texto"),
-    ];
-  }
+  const hasProposalCandidate = candidates.some(({ tipo }) =>
+    tipo === "propuesta_accion"
+  );
   if (
-    articles.length === 1 && !output.some(({ tipo }) => tipo === "pasos_ayuda")
+    !hasProposalCandidate && articles.length === 1 &&
+    !output.some(({ tipo }) => tipo === "pasos_ayuda")
   ) {
     output.push(helpBlock(articles[0]));
+  }
+  const helpDestinations = new Set(
+    output.filter(({ tipo }) => tipo === "pasos_ayuda").map((block) =>
+      block.ruta_destino
+    ),
+  );
+  if (helpDestinations.size) {
+    const extra = output.find(({ tipo, ruta }) =>
+      tipo === "enlace" && !helpDestinations.has(ruta)
+    );
+    const withoutLinks = output.filter(({ tipo }) => tipo !== "enlace");
+    if (extra) {
+      const lastArticle = withoutLinks.findLastIndex(({ tipo }) =>
+        tipo === "pasos_ayuda"
+      );
+      withoutLinks.splice(lastArticle + 1, 0, extra);
+    }
+    output.splice(0, output.length, ...withoutLinks);
+  }
+  if (hasProposalCandidate) {
+    return [
+      {
+        tipo: "texto",
+        texto: hasProposal
+          ? "Revisa la propuesta en Kipu antes de continuar."
+          : "No pude preparar la propuesta. ¿Puedes darme más detalles?",
+      },
+      ...output.filter(({ tipo }) => tipo !== "texto"),
+    ];
+  }
+
+  const cashResult = availableMoneyQuestion(input.conversacion.at(-1)!.texto)
+    ? results.find(({ herramienta }) => herramienta === "saldos")
+    : undefined;
+  const primary = cashResult ?? displayed[0];
+  if (primary) {
+    const groundedInCards = grounding(input, displayed, false);
+    const modelSentence = output.flatMap(({ tipo, texto }) =>
+      tipo === "texto" ? [...segmenter.segment(String(texto))] : []
+    ).map(({ segment }) => segment.trim()).find((sentence) =>
+      mentionedAmounts(sentence).length > 0 && groundedInCards(sentence, 500)
+    );
+    const texto = cashResult || !modelSentence
+      ? summary(primary, Boolean(cashResult))
+      : modelSentence;
+    const blocks = output.filter(({ tipo }) => tipo !== "texto");
+    if (!displayed.length) return [{ tipo: "texto", texto }, ...blocks];
+
+    const options = blocks.flatMap(({ tipo, opciones }) =>
+      tipo === "sugerencias" ? opciones as string[] : []
+    );
+    const defaults = dataSuggestions[primary.herramienta as PhoneTool];
+    const [topRow] = withRows(primary, "filas");
+    const budgetCategory = primary.herramienta === "resumen_gastos" &&
+      input.catalogos.categorias.find(({ id }) => id === topRow?.id);
+    const budget = budgetCategory
+      ? `Crear presupuesto para ${budgetCategory.nombre}`
+      : null;
+    const opciones = [
+      ...new Set([
+        ...options,
+        defaults[0],
+        ...(grounded(budget, 70) ? [budget] : []),
+        ...defaults.slice(1),
+      ]),
+    ].slice(0, options.length > 2 ? 3 : 2);
+    return [
+      { tipo: "texto", texto },
+      ...blocks.filter(({ tipo }) => tipo !== "sugerencias"),
+      { tipo: "sugerencias", opciones },
+    ];
   }
   if (!output.some(({ tipo }) => tipo === "texto")) {
     output.unshift({

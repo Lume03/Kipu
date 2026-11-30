@@ -3,8 +3,9 @@
 T8 incorpora un asistente de finanzas personales y ayuda de Kipu. Android
 conserva el historial, consulta Room y muestra las tarjetas. La Edge Function
 `kipu-agent` autentica, reserva cuota, orquesta Gemini y valida las propuestas.
-El servidor consulta Supabase Auth y la RPC de cuota. Las propuestas se ejecutan
-en Android mediante los casos de uso existentes, previa confirmación.
+El servidor consulta Supabase Auth y las RPC de cuota y consumo de tokens. Las
+propuestas se ejecutan en Android mediante los casos de uso existentes, previa
+confirmación.
 
 ## HTTP y consentimiento
 
@@ -123,9 +124,14 @@ herramientas. Cada token se firma con HMAC-SHA-256 y caduca a los 120 s. Vincula
 la cuenta autenticada, la ronda, las llamadas y el hash de los cinco campos
 normalizados. Transporta el contexto de Gemini y los resultados previos del
 mismo turno de forma firmada. Es temporal y legible como datos codificados.
-Trátalo como sensible y mantenlo solo en memoria. Una continuación repetida
-dentro de su vigencia reserva otro cupo diario. Android procesa cada token una
-vez en el flujo normal y aplica únicamente la respuesta de su turno activo.
+Trátalo como sensible y mantenlo solo en memoria. Cada token admite una
+continuación válida. Tras verificar la firma y los resultados, el rol de
+servicio llama a `consume_agent_turn`. La RPC guarda el SHA-256 del token
+codificado en Base64 URL sin relleno, la cuenta autenticada y el vencimiento.
+La clave primaria impide dos consumos concurrentes y la RPC elimina registros
+vencidos al procesar nuevas continuaciones. Una repetición devuelve
+`INVALID_TURN_TOKEN` antes de reservar cuota o llamar a Gemini. Android aplica
+únicamente la respuesta de su turno activo.
 
 ## Herramientas y resultados de Android
 
@@ -137,8 +143,8 @@ enviarlas a Android. `este_mes`, `mes_pasado` y `este_anio` cubren los periodos
 calendario completos. `esta_semana` va de lunes a domingo. `ultimos_30_dias`
 incluye `fecha_local` y los 29 días previos.
 
-Cada lista del esquema de `datos` debe estar presente. Usa listas vacías si la
-consulta se completó y faltan coincidencias. Si la fuente está indisponible, usa
+Incluye todas las listas requeridas en `datos`. Usa listas vacías si la consulta
+se completó y faltan coincidencias. Si la fuente está indisponible, usa
 `"datos":{"error":"no_disponible"}`. Los resultados requieren los campos
 indicados por fila. Los campos adicionales se descartan antes de llamar a
 Gemini. Las fechas son ISO. Los montos son números JSON en unidades de la moneda
@@ -146,7 +152,8 @@ indicada, hasta dos decimales, entre −999 999 999,99 y 999 999 999,99. Solo
 `saldo`, `disponible`, `patrimonio[].monto` y `ahorro_neto` admiten negativos.
 `objetivo` y `limite` de presupuesto son positivos. Los demás montos admiten
 cero. Las listas presentan un máximo de 20 filas, salvo `buscar_movimientos` (su
-`limite` solicitado) y `totales` / `patrimonio` (máximo 2, una por moneda). Al
+`limite` solicitado) y `totales`, `patrimonio` y `disponible` de primer nivel
+(máximo 2, una por moneda). Al
 truncar filas de gasto, conserva los totales del universo consultado. Mantén
 resultados separados por moneda. Envía las etiquetas reducidas al nombre
 mostrado, sin números de cuenta, notas, correos u otros identificadores
@@ -159,7 +166,7 @@ se indica explícitamente cuándo se admite `null`.
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `resumen_gastos`     | `periodo`, `moneda?`, `agrupar_por` (`categoria\|comercio\|cuenta`), `categoria_id?`, `comercio_id?`, `cuenta_id?`                                | `{totales: [{moneda,total}], filas: [{id,nombre,color,moneda,monto}]}`. `color` en hexadecimal con `#` y 6 u 8 dígitos, o `null`. Usa el ID de la agrupación o un ID opaco para grupos sin asignar.                                                        |
 | `buscar_movimientos` | `texto?` (máx. 100), `comercio_id?`, `categoria_id?`, `cuenta_id?`, `periodo?`, `tipo?` (`gasto\|ingreso\|transferencia`), `limite` (entero 1–20) | `{movimientos: [{id,nombre,fecha,tipo,moneda,monto}]}`. `id` es el del movimiento que usarían los casos de uso de anulación y clasificación.                                                                                                               |
-| `saldos`             | `moneda?`                                                                                                                                         | `{cuentas: [{id,nombre,moneda,saldo}], tarjetas: [{id,nombre,moneda,disponible,deuda}], patrimonio: [{moneda,monto}]}`. `disponible` admite `null`. Incluye tarjetas de crédito en `tarjetas` e instrumentos distintos de tarjeta de crédito en `cuentas`. |
+| `saldos`             | `moneda?`                                                                                                                                         | `{cuentas: [{id,nombre,moneda,saldo}], tarjetas: [{id,nombre,moneda,disponible,deuda}], patrimonio: [{moneda,monto}], disponible?: [{moneda,monto}]}`. `tarjetas[].disponible` representa crédito y admite `null`. La lista opcional `disponible` contiene el dinero disponible de Mi dinero por moneda y respeta el filtro solicitado. |
 | `proximos_pagos`     | `dias` (entero 1–90 desde `fecha_local`)                                                                                                          | `{pagos: [{id,nombre,tipo,fecha,moneda,monto}]}`. `tipo` es `pago_esperado\|cuota\|tarjeta\|deuda`. `monto` admite `null`. Para `pago_esperado`, usa el ID del caso de uso `ResolveExpectedPayment`.                                                       |
 | `metas`              | `estado?` (`activa\|completada\|archivada\|bloqueada`, equivalentes a `ACTIVE\|COMPLETED\|ARCHIVED\|LOCKED_BY_PLAN`)                              | `{metas: [{id,nombre,moneda,estado,ahorrado,objetivo}]}`.                                                                                                                                                                                                  |
 | `presupuestos`       | `periodo?`                                                                                                                                        | `{presupuestos: [{id,nombre,moneda,consumido,limite,desde,hasta}]}`. Usa el ID del presupuesto y el intervalo de cálculo que representan los valores.                                                                                                      |
@@ -179,7 +186,8 @@ se indica explícitamente cuándo se admite `null`.
       "id_llamada": "<id>",
       "titulo": "Starbucks",
       "enlace": "analysis"
-    }
+    },
+    { "tipo": "sugerencias", "opciones": ["¿Y el mes pasado?", "¿Y por categoría?"] }
   ],
   "cuota": { "code": null, "used": 1, "limit": 20, "reset_on": "2026-12-01" }
 }
@@ -190,6 +198,18 @@ conserva o agrega al menos un `texto` y limita la prosa a tres oraciones.
 Android obtiene las cifras para tarjetas del `id_llamada` y conserva los
 resultados necesarios para representar el mensaje en su historial local. Un
 resultado puede venir de cualquier ronda del mensaje actual.
+
+Cuando la respuesta incluye una tarjeta de datos, el texto destaca la cifra
+principal en una oración con los montos validados y cierra con dos o tres
+sugerencias. Las consultas de dinero disponible usan los totales explícitos de
+`saldos.datos.disponible` por moneda. Si el cliente omite el campo, se indica
+que el total no está disponible. Una pregunta de seguimiento conserva el
+tipo de consulta anterior y cambia los parámetros que pide el usuario.
+
+Las preguntas sobre cómo usar la app se resuelven con `ayuda_app`. Por
+ejemplo, preguntar dónde ver el calendario financiero devuelve los pasos del
+artículo. Los pasos conservan su destino oficial y pueden ir seguidos de un
+solo enlace adicional a otra pantalla.
 
 | `tipo`                                                                                                        | Campos adicionales                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -272,7 +292,7 @@ que ya usa Android.
 | HTTP | `code`                                                    | Significado                                                                              |
 | ---- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | 400  | `INVALID_REQUEST`                                         | Solicitud fuera del contrato.                                                            |
-| 400  | `INVALID_TURN_TOKEN`                                      | Token vencido, firma inválida o contexto distinto al inicial.                            |
+| 400  | `INVALID_TURN_TOKEN`                                      | Token ya consumido, vencido, con firma inválida o contexto distinto al inicial.           |
 | 400  | `INVALID_TOOL_RESULTS`                                    | Falta un resultado o su referencia o forma es inválida.                                  |
 | 401  | `UNAUTHENTICATED`                                         | JWT ausente o inválido, o sesión anónima.                                                |
 | 403  | `CONSENT_REQUIRED`                                        | Falta la declaración de consentimiento del dispositivo.                                  |
@@ -280,7 +300,7 @@ que ya usa Android.
 | 405  | `METHOD_NOT_ALLOWED`                                      | Método distinto de `OPTIONS`, `GET` o `POST`.                                            |
 | 429  | `QUOTA_EXHAUSTED`, `DAILY_LIMIT`                          | Cuota mensual de la cuenta o cupo diario global agotado.                                 |
 | 502  | `INVALID_MODEL_OUTPUT`                                    | Respuesta de Gemini ilegible o contexto demasiado grande para emitir un token.           |
-| 503  | `AUTH_UNAVAILABLE`, `QUOTA_UNAVAILABLE`, `AI_UNAVAILABLE` | Servicio indisponible, tiempo de espera, fallo del proveedor o configuración incompleta. |
+| 503  | `AUTH_UNAVAILABLE`, `QUOTA_UNAVAILABLE`, `AI_UNAVAILABLE` | Servicio indisponible, fallo al consumir el token, tiempo de espera, fallo del proveedor o configuración incompleta. |
 
 La RPC `movement_ai_quota` comparte las cuentas Free y Pro con `parse-movement`
 y `interpret-action`. Un POST inicial válido reserva una unidad mensual y un
@@ -288,8 +308,9 @@ cupo diario incluso si Gemini devuelve una negativa o falla. Las continuaciones
 válidas y las llamadas internas tras resolver ayuda reservan únicamente cupo
 diario mediante `retry`. Un `GET` usa `status`. El límite mensual reinicia según
 America/Lima. Android usa `reset_on` y `limit` devueltos por la RPC. Antes de un
-POST nuevo tras un error, el cliente debe distinguir entre reintentar una
-continuación aún vigente y enviar un nuevo turno que consume cuota mensual.
+POST nuevo tras un error, el cliente puede reintentar una continuación vigente.
+Si el servidor ya consumió el token, el reintento devuelve
+`INVALID_TURN_TOKEN` y la consulta requiere un nuevo turno con cuota mensual.
 
 La función usa `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_PRODUCTION_ENABLED` y
 `GEMINI_QA_USER_ID` desde la misma configuración que los otros endpoints.

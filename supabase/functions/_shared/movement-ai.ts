@@ -1179,7 +1179,9 @@ export function createMovementAiHandler<
 export function movementAiDependencies<Counts>(
   env: typeof Deno.env,
   endpoint: string,
-): Dependencies<Counts> {
+): Dependencies<Counts> & {
+  serviceRpc(name: string, args: Record<string, unknown>): Promise<unknown>;
+} {
   const url = env.get("SUPABASE_URL");
   const publicKey = env.get("SUPABASE_ANON_KEY") ??
     env.get("SUPABASE_PUBLISHABLE_KEY");
@@ -1191,7 +1193,26 @@ export function movementAiDependencies<Counts>(
   const qa = (env.get("GEMINI_QA_USER_ID") ?? "").split(",").map((id) =>
     id.trim()
   ).filter(Boolean);
+  const serviceRpc = async (
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<unknown> => {
+    const response = await fetch(`${url}/rest/v1/rpc/${name}`, {
+      method: "POST",
+      signal: AbortSignal.timeout(3_000),
+      headers: {
+        apikey: serviceKey,
+        authorization: `Bearer ${serviceKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(args),
+    });
+    if (!response.ok) throw new Error("Service RPC unavailable");
+    return await response.json();
+  };
+
   return {
+    serviceRpc,
     canUseProvider: (user) => production || qa.includes(user),
     key: env.get("GEMINI_API_KEY") ?? "",
     model: env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite",
@@ -1211,19 +1232,10 @@ export function movementAiDependencies<Counts>(
         ? user.id
         : null;
     },
-    quota: async (user, action) => {
-      const response = await fetch(`${url}/rest/v1/rpc/movement_ai_quota`, {
-        method: "POST",
-        signal: AbortSignal.timeout(3_000),
-        headers: {
-          apikey: serviceKey,
-          authorization: `Bearer ${serviceKey}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ p_user_id: user, p_action: action }),
-      });
-      if (!response.ok) throw new Error("Quota unavailable");
-      return await response.json();
-    },
+    quota: async (user, action) =>
+      await serviceRpc("movement_ai_quota", {
+        p_user_id: user,
+        p_action: action,
+      }) as Quota,
   };
 }

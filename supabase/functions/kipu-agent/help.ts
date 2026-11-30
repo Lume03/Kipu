@@ -135,3 +135,24 @@ export function lookupHelp(articles: Article[], topic: string) {
   return scored.filter(({ score }) => score === scored[0].score).slice(0, 3)
     .map(({ item }) => item);
 }
+
+export function appHelpArticles(articles: Article[], question: string) {
+  const query = labelWords(question);
+  const ask =
+    /^(?:como(?: hago para)?|(?:a )?donde|que (?:hago|debo hacer) para)\s+/
+      .exec(query);
+  if (!ask) return null;
+  const task = query.slice(ask[0].length).replace(
+    /^(?:puedo|se|debo|puede|podria) /,
+    "",
+  );
+  const matches = lookupHelp(articles, task);
+  const procedural =
+    /^(?:veo|ver|abro|abrir|entro|entrar|encuentro|encontrar|esta|estan|consulto|consultar|reviso|revisar|agrego|agregar|anado|anadir|creo|crear|registro|registrar|configuro|configurar|cambio|cambiar|edito|editar|activo|activar|desactivo|desactivar|importo|importar|exporto|exportar|elimino|eliminar|anulo|anular|pago|pagar|aporto|aportar|transfiero|transferir)\b/;
+  const namesApp = /\b(?:en|desde|de) (?:kipu|la app|la aplicacion)\b/.test(
+    query,
+  );
+  return procedural.test(task) && (matches.length > 0 || namesApp)
+    ? matches
+    : null;
+}

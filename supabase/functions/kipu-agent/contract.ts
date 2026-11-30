@@ -1,5 +1,11 @@
 import { accountTypes, type ActionInput } from "../_shared/action-ai.ts";
-import { cleanLabel, date, money, record } from "../_shared/movement-ai.ts";
+import {
+  cleanLabel,
+  date,
+  labelWords,
+  money,
+  record,
+} from "../_shared/movement-ai.ts";
 
 const screens = [
   "dinero",
@@ -74,6 +80,18 @@ export type AgentRequest = {
   input: Input;
   ronda?: { turn_token: string; resultados: unknown[] };
 };
+
+export function availableMoneyQuestion(
+  question: string,
+): { moneda?: Currency } | null {
+  const match =
+    /^(?:cuanto (?:dinero )?(?:tengo disponible|me queda|puedo gastar)|cuanta plata (?:tengo disponible|me queda))(?: (?:hoy|ahora|en total|para gastar))?(?: en (soles|pen|dolares|usd))?$/
+      .exec(labelWords(question));
+  if (!match) return null;
+  if (!match[1]) return {};
+  return { moneda: /soles|pen/.test(match[1]) ? "PEN" : "USD" };
+}
+
 const allowedKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
   Object.keys(value).every((key) => keys.includes(key));
 
@@ -261,7 +279,8 @@ const tools = {
     required: ["limite"],
   },
   saldos: {
-    description: "Consulta cuentas, tarjetas y patrimonio.",
+    description:
+      "Consulta dinero disponible total por moneda, cuentas, tarjetas y patrimonio.",
     properties: coin,
     required: [],
   },
@@ -432,6 +451,7 @@ const shapes = {
       deuda: nonnegative,
     },
     patrimonio: { moneda: currency, monto: signedMoney },
+    disponible: { moneda: currency, monto: signedMoney },
   },
   proximos_pagos: {
     pagos: {
@@ -512,7 +532,9 @@ export function parseResults(
     } else {
       for (const [key, shape] of Object.entries(shapes[call.herramienta])) {
         const rows = received.datos[key];
-        const limit = key === "totales" || key === "patrimonio"
+        if (key === "disponible" && rows === undefined) continue;
+        const limit = key === "totales" || key === "patrimonio" ||
+            key === "disponible"
           ? 2
           : call.herramienta === "buscar_movimientos"
           ? Number(call.argumentos.limite)
@@ -520,6 +542,13 @@ export function parseResults(
         if (!Array.isArray(rows) || rows.length > limit) return null;
         const projected = rows.map((row) => projectRow(row, shape));
         if (projected.some((row) => row === null)) return null;
+        if (
+          key === "disponible" &&
+          (new Set(projected.map((row) => row?.moneda)).size !==
+              projected.length ||
+            (call.argumentos.moneda !== undefined &&
+              projected.some((row) => row?.moneda !== call.argumentos.moneda)))
+        ) return null;
         datos[key] = projected;
       }
     }

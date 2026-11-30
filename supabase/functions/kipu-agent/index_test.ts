@@ -1,5 +1,5 @@
 import { parseRequest, parseResults, resolvePeriod } from "./contract.ts";
-import { helpArticles, loadHelp } from "./help.ts";
+import { appHelpArticles, helpArticles, loadHelp } from "./help.ts";
 import { createKipuAgentHandler } from "./index.ts";
 
 Deno.test("the deployed help manifest covers every bundled article", async () => {
@@ -61,6 +61,7 @@ const proposal = (accion: string, fields: object) => ({
 function mock(replies: Part[][], overrides: Partial<MockDeps> = {}) {
   const actions: string[] = [];
   const requests: Record<string, unknown>[] = [];
+  const consumed = new Set<string>();
   let ms = 42_000;
   const handler = createKipuAgentHandler({
     authenticate: (token) => Promise.resolve(token),
@@ -70,6 +71,11 @@ function mock(replies: Part[][], overrides: Partial<MockDeps> = {}) {
     turnSecret: "Only for tests " + "X".repeat(32),
     articles: [],
     now: () => ms,
+    consumeTurn: (hash) => {
+      if (consumed.has(hash)) return Promise.resolve(false);
+      consumed.add(hash);
+      return Promise.resolve(true);
+    },
     quota: (_user, action) => {
       actions.push(action);
       return Promise.resolve(quota);
@@ -198,12 +204,19 @@ Deno.test("routes tool results through Gemini with thought signature, result ID 
   );
   equals(response.body, {
     tipo: "respuesta",
-    bloques: [txt("Gastaste S/ 1.250,50."), {
-      tipo: "resumen_gastos",
-      id_llamada: callId,
-      titulo: "Starbucks",
-      enlace: "analysis",
-    }],
+    bloques: [
+      txt("Gastaste S/ 1.250,50."),
+      {
+        tipo: "resumen_gastos",
+        id_llamada: callId,
+        titulo: "Starbucks",
+        enlace: "analysis",
+      },
+      {
+        tipo: "sugerencias",
+        opciones: ["¿Y el mes pasado?", "¿Y por categoría?"],
+      },
+    ],
     cuota: quota,
   });
   const native = JSON.stringify(endpoint.requests[1]);
@@ -340,6 +353,47 @@ Deno.test("rejects tampering, cross-user replay, changed request, bad result IDs
   equals(agent.requests.length, 1);
 });
 
+Deno.test("a fresh token works once even with concurrent continuations", async () => {
+  const question = "Consulta mis saldos";
+  const replies = [[call("saldos")], say(txt("No hay saldos."))];
+  const agent = mock(replies);
+  const step = (await agent.post(question)).body;
+  const continuation = round(
+    step,
+    result(step, { cuentas: [], tarjetas: [], patrimonio: [] }),
+  );
+  const responses = await Promise.all([
+    agent.post(question, continuation),
+    agent.post(question, continuation),
+  ]);
+  equals(responses.map(({ status }) => status).sort(), [200, 400]);
+  equals(
+    responses.find(({ status }) => status === 400)?.body.code,
+    "INVALID_TURN_TOKEN",
+  );
+  equals(agent.actions, ["consume", "retry"]);
+  equals(agent.requests.length, 2);
+});
+
+Deno.test("an unavailable turn RPC fails closed before quota and Gemini", async () => {
+  const question = "Consulta mis saldos";
+  const agent = mock([[call("saldos")]], {
+    consumeTurn: (hash, user, expires) => {
+      assert(/^[A-Za-z0-9_-]{43}$/.test(hash));
+      equals([user, expires], ["owner", 162_000]);
+      return Promise.reject(new Error("RPC unavailable"));
+    },
+  });
+  const step = (await agent.post(question)).body;
+  const { status, body } = await agent.post(
+    question,
+    round(step, result(step, { cuentas: [], tarjetas: [], patrimonio: [] })),
+  );
+  equals([status, body.code, body.retryable], [503, "AI_UNAVAILABLE", true]);
+  equals(agent.actions, ["consume"]);
+  equals(agent.requests.length, 1);
+});
+
 Deno.test("three rounds preserve prior result IDs and force function calling off on the final invocation", async () => {
   const question = "Resume mis finanzas";
   const replies = [[call("saldos")], [call("saldos")], [call("saldos")]];
@@ -363,10 +417,14 @@ Deno.test("three rounds preserve prior result IDs and force function calling off
       (await agent.post(question, round(current, result(current, datos)))).body;
   }
   equals(current.tipo, "respuesta");
-  equals(current.bloques, [txt("Tienes S/ 150."), {
-    tipo: "saldos",
-    id_llamada: first.llamadas[0].id_llamada,
-  }]);
+  equals(current.bloques, [
+    txt("Tienes S/ 150."),
+    { tipo: "saldos", id_llamada: first.llamadas[0].id_llamada },
+    {
+      tipo: "sugerencias",
+      opciones: ["¿Cuánto debo en mis tarjetas?", "Ver mis próximos pagos"],
+    },
+  ]);
   equals(agent.requests[3].toolConfig, {
     functionCallingConfig: { mode: "NONE" },
   });
@@ -500,6 +558,8 @@ Deno.test("trusted help is executed on the server and the model cannot rewrite t
         ruta: "import",
         etiqueta: "Importar un estado de cuenta",
       },
+      { tipo: "enlace", ruta: "accounts/create", etiqueta: "Abrir cuentas" },
+      { tipo: "enlace", ruta: "cards/register", etiqueta: "Registrar tarjeta" },
       { tipo: "sugerencias", opciones: ["A", "B", "C", "D", "E"] },
     ),
   ], { articles });
@@ -541,6 +601,137 @@ Deno.test("includes the sole consulted help article when the model omits its blo
       articulo_id: article.id,
       pasos: article.pasos,
       ruta_destino: article.ruta_destino,
+    },
+  ]);
+});
+
+Deno.test("routes calendar instructions to help and leaves questions about the user's data in AUTO", async () => {
+  const articles = await loadHelp();
+  for (
+    const question of [
+      "¿Cómo veo el calendario financiero?",
+      "¿Dónde encuentro el calendario financiero?",
+      "¿Qué hago para abrir el calendario financiero?",
+    ]
+  ) {
+    equals(appHelpArticles(articles, question)?.map(({ id }) => id), [
+      "calendario",
+    ]);
+  }
+  for (
+    const question of [
+      "¿Qué pagos tengo próximos?",
+      "¿Cómo van mis metas en Kipu?",
+      "¿Dónde gasté más?",
+    ]
+  ) {
+    equals(appHelpArticles(articles, question), null);
+  }
+  const agent = mock([
+    [
+      call("proximos_pagos", { dias: 30 }),
+      call("ayuda_app", { tema: "pagos" }),
+    ],
+    say(txt("Abre el calendario desde Mi dinero.")),
+  ], { articles });
+  const { body } = await agent.post("¿Cómo veo el calendario financiero?");
+  equals(agent.requests[0].toolConfig, {
+    functionCallingConfig: { mode: "ANY", allowedFunctionNames: ["ayuda_app"] },
+  });
+  equals(agent.requests[1].toolConfig, {
+    functionCallingConfig: { mode: "NONE" },
+  });
+  equals(body.tipo, "respuesta");
+  equals(body.bloques[1].articulo_id, "calendario");
+  equals(body.bloques[1].ruta_destino, "calendar");
+});
+
+Deno.test("available money uses only the projected totals and preserves both currencies", async () => {
+  const question = "¿Cuánto dinero tengo disponible?";
+  const replies = [[call("saldos", { moneda: "PEN" })]];
+  const agent = mock(replies);
+  const step = (await agent.post(question)).body;
+  equals(step.llamadas[0].argumentos, {});
+  replies.push(say(
+    txt("Tienes S/ 500 disponibles."),
+    { tipo: "saldos", id_llamada: step.llamadas[0].id_llamada },
+  ));
+  const balances = {
+    cuentas: [],
+    tarjetas: [
+      { id: "visa", nombre: "Visa", moneda: "PEN", disponible: 999, deuda: 2 },
+    ],
+    patrimonio: [{ moneda: "PEN", monto: 500 }],
+  };
+  const totals = [
+    { moneda: "PEN", monto: 42.25, extra: "no debe llegar a Gemini" },
+    { moneda: "USD", monto: 7 },
+  ];
+  for (
+    const disponible of [
+      [totals[0], totals[0]],
+      [{ moneda: "PEN", monto: "42.25" }],
+    ]
+  ) {
+    const invalid = await agent.post(
+      question,
+      round(step, result(step, { ...balances, disponible })),
+    );
+    equals(invalid.body.code, "INVALID_TOOL_RESULTS");
+  }
+  const valid = await agent.post(
+    question,
+    round(step, result(step, { ...balances, disponible: totals })),
+  );
+  equals(valid.status, 200);
+  equals(
+    valid.body.bloques[0],
+    txt("Tu dinero disponible es de PEN 42.25 y USD 7."),
+  );
+  equals(valid.body.bloques.at(-1).tipo, "sugerencias");
+  assert(
+    JSON.stringify(agent.requests[1]).includes(
+      '"disponible":[{"moneda":"PEN","monto":42.25},{"moneda":"USD","monto":7}]',
+    ),
+  );
+  assert(!JSON.stringify(agent.requests[1]).includes(totals[0].extra!));
+});
+
+Deno.test("a data card gets a grounded headline and ends with one group of suggestions", async () => {
+  const question = "¿Cuánto gasté este mes por categoría?";
+  const replies = [[call("resumen_gastos", {
+    periodo: "este_mes",
+    agrupar_por: "categoria",
+  })]];
+  const agent = mock(replies);
+  const step = (await agent.post(question)).body;
+  replies.push(say(
+    txt("Gastaste S/ 500. Puedes revisar el detalle."),
+    { tipo: "sugerencias", opciones: ["¿Y el mes pasado?"] },
+    { tipo: "resumen_gastos", id_llamada: step.llamadas[0].id_llamada },
+  ));
+  const { body } = await agent.post(
+    question,
+    round(
+      step,
+      result(step, {
+        totales: [{ moneda: "PEN", total: 42.25 }],
+        filas: [{
+          id: "comida",
+          nombre: "Comida",
+          color: null,
+          moneda: "PEN",
+          monto: 42.25,
+        }],
+      }),
+    ),
+  );
+  equals(body.bloques, [
+    txt("El gasto total fue de PEN 42.25."),
+    { tipo: "resumen_gastos", id_llamada: step.llamadas[0].id_llamada },
+    {
+      tipo: "sugerencias",
+      opciones: ["¿Y el mes pasado?", "Crear presupuesto para Comida"],
     },
   ]);
 });
