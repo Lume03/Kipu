@@ -1,0 +1,129 @@
+package com.kipu.app.feature.assistant
+
+import com.kipu.app.core.finance.domain.model.AccountId
+import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.core.finance.domain.model.Money
+import com.kipu.app.core.finance.domain.model.UserId
+import com.kipu.app.feature.accounts.domain.FakeFinancialInstrumentsRepository
+import com.kipu.app.feature.accounts.domain.model.Account
+import com.kipu.app.feature.accounts.domain.model.AccountPreset
+import com.kipu.app.feature.accounts.domain.model.AccountType
+import com.kipu.app.feature.accounts.domain.usecase.ObserveFinancialDashboard
+import com.kipu.app.feature.analytics.data.AnalyticsDao
+import com.kipu.app.feature.analytics.data.AnalyticsExpenseEntity
+import com.kipu.app.feature.analytics.data.AnalyticsIncomeEntity
+import com.kipu.app.feature.analytics.data.AnalyticsRepository
+import com.kipu.app.feature.analytics.domain.AnalyticsCalculator
+import com.kipu.app.feature.analytics.domain.AnalyticsFilters
+import com.kipu.app.feature.analytics.domain.AnalyticsPeriod
+import com.kipu.app.feature.assistant.data.*
+import com.kipu.app.feature.assistant.domain.AssistantToolExecutor
+import com.kipu.app.feature.budgets.domain.BudgetConsumptionReader
+import com.kipu.app.feature.budgets.domain.BudgetInterval
+import com.kipu.app.feature.budgets.domain.BudgetOutcome
+import com.kipu.app.feature.budgets.domain.BudgetPeriod
+import com.kipu.app.feature.budgets.domain.BudgetPeriodType
+import com.kipu.app.feature.budgets.domain.BudgetRepository
+import com.kipu.app.feature.budgets.domain.BudgetSchedule
+import com.kipu.app.feature.budgets.domain.BudgetScope
+import com.kipu.app.feature.budgets.domain.GetBudgetConsumption
+import com.kipu.app.feature.home.domain.NetWorthSummary
+import com.kipu.app.feature.home.domain.ObserveNetWorthSummary
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import java.time.LocalDate
+import java.time.Instant
+import java.time.ZoneId
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class AssistantToolExecutorTest {
+    private val today = LocalDate.of(2026, 11, 30)
+    private val zone = ZoneId.of("America/Lima")
+
+    @Test fun expensesAndCashFlowMatchAnalysisWithRefundsAndBothCurrencies() = runTest {
+        val period = AnalyticsPeriod(today.withDayOfMonth(1), today, zone)
+        val expense = AnalyticsExpenseEntity("EXPENSE", "ACTIVE", "SYNCED", "STANDARD", null,
+            1600, 110, "PEN", "food", "cash", null, null, period.fromMillis)
+        val dao = mockk<AnalyticsDao>()
+        every { dao.observeExpenses("owner", period.fromMillis, period.toExclusiveMillis) } returns flowOf(listOf(
+            expense,
+            expense.copy(currency = "USD", amountMinor = 501, refundedMinor = 0),
+            expense.copy(status = "VOIDED"),
+            expense.copy(type = "TRANSFER"),
+            expense.copy(operationKind = "CARD_PAYMENT"),
+        ))
+        every { dao.observeCategoryOptions("owner") } returns flowOf(emptyList())
+        every { dao.observeAccountOptions("owner") } returns flowOf(emptyList())
+        every { dao.observeCardOptions("owner") } returns flowOf(emptyList())
+        every { dao.observeMerchantOptions("owner") } returns flowOf(emptyList())
+        every { dao.observeIncomes("owner", period.fromMillis, period.toExclusiveMillis) } returns flowOf(listOf(
+            AnalyticsIncomeEntity("INCOME", "ACTIVE", "SYNCED", 2500L, "PEN", "cash", period.fromMillis),
+        ))
+        val analytics = AnalyticsRepository(dao)
+        val executor = AssistantToolExecutor(analytics, mockk(), mockk(), mockk(), mockk(), mockk(), mockk(),
+            mockk(), mockk(), mockk())
+        val screen = AnalyticsCalculator.calculate(period, today, AnalyticsFilters(),
+            analytics.observe("owner", period).first(), analytics.observeIncomes("owner", period).first())
+        val dateRange = AgentPeriod(period.start.toString(), today.toString())
+        val result = executor.execute("owner", AgentCall("call", "resumen_gastos", ToolArguments(
+            periodo = dateRange, agrupar_por = "categoria",
+        )), today, zone).data as AssistantToolData.Expenses
+        val totals = result.totales.associate { it.moneda to it.total.minorUnits }
+        assertEquals(mapOf("PEN" to 1490L, "USD" to 501L), totals)
+        assertEquals(screen.totals.mapKeys { it.key.name }.mapValues { it.value.minorUnits }, totals)
+        val cashFlow = executor.execute("owner", AgentCall("call", "flujo", ToolArguments(periodo = dateRange)),
+            today, zone).data as AssistantToolData.CashFlow
+        assertEquals(listOf(FlowTotal("PEN", AssistantMoney(2500), AssistantMoney(1490), AssistantMoney(1010)),
+            FlowTotal("USD", AssistantMoney(0), AssistantMoney(501), AssistantMoney(-501))), cashFlow.totales)
+    }
+
+    @Test fun balancesMatchOwnMoneyAndExcludeArchivedAndAffiliatedAccounts() = runTest {
+        val userId = UserId.generate()
+        val bank = Account(AccountId.generate(), userId, "Banco", AccountType.SAVINGS, Currency.PEN,
+            initialBalance = Money.zero(Currency.PEN), openedAt = Instant.EPOCH)
+        val affiliated = bank.copy(id = AccountId.generate(), alias = "Yape", type = AccountType.DIGITAL_WALLET,
+            preset = AccountPreset.YAPE, linkedAccountId = bank.id)
+        val archived = bank.copy(id = AccountId.generate(), alias = "Archivada", isArchived = true)
+        val repo = object : FakeFinancialInstrumentsRepository() {
+            override fun observeAccounts(activeOnly: Boolean) = flowOf(listOf(bank, affiliated, archived))
+            override fun observeAccountBalance(accountId: AccountId) =
+                flowOf(Money(if (accountId == bank.id) 64521 else 333, Currency.PEN))
+        }
+        val dashboard = ObserveFinancialDashboard(repo)
+        val worth = mockk<ObserveNetWorthSummary>()
+        every { worth(userId.value) } returns flowOf(NetWorthSummary.NoData)
+        val executor = AssistantToolExecutor(mockk(), mockk(), dashboard, worth, mockk(), mockk(), mockk(),
+            mockk(), mockk(), mockk())
+        val result = executor.execute(userId.value, AgentCall("call", "saldos", ToolArguments()), today, zone)
+            .data as AssistantToolData.Balances
+        assertEquals(listOf(AccountBalance(bank.id.value, bank.alias, "PEN", AssistantMoney(64521))), result.cuentas)
+        assertEquals(com.kipu.app.feature.accounts.presentation.dashboard.availableMoneyByCurrency(dashboard().first().liquidAccounts),
+            result.cuentas.associate { Currency.valueOf(it.moneda) to it.saldo.minorUnits })
+    }
+
+    @Test fun budgetUsesSamePeriodSnapshotAndConsumptionAsPlanning() = runTest {
+        val dateRange = BudgetInterval(today.withDayOfMonth(1), today.plusDays(1))
+        val periodScope = BudgetScope.Category("food")
+        val budget = com.kipu.app.feature.budgets.domain.Budget("budget", "owner", "Comida", BudgetScope.Total,
+            7500, "USD", BudgetSchedule.Recurring(BudgetPeriodType.MONTHLY), createdOn = dateRange.start)
+        val period = BudgetPeriod("period", budget.id, budget.ownerId, dateRange, 5000, periodScope)
+        val repo = mockk<BudgetRepository>()
+        coEvery { repo.listBudgets("owner") } returns listOf(budget)
+        coEvery { repo.getBudget("owner", budget.id) } returns budget
+        coEvery { repo.listPeriods("owner", budget.id) } returns listOf(period)
+        val reader = mockk<BudgetConsumptionReader>()
+        coEvery { reader.consumedMinor("owner", periodScope, "USD", dateRange, zone) } returns 2200
+        val consumption = GetBudgetConsumption(repo, reader)
+        val result = AssistantToolExecutor(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(),
+            mockk(), repo, consumption).execute("owner", AgentCall("call", "presupuestos", ToolArguments()), today, zone)
+            .data as AssistantToolData.Budgets
+        val screen = consumption.current("owner", budget.id, today, zone) as BudgetOutcome.Success
+        assertEquals(5000L, result.presupuestos.single().limite.minorUnits)
+        assertEquals(screen.value.consumption.consumedMinor, result.presupuestos.single().consumido.minorUnits)
+    }
+}

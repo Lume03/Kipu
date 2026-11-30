@@ -1,7 +1,8 @@
 # Artículos de ayuda de Kipu IA
 
 Guarda un archivo UTF-8 por tarea. El servidor carga los archivos `.md` al
-iniciar y omite este README. Usa un `id` único y estable, un `titulo`, una
+iniciar según el listado en [help.ts](../help.ts). Añade el nombre de cada
+archivo nuevo a ese listado. Usa un `id` único y estable, un `titulo`, una
 `ruta_destino` de [la lista de destinos](../routes.ts) y entre 1 y 20
 `palabras_clave` en una lista entre corchetes o en líneas indentadas con guion.
 Usa como máximo 10 pasos consecutivos de una línea y hasta 250 caracteres cada

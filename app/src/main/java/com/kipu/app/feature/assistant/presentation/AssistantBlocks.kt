@@ -63,6 +63,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -629,7 +632,7 @@ private fun HelpCard(help: AssistantBlock.Help, enabled: Boolean, onOpenRoute: (
                 Box(Modifier.size(28.dp).background(colors.incomeBg, CircleShape), contentAlignment = Alignment.Center) {
                     Text("${index + 1}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = colors.primaryDeep)
                 }
-                Text(step, style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
+                Text(helpStepText(step), style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
                     modifier = Modifier.weight(1f).padding(top = 4.dp))
             }
         }
@@ -646,6 +649,18 @@ private fun HelpCard(help: AssistantBlock.Help, enabled: Boolean, onOpenRoute: (
             )
         }
     }
+}
+
+private val helpEmphasis = Regex("""\*\*([^*]+)\*\*""")
+
+private fun helpStepText(step: String) = buildAnnotatedString {
+    var offset = 0
+    for (match in helpEmphasis.findAll(step)) {
+        append(step.substring(offset, match.range.first))
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(match.groupValues[1]) }
+        offset = match.range.last + 1
+    }
+    append(step.substring(offset))
 }
 
 @Composable

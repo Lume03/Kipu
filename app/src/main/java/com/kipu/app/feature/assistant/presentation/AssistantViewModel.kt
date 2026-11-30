@@ -400,7 +400,8 @@ class AssistantViewModel @Inject constructor(
             }
         }.filter { validAgentText(it, 180) }.take(8)
         val text = row.text.replace(Regex("[\\r\\n]+"), " ").limit(1200).trim()
-        return text.takeIf(String::isNotBlank)?.let { AgentMessage(row.role, it, summaries.takeIf { it.isNotEmpty() }) }
+        val conversationText = text.takeIf { validAgentText(it, 1200) } ?: summaries.firstOrNull()
+        return conversationText?.let { AgentMessage(row.role, it, summaries.takeIf { it.isNotEmpty() }) }
     }
 
     private fun message(id: String, conversation: String, role: String, text: String, status: String) =

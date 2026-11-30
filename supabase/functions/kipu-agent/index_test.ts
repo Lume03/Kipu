@@ -1,6 +1,19 @@
 import { parseRequest, parseResults, resolvePeriod } from "./contract.ts";
-import { loadHelp } from "./help.ts";
+import { helpArticles, loadHelp } from "./help.ts";
 import { createKipuAgentHandler } from "./index.ts";
+
+Deno.test("the deployed help manifest covers every bundled article", async () => {
+  const files = [];
+  for await (const entry of Deno.readDir(new URL("./help/", import.meta.url))) {
+    if (
+      entry.isFile && entry.name.endsWith(".md") && entry.name !== "README.md"
+    ) {
+      files.push(entry.name.slice(0, -3));
+    }
+  }
+  equals([...helpArticles].sort(), files.sort());
+  equals((await loadHelp()).length, files.length);
+});
 
 function assert(value: unknown): asserts value {
   if (!value) throw new Error("Assertion failed");
@@ -360,7 +373,7 @@ Deno.test("three rounds preserve prior result IDs and force function calling off
   equals((agent.requests[3].contents as unknown[]).length, 7);
   equals(agent.actions, ["consume", "retry", "retry", "retry"]);
   await agent.post("¿Cuánto queda?");
-  equals(agent.actions.at(-1), "consume");
+  equals(agent.actions[4], "consume");
 });
 
 Deno.test("GET, consent, body validation and shared quota keep their HTTP conventions", async () => {
@@ -433,6 +446,35 @@ Deno.test("removes unsupported numbers, scales and percentages and caps prose at
   ]);
 });
 
+Deno.test("does not relay a claimed write when no valid proposal was returned", async () => {
+  const agent = mock([
+    say(txt("Registré tu gasto en comida con Cuenta BCP.")),
+    say(txt("He guardado el movimiento. ¿En qué cuenta fue?")),
+  ]);
+  const first = await agent.post("Gasté 12 soles en comida con Cuenta BCP");
+  equals(first.body.bloques, [
+    txt("No pude completar la consulta. ¿Puedes darme más detalles?"),
+  ]);
+  const second = await agent.post("Gasté 12 soles en comida");
+  equals(second.body.bloques, [txt("¿En qué cuenta fue?")]);
+});
+
+Deno.test("retries malformed Gemini output once without charging another monthly turn", async () => {
+  const malformed = [{ text: "Aquí está la propuesta" }];
+  const recovered = mock([
+    malformed,
+    say(txt("¿Qué monto quieres registrar?")),
+  ]);
+  const success = await recovered.post("Quiero registrar un gasto");
+  equals(success.body.bloques, [txt("¿Qué monto quieres registrar?")]);
+  equals(recovered.actions, ["consume", "retry"]);
+
+  const failed = mock([malformed, malformed]);
+  const error = await failed.post("Quiero registrar un gasto");
+  equals(error.body.code, "INVALID_MODEL_OUTPUT");
+  equals(failed.actions, ["consume", "retry"]);
+});
+
 Deno.test("trusted help is executed on the server and the model cannot rewrite the steps or route", async () => {
   const articles = await loadHelp();
   assert(articles.length >= 2);
@@ -482,6 +524,27 @@ Deno.test("trusted help is executed on the server and the model cannot rewrite t
 });
 
 const common = { confianza: 0.9 };
+
+Deno.test("includes the sole consulted help article when the model omits its block", async () => {
+  const articles = await loadHelp();
+  const article = articles.find(({ id }) => id === "registrar-tarjeta-debito");
+  assert(article);
+  const agent = mock([
+    [call("ayuda_app", { tema: article.id })],
+    say(txt("Abre la pantalla de cuentas.")),
+  ], { articles });
+  const { body } = await agent.post("¿Cómo agrego una tarjeta de débito?");
+  equals(body.bloques, [
+    txt("Abre la pantalla de cuentas."),
+    {
+      tipo: "pasos_ayuda",
+      articulo_id: article.id,
+      pasos: article.pasos,
+      ruta_destino: article.ruta_destino,
+    },
+  ]);
+});
+
 const transfer = {
   monto: 200,
   cuenta_origen: "BCP",

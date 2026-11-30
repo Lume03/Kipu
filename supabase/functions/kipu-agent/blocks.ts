@@ -132,7 +132,7 @@ function existingProposal(block: Block, input: Input, results: ToolResult[]) {
     fields[key] = block[key];
   }
   for (const key of optionalFields as (keyof typeof valid)[]) {
-    if (!Object.hasOwn(block, key)) continue;
+    if (block[key] == null) continue;
     if (!valid[key](block[key])) return null;
     fields[key] = block[key];
   }
@@ -164,12 +164,24 @@ function actionProposal(block: Block, input: Input, results: ToolResult[]) {
     : null;
 }
 
+function helpBlock(item: Article): Block {
+  return {
+    tipo: "pasos_ayuda",
+    articulo_id: item.id,
+    pasos: item.pasos,
+    ruta_destino: item.ruta_destino,
+  };
+}
+
 const numericTokens =
   /[+\-−]?\p{Nd}+(?:(?:[.,]\p{Nd}+)|(?:[ \u00a0\u202f]\p{Nd}{3}(?!\p{Nd})))*(?:\s?[%‰]|\s?(?:k|mm?|mn)(?!\p{L})|e[+-]?\p{Nd}+)?/giu;
 const scaleWords =
   /\b(?:mil|millon(?:es)?|billon(?:es)?|trillon(?:es)?|centenas?|docenas?|decenas?|por ciento|por mil)\b/;
 const numberWords =
   /\b(?:cero|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieci\w+|veinti?\w*|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien(?:to(?:s)?)?|[a-z]+cient[oa]s|medio|media|mitad|doble|triple|cuadruple)\b/;
+// The server never changes financial records. Only the phone can confirm a proposal.
+const claimsWrite =
+  /(?:^|\s)(?:registré|guardé|creé|anoté|agregué|añadí|actualicé|modifiqué|cambié|recategoricé|anulé|eliminé|archivé|cerré|pagué|aporté|resolví)(?=\s|[.,!?:;]|$)|\b(?:he|hemos) (?:registrado|guardado|creado|anotado|agregado|añadido|actualizado|modificado|cambiado|recategorizado|anulado|eliminado|archivado|cerrado|pagado|aportado|resuelto)\b/iu;
 
 function normalizeNumber(token: string) {
   const normalized = token.replace(/[ \u00a0\u202f+]/g, "").replace("−", "-");
@@ -270,7 +282,10 @@ export function responseBlocks(
   for (const block of candidates) {
     const { tipo } = block;
     if (tipo === "texto" && grounded(block.texto, 500) && remaining > 0) {
-      const sentences = [...segmenter.segment(block.texto)].slice(0, remaining);
+      const sentences = [...segmenter.segment(block.texto)]
+        .filter(({ segment }) => !claimsWrite.test(segment))
+        .slice(0, remaining);
+      if (sentences.length === 0) continue;
       remaining -= sentences.length;
       output.push({
         tipo,
@@ -303,14 +318,7 @@ export function responseBlocks(
       }
     } else if (tipo === "pasos_ayuda") {
       const item = articles.find(({ id }) => id === block.articulo_id);
-      if (item) {
-        output.push({
-          tipo,
-          articulo_id: item.id,
-          pasos: item.pasos,
-          ruta_destino: item.ruta_destino,
-        });
-      }
+      if (item) output.push(helpBlock(item));
     } else if (tipo === "sugerencias" && Array.isArray(block.opciones)) {
       const opciones = [
         ...new Set(block.opciones.filter((option) => grounded(option, 70))),
@@ -332,6 +340,20 @@ export function responseBlocks(
       },
       ...output.filter(({ tipo }) => tipo !== "texto"),
     ];
+  }
+  if (candidates.some(({ tipo }) => tipo === "propuesta_accion")) {
+    return [
+      {
+        tipo: "texto",
+        texto: "No pude preparar la propuesta. ¿Puedes darme más detalles?",
+      },
+      ...output.filter(({ tipo }) => tipo !== "texto"),
+    ];
+  }
+  if (
+    articles.length === 1 && !output.some(({ tipo }) => tipo === "pasos_ayuda")
+  ) {
+    output.push(helpBlock(articles[0]));
   }
   if (!output.some(({ tipo }) => tipo === "texto")) {
     output.unshift({

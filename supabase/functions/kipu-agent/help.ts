@@ -51,17 +51,45 @@ function article(markdown: string): Article | null {
   };
 }
 
+// The deployed Edge Runtime allows direct bundled asset reads but has no readdir.
+export const helpArticles = [
+  "alias-comercios",
+  "analisis",
+  "anular-movimiento",
+  "aportar-meta",
+  "calendario",
+  "cambiar-categoria-movimiento",
+  "captura-notificaciones",
+  "categorias",
+  "compra-en-cuotas",
+  "crear-cuenta",
+  "crear-meta",
+  "crear-presupuesto",
+  "crear-suscripcion",
+  "exportar-borrar-datos",
+  "importar-estado-cuenta",
+  "notificaciones",
+  "pagar-tarjeta",
+  "planes-premium",
+  "proximos-vencimientos",
+  "recordar-categoria-comercio",
+  "registrar-deuda",
+  "registrar-movimiento",
+  "registrar-por-texto",
+  "registrar-por-voz",
+  "registrar-tarjeta-credito",
+  "registrar-tarjeta-debito",
+  "registrar-tarjeta",
+  "tema-perfil",
+  "transferir-entre-cuentas",
+] as const;
+
 export async function loadHelp(
   directory = new URL("./help/", import.meta.url),
 ) {
   const articles = new Map<string, Article>();
-  const files: string[] = [];
-  for await (const entry of Deno.readDir(directory)) {
-    if (
-      entry.isFile && entry.name !== "README.md" && entry.name.endsWith(".md")
-    ) files.push(entry.name);
-  }
-  for (const file of files.sort()) {
+  for (const id of helpArticles) {
+    const file = id + ".md";
     const value = article(
       await Deno.readTextFile(new URL(encodeURIComponent(file), directory)),
     );
