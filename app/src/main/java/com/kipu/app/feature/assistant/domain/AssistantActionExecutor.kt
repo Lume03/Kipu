@@ -8,22 +8,21 @@ import com.kipu.app.core.finance.domain.model.AccountId
 import com.kipu.app.core.finance.domain.model.CardId
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
-import com.kipu.app.core.finance.domain.model.MovementId
 import com.kipu.app.core.finance.domain.model.OperationId
 import com.kipu.app.core.navigation.ActionDraft
 import com.kipu.app.core.navigation.ActionDraftHandoff
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.accounts.domain.usecase.PayCreditCard
-import com.kipu.app.feature.assistant.data.AssistantAction
-import com.kipu.app.feature.assistant.data.CreationKind
+import com.kipu.app.feature.accounts.domain.usecase.ObserveFinancialDashboard
+import com.kipu.app.feature.assistant.data.*
 import com.kipu.app.feature.budgets.domain.BudgetOutcome
 import com.kipu.app.feature.budgets.domain.BudgetRepository
 import com.kipu.app.feature.budgets.domain.FinishBudget
+import com.kipu.app.feature.budgets.presentation.BudgetCategoryOptionsSource
 import com.kipu.app.feature.capture.domain.ExpectedPaymentStatus
 import com.kipu.app.feature.capture.domain.ExpectedPaymentStore
-import com.kipu.app.feature.categories.domain.model.CategoryId
-import com.kipu.app.feature.categories.domain.usecase.UpdateMovementClassification
+import com.kipu.app.feature.goals.domain.GoalProgressCalculator
 import com.kipu.app.feature.goals.domain.GoalRepository
 import com.kipu.app.feature.goals.domain.model.GoalCommandResult
 import com.kipu.app.feature.goals.domain.model.GoalStatus
@@ -34,13 +33,18 @@ import com.kipu.app.feature.movements.data.TextMovementWriteIssue
 import com.kipu.app.feature.movements.data.toProposal
 import com.kipu.app.feature.movements.domain.ActionProposal
 import com.kipu.app.feature.movements.domain.LocalRuleParser
+import com.kipu.app.feature.movements.domain.LocalActionExtractor
+import com.kipu.app.feature.movements.domain.LocalIntent
+import com.kipu.app.feature.movements.domain.DraftCategory
 import com.kipu.app.feature.movements.domain.MovementMaintenanceRepository
 import com.kipu.app.feature.movements.domain.MovementRepository
 import com.kipu.app.feature.movements.domain.PrefilledMovementDraft
 import com.kipu.app.feature.movements.domain.UnsupportedActionReason
 import com.kipu.app.feature.movements.domain.VoidTransaction
+import com.kipu.app.feature.movements.domain.ReviseTransaction
 import com.kipu.app.feature.movements.domain.model.MovementMutationResult
 import com.kipu.app.feature.movements.domain.model.MovementRevisionCommand
+import com.kipu.app.feature.movements.domain.model.MovementRevisionHead
 import com.kipu.app.feature.movements.domain.model.MovementSource
 import com.kipu.app.feature.movements.domain.model.TransactionStatus
 import com.kipu.app.feature.recurrences.domain.ResolveExpectedPayment
@@ -49,6 +53,8 @@ import com.kipu.app.navigation.debtOpeningDraftRoute
 import com.kipu.app.navigation.goalCreateDraftRoute
 import com.kipu.app.navigation.recurrenceCreateDraftRoute
 import java.time.LocalDate
+import java.time.Instant
+import java.time.ZoneId
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -66,6 +72,31 @@ enum class AssistantActionError(@StringRes val messageRes: Int) {
     PLAN_LIMIT(R.string.assistant_action_plan_limit),
     INTERRUPTED(R.string.assistant_action_interrupted),
     REJECTED(R.string.assistant_action_rejected),
+    CURRENCY(R.string.assistant_action_currency),
+}
+
+internal fun AssistantAction.targetTool(): String? = when (this) {
+    is AssistantAction.Creation -> null
+    is AssistantAction.VoidMovement, is AssistantAction.Recategorize -> "buscar_movimientos"
+    is AssistantAction.Contribute, is AssistantAction.ArchiveGoal, is AssistantAction.DeleteGoal -> "metas"
+    is AssistantAction.PayCard -> "saldos"
+    is AssistantAction.ResolvePayment -> "proximos_pagos"
+    is AssistantAction.CloseBudget -> "presupuestos"
+}
+
+internal fun AssistantBlock.Proposal.confirmBlocker(phrase: String): AssistantActionError? {
+    if (action is AssistantAction.Creation) return null
+    val target = review ?: return AssistantActionError.INCOMPLETE
+    if (action is AssistantAction.Contribute || action is AssistantAction.PayCard) {
+        if (LocalRuleParser().explicitCurrency(phrase)?.name?.let { it != target.currency } == true) {
+            return AssistantActionError.CURRENCY
+        }
+        if (target.accountId == null || action is AssistantAction.PayCard && action.amount == null) {
+            return AssistantActionError.INCOMPLETE
+        }
+    }
+    if (action is AssistantAction.ResolvePayment && (target.amountMinor ?: 0) <= 0) return AssistantActionError.INCOMPLETE
+    return null
 }
 
 class AssistantActionExecutor @Inject constructor(
@@ -77,18 +108,100 @@ class AssistantActionExecutor @Inject constructor(
     private val movements: MovementRepository,
     private val maintenance: MovementMaintenanceRepository,
     private val void: VoidTransaction,
-    private val classify: UpdateMovementClassification,
+    private val revise: ReviseTransaction,
     private val goals: GoalRepository,
     private val payCard: PayCreditCard,
     private val expected: ExpectedPaymentStore,
     private val resolvePayment: ResolveExpectedPayment,
     private val budgets: BudgetRepository,
     private val finishBudget: FinishBudget,
+    private val dashboard: ObserveFinancialDashboard,
+    private val budgetCategories: BudgetCategoryOptionsSource,
 ) {
-    fun supports(action: AssistantAction): Boolean = action !is AssistantAction.PauseBudget
+    internal suspend fun prepareReview(
+        owner: String,
+        action: AssistantAction,
+        snapshots: List<ToolSnapshot>,
+    ): ProposalReview? {
+        val data = snapshots.map { it.data }
+        return try {
+            requireOwner(owner)
+            when (action) {
+                is AssistantAction.Creation -> null
+                is AssistantAction.VoidMovement -> movementReview(owner, action.movementId, data)
+                is AssistantAction.Recategorize -> {
+                    val category = drafts.loadContext(owner).categories.singleOrNull { it.id == action.categoryId }
+                    movementReview(owner, action.movementId, data)?.copy(categoryName = category?.name)
+                        ?.takeIf { category != null }
+                }
+                is AssistantAction.Contribute -> goalReview(owner, action.goalId, action.accountId, data)
+                is AssistantAction.ArchiveGoal -> goalReview(owner, action.goalId, null, data)
+                is AssistantAction.DeleteGoal -> goalReview(owner, action.goalId, null, data)
+                is AssistantAction.PayCard -> {
+                    val card = data.filterIsInstance<AssistantToolData.Balances>().flatMap { it.tarjetas }
+                        .filter { it.id == action.cardId }.distinct().singleOrNull() ?: return null
+                    val current = dashboard().first().creditCards.singleOrNull {
+                        it.card.id.value == card.id && it.card.userId.value == owner && !it.card.isArchived
+                    } ?: return null
+                    if (current.debt.minorUnits != card.deuda.minorUnits || current.debt.currency.name != card.moneda) return null
+                    val account = action.accountId?.let { id -> drafts.loadContext(owner).accounts.singleOrNull { it.id == id } }
+                    ProposalReview(card.nombre, card.moneda, card.deuda.minorUnits, accountId = account?.id,
+                        accountName = account?.name, effectiveDate = LocalDate.now(LIMA_BUSINESS_ZONE).toString())
+                }
+                is AssistantAction.ResolvePayment -> {
+                    val row = data.filterIsInstance<AssistantToolData.Payments>().flatMap { it.pagos }
+                        .filter { it.id == action.paymentId && it.tipo == "pago_esperado" }.distinct().singleOrNull() ?: return null
+                    val payment = expected.get(owner, row.id)?.takeIf { it.status == ExpectedPaymentStatus.EXPECTED } ?: return null
+                    if (row.monto?.minorUnits != payment.expectedAmountMinor || row.moneda != payment.currency ||
+                        row.fecha != payment.dueDate.toString()) return null
+                    ProposalReview(row.nombre, row.moneda, row.monto?.minorUnits, row.fecha,
+                        effectiveDate = minOf(payment.dueDate, LocalDate.now(LIMA_BUSINESS_ZONE)).toString())
+                }
+                is AssistantAction.CloseBudget -> {
+                    val row = data.filterIsInstance<AssistantToolData.Budgets>().flatMap { it.presupuestos }
+                        .filter { it.id == action.budgetId }.distinct().singleOrNull() ?: return null
+                    ProposalReview(row.nombre, row.moneda, row.limite.minorUnits, row.hasta)
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
 
-    suspend fun confirm(owner: String, action: AssistantAction, phrase: String, operationId: String): AssistantActionResult =
+    private suspend fun movementReview(owner: String, id: String, data: List<AssistantToolData>): ProposalReview? {
+        val row = data.filterIsInstance<AssistantToolData.Movements>().flatMap { it.movimientos }
+            .filter { it.id == id }.distinct().singleOrNull() ?: return null
+        val head = maintenance.getRevisionHead(owner, id) ?: return null
+        return ProposalReview(row.nombre, row.moneda, row.monto.minorUnits, row.fecha, head.commandBaseRevision)
+            .takeIf { head.matches(it) }
+    }
+
+    private fun MovementRevisionHead.matches(review: ProposalReview): Boolean {
+        val day = Instant.ofEpochMilli(payload.occurredAt).atZone(ZoneId.systemDefault()).toLocalDate()
+        return commandBaseRevision == review.revision && payload.amountMinor == review.amountMinor &&
+            payload.currency == review.currency && day.toString() == review.date
+    }
+
+    private suspend fun goalReview(owner: String, id: String, accountId: String?, data: List<AssistantToolData>): ProposalReview? {
+        val row = data.filterIsInstance<AssistantToolData.Goals>().flatMap { it.metas }
+            .filter { it.id == id }.distinct().singleOrNull() ?: return null
+        val goal = goals.observeGoal(owner, id).first() ?: return null
+        val progress = GoalProgressCalculator.calculate(goal, goals.observeEvents(owner, id).first())
+        if (progress.target.minorUnits != row.objetivo.minorUnits || goal.currency.name != row.moneda ||
+            progress.reserved.minorUnits != row.ahorrado.minorUnits) return null
+        val source = accountId ?: goal.linkedAccountId
+        val account = source?.let { goals.observeBackingAccounts(owner).first().singleOrNull { it.id == source } }
+        return ProposalReview(row.nombre, row.moneda, goal.target.minorUnits, goal.targetDate?.toString(), goal.revision,
+            accountId = account?.id, accountName = account?.name, progressMinor = progress.reserved.minorUnits)
+    }
+
+    suspend fun confirm(
+        owner: String, action: AssistantAction, phrase: String, operationId: String, review: ProposalReview?,
+    ): AssistantActionResult =
         guarded(owner) {
+            if (action !is AssistantAction.Creation && review == null) reject(AssistantActionError.INCOMPLETE)
             when (action) {
                 is AssistantAction.Creation -> when (val proposal = creation(owner, action, phrase)) {
                     is ActionProposal.Movements -> {
@@ -105,40 +218,53 @@ class AssistantActionExecutor @Inject constructor(
                 is AssistantAction.VoidMovement -> {
                     movement(owner, action.movementId)
                     val head = maintenance.getRevisionHead(owner, action.movementId) ?: changed()
+                    if (review == null || !head.matches(review)) changed()
                     requireOwner(owner)
-                    if (void(owner, MovementRevisionCommand.Void(
+                    void(owner, MovementRevisionCommand.Void(
                             idempotencyKey = operationId, transactionId = action.movementId,
                             expectedRevision = head.commandBaseRevision,
-                        )) !is MovementMutationResult.Success) reject()
-                    AssistantActionResult.Done
+                        )).accepted()
                 }
                 is AssistantAction.Recategorize -> {
                     val movement = movement(owner, action.movementId)
                     if (drafts.loadContext(owner).categories.none {
                             it.id == action.categoryId && (it.type == null || it.type == movement.type)
                         }) changed()
-                    val current = classify(MovementId(movement.id)).first()
+                    val head = maintenance.getRevisionHead(owner, movement.id) ?: changed()
+                    if (review == null || !head.matches(review) || head.payload.categoryId == action.categoryId) changed()
                     requireOwner(owner)
-                    classify.assignClassification(
-                        MovementId(movement.id), CategoryId(action.categoryId), current?.merchantId,
-                        current?.merchantProvisionalText,
-                    ).getOrThrow()
-                    AssistantActionResult.Done
+                    val result = revise(owner, MovementRevisionCommand.Revise(
+                        operationId, movement.id, head.commandBaseRevision, head.payload.copy(categoryId = action.categoryId),
+                    ))
+                    if (result is MovementMutationResult.Success && result.head.payload.categoryId != action.categoryId) reject()
+                    result.accepted()
                 }
                 is AssistantAction.Contribute -> {
                     val goal = goals.observeGoal(owner, action.goalId).first() ?: changed()
                     if (goal.status == GoalStatus.LOCKED_BY_PLAN) reject(AssistantActionError.PLAN_LIMIT)
+                    requireCurrency(phrase, goal.currency)
                     val account = action.accountId ?: goal.linkedAccountId ?: reject(AssistantActionError.INCOMPLETE)
+                    val progress = GoalProgressCalculator.calculate(goal, goals.observeEvents(owner, goal.id).first())
+                    if (review == null || goal.revision != review.revision || goal.currency.name != review.currency ||
+                        goal.target.minorUnits != review.amountMinor || goal.targetDate?.toString() != review.date ||
+                        progress.reserved.minorUnits != review.progressMinor || account != review.accountId) changed()
                     if (goals.observeBackingAccounts(owner).first().none { it.id == account && it.currency == goal.currency }) changed()
                     requireOwner(owner)
                     goals.reserveGoalFunds(owner, goal.id, Money(action.amount.minorUnits, goal.currency), account).accepted()
                 }
                 is AssistantAction.PayCard -> {
                     val card = card(owner, action.cardId)
+                    requireCurrency(phrase, card.currency)
                     val source = action.accountId ?: return@guarded AssistantActionResult.Navigate(cardRoute(owner, action))
                     val amount = action.amount ?: return@guarded AssistantActionResult.Navigate(cardRoute(owner, action))
                     val context = drafts.loadContext(owner)
                     if (context.accounts.none { it.id == source && !it.isCredit && it.currency == card.currency }) changed()
+                    val debt = dashboard().first().creditCards.singleOrNull {
+                        it.card.id.value == card.id && it.card.userId.value == owner && !it.card.isArchived
+                    }?.debt ?: changed()
+                    val today = LocalDate.now(LIMA_BUSINESS_ZONE)
+                    if (review == null || debt.minorUnits != review.amountMinor || card.currency.name != review.currency ||
+                        source != review.accountId || today.toString() != review.effectiveDate) changed()
                     requireOwner(owner)
                     payCard(CardId(card.id), AccountId(source), Money(amount.minorUnits, card.currency),
                         operationId = OperationId(operationId)).getOrThrow()
@@ -147,19 +273,24 @@ class AssistantActionExecutor @Inject constructor(
                 is AssistantAction.ResolvePayment -> {
                     val payment = expected.get(owner, action.paymentId)?.takeIf { it.status == ExpectedPaymentStatus.EXPECTED }
                         ?: changed()
+                    if (review == null || payment.expectedAmountMinor != review.amountMinor || payment.currency != review.currency ||
+                        payment.dueDate.toString() != review.date) changed()
                     val amount = payment.expectedAmountMinor?.takeIf { it > 0 }
                         ?: reject(AssistantActionError.INCOMPLETE)
+                    val date = review.effectiveDate?.let(LocalDate::parse) ?: changed()
                     requireOwner(owner)
-                    resolvePayment(owner, payment, amount, minOf(payment.dueDate, LocalDate.now(LIMA_BUSINESS_ZONE)))
+                    resolvePayment(owner, payment, amount, date)
                     AssistantActionResult.Done
                 }
                 is AssistantAction.ArchiveGoal -> {
                     val goal = goals.observeGoal(owner, action.goalId).first() ?: changed()
+                    if (goal.revision != review?.revision) changed()
                     requireOwner(owner)
                     goals.archiveGoal(owner, goal.id, goal.revision).accepted()
                 }
                 is AssistantAction.DeleteGoal -> {
                     val goal = goals.observeGoal(owner, action.goalId).first() ?: changed()
+                    if (goal.revision != review?.revision) changed()
                     requireOwner(owner)
                     goals.deleteEmptyGoal(owner, goal.id, goal.revision).accepted()
                 }
@@ -169,7 +300,6 @@ class AssistantActionExecutor @Inject constructor(
                     if (finishBudget(owner, action.budgetId) !is BudgetOutcome.Success) reject()
                     AssistantActionResult.Done
                 }
-                is AssistantAction.PauseBudget -> reject()
             }
         }
 
@@ -201,14 +331,18 @@ class AssistantActionExecutor @Inject constructor(
                 "calendar/recurrence/${Uri.encode(payment.recurrenceId)}"
             }
             is AssistantAction.CloseBudget -> budgetRoute(owner, action.budgetId)
-            is AssistantAction.PauseBudget -> reject()
         }
         requireOwner(owner)
         AssistantActionResult.Navigate(route)
     }
 
     private suspend fun creation(owner: String, action: AssistantAction.Creation, phrase: String): ActionProposal? {
-        val context = drafts.loadContext(owner)
+        val movementContext = drafts.loadContext(owner)
+        val context = if (action.kind == CreationKind.BUDGET) {
+            movementContext.copy(categories = budgetCategories.observe(owner).first().map {
+                DraftCategory(it.id, it.name, parentId = it.parentId, parentName = it.parentName)
+            })
+        } else movementContext
         val currency = parser.explicitCurrency(phrase) ?: Currency.PEN
         val accounts = context.accounts.filter { it.currency == currency }
         if (action.kind == CreationKind.MOVEMENTS) {
@@ -217,8 +351,13 @@ class AssistantActionExecutor @Inject constructor(
                 emptyList(), action.payload.movimientos.orEmpty(),
             ))
         }
-        return action.payload.toProposal(ActionProposal.Unsupported(UnsupportedActionReason.NO_ACTION),
-            context, accounts, currency, phrase)
+        val local = when (action.kind) {
+            CreationKind.BUDGET -> LocalActionExtractor.extract(LocalIntent.PRESUPUESTO, phrase, context, parser, currency)
+            CreationKind.SUBSCRIPTION -> LocalActionExtractor.extract(LocalIntent.SUSCRIPCION, phrase, context, parser, currency)
+            else -> ActionProposal.Unsupported(UnsupportedActionReason.NO_ACTION)
+        }
+        val draftCurrency = (local as? ActionProposal.Draft)?.currency ?: currency
+        return action.payload.toProposal(local, context, context.accounts.filter { it.currency == draftCurrency }, draftCurrency, phrase)
     }
 
     private fun creationRoute(owner: String, proposal: ActionProposal.Draft): String {
@@ -269,6 +408,16 @@ class AssistantActionExecutor @Inject constructor(
         is GoalCommandResult.Applied, is GoalCommandResult.Duplicate, is GoalCommandResult.Retryable -> AssistantActionResult.Done
         is GoalCommandResult.Conflict -> changed()
         is GoalCommandResult.Rejected -> reject(if ("PLAN" in code || "LIMIT" in code) AssistantActionError.PLAN_LIMIT else AssistantActionError.REJECTED)
+    }
+
+    private fun MovementMutationResult.accepted(): AssistantActionResult = when (this) {
+        is MovementMutationResult.Success -> AssistantActionResult.Done
+        is MovementMutationResult.Conflict -> changed()
+        is MovementMutationResult.Rejected -> reject()
+    }
+
+    private fun requireCurrency(phrase: String, currency: Currency) {
+        if (parser.explicitCurrency(phrase)?.let { it != currency } == true) reject(AssistantActionError.CURRENCY)
     }
 
     private fun requireOwner(owner: String) {

@@ -71,6 +71,9 @@ class AssistantViewModelTest {
             val record = MutableStateFlow<List<AssistantMessageEntity>>(emptyList())
             every { history.list(owner) } returns flowOf(listOf(chat))
             every { history.open(owner, chat.id) } returns record
+            coEvery { history.recentContext(owner, chat.id, any()) } coAnswers {
+                record.value.filter { it.id != thirdArg<String>() && it.status in setOf("ready", "action_done") }.takeLast(11)
+            }
             coEvery { history.create(owner, any(), chat.origin) } returns chat
             coEvery { history.get(owner, chat.id) } returns chat
             coEvery { history.append(owner, any()) } coAnswers { record.value += secondArg<AssistantMessageEntity>() }
@@ -92,13 +95,17 @@ class AssistantViewModelTest {
                 """{"tipo":"propuesta_accion","accion":"anular_movimiento","movimiento_id":"movement","resumen":"Anular gasto"}"""
             )
             val requests = mutableListOf<List<AgentMessage>>()
+            val snapshot = ToolSnapshot("lookup", "buscar_movimientos", AssistantToolData.Movements(
+                listOf(Movement("movement", "Taxi QA", "2026-11-30", "gasto", "PEN", AssistantMoney(300))),
+            ))
+            val reviewed = ProposalReview("Taxi QA", "PEN", 300, "2026-11-30", 1)
             coEvery { agent.turn(owner, AssistantOrigin.MOVIMIENTOS, capture(requests), null, any()) } returns
-                AssistantTurn.Answer(listOf(raw), emptyList(), AssistantQuota(1, 20))
+                AssistantTurn.Answer(listOf(raw), listOf(snapshot), AssistantQuota(1, 20))
             val actions = mockk<AssistantActionExecutor>()
-            every { actions.supports(any()) } returns true
+            coEvery { actions.prepareReview(owner, AssistantAction.VoidMovement("movement"), listOf(snapshot)) } returns reviewed
             coEvery { actions.editRoute(owner, AssistantAction.VoidMovement("movement"), "Ver gastos") } returns
                 AssistantActionResult.Navigate("movements/editor/movement")
-            coEvery { actions.confirm(owner, AssistantAction.VoidMovement("movement"), "Ver gastos", any()) } returns AssistantActionResult.Done
+            coEvery { actions.confirm(owner, AssistantAction.VoidMovement("movement"), "Ver gastos", any(), reviewed) } returns AssistantActionResult.Done
             val context = mockk<Context>()
             val vm = AssistantViewModel(SavedStateHandle(mapOf(AssistantViewModel.ARG_ORIGIN to chat.origin)),
                 context, coordinator, agent, history, actions)
@@ -116,6 +123,7 @@ class AssistantViewModelTest {
             runCurrent()
             assertEquals(listOf(AssistantRole.USER, AssistantRole.ASSISTANT), vm.state.value.messages.map { it.role })
             val id = AssistantProposalId(vm.state.value.messages.last().id, 0)
+            assertEquals(listOf(snapshot), agentJson.decodeFromString<List<ToolSnapshot>>(record.value.last().toolResultsJson))
             assertEquals(AssistantProposalState.Idle, vm.state.value.proposals[id])
             vm.editAction(id)
             runCurrent()
@@ -127,12 +135,13 @@ class AssistantViewModelTest {
             vm.confirmAction(id)
             runCurrent()
             assertEquals(AssistantProposalState.Done, vm.state.value.proposals[id])
-            coVerify(exactly = 1) { actions.confirm(owner, any(), any(), id.messageId) }
+            coVerify(exactly = 1) { actions.confirm(owner, any(), any(), id.messageId, reviewed) }
             vm.newConversation()
             assertNull(vm.state.value.conversationId)
             vm.openConversation(chat.id)
             runCurrent()
             assertEquals(AssistantProposalState.Done, vm.state.value.proposals[id])
+            assertEquals(reviewed, (vm.state.value.messages.last().blocks.single() as AssistantBlock.Proposal).review)
             vm.sendText("¿Cuál era?")
             runCurrent()
             assertEquals(AgentMessage("asistente", "Anular gasto", listOf("Anular gasto")), requests.last()[1])

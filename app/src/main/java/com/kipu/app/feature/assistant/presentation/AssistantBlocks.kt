@@ -62,6 +62,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -81,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import com.kipu.app.R
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.assistant.data.AssistantAction
+import com.kipu.app.feature.assistant.domain.confirmBlocker
 import com.kipu.app.feature.assistant.data.AssistantBlock
 import com.kipu.app.feature.assistant.data.AssistantToolData
 import com.kipu.app.feature.assistant.data.CardKind
@@ -205,7 +208,7 @@ internal fun routeLabel(route: String): String? = when (route.substringBefore('?
 private fun RouteLink(label: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = rememberCalmEmeraldColors()
     TextButton(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 48.dp)) {
-        Text(label, color = colors.primaryDeep, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+        Text(assistantDisplayText(label), color = colors.primaryDeep, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
         Spacer(Modifier.width(6.dp))
         Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = colors.primaryDeep, modifier = Modifier.size(18.dp))
     }
@@ -213,38 +216,11 @@ private fun RouteLink(label: String, enabled: Boolean, onClick: () -> Unit, modi
 
 // ---------------------------------------------------------------- blocks
 
-/** Ids from earlier tool results let a proposal name the movement, goal or card it acts on. */
-internal class AssistantLookup(blocks: List<AssistantBlock>) {
-    data class Entry(val name: String, val minor: Long? = null, val currency: String? = null, val date: String? = null)
-
-    private val entries: Map<String, Entry> = buildMap {
-        blocks.filterIsInstance<AssistantBlock.Card>().forEach { card ->
-            when (val data = card.data) {
-                is AssistantToolData.Movements -> data.movimientos.forEach {
-                    put(it.id, Entry(it.nombre, it.monto.minorUnits, it.moneda, it.fecha))
-                }
-                is AssistantToolData.Expenses -> data.filas.forEach { put(it.id, Entry(it.nombre)) }
-                is AssistantToolData.Goals -> data.metas.forEach { put(it.id, Entry(it.nombre, currency = it.moneda)) }
-                is AssistantToolData.Budgets -> data.presupuestos.forEach { put(it.id, Entry(it.nombre, currency = it.moneda)) }
-                is AssistantToolData.Balances -> data.tarjetas.forEach { put(it.id, Entry(it.nombre, it.deuda.minorUnits, it.moneda)) }
-                is AssistantToolData.Payments -> data.pagos.forEach {
-                    put(it.id, Entry(it.nombre, it.monto?.minorUnits, it.moneda, it.fecha))
-                }
-                is AssistantToolData.Debts -> data.deudas.forEach { put(it.id, Entry(it.nombre, currency = it.moneda)) }
-                else -> Unit
-            }
-        }
-    }
-
-    operator fun get(id: String): Entry? = entries[id]
-}
-
 @Composable
 internal fun AssistantBlockView(
     block: AssistantBlock,
     proposalState: AssistantProposalState?,
     phrase: String,
-    lookup: AssistantLookup,
     enabled: Boolean,
     onOpenRoute: (String) -> Unit,
     onSuggestion: (String) -> Unit,
@@ -252,10 +228,10 @@ internal fun AssistantBlockView(
     onEdit: () -> Unit,
 ) {
     when (block) {
-        is AssistantBlock.Text -> CopyableAnswer(block.text)
+        is AssistantBlock.Text -> CopyableAnswer(assistantDisplayText(block.text))
         is AssistantBlock.Card -> DataCard(block, enabled, onOpenRoute)
         is AssistantBlock.Proposal -> ProposalCard(
-            block.action, proposalState ?: AssistantProposalState.Idle, phrase, lookup, enabled, onConfirm, onEdit,
+            block, proposalState ?: AssistantProposalState.Idle, phrase, enabled, onConfirm, onEdit,
         )
         is AssistantBlock.Help -> HelpCard(block, enabled, onOpenRoute)
         is AssistantBlock.Suggestions -> SuggestionChips(block.options, enabled, onSuggestion)
@@ -279,7 +255,7 @@ private fun BlockSurface(modifier: Modifier = Modifier, content: @Composable Col
 @Composable
 private fun Overline(text: String) {
     Text(
-        text.uppercase(Locale.forLanguageTag("es-PE")),
+        assistantDisplayText(text).uppercase(Locale.forLanguageTag("es-PE")),
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.SemiBold,
         color = rememberCalmEmeraldColors().secondaryMuted,
@@ -290,20 +266,20 @@ private fun Overline(text: String) {
 @Composable
 private fun SubHeader(text: String) {
     Text(
-        text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+        assistantDisplayText(text), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
         color = rememberCalmEmeraldColors().primaryText, modifier = Modifier.semantics { heading() },
     )
 }
 
 @Composable
 private fun Muted(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = rememberCalmEmeraldColors().secondaryMuted, modifier = modifier)
+    Text(assistantDisplayText(text), style = MaterialTheme.typography.bodySmall, color = rememberCalmEmeraldColors().secondaryMuted, modifier = modifier)
 }
 
 @Composable
 private fun RowName(text: String, modifier: Modifier = Modifier) {
     Text(
-        text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+        assistantDisplayText(text), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
         color = rememberCalmEmeraldColors().primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = modifier,
     )
 }
@@ -373,7 +349,7 @@ private fun ExpensesContent(data: AssistantToolData.Expenses) {
                         Icon(resolveCategoryIcon(it), contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.size(18.dp))
                     }
                     Text(
-                        row.nombre, style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
+                        assistantDisplayText(row.nombre), style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
                         maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
                     Amount(row.monto.minorUnits, row.moneda, fontWeight = FontWeight.SemiBold)
@@ -683,7 +659,7 @@ private fun HelpCard(help: AssistantBlock.Help, enabled: Boolean, onOpenRoute: (
                 Box(Modifier.size(28.dp).background(colors.incomeBg, CircleShape), contentAlignment = Alignment.Center) {
                     Text("${index + 1}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = colors.primaryDeep)
                 }
-                Text(helpStepText(step), style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
+                Text(helpStepText(assistantDisplayText(step)), style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
                     modifier = Modifier.weight(1f).padding(top = 4.dp))
             }
         }
@@ -731,7 +707,7 @@ private fun SuggestionChips(options: List<String>, enabled: Boolean, onSuggestio
                 modifier = Modifier.heightIn(min = 48.dp).semantics { role = Role.Button },
             ) {
                 Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
-                    Text(option, style = MaterialTheme.typography.labelLarge, color = colors.primaryDeep, fontWeight = FontWeight.SemiBold)
+                    Text(assistantDisplayText(option), style = MaterialTheme.typography.labelLarge, color = colors.primaryDeep, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -756,7 +732,9 @@ private data class ProposalView(
 )
 
 @Composable
-private fun proposalView(action: AssistantAction, phrase: String, lookup: AssistantLookup): ProposalView {
+private fun proposalView(proposal: AssistantBlock.Proposal, phrase: String): ProposalView {
+    val action = proposal.action
+    val target = proposal.review
     val parser = remember { LocalRuleParser() }
     val phraseCurrency = remember(phrase) { (parser.explicitCurrency(phrase) ?: Currency.PEN).name }
     val fallbackIcon = remember { resolveCategoryIcon("") }
@@ -799,7 +777,11 @@ private fun proposalView(action: AssistantAction, phrase: String, lookup: Assist
                                 val name = movement.nota ?: movement.comercio_sugerido ?: movement.comercio ?: movement.categoria
                                     ?: stringResource(if (movement.tipo == "ingreso") R.string.assistant_proposal_income else R.string.assistant_proposal_expense)
                                 val sign = if (movement.tipo == "ingreso") "+" else "−"
-                                name to (movement.monto?.let { sign + plainAmount(it.toMinor(), phraseCurrency) } ?: "—")
+                                val amount = movement.monto?.let {
+                                    formatMoneyTextDisplay(sign + formatMinorUnits(it.toMinor()),
+                                        currencyOf(phraseCurrency).symbol(), LocalBalanceMasked.current)
+                                }
+                                name to (amount ?: "—")
                             },
                             doneLabel = R.string.assistant_done_registered,
                         )
@@ -893,81 +875,77 @@ private fun proposalView(action: AssistantAction, phrase: String, lookup: Assist
                 }
             }
         }
-        is AssistantAction.VoidMovement -> {
-            val movement = lookup[action.movementId]
-            ProposalView(
-                stringResource(R.string.assistant_proposal_void), movement?.name, Icons.Rounded.Block, ProposalTone.DESTRUCTIVE,
-                movement?.minor?.let(::abs), movement?.currency,
-                rows(R.string.assistant_field_date to relativeDate(movement?.date)).labeled(),
-                R.string.assistant_action_void, R.string.assistant_done_voided,
-            )
-        }
-        is AssistantAction.Recategorize -> {
-            val movement = lookup[action.movementId]
-            ProposalView(
-                stringResource(R.string.assistant_proposal_recategorize), movement?.name, Icons.Outlined.Category, ProposalTone.NEUTRAL,
-                movement?.minor?.let(::abs), movement?.currency,
-                rows(R.string.assistant_field_category to lookup[action.categoryId]?.name).labeled(),
-            )
-        }
-        is AssistantAction.Contribute -> {
-            val goal = lookup[action.goalId]
-            ProposalView(
-                stringResource(R.string.assistant_proposal_contribute), goal?.name, Icons.Rounded.Savings, ProposalTone.INCOME,
-                action.amount.minorUnits, goal?.currency ?: phraseCurrency,
-                confirmLabel = R.string.assistant_action_contribute,
-            )
-        }
-        is AssistantAction.PayCard -> {
-            val card = lookup[action.cardId]
-            ProposalView(
-                stringResource(R.string.assistant_proposal_pay_card), card?.name, Icons.Rounded.CreditCard, ProposalTone.TRANSFER,
-                action.amount?.minorUnits, card?.currency ?: phraseCurrency,
-                confirmLabel = R.string.assistant_action_pay,
-            )
-        }
-        is AssistantAction.ResolvePayment -> {
-            val payment = lookup[action.paymentId]
-            ProposalView(
-                stringResource(R.string.assistant_proposal_resolve), payment?.name, Icons.Rounded.EventAvailable, ProposalTone.NEUTRAL,
-                payment?.minor, payment?.currency,
-                rows(R.string.assistant_field_date to relativeDate(payment?.date)).labeled(),
-                R.string.assistant_action_resolve,
-            )
-        }
+        is AssistantAction.VoidMovement -> ProposalView(
+            stringResource(R.string.assistant_proposal_void), target?.name, Icons.Rounded.Block, ProposalTone.DESTRUCTIVE,
+            target?.amountMinor?.let(::abs), target?.currency,
+            rows(R.string.assistant_field_date to relativeDate(target?.date)).labeled(),
+            R.string.assistant_action_void, R.string.assistant_done_voided,
+        )
+        is AssistantAction.Recategorize -> ProposalView(
+            stringResource(R.string.assistant_proposal_recategorize), target?.name, Icons.Outlined.Category, ProposalTone.NEUTRAL,
+            target?.amountMinor?.let(::abs), target?.currency,
+            rows(
+                R.string.assistant_field_category to target?.categoryName,
+                R.string.assistant_field_date to relativeDate(target?.date),
+            ).labeled(),
+        )
+        is AssistantAction.Contribute -> ProposalView(
+            stringResource(R.string.assistant_proposal_contribute), target?.name, Icons.Rounded.Savings, ProposalTone.INCOME,
+            action.amount.minorUnits.takeIf { target != null }, target?.currency,
+            rows(
+                R.string.assistant_field_account to target?.accountName,
+                R.string.assistant_field_deadline to relativeDate(target?.date),
+            ).labeled(),
+            confirmLabel = R.string.assistant_action_contribute,
+        )
+        is AssistantAction.PayCard -> ProposalView(
+            stringResource(R.string.assistant_proposal_pay_card), target?.name, Icons.Rounded.CreditCard, ProposalTone.TRANSFER,
+            action.amount?.minorUnits?.takeIf { target != null }, target?.currency,
+            rows(
+                R.string.assistant_field_account to target?.accountName,
+                R.string.assistant_field_date to relativeDate(target?.effectiveDate),
+            ).labeled(),
+            confirmLabel = R.string.assistant_action_pay,
+        )
+        is AssistantAction.ResolvePayment -> ProposalView(
+            stringResource(R.string.assistant_proposal_resolve), target?.name, Icons.Rounded.EventAvailable, ProposalTone.NEUTRAL,
+            target?.amountMinor, target?.currency,
+            rows(
+                R.string.assistant_field_deadline to relativeDate(target?.date),
+                R.string.assistant_field_date to relativeDate(target?.effectiveDate),
+            ).labeled(),
+            R.string.assistant_action_resolve,
+        )
         is AssistantAction.ArchiveGoal -> ProposalView(
-            stringResource(R.string.assistant_proposal_archive_goal), lookup[action.goalId]?.name, Icons.Rounded.Archive,
+            stringResource(R.string.assistant_proposal_archive_goal), target?.name, Icons.Rounded.Archive,
             ProposalTone.DESTRUCTIVE, confirmLabel = R.string.assistant_action_archive, doneLabel = R.string.assistant_done_archived,
         )
         is AssistantAction.DeleteGoal -> ProposalView(
-            stringResource(R.string.assistant_proposal_delete_goal), lookup[action.goalId]?.name, Icons.Rounded.DeleteOutline,
+            stringResource(R.string.assistant_proposal_delete_goal), target?.name, Icons.Rounded.DeleteOutline,
             ProposalTone.DESTRUCTIVE, confirmLabel = R.string.assistant_action_delete, doneLabel = R.string.assistant_done_deleted,
         )
         is AssistantAction.CloseBudget -> ProposalView(
-            stringResource(R.string.assistant_proposal_close_budget), lookup[action.budgetId]?.name, Icons.Rounded.TaskAlt,
-            ProposalTone.DESTRUCTIVE, confirmLabel = R.string.assistant_action_close, doneLabel = R.string.assistant_done_closed,
-        )
-        // Filtered out by AssistantActionExecutor.supports; kept for an exhaustive when.
-        is AssistantAction.PauseBudget -> ProposalView(
-            stringResource(R.string.assistant_proposal_close_budget), lookup[action.budgetId]?.name, Icons.Rounded.PieChart,
-            ProposalTone.NEUTRAL, confirmLabel = null,
+            stringResource(R.string.assistant_proposal_close_budget), target?.name, Icons.Rounded.TaskAlt,
+            ProposalTone.DESTRUCTIVE, target?.amountMinor, target?.currency,
+            rows(R.string.assistant_field_deadline to relativeDate(target?.date)).labeled(),
+            confirmLabel = R.string.assistant_action_close, doneLabel = R.string.assistant_done_closed,
         )
     }
 }
 
 @Composable
 private fun ProposalCard(
-    action: AssistantAction,
+    proposal: AssistantBlock.Proposal,
     state: AssistantProposalState,
     phrase: String,
-    lookup: AssistantLookup,
     enabled: Boolean,
     onConfirm: () -> Unit,
     onEdit: () -> Unit,
 ) {
     val colors = rememberCalmEmeraldColors()
     val scheme = MaterialTheme.colorScheme
-    val view = proposalView(action, phrase, lookup)
+    val view = proposalView(proposal, phrase)
+    val blocker = proposal.confirmBlocker(phrase)
     val tone = when (view.tone) {
         ProposalTone.EXPENSE -> Tone(colors.expenseBg, colors.expenseText, colors.expenseText)
         ProposalTone.INCOME -> Tone(colors.incomeBg, colors.incomeText, colors.incomeText)
@@ -988,7 +966,7 @@ private fun ProposalCard(
         ) {
             IconTile(view.icon, tone.background, tone.tint, size = 48)
             Column(Modifier.weight(1f)) {
-                Text(view.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = colors.primaryText,
+                Text(assistantDisplayText(view.title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = colors.primaryText,
                     modifier = Modifier.semantics { heading() })
                 view.subtitle?.let { Muted(it) }
             }
@@ -1005,7 +983,7 @@ private fun ProposalCard(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.secondaryMuted)
-                    Text(value, style = MaterialTheme.typography.bodyMedium, color = colors.primaryText, textAlign = TextAlign.End,
+                    Text(assistantDisplayText(value), style = MaterialTheme.typography.bodyMedium, color = colors.primaryText, textAlign = TextAlign.End,
                         modifier = Modifier.weight(1f))
                 }
             }
@@ -1025,8 +1003,9 @@ private fun ProposalCard(
                     stringResource(state.error.messageRes), style = MaterialTheme.typography.bodyMedium, color = scheme.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
-                val canRetry = view.confirmLabel != null && state.error !in setOf(
+                val canRetry = view.confirmLabel != null && blocker == null && state.error !in setOf(
                     AssistantActionError.INTERRUPTED, AssistantActionError.CHANGED, AssistantActionError.INCOMPLETE,
+                    AssistantActionError.CURRENCY,
                 )
                 ProposalButtons(
                     secondary = if (canRetry) R.string.assistant_action_edit else null,
@@ -1038,8 +1017,12 @@ private fun ProposalCard(
             }
             else -> {
                 val confirming = state == AssistantProposalState.Confirming
-                if (destructive && !confirming) Muted(stringResource(R.string.assistant_destructive_hint))
-                if (view.confirmLabel == null) {
+                if (destructive && !confirming && blocker == null) Muted(stringResource(R.string.assistant_destructive_hint))
+                if (blocker != null) {
+                    val message = if (proposal.review == null) R.string.assistant_action_target_missing else blocker.messageRes
+                    Muted(stringResource(message))
+                    ProposalButtons(null, R.string.assistant_action_edit, false, confirming, enabled, onEdit, onEdit)
+                } else if (view.confirmLabel == null) {
                     ProposalButtons(null, R.string.assistant_action_review, false, confirming, enabled, onEdit, onEdit)
                 } else {
                     ProposalButtons(R.string.assistant_action_edit, view.confirmLabel, destructive, confirming, enabled, onEdit, onConfirm)
@@ -1061,12 +1044,13 @@ private fun ProposalButtons(
 ) {
     val colors = rememberCalmEmeraldColors()
     val scheme = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val stacked = LocalConfiguration.current.screenWidthDp < 400 || LocalDensity.current.fontScale >= 1.3f
+    val buttons: @Composable (Modifier) -> Unit = { width ->
         if (secondary != null) {
             OutlinedButton(
                 onClick = onSecondary,
                 enabled = enabled && !confirming,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                modifier = width.heightIn(min = 48.dp),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, if (enabled && !confirming) colors.primaryDeep else colors.borderSubtle),
             ) {
@@ -1076,7 +1060,7 @@ private fun ProposalButtons(
         Button(
             onClick = onPrimary,
             enabled = enabled && !confirming,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            modifier = width.heightIn(min = 48.dp),
             shape = RoundedCornerShape(14.dp),
             colors = if (destructive) ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError)
             else ButtonDefaults.buttonColors(containerColor = colors.primaryDeep, contentColor = colors.onPrimaryDeep),
@@ -1088,6 +1072,15 @@ private fun ProposalButtons(
             } else {
                 Text(stringResource(primary), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             }
+        }
+    }
+    if (stacked) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            buttons(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            buttons(Modifier.weight(1f))
         }
     }
 }

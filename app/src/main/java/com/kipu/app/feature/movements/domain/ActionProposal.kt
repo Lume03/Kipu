@@ -75,6 +75,7 @@ internal sealed interface ActionProposal {
         val accountId: String? = null,
         val accountIsCredit: Boolean = false,
         val categoryId: String? = null,
+        val concept: String? = null,
         val cadence: SubscriptionCadence? = null,
         val nextDueDate: LocalDate? = null,
         val income: Boolean = false,

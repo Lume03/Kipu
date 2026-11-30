@@ -26,7 +26,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class KipuAgentApiTest {
-    @Test fun usesAgentRouteAndAuthHeadersAndMapsQuotaFailure() = runBlocking {
+    @Test fun usesAgentRouteAndAuthHeadersAndMapsQuotaAndConsumedTurnFailures() = runBlocking {
         val id = UUID.randomUUID()
         val owner = id.toString()
         val sessions = mockk<AuthenticatedSessionProvider> {
@@ -53,8 +53,12 @@ class KipuAgentApiTest {
                 val body = req.body.toByteArray().decodeToString()
                 assertEquals(outbound, agentJson.decodeFromString<AgentRequest>(body))
                 assertFalse(agentJson.decodeFromString<JsonObject>(body).containsKey("ronda"))
-                respond("""{"code":"QUOTA_EXHAUSTED","quota":{"used":3,"limit":3,"reset_on":"2026-12-01"}}""",
-                    HttpStatusCode.TooManyRequests)
+                if (methods.size == 2) {
+                    respond("""{"code":"QUOTA_EXHAUSTED","quota":{"used":3,"limit":3,"reset_on":"2026-12-01"}}""",
+                        HttpStatusCode.TooManyRequests)
+                } else {
+                    respond("""{"code":"TURN_ALREADY_USED"}""", HttpStatusCode.Conflict)
+                }
             }
         }) {
             expectSuccess = false
@@ -67,7 +71,10 @@ class KipuAgentApiTest {
             assertEquals("QUOTA_EXHAUSTED", error.code)
             assertEquals(quota, error.quota)
             assertFalse(error.retryable)
-            assertEquals(listOf(HttpMethod.Get, HttpMethod.Post), methods)
+            val consumed = runCatching { api.turn(owner, outbound) }.exceptionOrNull() as AgentFailure
+            assertEquals("TURN_ALREADY_USED", consumed.code)
+            assertFalse(consumed.retryable)
+            assertEquals(listOf(HttpMethod.Get, HttpMethod.Post, HttpMethod.Post), methods)
         }
     }
 }

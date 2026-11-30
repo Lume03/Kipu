@@ -60,6 +60,15 @@ interface AssistantHistoryDao {
     """)
     fun open(owner: String, id: String): Flow<List<AssistantMessageEntity>>
 
+    @Query("""
+        SELECT m.* FROM assistant_message m JOIN assistant_conversation c ON m.conversationId = c.id
+        WHERE c.ownerId = :owner AND c.id = :id AND m.id != :excludedId
+        AND m.status IN ('ready', 'action_claimed', 'action_done')
+        AND (trim(m.text) != '' OR m.blocksJson != '[]')
+        ORDER BY m.createdAt DESC, m.rowid DESC LIMIT 11
+    """)
+    suspend fun recentContext(owner: String, id: String, excludedId: String): List<AssistantMessageEntity>
+
     @Insert
     suspend fun insert(conversation: AssistantConversation)
 
@@ -110,6 +119,8 @@ class AssistantHistory @Inject constructor(
 
     fun list(owner: String) = dao.list(owner)
     fun open(owner: String, id: String) = dao.open(owner, id)
+    internal suspend fun recentContext(owner: String, id: String, excludedId: String) =
+        dao.recentContext(owner, id, excludedId).asReversed()
     suspend fun get(owner: String, id: String) = dao.get(owner, id)
 
     suspend fun create(owner: String, title: String, origin: String): AssistantConversation = database.withTransaction {

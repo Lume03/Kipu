@@ -91,7 +91,7 @@ sealed interface AssistantBlock {
 
     data class Card(val kind: CardKind, val title: String?, val route: String?, val data: AssistantToolData) : AssistantBlock
 
-    data class Proposal(val action: AssistantAction, val summary: String) : AssistantBlock
+    data class Proposal(val action: AssistantAction, val summary: String, val review: ProposalReview? = null) : AssistantBlock
 
     @Serializable
     data class Help(
@@ -106,6 +106,21 @@ sealed interface AssistantBlock {
     @Serializable
     data class Link(@SerialName("ruta") val route: String, @SerialName("etiqueta") val label: String) : AssistantBlock
 }
+
+/** A local record of the target shown at review time. Never sent to the agent. */
+@Serializable
+data class ProposalReview(
+    val name: String,
+    val currency: String,
+    val amountMinor: Long? = null,
+    val date: String? = null,
+    val revision: Long? = null,
+    val categoryName: String? = null,
+    val accountId: String? = null,
+    val accountName: String? = null,
+    val progressMinor: Long? = null,
+    val effectiveDate: String? = null,
+)
 
 enum class CardKind(val wireName: String, val tool: String = wireName) {
     EXPENSES("resumen_gastos"), BALANCES("saldos"), MOVEMENTS("lista_movimientos", "buscar_movimientos"),
@@ -155,9 +170,6 @@ sealed interface AssistantAction {
     data class DeleteGoal(@SerialName("meta_id") val goalId: String) : AssistantAction
 
     @Serializable
-    data class PauseBudget(@SerialName("presupuesto_id") val budgetId: String) : AssistantAction
-
-    @Serializable
     data class CloseBudget(@SerialName("presupuesto_id") val budgetId: String) : AssistantAction
 }
 
@@ -177,7 +189,12 @@ internal fun JsonObject.toBlock(results: Map<String, ToolSnapshot>): AssistantBl
         "sugerencias" -> decode<AssistantBlock.Suggestions>()
         "pasos_ayuda" -> decode<AssistantBlock.Help>()
         "enlace" -> decode<AssistantBlock.Link>()
-        "propuesta_accion" -> proposal()?.let { AssistantBlock.Proposal(it, requireNotNull(string("resumen"))) }
+        "propuesta_accion" -> proposal()?.let {
+            AssistantBlock.Proposal(
+                it, requireNotNull(string("resumen")),
+                get("revision_local")?.let { review -> agentJson.decodeFromJsonElement<ProposalReview>(review) },
+            )
+        }
         else -> CardKind.entries.firstOrNull { it.wireName == type }?.let { kind ->
             val reference = decode<CardReference>()
             results[reference.callId]?.takeIf { it.tool == kind.tool && it.data !is AssistantToolData.Unavailable }?.let {
@@ -195,7 +212,7 @@ private fun JsonObject.proposal(): AssistantAction? = when (val action = string(
     "resolver_pago_esperado" -> decode<AssistantAction.ResolvePayment>()
     "archivar_meta" -> decode<AssistantAction.ArchiveGoal>()
     "eliminar_meta_vacia" -> decode<AssistantAction.DeleteGoal>()
-    "pausar_presupuesto" -> decode<AssistantAction.PauseBudget>()
+    "pausar_presupuesto" -> null
     "cerrar_presupuesto" -> decode<AssistantAction.CloseBudget>()
     else -> CreationKind.entries.firstOrNull { it.wireName == action }
         ?.let { AssistantAction.Creation(it, decode<ActionAiResponse>()) }

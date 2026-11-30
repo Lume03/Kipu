@@ -69,6 +69,9 @@ const proposalInstruction = [
   'Forma exacta para anular: {"bloques":[{"tipo":"propuesta_accion","accion":"anular_movimiento","movimiento_id":"ID devuelto por buscar_movimientos"}]}. Sustituye el valor por el ID literal devuelto. En acciones existentes los argumentos son campos del bloque; omite opcionales desconocidos.',
   "Para un pago de tarjeta ya realizado usa transferencia. Para proponer realizar un pago usa pagar_tarjeta.",
   "Operaciones sobre datos existentes: anular_movimiento(movimiento_id); recategorizar_movimiento(movimiento_id,categoria_id); aportar_meta(meta_id,monto,cuenta_id opcional); pagar_tarjeta(tarjeta_id,monto opcional,cuenta_origen_id opcional); resolver_pago_esperado(pago_id de un pago_esperado); archivar_meta(meta_id); eliminar_meta_vacia(meta_id); cerrar_presupuesto(presupuesto_id). Usa solo los ids del catálogo o de los resultados de esta pregunta.",
+  "Cuando te pidan una operación sobre una entidad existente, consulta la herramienta en este turno. Si el nombre identifica una sola fila y tienes los argumentos obligatorios, emite la propuesta en este mismo turno. Pregunta solo si faltan datos o hay varias coincidencias.",
+  "«Aporta 10 soles a mi meta QA Viaje con Cuenta BCP» → metas, luego aportar_meta con el id de QA Viaje y el id de Cuenta BCP. «Cierra mi presupuesto QA Comida» → presupuestos, luego cerrar_presupuesto con el id de QA Comida.",
+  "Para un presupuesto para comida, usa el nombre exacto de la categoría de gasto (por ejemplo Alimentación). En una suscripción conserva el nombre completo dictado en comercio_dicho, incluidos sus prefijos, y completa cuenta con el nombre exacto de la cuenta mencionada.",
   "Esquemas de creación: " + JSON.stringify(actionProperties),
   "Aplica las siguientes reglas únicamente para decidir el contenido del borrador de creación. Para el formato final manda la estructura de bloques anterior. En sus reglas fecha_hoy significa fecha_local y cuentas_detalle significa catalogos.cuentas. " +
   actionInstruction,
@@ -80,6 +83,7 @@ const explicitAction =
   /\b(?:crea(?:r|me)?|registra(?:r|me)?|anota(?:r|me)?|apunta(?:r|me)?|agrega(?:r|me)?|anad(?:e|eme|ir)|guarda(?:r|me)?|edita(?:r|me)?|modifica(?:r|me)?|actualiza(?:r|me)?|cambia(?:r|me)?|recategoriza(?:r|me)?|anula(?:r|me)?|elimina(?:r|me)?|borra(?:r|me)?|archiva(?:r|me)?|cierr[ae]|cerrar|resuelve|resolver|marca(?:r|me)?|paga(?:r|me)?|aporta(?:r|me)?|transfiere|transferir|ahorra(?:r|me)?)\b/;
 const dictation =
   /^(?:(?:hoy|ayer|anoche) )?(?:gaste|compre|pague|pagare|recibi|me (?:ingresaron|pagaron|depositaron|cobraron|deben)|le debo|transferi|pase|abone|aporte|(?:(?:debo|gasto|ingreso) )?(?:s |pen |usd )?\d+)\b/;
+const budgetDictation = /^(?:un )?presupuesto de (?:s |pen |usd )?\d+\b/;
 
 function mayPropose(input: Input, question: string) {
   const previous = input.conversacion.findLast(({ rol }) =>
@@ -89,7 +93,22 @@ function mayPropose(input: Input, question: string) {
 
   const words = labelWords(question);
   return !readQuestion.test(words) &&
-    (explicitAction.test(words) || dictation.test(words));
+    (explicitAction.test(words) || dictation.test(words) ||
+      budgetDictation.test(words));
+}
+
+function existingActionTool(question: string): ToolName | undefined {
+  const words = labelWords(question);
+  if (readQuestion.test(words)) return;
+  if (
+    /\b(?:aporta(?:r|me)?|archiva(?:r|me)?|elimina(?:r|me)?|borra(?:r|me)?)\b.*\bmeta\b/
+      .test(words)
+  ) {
+    return "metas";
+  }
+  if (/\b(?:cierr[ae]|cerrar)\b.*\bpresupuesto\b/.test(words)) {
+    return "presupuestos";
+  }
 }
 
 type Counts = { calls: number; blocks: number };
@@ -218,6 +237,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
       ? baseInstruction + "\n" + proposalInstruction
       : baseInstruction;
     const availableMoney = availableMoneyQuestion(question);
+    const actionTool = help === null ? existingActionTool(question) : undefined;
     const hash = await requestHash(input);
     const history: Round[] = [];
     let round = 0;
@@ -264,12 +284,12 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
         const previousResults = history.flatMap(({ results }) => results);
         const forceFinal = round === maxRounds ||
           (help !== null && articles.length > 0) ||
-          (availableMoney !== null &&
+          ((availableMoney !== null || actionTool !== undefined) &&
             previousResults.some(({ herramienta }) =>
-              herramienta === "saldos"
+              herramienta === (actionTool ?? "saldos")
             ));
         const preferredTool = round === 0
-          ? help !== null ? "ayuda_app" : availableMoney ? "saldos" : undefined
+          ? help !== null ? "ayuda_app" : availableMoney ? "saldos" : actionTool
           : undefined;
         const parts = await askGemini(
           deps,

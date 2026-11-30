@@ -1,5 +1,8 @@
 package com.kipu.app.feature.assistant.presentation
 
+import android.content.res.Configuration
+import kotlinx.coroutines.flow.first
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -70,6 +72,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -82,6 +86,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -220,13 +225,35 @@ private fun AssistantScreen(
     val reducedMotion = rememberReducedMotionEnabled()
     val showEmpty = state.messages.isEmpty() && state.conversationId == null && !state.sending
     val canInteract = blocker == null && !state.sending
-
-    // Newest content in view: a new message, the progress row, or the keyboard opening.
-    val imeVisible = WindowInsets.isImeVisible
-    LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.status, state.sending, state.error, imeVisible) {
-        val last = listState.layoutInfo.totalItemsCount - 1
-        if (last >= 0) {
-            if (reducedMotion) listState.scrollToItem(last) else listState.animateScrollToItem(last)
+    val last = state.messages.lastOrNull()
+    val failedTurn = last?.role == AssistantRole.USER && last.status == AssistantMessageStatus.FAILED && !state.sending
+    val turnError = state.error?.takeIf { it != AssistantError.INVALID_MESSAGE && it !in BLOCKING }
+    val showTurnError = failedTurn || (turnError != null && !state.sending)
+    val lastKey = when {
+        state.sending -> "progress"
+        showTurnError -> "turn_error"
+        else -> last?.id
+    }
+    val expectedItems = state.messages.size + if (state.sending || showTurnError) 1 else 0
+    var nearBottom by remember { mutableStateOf(true) }
+    var previousSending by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val item = layout.visibleItemsInfo.lastOrNull()
+            item == null || !listState.canScrollForward ||
+                (item.index == layout.totalItemsCount - 1 &&
+                    item.offset + item.size <= layout.viewportEndOffset + (layout.viewportEndOffset - layout.viewportStartOffset) / 6)
+        }.collect { nearBottom = it }
+    }
+    LaunchedEffect(state.conversationId, lastKey, expectedItems) {
+        val sent = state.sending && !previousSending
+        previousSending = state.sending
+        if (lastKey != null && (sent || nearBottom)) {
+            withFrameNanos {}
+            snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it == expectedItems }
+            val lastIndex = expectedItems - 1
+            if (reducedMotion) listState.scrollToItem(lastIndex) else listState.animateScrollToItem(lastIndex)
         }
     }
 
@@ -287,7 +314,6 @@ private fun AssistantScreen(
                 modifier = Modifier.padding(padding),
             )
         } else {
-            val lookup = remember(state.messages) { AssistantLookup(state.messages.flatMap { it.blocks }) }
             val phrases = remember(state.messages) {
                 var lastUser = ""
                 state.messages.associate { message ->
@@ -295,17 +321,13 @@ private fun AssistantScreen(
                     message.id to lastUser
                 }
             }
-            val last = state.messages.lastOrNull()
-            val failedTurn = last != null && last.role == AssistantRole.USER &&
-                last.status == AssistantMessageStatus.FAILED && !state.sending
-            val turnError = state.error?.takeIf { it != AssistantError.INVALID_MESSAGE && it !in BLOCKING }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize().padding(padding),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                items(state.messages, key = { it.id }) { message ->
+                items(state.messages, key = { it.id }, contentType = { it.role }) { message ->
                     if (message.role == AssistantRole.USER) {
                         UserBubble(message)
                     } else {
@@ -313,7 +335,6 @@ private fun AssistantScreen(
                             message = message,
                             proposals = state.proposals,
                             phrase = phrases[message.id].orEmpty(),
-                            lookup = lookup,
                             enabled = !state.sending,
                             followUpsEnabled = canInteract,
                             onOpenRoute = onOpenRoute,
@@ -324,11 +345,12 @@ private fun AssistantScreen(
                     }
                 }
                 if (state.sending) item(key = "progress") { ProgressRow(state.progress) }
-                if (failedTurn || (turnError != null && !state.sending)) {
+                if (showTurnError) {
                     item(key = "turn_error") {
                         TurnError(
                             error = turnError,
                             canRetry = failedTurn && blocker == null,
+                            canResume = state.canResumeTurn,
                             onRetry = onRetry,
                         )
                     }
@@ -438,14 +460,16 @@ private fun EmptyConversation(
     modifier: Modifier = Modifier,
 ) {
     val colors = rememberCalmEmeraldColors()
+    val compact = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 24.dp),
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        AssistantSparkleTile(size = 72.dp, iconSize = 36.dp, corner = 22.dp)
+        if (!compact) AssistantSparkleTile(size = 72.dp, iconSize = 36.dp, corner = 22.dp)
         Text(
-            stringResource(R.string.assistant_empty_title), style = MaterialTheme.typography.headlineMedium,
+            stringResource(R.string.assistant_empty_title),
+            style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold, color = colors.primaryText, textAlign = TextAlign.Center,
             modifier = Modifier.semantics { heading() },
         )
@@ -488,17 +512,18 @@ private fun EmptyConversation(
 @Composable
 private fun UserBubble(message: AssistantMessage) {
     val colors = rememberCalmEmeraldColors()
-    val description = stringResource(R.string.assistant_you_said, message.text)
+    val text = assistantDisplayText(message.text)
+    val description = stringResource(R.string.assistant_you_said, text)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
         Box(Modifier.fillMaxWidth(0.85f), contentAlignment = Alignment.TopEnd) {
             Surface(
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
                 color = colors.primaryDeep,
                 contentColor = colors.onPrimaryDeep,
-                modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = description },
+                modifier = Modifier.clearAndSetSemantics { contentDescription = description },
             ) {
                 Text(
-                    message.text, style = MaterialTheme.typography.bodyLarge, color = colors.onPrimaryDeep,
+                    text, style = MaterialTheme.typography.bodyLarge, color = colors.onPrimaryDeep,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 )
             }
@@ -511,7 +536,6 @@ private fun AssistantMessageView(
     message: AssistantMessage,
     proposals: Map<AssistantProposalId, AssistantProposalState>,
     phrase: String,
-    lookup: AssistantLookup,
     enabled: Boolean,
     followUpsEnabled: Boolean,
     onOpenRoute: (String) -> Unit,
@@ -531,7 +555,6 @@ private fun AssistantMessageView(
                     block = block,
                     proposalState = proposals[id],
                     phrase = phrase,
-                    lookup = lookup,
                     enabled = if (block is AssistantBlock.Suggestions) followUpsEnabled else enabled,
                     onOpenRoute = onOpenRoute,
                     onSuggestion = onFollowUp,
@@ -565,7 +588,7 @@ private fun ProgressRow(progress: AssistantProgress) {
 }
 
 @Composable
-private fun TurnError(error: AssistantError?, canRetry: Boolean, onRetry: () -> Unit) {
+private fun TurnError(error: AssistantError?, canRetry: Boolean, canResume: Boolean, onRetry: () -> Unit) {
     val colors = rememberCalmEmeraldColors()
     val scheme = MaterialTheme.colorScheme
     Surface(
@@ -587,7 +610,8 @@ private fun TurnError(error: AssistantError?, canRetry: Boolean, onRetry: () -> 
             )
             if (canRetry) {
                 TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(stringResource(R.string.assistant_retry), color = colors.primaryDeep, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(if (canResume) R.string.assistant_resume_turn else R.string.assistant_new_attempt),
+                        color = colors.primaryDeep, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -817,7 +841,7 @@ private fun HistorySheet(
                         ) {
                             Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                                 Text(
-                                    conversation.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
+                                    assistantDisplayText(conversation.title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
                                     color = colors.primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
@@ -829,7 +853,7 @@ private fun HistorySheet(
                         IconButton(onClick = { deleteTarget = conversation }, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 Icons.Rounded.DeleteOutline,
-                                stringResource(R.string.assistant_history_delete, conversation.title),
+                                stringResource(R.string.assistant_history_delete, assistantDisplayText(conversation.title)),
                                 tint = colors.secondaryMuted,
                             )
                         }

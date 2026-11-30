@@ -4,14 +4,20 @@ import android.net.Uri
 import com.kipu.app.core.finance.domain.model.AccountId
 import com.kipu.app.core.finance.domain.model.CardId
 import com.kipu.app.core.finance.domain.model.Currency
-import com.kipu.app.core.finance.domain.model.MovementId
+import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.core.finance.domain.model.OperationId
 import com.kipu.app.core.navigation.ActionDraftHandoff
 import com.kipu.app.core.session.*
 import com.kipu.app.feature.accounts.domain.usecase.PayCreditCard
+import com.kipu.app.feature.accounts.domain.usecase.ObserveFinancialDashboard
+import com.kipu.app.feature.accounts.domain.model.CreditCardWithSummary
 import com.kipu.app.feature.assistant.data.AssistantAction
 import com.kipu.app.feature.assistant.data.AssistantMoney
+import com.kipu.app.feature.assistant.data.AssistantToolData
+import com.kipu.app.feature.assistant.data.Movement
+import com.kipu.app.feature.assistant.data.ProposalReview
+import com.kipu.app.feature.assistant.data.ToolSnapshot
 import com.kipu.app.feature.assistant.data.AssistantBlock
 import com.kipu.app.feature.assistant.data.agentJson
 import com.kipu.app.feature.assistant.data.toBlock
@@ -20,8 +26,8 @@ import com.kipu.app.feature.budgets.domain.*
 import com.kipu.app.feature.capture.domain.ExpectedPayment
 import com.kipu.app.feature.capture.domain.ExpectedPaymentStatus
 import com.kipu.app.feature.capture.domain.ExpectedPaymentStore
-import com.kipu.app.feature.categories.domain.model.CategoryId
-import com.kipu.app.feature.categories.domain.usecase.UpdateMovementClassification
+import com.kipu.app.feature.budgets.presentation.BudgetCategoryOptionsSource
+import com.kipu.app.feature.budgets.presentation.BudgetCategoryOption
 import com.kipu.app.feature.goals.domain.GoalRepository
 import com.kipu.app.feature.goals.domain.model.GoalBackingAccount
 import com.kipu.app.feature.goals.domain.model.GoalCommandResult
@@ -33,18 +39,25 @@ import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.MovementMaintenanceRepository
 import com.kipu.app.feature.movements.domain.MovementRepository
 import com.kipu.app.feature.movements.domain.VoidTransaction
+import com.kipu.app.feature.movements.domain.ReviseTransaction
 import com.kipu.app.feature.movements.domain.DraftAccount
 import com.kipu.app.feature.movements.domain.DraftCategory
 import com.kipu.app.feature.movements.domain.MovementDraftContext
 import com.kipu.app.feature.movements.domain.MovementDraft
 import com.kipu.app.feature.movements.domain.model.MovementMutationResult
 import com.kipu.app.feature.movements.domain.model.MovementRevisionCommand
+import com.kipu.app.feature.movements.domain.model.MovementRevisionHead
+import com.kipu.app.feature.movements.domain.model.MovementRevisionPayload
+import com.kipu.app.feature.movements.domain.model.MovementFinancialState
 import com.kipu.app.feature.movements.domain.model.MovementSource
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.model.TransactionStatus
 import com.kipu.app.feature.recurrences.domain.ResolveExpectedPayment
 import io.mockk.*
 import java.time.LocalDate
+import java.time.Instant
+import java.time.ZoneId
+import com.kipu.app.core.di.LIMA_BUSINESS_ZONE
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -53,7 +66,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class AssistantActionExecutorTest {
-    private val owner = "owner"
+    private val owner = "00000000-0000-0000-0000-000000000001"
     private val operation = OperationId.generate().value
     private val session = mockk<SessionCoordinator> {
         every { localAccess } returns MutableStateFlow(LocalAccess.Available(owner, RemoteSession.Absent))
@@ -61,92 +74,143 @@ class AssistantActionExecutorTest {
     }
     private val drafts = mockk<TextMovementStore>()
     private val interpretation = mockk<MovementInterpretation>()
-    private val parser = mockk<LocalRuleParser>()
+    private val parser = spyk(LocalRuleParser())
     private val handoff = mockk<ActionDraftHandoff>()
     private val movements = mockk<MovementRepository>()
     private val maintenance = mockk<MovementMaintenanceRepository>()
     private val void = mockk<VoidTransaction>()
-    private val classify = mockk<UpdateMovementClassification>()
+    private val revise = mockk<ReviseTransaction>()
     private val goals = mockk<GoalRepository>()
     private val pay = mockk<PayCreditCard>()
     private val expected = mockk<ExpectedPaymentStore>()
     private val resolve = mockk<ResolveExpectedPayment>()
     private val budgets = mockk<BudgetRepository>()
     private val finish = mockk<FinishBudget>()
+    private val dashboard = mockk<ObserveFinancialDashboard>()
+    private val budgetCategories = mockk<BudgetCategoryOptionsSource> {
+        every { observe(owner) } returns flowOf(listOf(BudgetCategoryOption("food", "Alimentación", null, null, "category", null)))
+    }
     private val executor = AssistantActionExecutor(session, drafts, interpretation, parser, handoff, movements, maintenance,
-        void, classify, goals, pay, expected, resolve, budgets, finish)
+        void, revise, goals, pay, expected, resolve, budgets, finish, dashboard, budgetCategories)
 
     @Test fun verifiesMovementHeadAndPassesRevisionAndOperationToVoid() = runTest {
         coEvery { movements.getTransactionById(owner, "movement") } returns mockk {
             every { status } returns TransactionStatus.ACTIVE
         }
-        coEvery { maintenance.getRevisionHead(owner, "movement") } returns mockk {
-            every { commandBaseRevision } returns 3L
-        }
+        val day = LocalDate.of(2026, 11, 30)
+        val payload = MovementRevisionPayload(MovementType.EXPENSE, null, 231, "PEN", "cash",
+            occurredAt = day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli())
+        coEvery { maintenance.getRevisionHead(owner, "movement") } returns
+            MovementRevisionHead("movement", owner, payload, MovementFinancialState.CONFIRMED, 3)
         val command = MovementRevisionCommand.Void(operation, "movement", 3L)
         coEvery { void(owner, command) } returns MovementMutationResult.Success(mockk(), false)
-        assertEquals(AssistantActionResult.Done, confirm(AssistantAction.VoidMovement("movement")))
+        val action = AssistantAction.VoidMovement("movement")
+        val review = ProposalReview("QA", "PEN", 231, day.toString(), 3)
+        assertEquals(AssistantActionResult.Failed(AssistantActionError.CHANGED),
+            confirm(action, review.copy(revision = 2)))
+        assertEquals(AssistantActionResult.Failed(AssistantActionError.CHANGED),
+            confirm(action, review.copy(amountMinor = 230)))
+        assertEquals(AssistantActionResult.Done, confirm(action, review))
         coVerify(exactly = 1) { void(owner, command) }
     }
 
     @Test fun passesCardCurrencyAndOperationAndRejectsMissingAccount() = runTest {
         val cardId = CardId.generate()
         val accountId = AccountId.generate()
-        val card = DraftAccount(cardId.value, "Visa", Currency.USD, isCredit = true)
-        val account = DraftAccount(accountId.value, "Banco", Currency.USD)
+        val card = DraftAccount(cardId.value, "Visa", Currency.PEN, isCredit = true)
+        val account = DraftAccount(accountId.value, "Banco", Currency.PEN)
         coEvery { drafts.loadContext(owner) } returns MovementDraftContext(LocalDate.of(2026, 11, 30), emptyList(), listOf(card, account))
         val action = AssistantAction.PayCard(card.id, AssistantMoney(1234), account.id)
-        coEvery { pay(cardId, accountId, Money(1234, Currency.USD), any(), OperationId(operation)) } returns Result.success(Unit)
-        assertEquals(AssistantActionResult.Done, confirm(action))
-        assertEquals(AssistantActionResult.Failed(AssistantActionError.CHANGED), confirm(action.copy(accountId = "missing")))
-        coVerify(exactly = 1) { pay(cardId, accountId, Money(1234, Currency.USD), any(), OperationId(operation)) }
+        val debt = Money(4000, Currency.PEN)
+        every { dashboard() } returns flowOf(mockk {
+            every { creditCards } returns listOf(CreditCardWithSummary(mockk {
+                every { id } returns cardId
+                every { userId } returns UserId(owner)
+                every { isArchived } returns false
+            }, debt, Money.zero(Currency.PEN), 0.0))
+        })
+        val review = ProposalReview("Visa", "PEN", 4000, accountId = account.id, accountName = account.name,
+            effectiveDate = LocalDate.now(LIMA_BUSINESS_ZONE).toString())
+        coEvery { pay(cardId, accountId, Money(1234, Currency.PEN), any(), OperationId(operation)) } returns Result.success(Unit)
+        assertEquals(AssistantActionResult.Failed(AssistantActionError.CURRENCY), confirm(action, review, "Paga USD 12.34"))
+        assertEquals(AssistantActionResult.Failed(AssistantActionError.CHANGED), confirm(action, review.copy(amountMinor = 3900)))
+        assertEquals(AssistantActionResult.Done, confirm(action, review))
+        assertEquals(AssistantActionResult.Failed(AssistantActionError.CHANGED), confirm(action.copy(accountId = "missing"), review))
+        coVerify(exactly = 1) { pay(cardId, accountId, Money(1234, Currency.PEN), any(), OperationId(operation)) }
     }
 
-    @Test fun recategorizesThroughClassificationUseCaseAndPreservesProvisionalMerchant() = runTest {
-        val movement = MovementId(java.util.UUID.randomUUID().toString())
-        val category = CategoryId(java.util.UUID.randomUUID().toString())
-        coEvery { movements.getTransactionById(owner, movement.value) } returns mockk {
-            every { id } returns movement.value
+    @Test fun recategorizesTheRevisionUsedByHistoryAndFailsIfTheChangeDoesNotApply() = runTest {
+        val movement = "movement"
+        val category = "food"
+        coEvery { movements.getTransactionById(owner, movement) } returns mockk {
+            every { id } returns movement
             every { status } returns TransactionStatus.ACTIVE
             every { type } returns MovementType.EXPENSE
         }
         coEvery { drafts.loadContext(owner) } returns MovementDraftContext(LocalDate.of(2026, 11, 30),
-            listOf(DraftCategory(category.value, "Comida", MovementType.EXPENSE)), emptyList())
-        every { classify(movement) } returns flowOf(mockk {
-            every { merchantId } returns null
-            every { merchantProvisionalText } returns "Local QA"
-        })
-        coEvery { classify.assignClassification(movement, category, null, "Local QA") } returns Result.success(Unit)
-        assertEquals(AssistantActionResult.Done, confirm(AssistantAction.Recategorize(movement.value, category.value)))
-        coVerify(exactly = 1) { classify.assignClassification(movement, category, null, "Local QA") }
+            listOf(DraftCategory(category, "Alimentación", MovementType.EXPENSE)), emptyList())
+        val date = LocalDate.of(2026, 11, 30)
+        val payload = MovementRevisionPayload(MovementType.EXPENSE, null, 231, "PEN", "cash",
+            categoryId = "shopping", merchantProvisionalText = "Local QA",
+            occurredAt = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli())
+        val head = MovementRevisionHead(movement, owner, payload, MovementFinancialState.CONFIRMED, 2)
+        coEvery { maintenance.getRevisionHead(owner, movement) } returns head
+        val action = AssistantAction.Recategorize(movement, category)
+        val snapshot = ToolSnapshot("lookup", "buscar_movimientos", AssistantToolData.Movements(
+            listOf(Movement(movement, "QA Recategorizar", date.toString(), "gasto", "PEN", AssistantMoney(231))),
+        ))
+        val unreviewed = AssistantBlock.Proposal(action, "Cambiar categoría")
+        assertEquals(AssistantActionError.INCOMPLETE, unreviewed.confirmBlocker("Cambia la categoría"))
+        assertEquals(null, executor.prepareReview(owner, action, emptyList()))
+        val review = requireNotNull(executor.prepareReview(owner, action, listOf(snapshot)))
+        assertEquals("QA Recategorizar", review.name)
+        assertEquals("Alimentación", review.categoryName)
+        assertEquals(null, unreviewed.copy(review = review).confirmBlocker("Cambia la categoría"))
+        val command = MovementRevisionCommand.Revise(operation, movement, 2, payload.copy(categoryId = category))
+        coEvery { revise(owner, command) } returnsMany listOf(
+            MovementMutationResult.Success(head, false),
+            MovementMutationResult.Success(head.copy(payload = command.payload), false),
+        )
+        assertEquals(AssistantActionResult.Failed(AssistantActionError.REJECTED), confirm(action, review))
+        assertEquals(AssistantActionResult.Done, confirm(action, review))
+        coVerify(exactly = 2) { revise(owner, command) }
     }
 
     @Test fun contributesInGoalCurrencyThroughTheBackingAccount() = runTest {
-        every { goals.observeGoal(owner, "goal") } returns flowOf(mockk {
-            every { id } returns "goal"
-            every { status } returns GoalStatus.ACTIVE
-            every { currency } returns Currency.USD
-            every { linkedAccountId } returns "bank"
-        })
-        val zero = Money.zero(Currency.USD)
+        val target = Money(50000, Currency.PEN)
+        every { goals.observeGoal(owner, "goal") } returns flowOf(
+            com.kipu.app.feature.goals.domain.model.Goal("goal", owner, "QA Viaje", target, linkedAccountId = "bank",
+                revision = 2, createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH),
+        )
+        every { goals.observeEvents(owner, "goal") } returns flowOf(emptyList())
+        val zero = Money.zero(Currency.PEN)
         every { goals.observeBackingAccounts(owner) } returns flowOf(listOf(
-            GoalBackingAccount("bank", "Banco", Currency.USD, zero, zero, zero, zero),
+            GoalBackingAccount("bank", "Banco", Currency.PEN, zero, zero, zero, zero),
         ))
-        val amount = Money(507, Currency.USD)
+        val amount = Money(507, Currency.PEN)
         coEvery { goals.reserveGoalFunds(owner, "goal", amount, "bank") } returns GoalCommandResult.Applied("goal", 3)
-        assertEquals(AssistantActionResult.Done, confirm(AssistantAction.Contribute("goal", AssistantMoney(507))))
+        val action = AssistantAction.Contribute("goal", AssistantMoney(507))
+        val review = ProposalReview("QA Viaje", "PEN", target.minorUnits, revision = 2, accountId = "bank", progressMinor = 0)
+        assertEquals(AssistantActionError.CURRENCY, AssistantBlock.Proposal(action, "Aportar", review).confirmBlocker("Aporta USD 5.07"))
+        assertEquals(AssistantActionResult.Failed(AssistantActionError.CURRENCY), confirm(action, review, "Aporta USD 5.07"))
+        assertEquals(AssistantActionResult.Failed(AssistantActionError.CHANGED), confirm(action, review.copy(revision = 1)))
+        assertEquals(AssistantActionResult.Done, confirm(action, review))
         coVerify(exactly = 1) { goals.reserveGoalFunds(owner, "goal", amount, "bank") }
     }
 
-    @Test fun rejectsVariableExpectedPaymentAndDispatchesAValidOne() = runTest {
+    @Test fun rejectsChangedExpectedPaymentAndDispatchesAValidOne() = runTest {
         val due = LocalDate.of(2026, 10, 11)
         val payment = ExpectedPayment("payment", owner, "rule", due, 501, "PEN", ExpectedPaymentStatus.EXPECTED,
             null, null, 0, 0)
         val action = AssistantAction.ResolvePayment(payment.id)
-        coEvery { expected.get(owner, payment.id) } returnsMany listOf(payment.copy(expectedAmountMinor = null), payment)
+        val review = ProposalReview("Pago", "PEN", 501, due.toString(), effectiveDate = due.toString())
+        coEvery { expected.get(owner, payment.id) } returnsMany listOf(
+            payment.copy(expectedAmountMinor = null), payment.copy(expectedAmountMinor = 502), payment,
+        )
         coEvery { resolve(owner, payment, 501L, due) } just Runs
-        assertEquals(AssistantActionResult.Failed(AssistantActionError.INCOMPLETE), confirm(action))
-        assertEquals(AssistantActionResult.Done, confirm(action))
+        assertEquals(AssistantActionResult.Failed(AssistantActionError.CHANGED), confirm(action, review))
+        assertEquals(AssistantActionResult.Failed(AssistantActionError.CHANGED), confirm(action, review))
+        assertEquals(AssistantActionResult.Done, confirm(action, review))
         coVerify(exactly = 1) { resolve(owner, payment, 501L, due) }
     }
 
@@ -230,10 +294,48 @@ class AssistantActionExecutorTest {
         )
         val action = (raw.toBlock(emptyMap()) as AssistantBlock.Proposal).action
         assertEquals(AssistantActionResult.Failed(AssistantActionError.INCOMPLETE),
-            executor.confirm(owner, action, phrase, operation))
-        assertEquals(AssistantActionResult.Done, executor.confirm(owner, action, phrase, operation))
+            executor.confirm(owner, action, phrase, operation, null))
+        assertEquals(AssistantActionResult.Done, executor.confirm(owner, action, phrase, operation, null))
         coVerify(exactly = 1) { drafts.save(owner, listOf(draft), false, MovementSource.TEXT) }
     }
 
-    private suspend fun confirm(action: AssistantAction) = executor.confirm(owner, action, "Confirmar", operation)
+    @Test fun fillsTheBudgetCategoryAndNamedSubscriptionFromTheLocalCatalog() = runTest {
+        mockkStatic(Uri::class)
+        try {
+            every { Uri.encode(any()) } answers { firstArg() }
+            val context = MovementDraftContext(LocalDate.of(2026, 11, 30), emptyList(),
+                listOf(DraftAccount("bcp", "Cuenta BCP", Currency.PEN)),
+                resolveMerchant = { name, _ ->
+                    if ("netflix" in name.lowercase()) com.kipu.app.feature.movements.domain.DraftMerchant("netflix", "Netflix", null)
+                    else null
+                },
+            )
+            coEvery { drafts.loadContext(owner) } returns context
+            val forwarded = mutableListOf<com.kipu.app.core.navigation.ActionDraft>()
+            every { handoff.put(capture(forwarded), owner) } returns "fixture"
+            val budget = creation("presupuesto", """{"limite":200,"periodo":"mensual","categorias":[]}""")
+            val subscription = creation("suscripcion", """{"comercio":"Netflix","monto":30,"frecuencia":"mensual"}""")
+            executor.editRoute(owner, budget, "Crea presupuesto de 200 para comida mensual")
+            executor.editRoute(owner, subscription, "Crea una suscripción QA Netflix de 30 soles al mes con Cuenta BCP")
+            assertEquals(listOf("food"), (forwarded[0] as ActionProposal.Budget).categoryIds)
+            val recurrence = forwarded[1] as ActionProposal.Subscription
+            assertEquals("QA Netflix", recurrence.concept)
+            assertEquals("bcp", recurrence.accountId)
+        } finally {
+            unmockkStatic(Uri::class)
+        }
+    }
+
+    private fun creation(kind: String, payload: String): AssistantAction {
+        val raw = agentJson.decodeFromString<JsonObject>(
+            """{"tipo":"propuesta_accion","accion":"$kind","resumen":"Confirmar","$kind":$payload}""",
+        )
+        return (raw.toBlock(emptyMap()) as AssistantBlock.Proposal).action
+    }
+
+    private suspend fun confirm(
+        action: AssistantAction,
+        review: ProposalReview? = ProposalReview("QA", "PEN", revision = 2),
+        phrase: String = "Confirmar",
+    ) = executor.confirm(owner, action, phrase, operation, review)
 }

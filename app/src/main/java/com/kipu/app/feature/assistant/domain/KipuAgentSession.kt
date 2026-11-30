@@ -28,6 +28,7 @@ enum class AssistantError(@StringRes val messageRes: Int) {
     DISABLED(R.string.assistant_disabled),
     TIMEOUT(R.string.assistant_timeout),
     TOKEN_EXPIRED(R.string.assistant_token_expired),
+    TURN_ALREADY_USED(R.string.assistant_turn_already_used),
     SIGN_IN(R.string.assistant_sign_in),
     INVALID_MESSAGE(R.string.assistant_invalid_message),
     UNAVAILABLE(R.string.assistant_unavailable),
@@ -66,7 +67,7 @@ class KipuAgentSession @Inject constructor(
     internal suspend fun quota(owner: String): QuotaCheck = try {
         checkAccess(owner)
         val quota = api.quota(owner)
-        checkAccess(owner)
+        checkAccess(owner, requireInternet = false)
         QuotaCheck(quota, quota.code?.let(::mapCode))
     } catch (error: CancellationException) {
         throw error
@@ -108,7 +109,7 @@ class KipuAgentSession @Inject constructor(
                 onProgress(if (current.ronda == null) AssistantProgress.SENDING else AssistantProgress.CONTINUING)
                 val reply = api.turn(owner, current)
                 pending = null
-                checkAccess(owner)
+                checkAccess(owner, requireInternet = false)
                 when (reply) {
                     is AgentReply.Answer -> return AssistantTurn.Answer(reply.bloques, results, reply.cuota)
                     is AgentReply.Tools -> {
@@ -141,11 +142,11 @@ class KipuAgentSession @Inject constructor(
         }
     }
 
-    private fun checkAccess(owner: String) {
+    private fun checkAccess(owner: String, requireInternet: Boolean = true) {
         if ((session.localAccess.value as? LocalAccess.Available)?.userId != owner ||
             session.currentOwner?.verifiedUserId != owner) throw AgentFailure("UNAUTHENTICATED")
         if (!consent.enabled(owner)) throw AgentFailure("CONSENT_REQUIRED")
-        if (!network.isOnline()) throw AgentFailure("OFFLINE")
+        if (requireInternet && !network.isOnline()) throw AgentFailure("OFFLINE")
     }
 
     private fun mapError(error: Exception): AssistantError = when {
@@ -163,6 +164,7 @@ class KipuAgentSession @Inject constructor(
         "AI_DISABLED" -> AssistantError.DISABLED
         "TIMEOUT" -> AssistantError.TIMEOUT
         "INVALID_TURN_TOKEN" -> AssistantError.TOKEN_EXPIRED
+        "TURN_ALREADY_USED" -> AssistantError.TURN_ALREADY_USED
         "UNAUTHENTICATED" -> AssistantError.SIGN_IN
         "INVALID_REQUEST" -> AssistantError.INVALID_MESSAGE
         else -> AssistantError.UNAVAILABLE

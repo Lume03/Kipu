@@ -147,7 +147,7 @@ internal object LocalActionExtractor {
                 ActionProposal.Debt(currency, amount, direction, party, date?.takeIf { !it.isBefore(context.today) }, account, installments,
                     note = note?.groups?.get(1)?.value?.trim()?.take(300))
             }
-            LocalIntent.SUSCRIPCION -> LocalPurchaseAndSubscription.subscription(text, context, parser, currency)
+            LocalIntent.SUSCRIPCION -> LocalPurchaseAndSubscription.subscription(text, context, parser, currency, body)
             LocalIntent.COMPRA_EN_CUOTAS -> LocalPurchaseAndSubscription.purchase(
                 text, note?.groups?.get(1)?.value?.trim()?.take(300), context, parser, currency,
             )

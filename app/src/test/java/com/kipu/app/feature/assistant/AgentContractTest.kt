@@ -68,7 +68,6 @@ class AgentContractTest {
             "resolver_pago_esperado" to (""""pago_id":"payment"""" to AssistantAction.ResolvePayment("payment")),
             "archivar_meta" to (""""meta_id":"goal"""" to AssistantAction.ArchiveGoal("goal")),
             "eliminar_meta_vacia" to (""""meta_id":"goal"""" to AssistantAction.DeleteGoal("goal")),
-            "pausar_presupuesto" to (""""presupuesto_id":"budget"""" to AssistantAction.PauseBudget("budget")),
             "cerrar_presupuesto" to (""""presupuesto_id":"budget"""" to AssistantAction.CloseBudget("budget")),
         )
         for ((type, fixture) in actions) {
@@ -81,6 +80,7 @@ class AgentContractTest {
             assertEquals("fixture", creation.payload.motivo)
         }
         assertNull(proposal("unknown", """"meta_id":"goal""""))
+        assertNull(proposal("pausar_presupuesto", """"presupuesto_id":"budget""""))
         assertNull(proposal("aportar_meta", """"meta_id":"goal","monto":10.055"""))
     }
 

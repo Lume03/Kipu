@@ -6,11 +6,14 @@
     <string name="assistant_disabled">La IA aún no está disponible para esta cuenta.</string>
     <string name="assistant_timeout">Kipu IA tardó demasiado en responder. Inténtalo de nuevo.</string>
     <string name="assistant_token_expired">La consulta venció. Envíala de nuevo para iniciar otro turno.</string>
+    <string name="assistant_turn_already_used">La consulta anterior ya se procesó. Puedes enviarla de nuevo.</string>
     <string name="assistant_sign_in">Inicia sesión para usar Kipu IA.</string>
     <string name="assistant_invalid_message">Escribe un mensaje de hasta 1200 caracteres y evita incluir datos personales como correos o números de cuenta.</string>
     <string name="assistant_unavailable">Kipu IA no pudo completar la consulta. Inténtalo de nuevo.</string>
     <string name="assistant_action_changed">Los datos cambiaron. Consulta de nuevo antes de confirmar.</string>
     <string name="assistant_action_incomplete">Completa los datos en el formulario para continuar.</string>
+    <string name="assistant_action_currency">La moneda del importe no coincide con la del destino. Revísala en el formulario.</string>
+    <string name="assistant_action_target_missing">Kipu no pudo verificar el destino. Revísalo en el formulario.</string>
     <string name="assistant_action_duplicate">Ya hay un movimiento parecido. Revisa el gasto antes de registrarlo.</string>
     <string name="assistant_action_plan_limit">Esta acción está limitada por tu plan.</string>
     <string name="assistant_action_interrupted">La confirmación se interrumpió. Revisa su estado en el formulario antes de repetirla.</string>
@@ -68,6 +71,8 @@
     <string name="assistant_progress_continuing">Preparando la respuesta…</string>
     <string name="assistant_not_sent">No se envió</string>
     <string name="assistant_retry">Reintentar</string>
+    <string name="assistant_resume_turn">Reanudar consulta</string>
+    <string name="assistant_new_attempt">Nuevo intento (usa 1 consulta)</string>
     <string name="assistant_empty_reply">No obtuve una respuesta para mostrar. Intenta preguntarlo de otra forma.</string>
     <string name="assistant_open_privacy">Abrir Datos y privacidad</string>
     <string name="assistant_see_plans">Ver planes</string>

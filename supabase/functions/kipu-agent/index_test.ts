@@ -935,6 +935,14 @@ const creationCases = [
     fecha_inicio: null,
     ...common,
   }],
+  ["presupuesto", "presupuesto de 200 para comida mensual", {
+    nombre: "Comida",
+    categorias: ["Comida"],
+    limite: 200,
+    periodo: "mensual",
+    fecha_inicio: null,
+    ...common,
+  }],
   ["deuda", "Le debo 500 a Juan", {
     direccion: "debo",
     contraparte: "Juan",
@@ -1083,6 +1091,56 @@ for (const [action, tool, args, datos, fields] of existingCases) {
         ungrounded.body.bloques.map(({ tipo }: { tipo: string }) => tipo),
         ["texto"],
       );
+    },
+  );
+}
+
+for (
+  const [question, action] of [
+    ["Aporta 10 soles a mi meta QA Viaje con Cuenta BCP", "aportar_meta"],
+    ["Cierra mi presupuesto QA Comida", "cerrar_presupuesto"],
+  ]
+) {
+  Deno.test(
+    "looks up the named target in the first turn for " + action,
+    async () => {
+      const [, tool, args, data, fields] = existingCases.find(([kind]) =>
+        kind === action
+      )!;
+      const datos = action === "aportar_meta"
+        ? {
+          metas: [{
+            ...item,
+            nombre: "QA Viaje",
+            estado: "activa",
+            ahorrado: 5,
+            objetivo: 100,
+          }],
+        }
+        : {
+          presupuestos: [(data as { presupuestos: object[] }).presupuestos[0]],
+        };
+      const agent = mock([
+        [call(tool, args)],
+        say(
+          proposal(
+            action,
+            action === "aportar_meta" ? { ...fields, monto: 10 } : fields,
+          ),
+        ),
+      ]);
+      const first = (await agent.post(question)).body;
+      equals(first.llamadas[0].herramienta, tool);
+      const final =
+        (await agent.post(question, round(first, result(first, datos)))).body;
+      equals(final.bloques[1].accion, action);
+      equals(final.bloques[1][Object.keys(fields)[0]], "target");
+      equals(agent.requests[0].toolConfig, {
+        functionCallingConfig: { mode: "ANY", allowedFunctionNames: [tool] },
+      });
+      equals(agent.requests[1].toolConfig, {
+        functionCallingConfig: { mode: "NONE" },
+      });
     },
   );
 }

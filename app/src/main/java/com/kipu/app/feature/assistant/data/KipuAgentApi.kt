@@ -54,12 +54,13 @@ class KipuAgentApi @Inject constructor(
                 contentType(ContentType.Application.Json)
                 setBody(agentJson.encodeToString(request))
             }
-            val payload = agentJson.decodeFromString<JsonObject>(response.bodyAsText())
+            val body = response.bodyAsText()
             if (response.status.value !in 200..299) {
-                val problem = agentJson.decodeFromJsonElement<AgentStatus>(payload)
-                throw AgentFailure(problem.code ?: "AI_UNAVAILABLE", problem.quota, problem.retryable)
+                val problem = runCatching { agentJson.decodeFromString<AgentStatus>(body) }.getOrNull()
+                throw AgentFailure(problem?.code ?: "AI_UNAVAILABLE", problem?.quota,
+                    problem?.retryable ?: (response.status.value in 500..599))
             }
-            payload
+            agentJson.decodeFromString<JsonObject>(body)
         } ?: throw AgentFailure("TIMEOUT", retryable = true)
 }
 

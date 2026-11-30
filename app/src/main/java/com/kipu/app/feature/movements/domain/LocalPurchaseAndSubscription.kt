@@ -2,6 +2,7 @@ package com.kipu.app.feature.movements.domain
 
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.accounts.domain.model.AccountType
+import com.kipu.app.feature.categories.domain.MerchantAliasRules
 import com.kipu.app.feature.movements.domain.model.MovementType
 import java.time.LocalDate
 import java.time.YearMonth
@@ -129,6 +130,7 @@ internal object LocalPurchaseAndSubscription {
 
     fun subscription(
         text: String, context: MovementDraftContext, parser: LocalRuleParser, fallbackCurrency: Currency,
+        original: String = text,
     ): ActionProposal {
         val schedule = cadenceMatch(text)
         val cadence = cadence(schedule)
@@ -161,8 +163,15 @@ internal object LocalPurchaseAndSubscription {
                 .replace(Regex("\\s+"), " ").trim()
                 .replace(namePrefix, "").trim()
                 .replace(filler, "").replace(filler, "")
-                .replace(Regex("\\s+"), " ").trim(' ', ',', '.', ';', '?', '!')
+                .replace(Regex("""^(?:llamada|llamado|de nombre)\s+"""), "")
+                .replace(Regex("\\s+"), " ").trim(' ', ',', '.', ';', '?', '!', '"', '«', '»')
         val (merchant, suggestion) = merchant(literal, context, type)
+        val concept = literal.takeIf { subscription.containsMatchIn(text) && it.length in 2..60 && it.any(Char::isLetter) }
+            ?.let { name ->
+                original.split(Regex("\\s+")).windowed(name.split(' ').size)
+                    .map { it.joinToString(" ").trim(' ', ',', '.', ';', '?', '!', '"', '«', '»') }
+                    .firstOrNull { MerchantAliasRules.normalize(it) == name } ?: name.replaceFirstChar(Char::uppercaseChar)
+            }
         val date = explicitDate(withoutCadence, context.today, parser, preferFuture = !previouslyPaid) ?: paidDay?.groupValues?.get(1)?.toInt()?.let { day ->
             (0L..2L).firstNotNullOfOrNull { offset ->
                 val month = YearMonth.from(context.today).minusMonths(offset)
@@ -176,7 +185,8 @@ internal object LocalPurchaseAndSubscription {
             currency = currency ?: account?.currency ?: fallbackCurrency,
             amountMinor = amount, merchant = merchant, merchantSuggestion = suggestion,
             approximate = approximate.containsMatchIn(text), accountId = account?.id, accountIsCredit = account?.isCredit == true,
-            categoryId = category, cadence = cadence, nextDueDate = date?.takeIf { !previouslyPaid && it >= context.today } ?: draftDate,
+            categoryId = category, concept = concept, cadence = cadence,
+            nextDueDate = date?.takeIf { !previouslyPaid && it >= context.today } ?: draftDate,
             income = isIncome, paidOn = if (previouslyPaid) date?.takeIf { it <= context.today } ?: context.today else null,
         )
     }

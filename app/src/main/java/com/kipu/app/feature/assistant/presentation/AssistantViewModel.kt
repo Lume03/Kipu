@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.encodeToJsonElement
 
 enum class AssistantRole { USER, ASSISTANT }
 enum class AssistantMessageStatus { PENDING, READY, FAILED }
@@ -196,20 +197,23 @@ class AssistantViewModel @Inject constructor(
                 if (replacingId == null) {
                     history.append(user, message(id, conversationId, USER, text, PENDING))
                 } else history.status(user, id, PENDING)
-                val context = history.open(user, conversationId).first().filter {
-                    it.id != id && it.status != PENDING && it.status != FAILED
-                }
-                    .mapNotNull(::toAgentMessage) + AgentMessage(USER, text)
+                val context = history.recentContext(user, conversationId, id).mapNotNull(::toAgentMessage) + AgentMessage(USER, text)
                 when (val response = agent.turn(user, current.origin, context, retry) { progress ->
                     _state.update { it.copy(progress = progress) }
                 }) {
                     is AssistantTurn.Answer -> {
                         val snapshots = response.results.associateBy { it.id }
-                        val blocks = response.blocks.filter { raw ->
+                        val proposalTools = mutableSetOf<String>()
+                        val blocks = response.blocks.mapNotNull { serverBlock ->
+                            val raw = JsonObject(serverBlock - "revision_local")
                             when (val block = raw.toBlock(snapshots)) {
-                                null -> false
-                                is AssistantBlock.Proposal -> actions.supports(block.action)
-                                else -> true
+                                null -> null
+                                is AssistantBlock.Proposal -> {
+                                    block.action.targetTool()?.let(proposalTools::add)
+                                    val review = actions.prepareReview(user, block.action, response.results)
+                                    if (review == null) raw else JsonObject(raw + ("revision_local" to agentJson.encodeToJsonElement(review)))
+                                }
+                                else -> raw
                             }
                         }
                         val replyText = blocks.filter { it.string("tipo") == "texto" }
@@ -217,7 +221,7 @@ class AssistantViewModel @Inject constructor(
                         val reply = message(UUID.randomUUID().toString(), conversationId, ASSISTANT, replyText, READY).copy(
                             blocksJson = agentJson.encodeToString(blocks),
                             toolResultsJson = agentJson.encodeToString(response.results.filter { snapshot ->
-                                blocks.any { it.string("id_llamada") == snapshot.id }
+                                snapshot.tool in proposalTools || blocks.any { it.string("id_llamada") == snapshot.id }
                             }),
                         )
                         history.finishTurn(user, id, reply)
@@ -282,6 +286,7 @@ class AssistantViewModel @Inject constructor(
         if (status == AssistantProposalState.Done || status == AssistantProposalState.Confirming) return
         if (confirm && status == AssistantProposalState.Failed(AssistantActionError.INTERRUPTED)) return
         val phrase = current.messages.take(messageIndex).lastOrNull { it.role == AssistantRole.USER }?.text.orEmpty()
+        if (confirm && proposal.confirmBlocker(phrase) != null) return
         proposalStatus(id, AssistantProposalState.Confirming)
         actionJob = viewModelScope.launch {
             var claimed = false
@@ -293,7 +298,7 @@ class AssistantViewModel @Inject constructor(
                         return@launch
                     }
                 }
-                val outcome = if (confirm) actions.confirm(user, proposal.action, phrase, id.messageId)
+                val outcome = if (confirm) actions.confirm(user, proposal.action, phrase, id.messageId, proposal.review)
                     else actions.editRoute(user, proposal.action, phrase)
                 when (outcome) {
                     AssistantActionResult.Done -> {
@@ -408,7 +413,6 @@ class AssistantViewModel @Inject constructor(
             .getOrDefault(emptyList()).associateBy { it.id }
         val blocks = runCatching { agentJson.decodeFromString<List<JsonObject>>(row.blocksJson) }
             .getOrDefault(emptyList()).mapNotNull { it.toBlock(snapshots) }
-            .filter { it !is AssistantBlock.Proposal || actions.supports(it.action) }
         return AssistantMessage(
             row.id, if (row.role == USER) AssistantRole.USER else AssistantRole.ASSISTANT, row.text, blocks, row.createdAt,
             when (row.status) {

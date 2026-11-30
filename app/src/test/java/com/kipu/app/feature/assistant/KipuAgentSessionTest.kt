@@ -117,6 +117,26 @@ class KipuAgentSessionTest {
         assertEquals(QuotaCheck(error = AssistantError.SIGN_IN), session.quota(owner))
     }
 
+    @Test fun acceptsAResponseWhenConnectivityDropsAndKeepsAnUnsentContinuation() = runTest {
+        coEvery { api.turn(owner, any()) } answers {
+            every { network.isOnline() } returns false
+            AgentReply.Answer(emptyList(), quota)
+        }
+        assertEquals(AssistantTurn.Answer(emptyList(), emptyList(), quota), turn())
+
+        every { network.isOnline() } returns true
+        coEvery { api.turn(owner, any()) } answers {
+            every { network.isOnline() } returns false
+            tool("token")
+        }
+        val failure = turn() as AssistantTurn.Failed
+        assertEquals(AssistantError.OFFLINE, failure.error)
+        assertEquals("token", failure.continuation?.request?.ronda?.turn_token)
+        every { network.isOnline() } returns true
+        coEvery { api.turn(owner, any()) } throws AgentFailure("TURN_ALREADY_USED")
+        assertEquals(AssistantTurn.Failed(AssistantError.TURN_ALREADY_USED, null, null), turn(failure.continuation))
+    }
+
     private fun tool(token: String) = AgentReply.Tools(token, listOf(call))
     private suspend fun turn(pending: PendingContinuation? = null) =
         session.turn(owner, AssistantOrigin.OTHER, listOf(AgentMessage("usuario", "Ver mis metas")),

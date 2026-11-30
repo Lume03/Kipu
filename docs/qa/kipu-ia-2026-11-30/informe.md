@@ -205,3 +205,37 @@ El CLI confirmó `kipu-agent` **v7** al empezar los reintentos de acciones exist
 Quedaron pendientes la recategorización efectiva, el prellenado de categoría y cuenta en los borradores indicados y la ocultación de importes en el texto libre del chat. La resolución de pagos esperados requiere un pendiente con prefijo QA.
 
 El S24 no figuró en `adb devices`. Las cinco comparaciones con la cuenta real quedan pendientes.
+
+## Ronda 3 (correcciones)
+
+### Cambios
+
+- Recategorizar usa `ReviseTransaction`, el mismo flujo de revisión que el editor de movimientos. La asignación anterior actualizaba la clasificación sin avanzar la revisión del movimiento y podía informar éxito aunque el detalle sincronizado conservara la categoría anterior. La tarjeta muestra la categoría de destino y el ejecutor comprueba que la revisión devuelta contiene ese cambio.
+- Cada propuesta conserva los resultados de consulta de su mensaje y los datos locales revisados. Si falta identificar el destino, solo se ofrece «Editar» con una explicación. La confirmación compara la revisión o los campos materiales con Room y devuelve `CHANGED` si difieren. Pago de tarjeta y aporte rechazan una divisa explícita distinta de la del destino.
+- Los borradores de presupuesto y suscripción resuelven categorías y cuentas con los catálogos locales. En el servidor, las solicitudes directas de aporte o cierre consultan la herramienta de metas o presupuestos antes de preparar la propuesta. El dictado «presupuesto de 200 para comida mensual» también activa el flujo de borrador.
+- La máscara de MoneyText cubre los importes de las tarjetas y los patrones de número con moneda en el texto del chat, historial y portapapeles. La burbuja del usuario expone una sola descripción de accesibilidad. El nuevo intento sin token, incluido `TURN_ALREADY_USED`, muestra «Nuevo intento (usa 1 consulta)». Las respuestas recibidas se aceptan tras comprobar propietario y consentimiento aunque cambie la conectividad.
+- Android limita el contexto a los 11 mensajes anteriores elegibles antes de deserializarlos, retira el render de pausa de presupuesto con lectura tolerante de historiales y ajusta el desplazamiento a la posición de lectura. Los botones se apilan por debajo de 400 dp o con fuente desde 1,3.
+
+### Pruebas automatizadas y despliegue
+
+- `gradlew.bat :app:compileDebugKotlin :app:testDebugUnitTest --tests "com.kipu.app.feature.assistant.*"` terminó con **27 pruebas aprobadas**. Incluye recategorización efectiva y rechazo de un resultado sin cambio, guardado y reapertura del snapshot, detección de datos obsoletos, USD → PEN, máscara de texto, HTTP 409 y pérdida de conectividad tras recibir una respuesta.
+- `deno check`, `deno lint` y **46 pruebas Deno** pasaron. Las pruebas con Gemini simulado verifican la consulta y la propuesta de aporte y cierre en el mismo turno, además del dictado de presupuesto. El CLI confirmó `kipu-agent` **v11 activa**.
+
+### A16 · Cuenta QA
+
+La APK release pasó R8, se firmó con la clave debug mediante un init script UTF-8 sin BOM fuera del repositorio y se instaló con `adb install -r` solo en el A16 `RFGL70J9E2T`. `cmd package compile -m speed-profile -f com.kipu.app` devolvió `Success`. La sesión QA se conservó.
+
+| Caso | Resultado observado |
+| --- | --- |
+| Recategorizar gasto QA | La tarjeta mostró Alimentación como destino. El gasto «QA Recategorizar» por S/ 2.31 pasó de Compras a Alimentación. El detalle mostró «Sincronizado» y una revisión. |
+| Presupuesto «presupuesto de 200 para comida mensual» | La frase exacta abrió el formulario con S/ 200.00, periodo mensual y Alimentación seleccionada. Se salió antes de guardar. |
+| Suscripción QA Netflix | El formulario mostró «QA Netflix», S/ 30.00 mensuales y Cuenta BCP en «Se paga con». La tarjeta identifica el comercio como «Netflix». Se salió antes de guardar. |
+| Aporte a QA Viaje | «Aporta 10 soles a mi meta QA Viaje con Cuenta BCP» devolvió la propuesta en el primer turno. Al confirmar, la reserva subió de S/ 10.00 a S/ 20.00 y el detalle mostró Cuenta BCP como respaldo. |
+| Cierre de presupuesto | Se usó «QA Comida R3» porque «QA Comida» ya estaba finalizado. La consulta directa devolvió la propuesta en el primer turno. Tras confirmar, el detalle mostró «Finalizado · conserva su historial». |
+| Ocultar importes | Se comprobó la máscara en «Disponible», tarjeta y prosa, mensaje del usuario, títulos y etiquetas de eliminación del historial. La opción de copiar pegó la frase enmascarada. El árbol de accesibilidad expuso «Monto oculto» para importes de tarjeta y una sola descripción enmascarada para la burbuja. |
+| Fuente 1,5 y horizontal | «Editar» y «Cerrar presupuesto» ocuparon todo el ancho disponible y se apilaron, con 48 dp de altura cada uno. En horizontal se observó la bienvenida compacta. |
+| Desplazamiento | Una respuesta alta de ayuda mostró su inicio al llegar. Se pudo bajar hasta «Ir a Calendario financiero», volver al mensaje del usuario y abrir el teclado sin saltar al final. Un intento previo de ayuda devolvió HTTP 502 y mostró el aviso de nuevo intento con cuota. |
+
+Se restauraron la preferencia de importes, la escala de fuente original (0,9) y la rotación automática. Las tres escalas de animación conservaron el valor original (1).
+
+Queda pendiente la prueba de resolución con un pago esperado identificado como QA, la escucha directa con TalkBack y las comparaciones del S24. La validación del texto libre cubrió importes con un marcador de moneda, como «10 soles» o «S/ 632.90». Los números escritos sin marcador, como «200 para comida», siguen visibles en texto libre.

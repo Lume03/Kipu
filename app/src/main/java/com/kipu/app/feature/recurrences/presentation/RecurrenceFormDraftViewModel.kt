@@ -48,16 +48,17 @@ internal class RecurrenceFormDraftViewModel @Inject constructor(
 
 private fun ActionProposal.Subscription.toRecurrenceDraft(): RecurrenceDraft {
     val date = nextDueDate ?: LocalDate.now(LIMA_BUSINESS_ZONE)
+    val customConcept = concept?.takeUnless { it.equals(merchant?.name, ignoreCase = true) }
     return buildRecurrenceDraft(
-        concept = merchant?.name.orEmpty(),
+        concept = concept ?: merchant?.name.orEmpty(),
         type = if (income) "INCOME" else "EXPENSE",
         amountMinor = amountMinor ?: 0L,
         currency = currency.name,
         sourceAccountId = accountId,
         destinationAccountId = null,
         categoryId = categoryId.takeUnless { income },
-        merchantId = merchant?.id,
-        merchantProvisionalText = merchant?.takeIf { it.id == null && !income }?.name,
+        merchantId = merchant?.id.takeIf { customConcept == null },
+        merchantProvisionalText = if (income) null else customConcept ?: merchant?.takeIf { it.id == null }?.name,
         amountMode = if (approximate) "APPROXIMATE" else "FIXED",
         frequency = cadence?.frequency?.formValue ?: "MONTHLY",
         customInterval = cadence?.interval?.toLong() ?: 1L,
