@@ -76,6 +76,8 @@ import com.kipu.app.feature.accounts.presentation.detail.DeleteInstrumentSheet
 import com.kipu.app.feature.movements.presentation.QuickMovementBottomSheet
 import com.kipu.app.feature.notifications.presentation.UnreadNotificationBadge
 import com.kipu.app.ui.component.KipuErrorState
+import com.kipu.app.feature.assistant.presentation.AssistantAccessCard
+import com.kipu.app.feature.assistant.presentation.AssistantTopBarAction
 import com.kipu.app.ui.component.KipuMainTopBar
 import com.kipu.app.ui.component.KipuMainTopBarAction
 import com.kipu.app.ui.component.LocalBalanceMasked
@@ -106,6 +108,7 @@ fun DashboardScreen(
     onNavigateToRecurrences: () -> Unit = {},
     profileViewModel: DashboardProfileViewModel = hiltViewModel(),
     onNavigateToNewTransport: () -> Unit = onNavigateToNewAccount,
+    onOpenAssistant: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val state by viewModel.dashboardUiState.collectAsStateWithLifecycle()
@@ -163,6 +166,7 @@ fun DashboardScreen(
                         unreadNotificationCount = unreadNotificationCount,
                         onNavigateToNotifications = onNavigateToNotifications,
                         onNavigateToSettings = onNavigateToSettings,
+                        onOpenAssistant = onOpenAssistant,
                     )
                 }
             },
@@ -238,6 +242,7 @@ fun DashboardScreen(
                             onNavigateToNewTransport = onNavigateToNewTransport,
                             onNavigateToNewCard = onNavigateToNewCard,
                             onNavigateToCalendar = onNavigateToCalendar,
+                            onOpenAssistant = onOpenAssistant,
                         )
                     }
                 }
@@ -296,6 +301,7 @@ private fun DashboardTopBar(
     unreadNotificationCount: Int,
     onNavigateToNotifications: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    onOpenAssistant: (() -> Unit)? = null,
 ) {
     val emeraldColors = rememberCalmEmeraldColors()
     val initials = dashboardInitials(displayName)
@@ -325,6 +331,7 @@ private fun DashboardTopBar(
             }
         },
     ) {
+        onOpenAssistant?.let { AssistantTopBarAction(onClick = it) }
         UnreadNotificationBadge(
             unreadCount = unreadNotificationCount,
             onClick = onNavigateToNotifications,
@@ -403,6 +410,7 @@ private fun DashboardContent(
     onNavigateToNewTransport: () -> Unit = onNavigateToNewAccount,
     onReactivateArchived: (ArchivedRow) -> Unit = {},
     onDeleteArchived: (ArchivedRow) -> Unit = {},
+    onOpenAssistant: (() -> Unit)? = null,
 ) {
     val emeraldColors = rememberCalmEmeraldColors()
     val computableCount = data?.activeComputableCount ?: instruments.activeComputableCount
@@ -493,6 +501,10 @@ private fun DashboardContent(
 
         if (onNavigateToCalendar != null) {
             item(key = "calendar_entry") { DashboardCalendarEntryCard(onClick = onNavigateToCalendar) }
+        }
+        // Below the hero and the calendar, so the balances stay first on screen.
+        if (onOpenAssistant != null) {
+            item(key = "assistant_entry") { AssistantAccessCard(onClick = onOpenAssistant) }
         }
 
         if (creditNotifications.isNotEmpty()) {

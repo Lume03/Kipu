@@ -25,6 +25,7 @@ import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.accounts.presentation.AccountsViewModel
 import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.feature.accounts.presentation.dashboard.DashboardScreen
+import com.kipu.app.feature.assistant.domain.AssistantOrigin
 import com.kipu.app.feature.analytics.presentation.AnalyticsNavigation
 import com.kipu.app.feature.analytics.presentation.AnalyticsRoute
 import com.kipu.app.feature.accounts.presentation.detail.AccountDetailScreen
@@ -140,6 +141,7 @@ fun NavGraphBuilder.accountsDestinations(navController: NavController) {
                             onOpenDebts = { navController.navigateToPlanning(PlanningTab.DEBTS) },
                             onAddAccount = navController::navigateToAccountForm,
                             onOpenMovements = { backStackEntry.savedStateHandle[ROOT_TAB_KEY] = RootTab.MOVEMENTS },
+                            onOpenAssistant = { navController.navigateToAssistant(AssistantOrigin.ANALISIS) },
                         ),
                         viewModel = hiltViewModel(backStackEntry),
                     )
@@ -316,5 +318,6 @@ private fun AccountsRootContent(navController: NavController, backStackEntry: Na
                         !java.time.LocalDate.now(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).isBefore(payment.dueDate.minusDays(rule.reminderLeadDays.toLong())) }
             },
             onNavigateToRecurrences = { navController.navigate("recurrences") },
+            onOpenAssistant = { navController.navigateToAssistant(AssistantOrigin.DINERO) },
         )
 }

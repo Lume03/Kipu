@@ -1,0 +1,1027 @@
+package com.kipu.app.feature.assistant.presentation
+
+import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.NorthEast
+import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.rounded.SouthWest
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.kipu.app.R
+import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.feature.assistant.data.AssistantAction
+import com.kipu.app.feature.assistant.data.AssistantBlock
+import com.kipu.app.feature.assistant.data.AssistantToolData
+import com.kipu.app.feature.assistant.data.CardKind
+import com.kipu.app.feature.assistant.data.CreationKind
+import com.kipu.app.feature.assistant.domain.AssistantActionError
+import com.kipu.app.feature.categories.presentation.parseHexColor
+import com.kipu.app.feature.categories.presentation.resolveCategoryIcon
+import com.kipu.app.feature.movements.domain.LocalRuleParser
+import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.symbol
+import com.kipu.app.ui.theme.at
+import com.kipu.app.ui.theme.rememberCalmEmeraldColors
+import com.kipu.app.ui.theme.rememberPastelTones
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.abs
+
+// ---------------------------------------------------------------- shared helpers
+
+internal fun currencyOf(code: String?): Currency = Currency.entries.firstOrNull { it.name == code } ?: Currency.PEN
+
+private fun Double.toMinor(): Long = BigDecimal.valueOf(this).movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()
+
+private val dayMonth = DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("es-PE"))
+private val dayMonthYear = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-PE"))
+
+/** "Hoy", "Ayer", "Mañana" or a short Spanish date; ISO values the app cannot parse are shown as received. */
+@Composable
+internal fun relativeDate(iso: String?): String? {
+    if (iso.isNullOrBlank()) return null
+    val date = runCatching { LocalDate.parse(iso.take(10)) }.getOrNull() ?: return iso
+    val today = LocalDate.now()
+    return when (date) {
+        today -> stringResource(R.string.assistant_today)
+        today.minusDays(1) -> stringResource(R.string.assistant_yesterday)
+        today.plusDays(1) -> stringResource(R.string.assistant_tomorrow)
+        else -> (if (date.year == today.year) dayMonth else dayMonthYear).format(date).replace(".", "")
+    }
+}
+
+/** Amount with the movement sign convention of the history (− expense, + income, none for transfers). */
+@Composable
+private fun Amount(
+    minor: Long,
+    currency: String?,
+    modifier: Modifier = Modifier,
+    color: Color = rememberCalmEmeraldColors().primaryText,
+    prefix: String = if (minor < 0) "−" else "",
+    style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
+    fontWeight: FontWeight = FontWeight.Bold,
+) {
+    MoneyText(
+        amount = prefix + formatMinorUnits(abs(minor)),
+        currencySymbol = currencyOf(currency).symbol(),
+        color = color,
+        style = style,
+        fontWeight = fontWeight,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun plainAmount(minor: Long, currency: String?): String =
+    "${currencyOf(currency).symbol()} ${formatMinorUnits(minor)}"
+
+@Composable
+private fun ProgressBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
+    val colors = rememberCalmEmeraldColors()
+    Box(modifier.fillMaxWidth().height(8.dp).background(colors.pillTrack, RoundedCornerShape(4.dp))) {
+        if (fraction > 0f) {
+            Box(Modifier.fillMaxWidth(fraction.coerceIn(0.02f, 1f)).height(8.dp).background(color, RoundedCornerShape(4.dp)))
+        }
+    }
+}
+
+@Composable
+private fun IconTile(icon: ImageVector, background: Color, tint: Color, size: Int = 40) {
+    Box(Modifier.size(size.dp).background(background, RoundedCornerShape((size * 0.32f).dp)), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size((size * 0.52f).dp))
+    }
+}
+
+/** Human name of a route from the server contract or the action executor, used for "Ver en …" and "Ir a …". */
+@Composable
+internal fun routeLabel(route: String): String? = when (route.substringBefore('?')) {
+    "accounts/dashboard" -> "Mi dinero"
+    "movements/history" -> "Movimientos"
+    "analysis", "analytics" -> "Análisis"
+    "planning" -> "Planificación"
+    "goals" -> "Metas"
+    "goals/new" -> "Nueva meta"
+    "budgets" -> "Presupuestos"
+    "budgets/new" -> "Nuevo presupuesto"
+    "debts" -> "Deudas"
+    "debts/upcoming-dues" -> "Próximos vencimientos"
+    "recurrences" -> "Pagos recurrentes"
+    "recurrences/new" -> "Nuevo pago recurrente"
+    "accounts/create" -> "Nueva cuenta"
+    "cards/register" -> "Nueva tarjeta"
+    "movements/new" -> "Nuevo movimiento"
+    "settings/profile" -> "Ajustes"
+    "settings/permissions" -> "Permisos"
+    "settings/categories" -> "Categorías"
+    "settings/merchant-alias-rules" -> "Nombres de comercios"
+    "settings/merchant-category-preferences" -> "Categorías por comercio"
+    "settings/data-privacy" -> "Datos y privacidad"
+    "settings/plan-preference" -> "Tu plan"
+    "billing/purchase" -> "Planes"
+    "notifications/center" -> "Notificaciones"
+    "calendar" -> "Calendario financiero"
+    "import" -> "Importar"
+    else -> null
+}
+
+@Composable
+private fun RouteLink(label: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = rememberCalmEmeraldColors()
+    TextButton(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 48.dp)) {
+        Text(label, color = colors.primaryDeep, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.width(6.dp))
+        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = colors.primaryDeep, modifier = Modifier.size(18.dp))
+    }
+}
+
+// ---------------------------------------------------------------- blocks
+
+/** Ids from earlier tool results let a proposal name the movement, goal or card it acts on. */
+internal class AssistantLookup(blocks: List<AssistantBlock>) {
+    data class Entry(val name: String, val minor: Long? = null, val currency: String? = null, val date: String? = null)
+
+    private val entries: Map<String, Entry> = buildMap {
+        blocks.filterIsInstance<AssistantBlock.Card>().forEach { card ->
+            when (val data = card.data) {
+                is AssistantToolData.Movements -> data.movimientos.forEach {
+                    put(it.id, Entry(it.nombre, it.monto.minorUnits, it.moneda, it.fecha))
+                }
+                is AssistantToolData.Expenses -> data.filas.forEach { put(it.id, Entry(it.nombre)) }
+                is AssistantToolData.Goals -> data.metas.forEach { put(it.id, Entry(it.nombre, currency = it.moneda)) }
+                is AssistantToolData.Budgets -> data.presupuestos.forEach { put(it.id, Entry(it.nombre, currency = it.moneda)) }
+                is AssistantToolData.Balances -> data.tarjetas.forEach { put(it.id, Entry(it.nombre, it.deuda.minorUnits, it.moneda)) }
+                is AssistantToolData.Payments -> data.pagos.forEach {
+                    put(it.id, Entry(it.nombre, it.monto?.minorUnits, it.moneda, it.fecha))
+                }
+                is AssistantToolData.Debts -> data.deudas.forEach { put(it.id, Entry(it.nombre, currency = it.moneda)) }
+                else -> Unit
+            }
+        }
+    }
+
+    operator fun get(id: String): Entry? = entries[id]
+}
+
+@Composable
+internal fun AssistantBlockView(
+    block: AssistantBlock,
+    proposalState: AssistantProposalState?,
+    phrase: String,
+    lookup: AssistantLookup,
+    enabled: Boolean,
+    onOpenRoute: (String) -> Unit,
+    onSuggestion: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onEdit: () -> Unit,
+) {
+    when (block) {
+        is AssistantBlock.Text -> SelectionContainer {
+            Text(block.text, style = MaterialTheme.typography.bodyLarge, color = rememberCalmEmeraldColors().primaryText)
+        }
+        is AssistantBlock.Card -> DataCard(block, enabled, onOpenRoute)
+        is AssistantBlock.Proposal -> ProposalCard(
+            block.action, proposalState ?: AssistantProposalState.Idle, phrase, lookup, enabled, onConfirm, onEdit,
+        )
+        is AssistantBlock.Help -> HelpCard(block, enabled, onOpenRoute)
+        is AssistantBlock.Suggestions -> SuggestionChips(block.options, enabled, onSuggestion)
+        is AssistantBlock.Link -> RouteLink(block.label, enabled, { onOpenRoute(block.route) })
+    }
+}
+
+@Composable
+private fun BlockSurface(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val colors = rememberCalmEmeraldColors()
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = colors.surfaceCard,
+        border = BorderStroke(1.dp, colors.borderSubtle),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
+    }
+}
+
+@Composable
+private fun Overline(text: String) {
+    Text(
+        text.uppercase(Locale.forLanguageTag("es-PE")),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = rememberCalmEmeraldColors().secondaryMuted,
+        modifier = Modifier.semantics { heading() },
+    )
+}
+
+@Composable
+private fun SubHeader(text: String) {
+    Text(
+        text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+        color = rememberCalmEmeraldColors().primaryText, modifier = Modifier.semantics { heading() },
+    )
+}
+
+@Composable
+private fun Muted(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = rememberCalmEmeraldColors().secondaryMuted, modifier = modifier)
+}
+
+@Composable
+private fun RowName(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+        color = rememberCalmEmeraldColors().primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = modifier,
+    )
+}
+
+// ---------------------------------------------------------------- data cards
+
+@StringRes
+private fun CardKind.defaultTitle(): Int = when (this) {
+    CardKind.EXPENSES -> R.string.assistant_card_expenses
+    CardKind.BALANCES -> R.string.assistant_card_balances
+    CardKind.MOVEMENTS -> R.string.assistant_card_movements
+    CardKind.PAYMENTS -> R.string.assistant_card_payments
+    CardKind.GOALS -> R.string.assistant_card_goals
+    CardKind.BUDGETS -> R.string.assistant_card_budgets
+    CardKind.DEBTS -> R.string.assistant_card_debts
+    CardKind.CASH_FLOW -> R.string.assistant_card_flow
+}
+
+@Composable
+private fun DataCard(card: AssistantBlock.Card, enabled: Boolean, onOpenRoute: (String) -> Unit) {
+    BlockSurface {
+        Overline(card.title ?: stringResource(card.kind.defaultTitle()))
+        when (val data = card.data) {
+            is AssistantToolData.Expenses -> ExpensesContent(data)
+            is AssistantToolData.Balances -> BalancesContent(data)
+            is AssistantToolData.Movements -> MovementsContent(data)
+            is AssistantToolData.Payments -> PaymentsContent(data)
+            is AssistantToolData.Goals -> GoalsContent(data)
+            is AssistantToolData.Budgets -> BudgetsContent(data)
+            is AssistantToolData.Debts -> DebtsContent(data)
+            is AssistantToolData.CashFlow -> CashFlowContent(data)
+            is AssistantToolData.Unavailable -> Muted(stringResource(R.string.assistant_card_empty))
+        }
+        card.route?.let { route ->
+            val label = when (route) {
+                "analysis", "analytics" -> stringResource(R.string.assistant_see_full_analysis)
+                else -> routeLabel(route)?.let { stringResource(R.string.assistant_see_in, it) }
+                    ?: stringResource(R.string.assistant_open_screen)
+            }
+            HorizontalDivider(color = rememberCalmEmeraldColors().borderSubtle)
+            RouteLink(label, enabled, { onOpenRoute(route) }, Modifier.align(Alignment.CenterHorizontally))
+        }
+    }
+}
+
+@Composable
+private fun EmptyRows() = Muted(stringResource(R.string.assistant_card_empty))
+
+@Composable
+private fun ExpensesContent(data: AssistantToolData.Expenses) {
+    val colors = rememberCalmEmeraldColors()
+    val tones = rememberPastelTones()
+    data.totales.forEach { total ->
+        Amount(
+            total.total.minorUnits, total.moneda,
+            style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+        )
+    }
+    if (data.filas.isEmpty()) return EmptyRows()
+    val max = data.filas.groupBy { it.moneda }.mapValues { (_, rows) -> rows.maxOf { it.monto.minorUnits }.coerceAtLeast(1L) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        data.filas.forEachIndexed { index, row ->
+            val bar = row.color?.let(::parseHexColor) ?: tones.at(index).fill
+            Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.icon?.takeIf(String::isNotBlank)?.let {
+                        Icon(resolveCategoryIcon(it), contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.size(18.dp))
+                    }
+                    Text(
+                        row.nombre, style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                    Amount(row.monto.minorUnits, row.moneda, fontWeight = FontWeight.SemiBold)
+                }
+                ProgressBar(row.monto.minorUnits.toFloat() / (max[row.moneda] ?: 1L), bar)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BalancesContent(data: AssistantToolData.Balances) {
+    val colors = rememberCalmEmeraldColors()
+    if (data.cuentas.isEmpty() && data.tarjetas.isEmpty() && data.patrimonio.isEmpty()) return EmptyRows()
+    if (data.patrimonio.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Muted(stringResource(R.string.assistant_card_worth))
+            data.patrimonio.forEach {
+                Amount(it.monto.minorUnits, it.moneda, style = MaterialTheme.typography.headlineMedium)
+            }
+        }
+    }
+    if (data.cuentas.isNotEmpty()) {
+        SubHeader(stringResource(R.string.assistant_card_accounts))
+        data.cuentas.forEach { account ->
+            Row(
+                Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RowName(account.nombre, Modifier.weight(1f))
+                Amount(account.saldo.minorUnits, account.moneda,
+                    color = if (account.saldo.minorUnits < 0) colors.expenseText else colors.primaryText)
+            }
+        }
+    }
+    if (data.tarjetas.isNotEmpty()) {
+        SubHeader(stringResource(R.string.assistant_card_cards))
+        data.tarjetas.forEach { card ->
+            Row(
+                Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    RowName(card.nombre)
+                    card.disponible?.let { Muted(stringResource(R.string.assistant_card_available, plainAmount(it.minorUnits, card.moneda))) }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Amount(card.deuda.minorUnits, card.moneda, color = if (card.deuda.minorUnits > 0) colors.expenseText else colors.primaryText)
+                    Muted(stringResource(R.string.assistant_payment_debt))
+                }
+            }
+        }
+    }
+}
+
+private enum class FlowType { EXPENSE, INCOME, TRANSFER }
+
+private fun flowType(wire: String?) = when (wire) {
+    "ingreso" -> FlowType.INCOME
+    "transferencia" -> FlowType.TRANSFER
+    else -> FlowType.EXPENSE
+}
+
+private data class Tone(val background: Color, val tint: Color, val amount: Color)
+
+@Composable
+private fun FlowType.tone(): Tone {
+    val colors = rememberCalmEmeraldColors()
+    return when (this) {
+        FlowType.EXPENSE -> Tone(colors.expenseBg, colors.expenseText, colors.expenseText)
+        FlowType.INCOME -> Tone(colors.incomeBg, colors.incomeText, colors.incomeText)
+        FlowType.TRANSFER -> Tone(colors.transferBg, colors.transferBlue, colors.transferBlue)
+    }
+}
+
+private fun FlowType.icon() = when (this) {
+    FlowType.EXPENSE -> Icons.Rounded.NorthEast
+    FlowType.INCOME -> Icons.Rounded.SouthWest
+    FlowType.TRANSFER -> Icons.Rounded.SwapHoriz
+}
+
+private fun FlowType.prefix() = when (this) {
+    FlowType.EXPENSE -> "−"
+    FlowType.INCOME -> "+"
+    FlowType.TRANSFER -> ""
+}
+
+@Composable
+private fun MovementsContent(data: AssistantToolData.Movements) {
+    if (data.movimientos.isEmpty()) return EmptyRows()
+    data.movimientos.forEach { movement ->
+        val type = flowType(movement.tipo)
+        val tone = type.tone()
+        Row(
+            Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            IconTile(type.icon(), tone.background, tone.tint)
+            Column(Modifier.weight(1f)) {
+                RowName(movement.nombre)
+                relativeDate(movement.fecha)?.let { Muted(it) }
+            }
+            Amount(abs(movement.monto.minorUnits), movement.moneda, color = tone.amount, prefix = type.prefix())
+        }
+    }
+}
+
+@Composable
+private fun PaymentsContent(data: AssistantToolData.Payments) {
+    val colors = rememberCalmEmeraldColors()
+    if (data.pagos.isEmpty()) return EmptyRows()
+    data.pagos.forEach { payment ->
+        val (icon, label) = when (payment.tipo) {
+            "tarjeta" -> Icons.Rounded.CreditCard to R.string.assistant_payment_card
+            "cuota" -> Icons.AutoMirrored.Rounded.ReceiptLong to R.string.assistant_payment_installment
+            "pago_esperado" -> Icons.Rounded.Autorenew to R.string.assistant_payment_expected
+            else -> Icons.Rounded.AccountBalance to R.string.assistant_payment_debt
+        }
+        Row(
+            Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            IconTile(icon, colors.warningBg, colors.warningText)
+            Column(Modifier.weight(1f)) {
+                RowName(payment.nombre)
+                Muted(listOfNotNull(
+                    relativeDate(payment.fecha)?.let { stringResource(R.string.assistant_card_due, it.lowercase()) },
+                    stringResource(label),
+                ).joinToString(" · "))
+            }
+            payment.monto?.let { Amount(it.minorUnits, payment.moneda) }
+                ?: Muted(stringResource(R.string.assistant_card_amount_pending), Modifier.width(88.dp))
+        }
+    }
+}
+
+@Composable
+private fun GoalsContent(data: AssistantToolData.Goals) {
+    val colors = rememberCalmEmeraldColors()
+    if (data.metas.isEmpty()) return EmptyRows()
+    data.metas.forEach { goal ->
+        val fraction = if (goal.objetivo.minorUnits > 0) goal.ahorrado.minorUnits.toFloat() / goal.objetivo.minorUnits else 0f
+        val status = when (goal.estado) {
+            "completada" -> R.string.assistant_goal_completed
+            "archivada" -> R.string.assistant_goal_archived
+            "bloqueada" -> R.string.assistant_goal_locked
+            else -> null
+        }
+        Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconTile(Icons.Rounded.Flag, colors.incomeBg, colors.primaryDeep, size = 32)
+                RowName(goal.nombre, Modifier.weight(1f))
+                Text("${(fraction * 100).toInt().coerceAtLeast(0)} %", style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold, color = colors.primaryText)
+            }
+            ProgressBar(fraction, if (goal.estado == "completada") colors.incomeEmerald else colors.primaryDeep)
+            Muted(listOfNotNull(
+                stringResource(R.string.assistant_card_of, plainAmount(goal.ahorrado.minorUnits, goal.moneda),
+                    plainAmount(goal.objetivo.minorUnits, goal.moneda)),
+                status?.let { stringResource(it) },
+            ).joinToString(" · "))
+        }
+    }
+}
+
+@Composable
+private fun BudgetsContent(data: AssistantToolData.Budgets) {
+    val colors = rememberCalmEmeraldColors()
+    if (data.presupuestos.isEmpty()) return EmptyRows()
+    data.presupuestos.forEach { budget ->
+        val fraction = if (budget.limite.minorUnits > 0) budget.consumido.minorUnits.toFloat() / budget.limite.minorUnits else 0f
+        val (barColor, status) = when {
+            fraction >= 1f -> colors.expenseCoral to R.string.assistant_card_over_limit
+            fraction >= 0.8f -> colors.nearLimitOrange to R.string.assistant_card_near_limit
+            else -> colors.primaryDeep to null
+        }
+        Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconTile(Icons.Rounded.PieChart, colors.incomeBg, colors.primaryDeep, size = 32)
+                RowName(budget.nombre, Modifier.weight(1f))
+                Text("${(fraction * 100).toInt().coerceAtLeast(0)} %", style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold, color = colors.primaryText)
+            }
+            ProgressBar(fraction, barColor)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Muted(
+                    stringResource(R.string.assistant_card_of, plainAmount(budget.consumido.minorUnits, budget.moneda),
+                        plainAmount(budget.limite.minorUnits, budget.moneda)),
+                    Modifier.weight(1f),
+                )
+                status?.let {
+                    // Text label next to the color, so the state never depends on color alone.
+                    Text(stringResource(it), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+                        color = if (fraction >= 1f) colors.expenseText else colors.warningText)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DebtsContent(data: AssistantToolData.Debts) {
+    val colors = rememberCalmEmeraldColors()
+    if (data.deudas.isEmpty()) return EmptyRows()
+    data.deudas.forEach { debt ->
+        val owed = debt.direccion == "me_deben"
+        Row(
+            Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            IconTile(
+                Icons.Rounded.AccountBalance,
+                if (owed) colors.incomeBg else colors.expenseBg,
+                if (owed) colors.incomeText else colors.expenseText,
+            )
+            Column(Modifier.weight(1f)) {
+                RowName(debt.nombre)
+                Muted(stringResource(if (owed) R.string.assistant_card_owed_to_me else R.string.assistant_card_i_owe))
+                val next = listOfNotNull(
+                    debt.proxima_cuota?.let { plainAmount(it.minorUnits, debt.moneda) },
+                    relativeDate(debt.proxima_fecha),
+                ).joinToString(" · ")
+                if (next.isNotEmpty()) Muted(stringResource(R.string.assistant_card_next_due, next))
+            }
+            Amount(debt.saldo_pendiente.minorUnits, debt.moneda, color = if (owed) colors.incomeText else colors.expenseText)
+        }
+    }
+}
+
+@Composable
+private fun CashFlowContent(data: AssistantToolData.CashFlow) {
+    val colors = rememberCalmEmeraldColors()
+    val tones = rememberPastelTones()
+    if (data.totales.isEmpty()) return EmptyRows()
+    data.totales.forEach { total ->
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                Triple(R.string.assistant_card_income, total.ingresos.minorUnits, tones.at(0)),
+                Triple(R.string.assistant_card_expense, total.gastos.minorUnits, tones.at(4)),
+                Triple(R.string.assistant_card_net, total.ahorro_neto.minorUnits, tones.at(1)),
+            ).forEach { (label, minor, tone) ->
+                Row(
+                    Modifier.fillMaxWidth().background(tone.tile, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp).semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(label), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                        color = tone.ink, modifier = Modifier.weight(1f))
+                    Amount(minor, total.moneda, color = if (minor < 0) colors.expenseText else colors.primaryText,
+                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- help, suggestions
+
+@Composable
+private fun HelpCard(help: AssistantBlock.Help, enabled: Boolean, onOpenRoute: (String) -> Unit) {
+    val colors = rememberCalmEmeraldColors()
+    BlockSurface {
+        help.steps.forEachIndexed { index, step ->
+            Row(Modifier.semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.size(28.dp).background(colors.incomeBg, CircleShape), contentAlignment = Alignment.Center) {
+                    Text("${index + 1}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = colors.primaryDeep)
+                }
+                Text(step, style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
+                    modifier = Modifier.weight(1f).padding(top = 4.dp))
+            }
+        }
+        OutlinedButton(
+            onClick = { onOpenRoute(help.route) },
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, colors.primaryDeep),
+        ) {
+            Text(
+                routeLabel(help.route)?.let { stringResource(R.string.assistant_go_to, it) } ?: stringResource(R.string.assistant_open_screen),
+                color = colors.primaryDeep, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SuggestionChips(options: List<String>, enabled: Boolean, onSuggestion: (String) -> Unit) {
+    val colors = rememberCalmEmeraldColors()
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        options.forEach { option ->
+            Surface(
+                onClick = { onSuggestion(option) },
+                enabled = enabled,
+                shape = RoundedCornerShape(20.dp),
+                color = colors.surfaceCard,
+                border = BorderStroke(1.dp, colors.primaryDeep.copy(alpha = 0.5f)),
+                modifier = Modifier.heightIn(min = 48.dp).semantics { role = Role.Button },
+            ) {
+                Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+                    Text(option, style = MaterialTheme.typography.labelLarge, color = colors.primaryDeep, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- proposals
+
+private enum class ProposalTone { EXPENSE, INCOME, TRANSFER, NEUTRAL, DESTRUCTIVE }
+
+private data class ProposalView(
+    val title: String,
+    val subtitle: String?,
+    val icon: ImageVector,
+    val tone: ProposalTone,
+    val amount: Long? = null,
+    val currency: String? = null,
+    val rows: List<Pair<String, String>> = emptyList(),
+    /** Null when Confirm only opens the T7 form; the card then offers a single review button. */
+    @StringRes val confirmLabel: Int? = R.string.assistant_action_confirm,
+    @StringRes val doneLabel: Int = R.string.assistant_done_generic,
+)
+
+@Composable
+private fun proposalView(action: AssistantAction, phrase: String, lookup: AssistantLookup): ProposalView {
+    val parser = remember { LocalRuleParser() }
+    val phraseCurrency = remember(phrase) { (parser.explicitCurrency(phrase) ?: Currency.PEN).name }
+    val fallbackIcon = remember { resolveCategoryIcon("") }
+    fun rows(vararg pairs: Pair<Int, String?>): List<Pair<Int, String>> =
+        pairs.mapNotNull { (label, value) -> value?.takeIf(String::isNotBlank)?.let { label to it } }
+    @Composable
+    fun List<Pair<Int, String>>.labeled() = map { (label, value) -> stringResource(label) to value }
+    return when (action) {
+        is AssistantAction.Creation -> {
+            val payload = action.payload
+            when (action.kind) {
+                CreationKind.MOVEMENTS -> {
+                    val movements = payload.movimientos.orEmpty()
+                    val single = movements.singleOrNull()
+                    if (single != null) {
+                        val income = single.tipo == "ingreso"
+                        val categoryIcon = single.categoria?.let(::resolveCategoryIcon)?.takeIf { it != fallbackIcon }
+                        ProposalView(
+                            title = stringResource(if (income) R.string.assistant_proposal_income else R.string.assistant_proposal_expense),
+                            subtitle = single.categoria,
+                            icon = categoryIcon ?: if (income) Icons.Rounded.SouthWest else Icons.Rounded.NorthEast,
+                            tone = if (income) ProposalTone.INCOME else ProposalTone.EXPENSE,
+                            amount = single.monto?.toMinor(), currency = phraseCurrency,
+                            rows = rows(
+                                R.string.assistant_field_description to (single.nota ?: single.producto ?: single.comercio_sugerido
+                                    ?: single.comercio ?: single.comercio_dicho),
+                                R.string.assistant_field_account to single.cuenta,
+                                R.string.assistant_field_category to single.categoria,
+                                R.string.assistant_field_date to (relativeDate(single.fecha) ?: stringResource(R.string.assistant_today)),
+                            ).labeled(),
+                            doneLabel = R.string.assistant_done_registered,
+                        )
+                    } else {
+                        ProposalView(
+                            title = stringResource(R.string.assistant_proposal_movements, movements.size),
+                            subtitle = null,
+                            icon = Icons.AutoMirrored.Rounded.ReceiptLong,
+                            tone = ProposalTone.NEUTRAL,
+                            rows = movements.map { movement ->
+                                val name = movement.nota ?: movement.comercio_sugerido ?: movement.comercio ?: movement.categoria
+                                    ?: stringResource(if (movement.tipo == "ingreso") R.string.assistant_proposal_income else R.string.assistant_proposal_expense)
+                                val sign = if (movement.tipo == "ingreso") "+" else "−"
+                                name to (movement.monto?.let { sign + plainAmount(it.toMinor(), phraseCurrency) } ?: "—")
+                            },
+                            doneLabel = R.string.assistant_done_registered,
+                        )
+                    }
+                }
+                CreationKind.TRANSFER -> {
+                    val transfer = payload.transferencia
+                    ProposalView(
+                        stringResource(R.string.assistant_proposal_transfer), transfer?.nota, Icons.Rounded.SwapHoriz, ProposalTone.TRANSFER,
+                        transfer?.monto?.toMinor(), phraseCurrency,
+                        rows(
+                            R.string.assistant_field_from to transfer?.cuenta_origen,
+                            R.string.assistant_field_to to transfer?.cuenta_destino,
+                            R.string.assistant_field_date to relativeDate(transfer?.fecha),
+                        ).labeled(),
+                        confirmLabel = null,
+                    )
+                }
+                CreationKind.GOAL -> {
+                    val goal = payload.meta
+                    ProposalView(
+                        stringResource(R.string.assistant_proposal_goal), goal?.nombre, Icons.Rounded.Flag, ProposalTone.NEUTRAL,
+                        goal?.monto_objetivo?.toMinor(), phraseCurrency,
+                        rows(
+                            R.string.assistant_field_account to goal?.cuenta,
+                            R.string.assistant_field_deadline to relativeDate(goal?.fecha_limite),
+                        ).labeled(),
+                        confirmLabel = null,
+                    )
+                }
+                CreationKind.BUDGET -> {
+                    val budget = payload.presupuesto
+                    ProposalView(
+                        stringResource(R.string.assistant_proposal_budget), budget?.nombre, Icons.Rounded.PieChart, ProposalTone.NEUTRAL,
+                        budget?.limite?.toMinor(), phraseCurrency,
+                        rows(
+                            R.string.assistant_field_categories to budget?.categorias?.joinToString(", "),
+                            R.string.assistant_field_period to budget?.periodo?.replaceFirstChar { it.uppercase() },
+                        ).labeled(),
+                        confirmLabel = null,
+                    )
+                }
+                CreationKind.DEBT -> {
+                    val debt = payload.deuda
+                    val receivable = debt?.direccion == "me_deben"
+                    ProposalView(
+                        stringResource(if (receivable) R.string.assistant_proposal_debt_receivable else R.string.assistant_proposal_debt_payable),
+                        debt?.contraparte, Icons.Rounded.AccountBalance,
+                        if (receivable) ProposalTone.INCOME else ProposalTone.EXPENSE,
+                        debt?.monto?.toMinor(), phraseCurrency,
+                        rows(
+                            R.string.assistant_field_installments to debt?.cuotas?.numero?.let { stringResource(R.string.assistant_installments_value, it) },
+                            R.string.assistant_field_deadline to relativeDate(debt?.fecha_vencimiento),
+                            R.string.assistant_field_account to debt?.cuenta,
+                        ).labeled(),
+                        confirmLabel = null,
+                    )
+                }
+                CreationKind.SUBSCRIPTION -> {
+                    val subscription = payload.suscripcion
+                    ProposalView(
+                        stringResource(if (subscription?.ingreso == true) R.string.assistant_proposal_recurring_income else R.string.assistant_proposal_subscription),
+                        subscription?.comercio_sugerido ?: subscription?.comercio ?: subscription?.comercio_dicho,
+                        Icons.Rounded.Autorenew,
+                        if (subscription?.ingreso == true) ProposalTone.INCOME else ProposalTone.EXPENSE,
+                        subscription?.monto?.toMinor(), phraseCurrency,
+                        rows(
+                            R.string.assistant_field_frequency to subscription?.frecuencia?.replaceFirstChar { it.uppercase() },
+                            R.string.assistant_field_next_date to relativeDate(subscription?.proxima_fecha),
+                            R.string.assistant_field_account to subscription?.cuenta,
+                            R.string.assistant_field_category to subscription?.categoria,
+                        ).labeled(),
+                        confirmLabel = null,
+                    )
+                }
+                CreationKind.INSTALLMENTS -> {
+                    val purchase = payload.compra_en_cuotas
+                    ProposalView(
+                        stringResource(R.string.assistant_proposal_installments),
+                        purchase?.producto ?: purchase?.comercio_sugerido ?: purchase?.comercio,
+                        Icons.Rounded.CreditCard, ProposalTone.EXPENSE,
+                        purchase?.monto?.toMinor(), phraseCurrency,
+                        rows(
+                            R.string.assistant_field_installments to purchase?.cuotas?.let { stringResource(R.string.assistant_installments_value, it) },
+                            R.string.assistant_field_account to purchase?.cuenta,
+                            R.string.assistant_field_category to purchase?.categoria,
+                            R.string.assistant_field_date to relativeDate(purchase?.fecha),
+                        ).labeled(),
+                        confirmLabel = null,
+                    )
+                }
+            }
+        }
+        is AssistantAction.VoidMovement -> {
+            val movement = lookup[action.movementId]
+            ProposalView(
+                stringResource(R.string.assistant_proposal_void), movement?.name, Icons.Rounded.Block, ProposalTone.DESTRUCTIVE,
+                movement?.minor?.let(::abs), movement?.currency,
+                rows(R.string.assistant_field_date to relativeDate(movement?.date)).labeled(),
+                R.string.assistant_action_void, R.string.assistant_done_voided,
+            )
+        }
+        is AssistantAction.Recategorize -> {
+            val movement = lookup[action.movementId]
+            ProposalView(
+                stringResource(R.string.assistant_proposal_recategorize), movement?.name, Icons.Outlined.Category, ProposalTone.NEUTRAL,
+                movement?.minor?.let(::abs), movement?.currency,
+                rows(R.string.assistant_field_category to lookup[action.categoryId]?.name).labeled(),
+            )
+        }
+        is AssistantAction.Contribute -> {
+            val goal = lookup[action.goalId]
+            ProposalView(
+                stringResource(R.string.assistant_proposal_contribute), goal?.name, Icons.Rounded.Savings, ProposalTone.INCOME,
+                action.amount.minorUnits, goal?.currency ?: phraseCurrency,
+                confirmLabel = R.string.assistant_action_contribute,
+            )
+        }
+        is AssistantAction.PayCard -> {
+            val card = lookup[action.cardId]
+            ProposalView(
+                stringResource(R.string.assistant_proposal_pay_card), card?.name, Icons.Rounded.CreditCard, ProposalTone.TRANSFER,
+                action.amount?.minorUnits, card?.currency ?: phraseCurrency,
+                confirmLabel = R.string.assistant_action_pay,
+            )
+        }
+        is AssistantAction.ResolvePayment -> {
+            val payment = lookup[action.paymentId]
+            ProposalView(
+                stringResource(R.string.assistant_proposal_resolve), payment?.name, Icons.Rounded.EventAvailable, ProposalTone.NEUTRAL,
+                payment?.minor, payment?.currency,
+                rows(R.string.assistant_field_date to relativeDate(payment?.date)).labeled(),
+                R.string.assistant_action_resolve,
+            )
+        }
+        is AssistantAction.ArchiveGoal -> ProposalView(
+            stringResource(R.string.assistant_proposal_archive_goal), lookup[action.goalId]?.name, Icons.Rounded.Archive,
+            ProposalTone.DESTRUCTIVE, confirmLabel = R.string.assistant_action_archive, doneLabel = R.string.assistant_done_archived,
+        )
+        is AssistantAction.DeleteGoal -> ProposalView(
+            stringResource(R.string.assistant_proposal_delete_goal), lookup[action.goalId]?.name, Icons.Rounded.DeleteOutline,
+            ProposalTone.DESTRUCTIVE, confirmLabel = R.string.assistant_action_delete, doneLabel = R.string.assistant_done_deleted,
+        )
+        is AssistantAction.CloseBudget -> ProposalView(
+            stringResource(R.string.assistant_proposal_close_budget), lookup[action.budgetId]?.name, Icons.Rounded.TaskAlt,
+            ProposalTone.DESTRUCTIVE, confirmLabel = R.string.assistant_action_close, doneLabel = R.string.assistant_done_closed,
+        )
+        // Filtered out by AssistantActionExecutor.supports; kept for an exhaustive when.
+        is AssistantAction.PauseBudget -> ProposalView(
+            stringResource(R.string.assistant_proposal_close_budget), lookup[action.budgetId]?.name, Icons.Rounded.PieChart,
+            ProposalTone.NEUTRAL, confirmLabel = null,
+        )
+    }
+}
+
+@Composable
+private fun ProposalCard(
+    action: AssistantAction,
+    state: AssistantProposalState,
+    phrase: String,
+    lookup: AssistantLookup,
+    enabled: Boolean,
+    onConfirm: () -> Unit,
+    onEdit: () -> Unit,
+) {
+    val colors = rememberCalmEmeraldColors()
+    val scheme = MaterialTheme.colorScheme
+    val view = proposalView(action, phrase, lookup)
+    val tone = when (view.tone) {
+        ProposalTone.EXPENSE -> Tone(colors.expenseBg, colors.expenseText, colors.expenseText)
+        ProposalTone.INCOME -> Tone(colors.incomeBg, colors.incomeText, colors.incomeText)
+        ProposalTone.TRANSFER -> Tone(colors.transferBg, colors.transferBlue, colors.transferBlue)
+        ProposalTone.NEUTRAL -> Tone(colors.incomeBg, colors.primaryDeep, colors.primaryText)
+        ProposalTone.DESTRUCTIVE -> Tone(scheme.errorContainer, scheme.onErrorContainer, colors.primaryText)
+    }
+    val prefix = when (view.tone) {
+        ProposalTone.EXPENSE -> "−"
+        ProposalTone.INCOME -> "+"
+        else -> ""
+    }
+    val destructive = view.tone == ProposalTone.DESTRUCTIVE
+    BlockSurface {
+        Row(
+            Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            IconTile(view.icon, tone.background, tone.tint, size = 48)
+            Column(Modifier.weight(1f)) {
+                Text(view.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = colors.primaryText,
+                    modifier = Modifier.semantics { heading() })
+                view.subtitle?.let { Muted(it) }
+            }
+            view.amount?.let {
+                Amount(it, view.currency, color = tone.amount, prefix = prefix,
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (view.rows.isNotEmpty()) {
+            HorizontalDivider(color = colors.borderSubtle)
+            view.rows.forEach { (label, value) ->
+                Row(
+                    Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.secondaryMuted)
+                    Text(value, style = MaterialTheme.typography.bodyMedium, color = colors.primaryText, textAlign = TextAlign.End,
+                        modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        when (state) {
+            AssistantProposalState.Done -> Row(
+                Modifier.fillMaxWidth().background(colors.incomeBg, RoundedCornerShape(12.dp)).padding(12.dp)
+                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = colors.incomeText, modifier = Modifier.size(20.dp))
+                Text(stringResource(view.doneLabel), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                    color = colors.incomeText)
+            }
+            is AssistantProposalState.Failed -> {
+                Text(
+                    stringResource(state.error.messageRes), style = MaterialTheme.typography.bodyMedium, color = scheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                val canRetry = view.confirmLabel != null && state.error !in setOf(
+                    AssistantActionError.INTERRUPTED, AssistantActionError.CHANGED, AssistantActionError.INCOMPLETE,
+                )
+                ProposalButtons(
+                    secondary = if (canRetry) R.string.assistant_action_edit else null,
+                    primary = if (canRetry) R.string.assistant_retry else R.string.assistant_action_edit,
+                    destructive = destructive && canRetry,
+                    confirming = false, enabled = enabled,
+                    onSecondary = onEdit, onPrimary = if (canRetry) onConfirm else onEdit,
+                )
+            }
+            else -> {
+                val confirming = state == AssistantProposalState.Confirming
+                if (destructive && !confirming) Muted(stringResource(R.string.assistant_destructive_hint))
+                if (view.confirmLabel == null) {
+                    ProposalButtons(null, R.string.assistant_action_review, false, confirming, enabled, onEdit, onEdit)
+                } else {
+                    ProposalButtons(R.string.assistant_action_edit, view.confirmLabel, destructive, confirming, enabled, onEdit, onConfirm)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProposalButtons(
+    @StringRes secondary: Int?,
+    @StringRes primary: Int,
+    destructive: Boolean,
+    confirming: Boolean,
+    enabled: Boolean,
+    onSecondary: () -> Unit,
+    onPrimary: () -> Unit,
+) {
+    val colors = rememberCalmEmeraldColors()
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (secondary != null) {
+            OutlinedButton(
+                onClick = onSecondary,
+                enabled = enabled && !confirming,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, if (enabled && !confirming) colors.primaryDeep else colors.borderSubtle),
+            ) {
+                Text(stringResource(secondary), color = colors.primaryDeep, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            }
+        }
+        Button(
+            onClick = onPrimary,
+            enabled = enabled && !confirming,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = if (destructive) ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError)
+            else ButtonDefaults.buttonColors(containerColor = colors.primaryDeep, contentColor = colors.onPrimaryDeep),
+        ) {
+            if (confirming) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.secondaryMuted)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.assistant_action_confirming), textAlign = TextAlign.Center)
+            } else {
+                Text(stringResource(primary), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            }
+        }
+    }
+}

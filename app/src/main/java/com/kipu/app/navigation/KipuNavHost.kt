@@ -44,4 +44,5 @@ fun NavGraphBuilder.appDestinations(
     calendarDestinations(navController = navController)
     budgetDestinations(navController = navController)
     analyticsDestinations(navController = navController)
+    assistantDestinations(navController = navController)
 }

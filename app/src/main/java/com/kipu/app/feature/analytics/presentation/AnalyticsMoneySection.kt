@@ -96,6 +96,7 @@ data class AnalyticsNavigation(
     val onOpenDebts: () -> Unit = {},
     val onAddAccount: () -> Unit = {},
     val onOpenMovements: () -> Unit = {},
+    val onOpenAssistant: (() -> Unit)? = null,
 )
 
 enum class MoneyView { ACCOUNT, DESTINATION }

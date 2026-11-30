@@ -87,6 +87,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.R
+import com.kipu.app.feature.assistant.presentation.AssistantTopBarAction
 import com.kipu.app.feature.categories.presentation.components.MerchantAvatar
 import com.kipu.app.feature.categories.presentation.components.MerchantLogoDrawables
 import com.kipu.app.feature.categories.presentation.components.MovementCategoryIconAvatar
@@ -143,6 +144,7 @@ fun MovementHistoryRoute(
     onOpenRecurrence: ((String) -> Unit)? = null,
     onOpenRecurrences: (() -> Unit)? = null,
     isMainTab: Boolean = true,
+    onOpenAssistant: (() -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val remoteSession by viewModel.remoteSession.collectAsStateWithLifecycle()
@@ -246,6 +248,7 @@ fun MovementHistoryRoute(
                                     contentDescription = if (masked) "Mostrar importes" else "Ocultar importes"
                                 },
                         )
+                        onOpenAssistant?.let { AssistantTopBarAction(onClick = it) }
                         KipuMainTopBarAction(
                             icon = Icons.Rounded.Settings,
                             onClick = onNavigateToSettings,

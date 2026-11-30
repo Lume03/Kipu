@@ -59,6 +59,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
+import com.kipu.app.feature.assistant.domain.AssistantOrigin
+import com.kipu.app.feature.assistant.presentation.AssistantTopBarAction
 import com.kipu.app.feature.budgets.presentation.BudgetListScreen
 import com.kipu.app.feature.budgets.presentation.BudgetListUiState
 import com.kipu.app.feature.budgets.presentation.BudgetListViewModel
@@ -156,6 +158,7 @@ internal fun PlanningRootContent(navController: NavController, backStackEntry: N
                     PlanningTab.DEBTS -> debtListState.canScrollBackward
                 },
             ) {
+                AssistantTopBarAction(onClick = { navController.navigateToAssistant(AssistantOrigin.PLANIFICACION) })
                 KipuMainTopBarAction(
                     icon = Icons.Outlined.Notifications,
                     onClick = navController::navigateToNotifications,

@@ -96,6 +96,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.R
+import com.kipu.app.feature.assistant.presentation.AssistantTopBarAction
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.analytics.domain.AnalyticsComparison
@@ -283,6 +284,7 @@ fun AnalyticsScreen(
                                 enabled = periodEnabled,
                                 onClick = { showPeriod = true },
                             )
+                            navigation.onOpenAssistant?.let { AssistantTopBarAction(onClick = it) }
                             KipuMainTopBarAction(
                                 icon = if (masked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                 onClick = { masked = !masked },

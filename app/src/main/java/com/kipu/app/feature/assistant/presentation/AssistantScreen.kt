@@ -1,0 +1,890 @@
+package com.kipu.app.feature.assistant.presentation
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kipu.app.R
+import com.kipu.app.feature.assistant.data.AssistantBlock
+import com.kipu.app.feature.assistant.data.AssistantConversation
+import com.kipu.app.feature.assistant.data.AssistantQuota
+import com.kipu.app.feature.assistant.domain.AssistantError
+import com.kipu.app.feature.assistant.domain.AssistantProgress
+import com.kipu.app.feature.assistant.domain.AssistantSuggestion
+import com.kipu.app.feature.movements.presentation.VoiceMovementSheet
+import com.kipu.app.feature.notifications.presentation.relativeReceivedLabel
+import com.kipu.app.ui.component.KipuBottomSheet
+import com.kipu.app.ui.component.KipuOfflineBanner
+import com.kipu.app.ui.component.rememberNetworkOffline
+import com.kipu.app.ui.motion.rememberReducedMotionEnabled
+import com.kipu.app.ui.theme.rememberCalmEmeraldColors
+import java.time.Instant
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** States in which the chat stays readable but cannot send (offline is read live from the network). */
+private val BLOCKING = setOf(
+    AssistantError.CONSENT, AssistantError.QUOTA, AssistantError.DAILY_LIMIT, AssistantError.DISABLED, AssistantError.SIGN_IN,
+)
+
+@Composable
+internal fun AssistantRoute(
+    onNavigateBack: () -> Unit,
+    onOpenRoute: (String) -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onOpenPlans: () -> Unit,
+    viewModel: AssistantViewModel = hiltViewModel(),
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    var input by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    val inputFocus = remember { FocusRequester() }
+    val offline = rememberNetworkOffline()
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event ->
+            when (event) {
+                is AssistantEvent.Navigate -> onOpenRoute(event.route)
+                is AssistantEvent.PrefillInput -> {
+                    val text = event.text.trimEnd() + " "
+                    input = TextFieldValue(text, TextRange(text.length))
+                    runCatching { inputFocus.requestFocus() }
+                }
+            }
+        }
+    }
+    // Consent or a plan purchase happen on other screens; re-read availability on return and reconnection.
+    LifecycleResumeEffect(offline) {
+        if (!offline) viewModel.refreshQuota()
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(state.error) {
+        if (state.error in BLOCKING) viewModel.refreshQuota()
+    }
+
+    val blocker = if (offline) AssistantError.OFFLINE else state.availabilityError?.takeIf { it in BLOCKING }
+    AssistantScreen(
+        state = state,
+        input = input,
+        onInput = { input = it },
+        inputFocus = inputFocus,
+        blocker = blocker,
+        onSend = {
+            val text = input.text
+            if (text.isNotBlank() && blocker == null && !state.sending) {
+                viewModel.sendText(text)
+                // Keep the draft when validation rejected it, so nothing typed is lost.
+                if (viewModel.state.value.sending) input = TextFieldValue()
+            }
+        },
+        onSuggestion = viewModel::useSuggestion,
+        onFollowUp = viewModel::sendText,
+        onRetry = viewModel::retry,
+        onConfirm = viewModel::confirmAction,
+        onEdit = viewModel::editAction,
+        onNewConversation = {
+            viewModel.newConversation()
+            input = TextFieldValue()
+        },
+        onOpenConversation = viewModel::openConversation,
+        onDeleteConversation = viewModel::deleteConversation,
+        onDeleteAll = viewModel::deleteAllConversations,
+        onNavigateBack = onNavigateBack,
+        onOpenRoute = onOpenRoute,
+        onOpenPrivacy = onOpenPrivacy,
+        onOpenPlans = onOpenPlans,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AssistantScreen(
+    state: AssistantUiState,
+    input: TextFieldValue,
+    onInput: (TextFieldValue) -> Unit,
+    inputFocus: FocusRequester,
+    blocker: AssistantError?,
+    onSend: () -> Unit,
+    onSuggestion: (AssistantSuggestion) -> Unit,
+    onFollowUp: (String) -> Unit,
+    onRetry: () -> Unit,
+    onConfirm: (AssistantProposalId) -> Unit,
+    onEdit: (AssistantProposalId) -> Unit,
+    onNewConversation: () -> Unit,
+    onOpenConversation: (String) -> Unit,
+    onDeleteConversation: (String) -> Unit,
+    onDeleteAll: () -> Unit,
+    onNavigateBack: () -> Unit,
+    onOpenRoute: (String) -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onOpenPlans: () -> Unit,
+) {
+    val colors = rememberCalmEmeraldColors()
+    var showHistory by rememberSaveable { mutableStateOf(false) }
+    var dictating by rememberSaveable { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val reducedMotion = rememberReducedMotionEnabled()
+    val showEmpty = state.messages.isEmpty() && state.conversationId == null && !state.sending
+    val canInteract = blocker == null && !state.sending
+
+    // Newest content in view: a new message, the progress row, or the keyboard opening.
+    val imeVisible = WindowInsets.isImeVisible
+    LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.status, state.sending, state.error, imeVisible) {
+        val last = listState.layoutInfo.totalItemsCount - 1
+        if (last >= 0) {
+            if (reducedMotion) listState.scrollToItem(last) else listState.animateScrollToItem(last)
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize().imePadding().testTag("assistant_screen"),
+        contentWindowInsets = WindowInsets.safeDrawing,
+        containerColor = colors.background,
+        topBar = {
+            AssistantHeader(
+                canStartNew = state.messages.isNotEmpty() || state.conversationId != null,
+                onBack = onNavigateBack,
+                onHistory = { showHistory = true },
+                onNew = onNewConversation,
+            )
+        },
+        bottomBar = {
+            Surface(color = colors.background) {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    blocker?.let { AvailabilityNotice(it, state.quota, onOpenPrivacy, onOpenPlans) }
+                    if (blocker == null) QuotaHint(state.quota)
+                    if (state.error == AssistantError.INVALID_MESSAGE) {
+                        Text(
+                            stringResource(AssistantError.INVALID_MESSAGE.messageRes), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    InputBar(
+                        value = input,
+                        onValueChange = onInput,
+                        focus = inputFocus,
+                        canSend = canInteract && input.text.isNotBlank(),
+                        canDictate = !state.sending,
+                        onSend = onSend,
+                        onMic = { dictating = true },
+                    )
+                    Text(
+                        stringResource(R.string.assistant_disclaimer),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.secondaryMuted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        if (showEmpty) {
+            EmptyConversation(
+                suggestions = state.suggestions,
+                enabled = canInteract,
+                onSuggestion = onSuggestion,
+                modifier = Modifier.padding(padding),
+            )
+        } else {
+            val lookup = remember(state.messages) { AssistantLookup(state.messages.flatMap { it.blocks }) }
+            val phrases = remember(state.messages) {
+                var lastUser = ""
+                state.messages.associate { message ->
+                    if (message.role == AssistantRole.USER) lastUser = message.text
+                    message.id to lastUser
+                }
+            }
+            val last = state.messages.lastOrNull()
+            val failedTurn = last != null && last.role == AssistantRole.USER &&
+                last.status == AssistantMessageStatus.FAILED && !state.sending
+            val turnError = state.error?.takeIf { it != AssistantError.INVALID_MESSAGE && it !in BLOCKING }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                items(state.messages, key = { it.id }) { message ->
+                    if (message.role == AssistantRole.USER) {
+                        UserBubble(message)
+                    } else {
+                        AssistantMessageView(
+                            message = message,
+                            proposals = state.proposals,
+                            phrase = phrases[message.id].orEmpty(),
+                            lookup = lookup,
+                            enabled = !state.sending,
+                            followUpsEnabled = canInteract,
+                            onOpenRoute = onOpenRoute,
+                            onFollowUp = onFollowUp,
+                            onConfirm = onConfirm,
+                            onEdit = onEdit,
+                        )
+                    }
+                }
+                if (state.sending) item(key = "progress") { ProgressRow(state.progress) }
+                if (failedTurn || (turnError != null && !state.sending)) {
+                    item(key = "turn_error") {
+                        TurnError(
+                            error = turnError,
+                            canRetry = failedTurn && blocker == null,
+                            onRetry = onRetry,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (dictating) {
+        VoiceMovementSheet(
+            onTranscript = { text, _ ->
+                dictating = false
+                val merged = listOf(input.text.trim(), text.trim()).filter(String::isNotEmpty).joinToString(" ")
+                onInput(TextFieldValue(merged, TextRange(merged.length)))
+                runCatching { inputFocus.requestFocus() }
+            },
+            onWrite = {
+                dictating = false
+                runCatching { inputFocus.requestFocus() }
+            },
+            onCancel = { dictating = false },
+        )
+    }
+
+    if (showHistory) {
+        HistorySheet(
+            conversations = state.history,
+            currentId = state.conversationId,
+            onDismiss = { showHistory = false },
+            onOpen = {
+                showHistory = false
+                onOpenConversation(it)
+            },
+            onNew = {
+                showHistory = false
+                onNewConversation()
+            },
+            onDelete = onDeleteConversation,
+            onDeleteAll = onDeleteAll,
+        )
+    }
+}
+
+// ---------------------------------------------------------------- header and empty state
+
+@Composable
+private fun AssistantHeader(canStartNew: Boolean, onBack: () -> Unit, onHistory: () -> Unit, onNew: () -> Unit) {
+    val colors = rememberCalmEmeraldColors()
+    Surface(color = colors.background) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .heightIn(min = 64.dp)
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.assistant_back), tint = colors.primaryText)
+                }
+                AssistantSparkleTile(size = 40.dp, iconSize = 22.dp)
+                Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                    Text(
+                        stringResource(R.string.assistant_name), style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold, color = colors.primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        stringResource(R.string.assistant_role), style = MaterialTheme.typography.bodySmall,
+                        color = colors.secondaryMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = onHistory, modifier = Modifier.size(48.dp).testTag("assistant_history")) {
+                    Icon(Icons.Outlined.History, stringResource(R.string.assistant_history), tint = colors.primaryText)
+                }
+                IconButton(onClick = onNew, enabled = canStartNew, modifier = Modifier.size(48.dp).testTag("assistant_new")) {
+                    Icon(
+                        Icons.Outlined.Edit, stringResource(R.string.assistant_new_conversation),
+                        tint = if (canStartNew) colors.primaryText else colors.secondaryMuted.copy(alpha = 0.5f),
+                    )
+                }
+            }
+            HorizontalDivider(color = colors.borderSubtle)
+        }
+    }
+}
+
+private fun suggestionIcon(key: String): ImageVector = when (key) {
+    "wallet" -> Icons.Rounded.AccountBalanceWallet
+    "pie_chart" -> Icons.Rounded.PieChart
+    "calendar" -> Icons.Rounded.CalendarMonth
+    "add" -> Icons.Rounded.Add
+    "search" -> Icons.Rounded.Search
+    "flag" -> Icons.Rounded.Flag
+    "compare" -> Icons.AutoMirrored.Rounded.CompareArrows
+    "savings" -> Icons.Rounded.Savings
+    "repeat" -> Icons.Rounded.Autorenew
+    else -> Icons.Rounded.BarChart
+}
+
+@Composable
+private fun EmptyConversation(
+    suggestions: List<AssistantSuggestion>,
+    enabled: Boolean,
+    onSuggestion: (AssistantSuggestion) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = rememberCalmEmeraldColors()
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AssistantSparkleTile(size = 72.dp, iconSize = 36.dp, corner = 22.dp)
+        Text(
+            stringResource(R.string.assistant_empty_title), style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold, color = colors.primaryText, textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            stringResource(R.string.assistant_empty_subtitle), style = MaterialTheme.typography.bodyMedium,
+            color = colors.secondaryMuted, textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.size(4.dp))
+        suggestions.forEach { suggestion ->
+            Surface(
+                onClick = { onSuggestion(suggestion) },
+                enabled = enabled,
+                shape = RoundedCornerShape(20.dp),
+                color = colors.surfaceCard,
+                border = BorderStroke(1.dp, colors.borderSubtle),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(Modifier.size(44.dp).background(colors.incomeBg, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                        Icon(suggestionIcon(suggestion.iconKey), contentDescription = null, tint = colors.primaryDeep, modifier = Modifier.size(22.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(suggestion.titleRes), style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold, color = colors.primaryText)
+                        Text(stringResource(suggestion.subtitleRes), style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.secondaryMuted)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- messages
+
+@Composable
+private fun UserBubble(message: AssistantMessage) {
+    val colors = rememberCalmEmeraldColors()
+    val description = stringResource(R.string.assistant_you_said, message.text)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
+        Box(Modifier.fillMaxWidth(0.85f), contentAlignment = Alignment.TopEnd) {
+            Surface(
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
+                color = colors.primaryDeep,
+                contentColor = colors.onPrimaryDeep,
+                modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = description },
+            ) {
+                Text(
+                    message.text, style = MaterialTheme.typography.bodyLarge, color = colors.onPrimaryDeep,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantMessageView(
+    message: AssistantMessage,
+    proposals: Map<AssistantProposalId, AssistantProposalState>,
+    phrase: String,
+    lookup: AssistantLookup,
+    enabled: Boolean,
+    followUpsEnabled: Boolean,
+    onOpenRoute: (String) -> Unit,
+    onFollowUp: (String) -> Unit,
+    onConfirm: (AssistantProposalId) -> Unit,
+    onEdit: (AssistantProposalId) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        AssistantSparkleTile(size = 32.dp, iconSize = 18.dp, corner = 16.dp)
+        Column(Modifier.weight(1f).padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val blocks = message.blocks.ifEmpty {
+                listOf(AssistantBlock.Text(message.text.ifBlank { stringResource(R.string.assistant_empty_reply) }))
+            }
+            blocks.forEachIndexed { index, block ->
+                val id = AssistantProposalId(message.id, index)
+                AssistantBlockView(
+                    block = block,
+                    proposalState = proposals[id],
+                    phrase = phrase,
+                    lookup = lookup,
+                    enabled = if (block is AssistantBlock.Suggestions) followUpsEnabled else enabled,
+                    onOpenRoute = onOpenRoute,
+                    onSuggestion = onFollowUp,
+                    onConfirm = { onConfirm(id) },
+                    onEdit = { onEdit(id) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProgressRow(progress: AssistantProgress) {
+    val colors = rememberCalmEmeraldColors()
+    val label = stringResource(
+        when (progress) {
+            AssistantProgress.QUERYING -> R.string.assistant_progress_querying
+            AssistantProgress.CONTINUING -> R.string.assistant_progress_continuing
+            else -> R.string.assistant_progress_thinking
+        },
+    )
+    Row(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AssistantSparkleTile(size = 32.dp, iconSize = 18.dp, corner = 16.dp)
+        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.primaryDeep)
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.secondaryMuted)
+    }
+}
+
+@Composable
+private fun TurnError(error: AssistantError?, canRetry: Boolean, onRetry: () -> Unit) {
+    val colors = rememberCalmEmeraldColors()
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surfaceCard,
+        border = BorderStroke(1.dp, colors.borderSubtle),
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Row(
+            Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = scheme.error, modifier = Modifier.size(20.dp))
+            Text(
+                error?.let { stringResource(it.messageRes) } ?: stringResource(R.string.assistant_not_sent),
+                style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
+                modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+            )
+            if (canRetry) {
+                TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.assistant_retry), color = colors.primaryDeep, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- input and availability
+
+@Composable
+private fun InputBar(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    focus: FocusRequester,
+    canSend: Boolean,
+    canDictate: Boolean,
+    onSend: () -> Unit,
+    onMic: () -> Unit,
+) {
+    val colors = rememberCalmEmeraldColors()
+    val label = stringResource(R.string.assistant_input_label)
+    val style = MaterialTheme.typography.bodyLarge.copy(color = colors.primaryText)
+    val length = value.text.codePointCount(0, value.text.length)
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = colors.surfaceCard,
+        border = BorderStroke(1.dp, colors.borderSubtle),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label }
+                        .testTag("assistant_input"),
+                    textStyle = style,
+                    cursorBrush = SolidColor(colors.primaryDeep),
+                    maxLines = 5,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { if (canSend) onSend() }),
+                    decorationBox = { field ->
+                        Box {
+                            if (value.text.isEmpty()) {
+                                Text(
+                                    stringResource(R.string.assistant_input_hint), style = style, color = colors.secondaryMuted,
+                                    modifier = Modifier.clearAndSetSemantics { },
+                                )
+                            }
+                            field()
+                        }
+                    },
+                )
+                if (length > 1000) {
+                    Text(
+                        stringResource(R.string.assistant_char_count, length), style = MaterialTheme.typography.labelSmall,
+                        color = if (length > 1200) MaterialTheme.colorScheme.error else colors.secondaryMuted,
+                        modifier = Modifier.align(Alignment.End),
+                    )
+                }
+            }
+            IconButton(onClick = onMic, enabled = canDictate, modifier = Modifier.size(48.dp).testTag("assistant_mic")) {
+                Icon(Icons.Rounded.Mic, stringResource(R.string.assistant_dictate), tint = colors.primaryDeep)
+            }
+            IconButton(onClick = onSend, enabled = canSend, modifier = Modifier.size(48.dp).testTag("assistant_send")) {
+                Box(
+                    Modifier.size(40.dp).background(
+                        if (canSend) colors.primaryDeep else colors.pillTrack, CircleShape,
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.ArrowUpward, stringResource(R.string.assistant_send),
+                        tint = if (canSend) colors.onPrimaryDeep else colors.secondaryMuted, modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val resetFormat = DateTimeFormatter.ofPattern("d 'de' MMMM", Locale.forLanguageTag("es-PE"))
+
+private fun resetLabel(quota: AssistantQuota?): String? =
+    quota?.reset_on?.let { runCatching { resetFormat.format(LocalDate.parse(it.take(10))) }.getOrNull() }
+
+@Composable
+private fun QuotaHint(quota: AssistantQuota?) {
+    if (quota == null || quota.limit <= 0) return
+    val remaining = quota.remaining
+    if (remaining > maxOf(3, quota.limit / 5)) return
+    val colors = rememberCalmEmeraldColors()
+    val reset = resetLabel(quota)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(Icons.Outlined.Info, contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.size(16.dp))
+        Text(
+            listOfNotNull(
+                pluralStringResource(R.plurals.assistant_quota_low, remaining, remaining),
+                reset?.let { stringResource(R.string.assistant_quota_reset, it) },
+            ).joinToString(" "),
+            style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted,
+        )
+    }
+}
+
+@Composable
+private fun AvailabilityNotice(error: AssistantError, quota: AssistantQuota?, onOpenPrivacy: () -> Unit, onOpenPlans: () -> Unit) {
+    if (error == AssistantError.OFFLINE) {
+        KipuOfflineBanner(stringResource(R.string.assistant_read_only), title = stringResource(R.string.assistant_offline))
+        return
+    }
+    val colors = rememberCalmEmeraldColors()
+    Surface(
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        shape = RoundedCornerShape(14.dp),
+        color = colors.warningBg,
+        contentColor = colors.warningText,
+        border = BorderStroke(1.dp, colors.warningBorder),
+    ) {
+        Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(20.dp).padding(top = 2.dp))
+                Column(Modifier.weight(1f).padding(end = 6.dp, bottom = 6.dp)) {
+                    Text(stringResource(error.messageRes), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    if (error == AssistantError.QUOTA) {
+                        resetLabel(quota)?.let {
+                            Text(stringResource(R.string.assistant_quota_reset, it), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Text(stringResource(R.string.assistant_read_only), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            when (error) {
+                AssistantError.CONSENT -> TextButton(onClick = onOpenPrivacy, modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.assistant_open_privacy), color = colors.warningText, fontWeight = FontWeight.Bold)
+                }
+                AssistantError.QUOTA -> TextButton(onClick = onOpenPlans, modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.assistant_see_plans), color = colors.warningText, fontWeight = FontWeight.Bold)
+                }
+                else -> Unit
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- history
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HistorySheet(
+    conversations: List<AssistantConversation>,
+    currentId: String?,
+    onDismiss: () -> Unit,
+    onOpen: (String) -> Unit,
+    onNew: () -> Unit,
+    onDelete: (String) -> Unit,
+    onDeleteAll: () -> Unit,
+) {
+    val colors = rememberCalmEmeraldColors()
+    var deleteTarget by remember { mutableStateOf<AssistantConversation?>(null) }
+    var deleteAll by remember { mutableStateOf(false) }
+    KipuBottomSheet(
+        onDismissRequest = onDismiss,
+        header = {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.assistant_history_title), style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold, color = colors.primaryText,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+                if (conversations.isNotEmpty()) {
+                    TextButton(onClick = { deleteAll = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(stringResource(R.string.assistant_history_delete_all), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        },
+        footer = {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Surface(
+                    onClick = onNew,
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.primaryDeep,
+                    contentColor = colors.onPrimaryDeep,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(12.dp)) {
+                        Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.assistant_new_conversation), style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        },
+    ) {
+        if (conversations.isEmpty()) {
+            Text(
+                stringResource(R.string.assistant_history_empty), style = MaterialTheme.typography.bodyMedium,
+                color = colors.secondaryMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+            )
+        } else {
+            val now = remember { Instant.now() }
+            LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                items(conversations, key = { it.id }) { conversation ->
+                    val current = conversation.id == currentId
+                    val currentLabel = stringResource(R.string.assistant_history_current)
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(if (current) colors.incomeBg else colors.surfaceCard, RoundedCornerShape(14.dp)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            onClick = { onOpen(conversation.id) },
+                            color = androidx.compose.ui.graphics.Color.Transparent,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 56.dp).semantics {
+                                selected = current
+                                if (current) stateDescription = currentLabel
+                            },
+                        ) {
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Text(
+                                    conversation.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
+                                    color = colors.primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    relativeReceivedLabel(Instant.ofEpochMilli(conversation.updatedAt), now),
+                                    style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted,
+                                )
+                            }
+                        }
+                        IconButton(onClick = { deleteTarget = conversation }, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                stringResource(R.string.assistant_history_delete, conversation.title),
+                                tint = colors.secondaryMuted,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    deleteTarget?.let { target ->
+        ConfirmDialog(
+            title = stringResource(R.string.assistant_history_delete_title),
+            body = stringResource(R.string.assistant_history_delete_body),
+            onConfirm = {
+                deleteTarget = null
+                onDelete(target.id)
+            },
+            onDismiss = { deleteTarget = null },
+        )
+    }
+    if (deleteAll) {
+        ConfirmDialog(
+            title = stringResource(R.string.assistant_history_delete_all_title),
+            body = stringResource(R.string.assistant_history_delete_all_body),
+            confirmLabel = stringResource(R.string.assistant_history_delete_all),
+            onConfirm = {
+                deleteAll = false
+                onDeleteAll()
+            },
+            onDismiss = { deleteAll = false },
+        )
+    }
+}
+
+@Composable
+private fun ConfirmDialog(
+    title: String,
+    body: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    confirmLabel: String = stringResource(R.string.assistant_delete),
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(body) },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(confirmLabel, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.assistant_cancel))
+            }
+        },
+    )
+}
