@@ -63,6 +63,16 @@ const proposalLabels: Record<
 
 type Block = Record<string, unknown> & { tipo: string };
 const segmenter = new Intl.Segmenter("es-PE", { granularity: "sentence" });
+export const proposalReviewText =
+  "Revisa la propuesta en Kipu antes de continuar.";
+
+function plainText(value: unknown) {
+  return typeof value === "string"
+    ? value.replace(/\*\*|__/g, "")
+      .replace(/^[ \t]*(?:(?:#{1,6}|[-+*]|\d+[.)])[ \t]+)+/gm, "")
+      .replace(/[ \t]*\r?\n[ \t]*/g, " ").trim()
+    : value;
+}
 
 function withRows(result: ToolResult, key: string): Record<string, unknown>[] {
   // Phone rows have already been projected by the corresponding result schema.
@@ -212,7 +222,6 @@ function mentionedAmounts(value: string) {
 function grounding(
   input: Input,
   results: ToolResult[],
-  includeQuestion = true,
 ) {
   const latest = input.conversacion.at(-1)!.texto;
   const numeric = new Set<string>();
@@ -220,10 +229,8 @@ function grounding(
     numeric.add(amount);
     numeric.add(currency + " " + amount);
   };
-  if (includeQuestion) {
-    for (const { amount, currency } of mentionedAmounts(latest)) {
-      if (currency !== "?") add(amount, currency ?? input.catalogos.moneda);
-    }
+  for (const { amount, currency } of mentionedAmounts(latest)) {
+    if (currency !== "?") add(amount, currency ?? input.catalogos.moneda);
   }
   for (const result of results) {
     if (result.herramienta === "ayuda_app") continue;
@@ -279,15 +286,23 @@ const dataSuggestions = {
   deudas: ["¿Qué me deben?", "Ver mis próximos pagos"],
   flujo: ["¿Y el mes pasado?", "Ver mis gastos por categoría"],
 } satisfies Record<PhoneTool, string[]>;
-const moneyFormat = new Intl.NumberFormat("es-PE", {
+const moneyFormat = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
 const currencyList = new Intl.ListFormat("es-PE");
 
 function amounts(rows: Record<string, unknown>[], field: string) {
-  return rows.filter((row) => typeof row[field] === "number").map((row) =>
-    `${row.moneda} ${moneyFormat.format(row[field] as number)}`
-  );
+  return rows.flatMap((row) => {
+    const amount = row[field];
+    if (typeof amount !== "number") return [];
+    const symbol = row.moneda === "PEN" ? "S/" : "$";
+    return [
+      `${amount < 0 ? "-" : ""}${symbol} ${
+        moneyFormat.format(Math.abs(amount))
+      }`,
+    ];
+  });
 }
 
 function summary(result: ToolResult, availableMoney: boolean) {
@@ -346,14 +361,29 @@ export function responseBlocks(
     }
   }
 
+  const cardResults = new Map<Block, ToolResult>();
+  for (const block of candidates) {
+    if (!Object.hasOwn(dataBlocks, block.tipo)) continue;
+    const tool = dataBlocks[block.tipo as keyof typeof dataBlocks];
+    const result = results.find((result) =>
+      result.herramienta === tool &&
+      result.id_llamada === block.id_llamada && !result.datos.error
+    );
+    if (result) cardResults.set(block, result);
+  }
+  const groundedLabel = (value: unknown, maxLength: number): value is string =>
+    grounded(value, maxLength) &&
+    (cardResults.size === 0 || mentionedAmounts(value).length === 0);
+
   const output: Block[] = [];
-  const displayed: ToolResult[] = [];
   let remaining = 3;
   let hasProposal = false;
   for (const block of candidates) {
     const { tipo } = block;
-    if (tipo === "texto" && grounded(block.texto, 500) && remaining > 0) {
-      const sentences = [...segmenter.segment(block.texto)]
+    if (tipo === "texto") {
+      const normalized = plainText(block.texto);
+      if (remaining === 0 || !grounded(normalized, 500)) continue;
+      const sentences = [...segmenter.segment(normalized)]
         .filter(({ segment }) => !claimsWrite.test(segment))
         .slice(0, remaining);
       if (sentences.length === 0) continue;
@@ -362,21 +392,13 @@ export function responseBlocks(
         tipo,
         texto: sentences.map(({ segment }) => segment).join("").trim(),
       });
-    } else if (Object.hasOwn(dataBlocks, tipo)) {
-      const tool = dataBlocks[tipo as keyof typeof dataBlocks];
-      const result = results.find((result) =>
-        result.herramienta === tool &&
-        result.id_llamada === block.id_llamada && !result.datos.error
-      );
-      if (result) {
-        displayed.push(result);
-        output.push({
-          tipo,
-          id_llamada: block.id_llamada,
-          ...(grounded(block.titulo, 80) && { titulo: block.titulo }),
-          ...(allowedRoute(block.enlace) && { enlace: block.enlace }),
-        });
-      }
+    } else if (cardResults.has(block)) {
+      output.push({
+        tipo,
+        id_llamada: block.id_llamada,
+        ...(groundedLabel(block.titulo, 80) && { titulo: block.titulo }),
+        ...(allowedRoute(block.enlace) && { enlace: block.enlace }),
+      });
     } else if (tipo === "propuesta_accion" && !hasProposal) {
       const proposal = actionProposal(block, input, results);
       if (proposal) {
@@ -392,12 +414,14 @@ export function responseBlocks(
       if (item) output.push(helpBlock(item));
     } else if (tipo === "sugerencias" && Array.isArray(block.opciones)) {
       const opciones = [
-        ...new Set(block.opciones.filter((option) => grounded(option, 70))),
+        ...new Set(
+          block.opciones.filter((option) => groundedLabel(option, 70)),
+        ),
       ].slice(0, 4);
       if (opciones.length > 0) output.push({ tipo, opciones });
     } else if (
       tipo === "enlace" && allowedRoute(block.ruta) &&
-      grounded(block.etiqueta, 80)
+      groundedLabel(block.etiqueta, 80)
     ) {
       output.push({ tipo, ruta: block.ruta, etiqueta: block.etiqueta });
     }
@@ -435,7 +459,7 @@ export function responseBlocks(
       {
         tipo: "texto",
         texto: hasProposal
-          ? "Revisa la propuesta en Kipu antes de continuar."
+          ? proposalReviewText
           : "No pude preparar la propuesta. ¿Puedes darme más detalles?",
       },
       ...output.filter(({ tipo }) => tipo !== "texto"),
@@ -445,19 +469,11 @@ export function responseBlocks(
   const cashResult = availableMoneyQuestion(input.conversacion.at(-1)!.texto)
     ? results.find(({ herramienta }) => herramienta === "saldos")
     : undefined;
-  const primary = cashResult ?? displayed[0];
+  const primary = cashResult ?? cardResults.values().next().value;
   if (primary) {
-    const groundedInCards = grounding(input, displayed, false);
-    const modelSentence = output.flatMap(({ tipo, texto }) =>
-      tipo === "texto" ? [...segmenter.segment(String(texto))] : []
-    ).map(({ segment }) => segment.trim()).find((sentence) =>
-      mentionedAmounts(sentence).length > 0 && groundedInCards(sentence, 500)
-    );
-    const texto = cashResult || !modelSentence
-      ? summary(primary, Boolean(cashResult))
-      : modelSentence;
+    const texto = summary(primary, Boolean(cashResult));
     const blocks = output.filter(({ tipo }) => tipo !== "texto");
-    if (!displayed.length) return [{ tipo: "texto", texto }, ...blocks];
+    if (!cardResults.size) return [{ tipo: "texto", texto }, ...blocks];
 
     const options = blocks.flatMap(({ tipo, opciones }) =>
       tipo === "sugerencias" ? opciones as string[] : []

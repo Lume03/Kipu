@@ -129,9 +129,9 @@ continuación válida. Tras verificar la firma y los resultados, el rol de
 servicio llama a `consume_agent_turn`. La RPC guarda el SHA-256 del token
 codificado en Base64 URL sin relleno, la cuenta autenticada y el vencimiento.
 La clave primaria impide dos consumos concurrentes y la RPC elimina registros
-vencidos al procesar nuevas continuaciones. Una repetición devuelve
-`INVALID_TURN_TOKEN` antes de reservar cuota o llamar a Gemini. Android aplica
-únicamente la respuesta de su turno activo.
+vencidos al procesar nuevas continuaciones. Repetir una continuación válida
+ya consumida devuelve `TURN_ALREADY_USED` antes de reservar cuota o llamar a
+Gemini. Android aplica únicamente la respuesta de su turno activo.
 
 ## Herramientas y resultados de Android
 
@@ -180,7 +180,7 @@ se indica explícitamente cuándo se admite `null`.
 {
   "tipo": "respuesta",
   "bloques": [
-    { "tipo": "texto", "texto": "Gastaste S/ 50,50." },
+    { "tipo": "texto", "texto": "El gasto total fue de S/ 50.50." },
     {
       "tipo": "resumen_gastos",
       "id_llamada": "<id>",
@@ -199,12 +199,15 @@ Android obtiene las cifras para tarjetas del `id_llamada` y conserva los
 resultados necesarios para representar el mensaje en su historial local. Un
 resultado puede venir de cualquier ronda del mensaje actual.
 
-Cuando la respuesta incluye una tarjeta de datos, el texto destaca la cifra
-principal en una oración con los montos validados y cierra con dos o tres
-sugerencias. Las consultas de dinero disponible usan los totales explícitos de
-`saldos.datos.disponible` por moneda. Si el cliente omite el campo, se indica
-que el total no está disponible. Una pregunta de seguimiento conserva el
-tipo de consulta anterior y cambia los parámetros que pide el usuario.
+Cuando la respuesta incluye una tarjeta de datos, el servidor construye una
+oración a partir del total o de un campo de la fila correspondiente del
+resultado referenciado. Formatea los montos como `S/ 50.50` y `$ 50.50`.
+Los títulos, etiquetas y sugerencias del modelo que acompañan a la tarjeta se
+admiten sin cifras. La respuesta cierra con dos o tres sugerencias. Las
+consultas de dinero disponible usan los totales explícitos de
+`saldos.datos.disponible` por moneda. Si el cliente omite el campo, se indica que
+el total no está disponible. Una pregunta de seguimiento conserva el tipo de
+consulta anterior y cambia los parámetros que pide el usuario.
 
 Las preguntas sobre cómo usar la app se resuelven con `ayuda_app`. Por
 ejemplo, preguntar dónde ver el calendario financiero devuelve los pasos del
@@ -213,7 +216,7 @@ solo enlace adicional a otra pantalla.
 
 | `tipo`                                                                                                        | Campos adicionales                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `texto`                                                                                                       | `texto`, cadena de hasta 500 caracteres antes del límite de oraciones. Modelo instruido para responder en español peruano. Las cifras tienen que coincidir con valores numéricos de los resultados validados o dígitos en el último mensaje del usuario. Se descarta el bloque completo si contiene cifras sin respaldo. Los resultados de ayuda, ID, nombres e historial anterior quedan fuera de la comprobación. |
+| `texto`                                                                                                       | `texto`, cadena de hasta 500 caracteres tras quitar marcas de énfasis, encabezados y prefijos de lista de Markdown. En texto libre, las cifras tienen que coincidir con valores numéricos de los resultados validados o dígitos en el último mensaje del usuario. Se descarta el bloque completo si contiene cifras sin respaldo. Los resultados de ayuda, ID, nombres e historial anterior quedan fuera de la comprobación. |
 | `resumen_gastos`, `saldos`, `lista_movimientos`, `proximos_pagos`, `metas`, `presupuestos`, `deudas`, `flujo` | `id_llamada`, `titulo?` (hasta 80 caracteres), `enlace?` (una ruta autorizada). Cada bloque referencia la herramienta del mismo nombre. `lista_movimientos` referencia `buscar_movimientos`. Los resultados indisponibles quedan fuera.                                                                                                                                                                             |
 | `propuesta_accion`                                                                                            | `accion`, `resumen` generado por el servidor y los campos de la acción. Máximo una tarjeta por respuesta.                                                                                                                                                                                                                                                                                                           |
 | `pasos_ayuda`                                                                                                 | `articulo_id`, `pasos` (lista ordenada), `ruta_destino`. El servidor copia los pasos y el destino del artículo recuperado.                                                                                                                                                                                                                                                                                          |
@@ -278,7 +281,7 @@ Kipu. Las rutas con argumentos de borrador las construye `ActionDraftHandoff`.
 | `accounts/dashboard`, `analysis`                                                                                                                                                                                      | `selectRootTab(RootTab.MONEY)` y `selectRootTab(RootTab.ANALYSIS)`.                                                                         |
 | `movements/history`, `analytics`                                                                                                                                                                                      | Historial de movimientos y entrada directa a estadísticas.                                                                                  |
 | `planning`, `goals`, `budgets`, `debts`                                                                                                                                                                               | `navigateToPlanning` (pestaña predeterminada, `GOALS`, `BUDGETS`, `DEBTS`, respectivamente). Los tres últimos valores identifican pestañas. |
-| `accounts/create`, `cards/register`, `movements/new`, `goals/new`, `budgets/new`, `recurrences/new`                                                                                                                   | Formularios de creación de los gráficos existentes, con valores de argumentos por defecto.                                                  |
+| `accounts/create`, `cards/register`, `movements/new`, `goals/new`, `budgets/new`                                                                                                                   | Formularios de creación de los gráficos existentes, con valores de argumentos por defecto.                                                  |
 | `recurrences`, `debts/upcoming-dues`, `calendar`, `import`, `notifications/center`                                                                                                                                    | Recurrencias, próximos vencimientos, calendario, centro de importación y centro de notificaciones.                                          |
 | `settings/profile`, `settings/permissions`, `settings/categories`, `settings/merchant-alias-rules`, `settings/merchant-category-preferences`, `settings/data-privacy`, `settings/plan-preference`, `billing/purchase` | Ajustes, privacidad y planes.                                                                                                               |
 
@@ -292,12 +295,13 @@ que ya usa Android.
 | HTTP | `code`                                                    | Significado                                                                              |
 | ---- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | 400  | `INVALID_REQUEST`                                         | Solicitud fuera del contrato.                                                            |
-| 400  | `INVALID_TURN_TOKEN`                                      | Token ya consumido, vencido, con firma inválida o contexto distinto al inicial.           |
+| 400  | `INVALID_TURN_TOKEN`                                      | Token vencido, con firma inválida o contexto distinto al inicial.                        |
 | 400  | `INVALID_TOOL_RESULTS`                                    | Falta un resultado o su referencia o forma es inválida.                                  |
 | 401  | `UNAUTHENTICATED`                                         | JWT ausente o inválido, o sesión anónima.                                                |
 | 403  | `CONSENT_REQUIRED`                                        | Falta la declaración de consentimiento del dispositivo.                                  |
 | 403  | `AI_DISABLED`                                             | Acceso a Gemini deshabilitado para esta cuenta.                                          |
 | 405  | `METHOD_NOT_ALLOWED`                                      | Método distinto de `OPTIONS`, `GET` o `POST`.                                            |
+| 409  | `TURN_ALREADY_USED`                                       | Continuación válida ya consumida. La repetición evita reservar cuota o llamar a Gemini.   |
 | 429  | `QUOTA_EXHAUSTED`, `DAILY_LIMIT`                          | Cuota mensual de la cuenta o cupo diario global agotado.                                 |
 | 502  | `INVALID_MODEL_OUTPUT`                                    | Respuesta de Gemini ilegible o contexto demasiado grande para emitir un token.           |
 | 503  | `AUTH_UNAVAILABLE`, `QUOTA_UNAVAILABLE`, `AI_UNAVAILABLE` | Servicio indisponible, fallo al consumir el token, tiempo de espera, fallo del proveedor o configuración incompleta. |
@@ -310,14 +314,18 @@ diario mediante `retry`. Un `GET` usa `status`. El límite mensual reinicia seg�
 America/Lima. Android usa `reset_on` y `limit` devueltos por la RPC. Antes de un
 POST nuevo tras un error, el cliente puede reintentar una continuación vigente.
 Si el servidor ya consumió el token, el reintento devuelve
-`INVALID_TURN_TOKEN` y la consulta requiere un nuevo turno con cuota mensual.
+`TURN_ALREADY_USED`. Android ofrece «Nuevo intento (usa 1 consulta)» para
+iniciar otro turno con cuota mensual.
 
 La función usa `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_PRODUCTION_ENABLED` y
 `GEMINI_QA_USER_ID` desde la misma configuración que los otros endpoints.
 Requiere un secreto dedicado `KIPU_AGENT_TURN_SECRET` de al menos 32 bytes.
 Desplegar con los archivos estáticos de `help/*.md` incluidos. Gemini recibe el
 contexto de conversación, catálogos, resultados de campos permitidos y artículos
-consultados. El servidor valida la sesión y las referencias dentro del turno.
+consultados. La instrucción de sistema incluye las reglas base en todas las
+peticiones. Los esquemas y ejemplos de propuestas se añaden si la petición
+sugiere una creación o modificación, o si da continuidad a una propuesta.
+El servidor valida la sesión y las referencias dentro del turno.
 Los resultados representan datos locales declarados por el dispositivo. La
 validación de propiedad, el guardado y las reglas financieras finales
 corresponden a los casos de uso de Android. Los eventos operativos incluyen

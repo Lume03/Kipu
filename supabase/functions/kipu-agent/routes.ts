@@ -11,7 +11,6 @@ export const routes = [
   "debts",
   "debts/upcoming-dues",
   "recurrences",
-  "recurrences/new",
   "accounts/create",
   "cards/register",
   "movements/new",

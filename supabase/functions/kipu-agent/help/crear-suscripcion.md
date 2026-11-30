@@ -1,7 +1,7 @@
 ---
 id: crear-suscripcion
 titulo: Crear una suscripción o pago recurrente
-ruta_destino: recurrences/new
+ruta_destino: recurrences
 palabras_clave: [suscripción, pago recurrente, recurrencias, netflix, alquiler, pago periódico, recordatorio]
 ---
 

@@ -10,6 +10,7 @@ import {
   geminiText,
   InvalidModelOutput,
   json,
+  labelWords,
   movementAiAccess,
   movementAiDependencies,
   ProviderHttpError,
@@ -17,7 +18,7 @@ import {
   record,
   reserveAiQuota,
 } from "../_shared/movement-ai.ts";
-import { responseBlocks } from "./blocks.ts";
+import { proposalReviewText, responseBlocks } from "./blocks.ts";
 import {
   availableMoneyQuestion,
   type Call,
@@ -43,7 +44,7 @@ import {
 const actionProperties = Object.fromEntries(
   kinds.map((kind) => [kind, actionSchema.properties[kind]]),
 );
-const instruction = [
+const baseInstruction = [
   "Eres Kipu IA, asistente de finanzas personales de Kipu. Responde en español de Perú y usa soles (PEN) por defecto.",
   "Solo ayuda con el dinero del usuario y el uso de la app. Rechaza código, tareas escolares, charla general, recomendaciones de valores específicos y temas ajenos.",
   'Para solicitudes fuera de alcance responde solamente {"fuera_de_alcance":true}. Nunca solicites herramientas para ellas.',
@@ -56,10 +57,12 @@ const instruction = [
   "No ejecutes cambios ni digas que una acción se completó. Si identificas una acción, emite un bloque propuesta_accion. El texto solo no muestra una propuesta. La app solicita confirmación.",
   'Devuelve JSON con un arreglo "bloques". Un bloque puede ser {"tipo":"texto","texto":"..."}, una tarjeta o una propuesta. El texto suma máximo tres oraciones, sin listas ni Markdown.',
   "Usa cifras solo si aparecen literalmente en datos de herramientas o en la última pregunta. Escríbelas con dígitos. No calcules, redondees, estimes, conviertas ni inventes montos.",
-  "Una tarjeta de datos lleva tipo resumen_gastos, saldos, lista_movimientos, proximos_pagos, metas, presupuestos, deudas o flujo; usa id_llamada del resultado correspondiente y, si sirve, titulo y enlace (ruta). Acompáñala con una oración que responda directamente y mencione la cifra principal literal. Si hay varias monedas, expresa cada cifra con su moneda en la misma oración. Si faltan datos, dilo.",
+  "Una tarjeta de datos lleva tipo resumen_gastos, saldos, lista_movimientos, proximos_pagos, metas, presupuestos, deudas o flujo; usa id_llamada del resultado correspondiente y, si sirve, titulo y enlace (ruta). El servidor genera el resumen numérico desde la tarjeta.",
   "Cierra una respuesta con tarjeta de datos con un solo bloque sugerencias de dos o tres opciones breves y relevantes. En gastos, ofrece una comparación de periodo (por ejemplo, «¿Y el mes pasado?») y, si el desglose muestra una categoría con mayor gasto, «Crear presupuesto para [nombre de la categoría]». Adapta las opciones al periodo y agrupación de la consulta.",
   "Bloques adicionales: pasos_ayuda con articulo_id devuelto por ayuda_app; sugerencias con opciones (hasta cuatro frases breves para respuestas sin tarjetas de datos); enlace con ruta y etiqueta. Después de los pasos de ayuda añade como máximo un enlace relacionado distinto del destino del artículo.",
   "Rutas permitidas: " + routes.join(", "),
+].join("\n");
+const proposalInstruction = [
   'Incluye como máximo un bloque {"tipo":"propuesta_accion","accion":"..."} por respuesta. Para crear, añade el objeto con el mismo nombre de la acción o la lista "movimientos". Incluye todos los campos del esquema de esa acción; usa null para los campos desconocidos que aceptan null.',
   'Forma exacta para crear una meta: {"bloques":[{"tipo":"propuesta_accion","accion":"meta","meta":{"nombre":"Viaje","monto_objetivo":500,"fecha_limite":null,"idea":null,"cuenta":null,"confianza":0.9}}]}. Adapta los valores a la petición.',
   "En propuestas de creación, copia el nombre exacto del catálogo para cuenta, cuenta_origen, cuenta_destino, categoria y categorias. Usa sus ids únicamente en filtros de herramientas y argumentos de acciones existentes.",
@@ -70,6 +73,24 @@ const instruction = [
   "Aplica las siguientes reglas únicamente para decidir el contenido del borrador de creación. Para el formato final manda la estructura de bloques anterior. En sus reglas fecha_hoy significa fecha_local y cuentas_detalle significa catalogos.cuentas. " +
   actionInstruction,
 ].join("\n");
+
+const readQuestion =
+  /^(?:cuant[oa]s?|cual(?:es)?|donde|cuando|que|por que|como|(?:quiero |puedes )?ver|muestrame|(?:puedes )?mostra(?:r|rme))\b/;
+const explicitAction =
+  /\b(?:crea(?:r|me)?|registra(?:r|me)?|anota(?:r|me)?|apunta(?:r|me)?|agrega(?:r|me)?|anad(?:e|eme|ir)|guarda(?:r|me)?|edita(?:r|me)?|modifica(?:r|me)?|actualiza(?:r|me)?|cambia(?:r|me)?|recategoriza(?:r|me)?|anula(?:r|me)?|elimina(?:r|me)?|borra(?:r|me)?|archiva(?:r|me)?|cierr[ae]|cerrar|resuelve|resolver|marca(?:r|me)?|paga(?:r|me)?|aporta(?:r|me)?|transfiere|transferir|ahorra(?:r|me)?)\b/;
+const dictation =
+  /^(?:(?:hoy|ayer|anoche) )?(?:gaste|compre|pague|pagare|recibi|me (?:ingresaron|pagaron|depositaron|cobraron|deben)|le debo|transferi|pase|abone|aporte|(?:(?:debo|gasto|ingreso) )?(?:s |pen |usd )?\d+)\b/;
+
+function mayPropose(input: Input, question: string) {
+  const previous = input.conversacion.findLast(({ rol }) =>
+    rol === "asistente"
+  );
+  if (previous?.texto === proposalReviewText) return true;
+
+  const words = labelWords(question);
+  return !readQuestion.test(words) &&
+    (explicitAction.test(words) || dictation.test(words));
+}
 
 type Counts = { calls: number; blocks: number };
 type AgentDependencies = Dependencies<Counts> & {
@@ -144,6 +165,7 @@ function matchedArticles(history: Round[], articles: Article[]) {
 
 function askGemini(
   deps: AgentDependencies,
+  instruction: string,
   input: Input,
   history: Round[],
   forceFinal: boolean,
@@ -192,6 +214,9 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const { input, ronda } = payload;
     const question = input.conversacion.at(-1)!.texto;
     const help = appHelpArticles(deps.articles, question);
+    const instruction = help === null && mayPropose(input, question)
+      ? baseInstruction + "\n" + proposalInstruction
+      : baseInstruction;
     const availableMoney = availableMoneyQuestion(question);
     const hash = await requestHash(input);
     const history: Round[] = [];
@@ -207,7 +232,11 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
           user,
           turn.expires,
         );
-        if (!consumed) return error("INVALID_TURN_TOKEN", 400);
+        if (!consumed) {
+          return now() >= turn.expires
+            ? error("INVALID_TURN_TOKEN", 400)
+            : error("TURN_ALREADY_USED", 409);
+        }
       } catch {
         return error("AI_UNAVAILABLE", 503);
       }
@@ -244,6 +273,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
           : undefined;
         const parts = await askGemini(
           deps,
+          instruction,
           input,
           history,
           forceFinal,

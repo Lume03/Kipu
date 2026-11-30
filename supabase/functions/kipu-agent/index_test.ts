@@ -1,6 +1,7 @@
 import { parseRequest, parseResults, resolvePeriod } from "./contract.ts";
 import { appHelpArticles, helpArticles, loadHelp } from "./help.ts";
 import { createKipuAgentHandler } from "./index.ts";
+import { allowedRoute } from "./routes.ts";
 
 Deno.test("the deployed help manifest covers every bundled article", async () => {
   const files = [];
@@ -12,7 +13,14 @@ Deno.test("the deployed help manifest covers every bundled article", async () =>
     }
   }
   equals([...helpArticles].sort(), files.sort());
-  equals((await loadHelp()).length, files.length);
+  const articles = await loadHelp();
+  equals(articles.length, files.length);
+  const requiresDraft = new Set(["recurrences/new"]);
+  for (const { ruta_destino } of articles) {
+    assert(allowedRoute(ruta_destino));
+    assert(!requiresDraft.has(ruta_destino));
+  }
+  for (const route of requiresDraft) assert(!allowedRoute(route));
 });
 
 function assert(value: unknown): asserts value {
@@ -205,7 +213,7 @@ Deno.test("routes tool results through Gemini with thought signature, result ID 
   equals(response.body, {
     tipo: "respuesta",
     bloques: [
-      txt("Gastaste S/ 1.250,50."),
+      txt("El gasto total fue de S/ 1,250.50."),
       {
         tipo: "resumen_gastos",
         id_llamada: callId,
@@ -366,13 +374,35 @@ Deno.test("a fresh token works once even with concurrent continuations", async (
     agent.post(question, continuation),
     agent.post(question, continuation),
   ]);
-  equals(responses.map(({ status }) => status).sort(), [200, 400]);
+  equals(responses.map(({ status }) => status).sort(), [200, 409]);
   equals(
-    responses.find(({ status }) => status === 400)?.body.code,
-    "INVALID_TURN_TOKEN",
+    responses.find(({ status }) => status === 409)?.body,
+    { code: "TURN_ALREADY_USED", retryable: false },
   );
+  const replay = await agent.post(question, continuation);
+  equals([replay.status, replay.body.code], [409, "TURN_ALREADY_USED"]);
   equals(agent.actions, ["consume", "retry"]);
   equals(agent.requests.length, 2);
+});
+
+Deno.test("a token that expires during consumption stays invalid", async () => {
+  const question = "Consulta mis saldos";
+  let ms = 42_000;
+  const agent = mock([[call("saldos")]], {
+    now: () => ms,
+    consumeTurn: (_hash, _user, expires) => {
+      ms = expires;
+      return Promise.resolve(false);
+    },
+  });
+  const step = (await agent.post(question)).body;
+  const { status, body } = await agent.post(
+    question,
+    round(step, result(step, { cuentas: [], tarjetas: [], patrimonio: [] })),
+  );
+  equals([status, body.code], [400, "INVALID_TURN_TOKEN"]);
+  equals(agent.actions, ["consume"]);
+  equals(agent.requests.length, 1);
 });
 
 Deno.test("an unavailable turn RPC fails closed before quota and Gemini", async () => {
@@ -418,7 +448,7 @@ Deno.test("three rounds preserve prior result IDs and force function calling off
   }
   equals(current.tipo, "respuesta");
   equals(current.bloques, [
-    txt("Tienes S/ 150."),
+    txt("Tu patrimonio neto es de S/ 150.00."),
     { tipo: "saldos", id_llamada: first.llamadas[0].id_llamada },
     {
       tipo: "sugerencias",
@@ -502,6 +532,17 @@ Deno.test("removes unsupported numbers, scales and percentages and caps prose at
   equals(body.bloques, [
     txt("Conserva S/ 20. Revisa la propuesta. Puedes volver más tarde."),
   ]);
+});
+
+Deno.test("normalizes Markdown headings, emphasis and list prefixes before validating prose", async () => {
+  const agent = mock([
+    say(txt("## **Tus gastos**.\r\n- Revisa el __detalle__.")),
+    say(txt("1. **Gastaste S/ 999**."), txt("* Revisa el historial.")),
+  ]);
+  const first = await agent.post("Ver mis gastos");
+  equals(first.body.bloques, [txt("Tus gastos. Revisa el detalle.")]);
+  const second = await agent.post("Ver mis gastos");
+  equals(second.body.bloques, [txt("Revisa el historial.")]);
 });
 
 Deno.test("does not relay a claimed write when no valid proposal was returned", async () => {
@@ -605,6 +646,23 @@ Deno.test("includes the sole consulted help article when the model omits its blo
   ]);
 });
 
+Deno.test("subscription help opens the recurrences destination without a draft", async () => {
+  const articles = await loadHelp();
+  const agent = mock([
+    [call("ayuda_app", { tema: "crear-suscripcion" })],
+    say(
+      { tipo: "pasos_ayuda", articulo_id: "crear-suscripcion" },
+      { tipo: "enlace", ruta: "recurrences/new", etiqueta: "Abrir formulario" },
+    ),
+  ], { articles });
+  const { body } = await agent.post("¿Cómo creo una suscripción en Kipu?");
+  equals(body.bloques.map(({ tipo }: { tipo: string }) => tipo), [
+    "texto",
+    "pasos_ayuda",
+  ]);
+  equals(body.bloques[1].ruta_destino, "recurrences");
+});
+
 Deno.test("routes calendar instructions to help and leaves questions about the user's data in AUTO", async () => {
   const articles = await loadHelp();
   for (
@@ -686,7 +744,7 @@ Deno.test("available money uses only the projected totals and preserves both cur
   equals(valid.status, 200);
   equals(
     valid.body.bloques[0],
-    txt("Tu dinero disponible es de PEN 42.25 y USD 7."),
+    txt("Tu dinero disponible es de S/ 42.25 y $ 7.00."),
   );
   equals(valid.body.bloques.at(-1).tipo, "sugerencias");
   assert(
@@ -727,13 +785,103 @@ Deno.test("a data card gets a grounded headline and ends with one group of sugge
     ),
   );
   equals(body.bloques, [
-    txt("El gasto total fue de PEN 42.25."),
+    txt("El gasto total fue de S/ 42.25."),
     { tipo: "resumen_gastos", id_llamada: step.llamadas[0].id_llamada },
     {
       tipo: "sugerencias",
       opciones: ["¿Y el mes pasado?", "Crear presupuesto para Comida"],
     },
   ]);
+});
+
+Deno.test("the referenced card's total cannot be reattributed to a row or another period", async () => {
+  const question = "Compara mis gastos de este mes y el anterior por comercio";
+  const replies = [[
+    call("resumen_gastos", { periodo: "este_mes", agrupar_por: "comercio" }),
+    call("resumen_gastos", { periodo: "mes_pasado", agrupar_por: "comercio" }),
+  ]];
+  const agent = mock(replies);
+  const step = (await agent.post(question)).body;
+  replies.push(say(
+    txt("Gastaste S/ 80 en taxi."),
+    txt("Gastaste $ 80 en taxi el mes pasado."),
+    {
+      tipo: "resumen_gastos",
+      id_llamada: step.llamadas[0].id_llamada,
+      titulo: "Gastaste S/ 80 en taxi",
+    },
+    { tipo: "enlace", ruta: "analysis", etiqueta: "Taxi por S/ 80" },
+    { tipo: "sugerencias", opciones: ["Ver los S/ 80 de taxi"] },
+  ));
+  const taxi = { id: "taxi", nombre: "Taxi", color: null };
+  const { body } = await agent.post(
+    question,
+    round(
+      step,
+      result(step, {
+        totales: [{ moneda: "PEN", total: 80 }, { moneda: "USD", total: 80 }],
+        filas: [
+          { ...taxi, moneda: "PEN", monto: 20 },
+          {
+            ...taxi,
+            id: "mercado",
+            nombre: "Mercado",
+            moneda: "PEN",
+            monto: 60,
+          },
+        ],
+      }),
+      result(step, {
+        totales: [{ moneda: "USD", total: 120 }],
+        filas: [{ ...taxi, moneda: "USD", monto: 80 }],
+      }, 1),
+    ),
+  );
+  equals(body.bloques, [
+    txt("El gasto total fue de S/ 80.00 y $ 80.00."),
+    { tipo: "resumen_gastos", id_llamada: step.llamadas[0].id_llamada },
+    {
+      tipo: "sugerencias",
+      opciones: ["¿Y el mes pasado?", "¿Y por categoría?"],
+    },
+  ]);
+});
+
+const promptText = (request: Record<string, unknown>) =>
+  (request.systemInstruction as { parts: { text: string }[] }).parts[0].text;
+
+Deno.test("system instructions omit proposal examples and schemas for read and help intents", async () => {
+  const articles = await loadHelp();
+  const agent = mock([
+    say(txt("Consulta los gastos.")),
+    [call("ayuda_app", { tema: "crear-suscripcion" })],
+    say(txt("Abre recurrencias.")),
+  ], { articles });
+  await agent.post("¿Cuánto pagué este mes?");
+  await agent.post("¿Cómo creo una suscripción en Kipu?");
+  equals(agent.requests.length, 3);
+  for (const request of agent.requests) {
+    const prompt = promptText(request);
+    assert(prompt.includes("Eres Kipu IA"));
+    assert(!prompt.includes("Forma exacta"));
+    assert(!prompt.includes("Esquemas de creación"));
+  }
+});
+
+Deno.test("an elliptical correction to a previous proposal keeps the proposal instructions", async () => {
+  const agent = mock([say(txt("Revisa la propuesta."))]);
+  await agent.post("Mejor que sean 800", {
+    conversacion: [
+      { rol: "usuario", texto: "Crea una meta de 500 para un viaje" },
+      {
+        rol: "asistente",
+        texto: "Revisa la propuesta en Kipu antes de continuar.",
+        bloques_resumen: ["Crear meta"],
+      },
+      { rol: "usuario", texto: "Mejor que sean 800" },
+    ],
+  });
+  assert(promptText(agent.requests[0]).includes("Esquemas de creación"));
 });
 
 const transfer = {
@@ -835,6 +983,7 @@ for (const [kind, utterance, draft] of creationCases) {
         say(txt("Ya quedó guardado."), proposal(kind, { [kind]: draft })),
       ]);
       const { body } = await model.post(utterance);
+      assert(promptText(model.requests[0]).includes("Esquemas de creación"));
       equals(
         body.bloques[0],
         txt("Revisa la propuesta en Kipu antes de continuar."),
