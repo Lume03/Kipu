@@ -31,7 +31,7 @@ internal data class DraftProductPhrase(
 
         private val intro = Regex("(?:^|\\b(?:compre|pague|gaste|consumi|en|por)\\s*)(?:un|una|el|la|unos|unas)?$")
         private val end = Regex(
-            """\b(?:en|con|desde|para|por|y|e|o|a domicilio|a media|trabajando|saliendo|yendo|de cumplea[nñ]os|de aniversario|hoy|ayer|anteayer|anoche)\b|\bde (?=(?:[sS]/\s*|\$\s*)?\d)|\bel (?:${MovementLexicon.weekdayNames})\b|(?:[sS]/\s*|\$\s*)?\b\d+(?:[.,]\d+)*(?![\p{L}\d])""",
+            """\b(?:en|con|desde|para|por|y|e|o|a domicilio|a media|trabajando|saliendo|yendo|de cumplea[nñ]os|de aniversario|hoy|ayer|anteayer|anoche)\b|\b(?:de|a) (?=(?:[sS]/\s*|\$\s*)?\d)|\bel (?:${MovementLexicon.weekdayNames})\b|(?:[sS]/\s*|\$\s*)?\b\d+(?:[.,]\d+)*(?![\p{L}\d])""",
             RegexOption.IGNORE_CASE,
         )
         private val detail = Regex(

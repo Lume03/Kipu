@@ -96,7 +96,7 @@ internal object LocalActionExtractor {
             LocalIntent.PRESUPUESTO -> {
                 val joinedBody = parser.joinSpokenNumbers(body)
                 val categoryText = budgetCategory.find(withoutDates)?.groupValues?.get(1)?.trimEnd('.', ',', ' ')
-                val category = resolveBudgetCategory(categoryText, context.categories)
+                val category = resolveBudgetCategory(categoryText, context)
                 ActionProposal.Budget(
                     currency, parser.explicitAmount(withoutDates),
                     budgetName.find(joinedBody)?.groups?.get(1)?.value?.shortName() ?: category?.name,
@@ -107,7 +107,7 @@ internal object LocalActionExtractor {
                         fortnightly.containsMatchIn(text) -> BudgetPeriodType.BIWEEKLY
                         weekly.containsMatchIn(text) -> BudgetPeriodType.WEEKLY
                         date != null -> BudgetPeriodType.CUSTOM_RANGE
-                        else -> null
+                        else -> BudgetPeriodType.MONTHLY
                     },
                     date,
                 )
@@ -156,17 +156,36 @@ internal object LocalActionExtractor {
         }
     }
 
-    private fun resolveBudgetCategory(text: String?, categories: List<DraftCategory>): DraftCategory? {
-        val expenses = categories.filter { it.type == null || it.type == MovementType.EXPENSE }
+    private fun resolveBudgetCategory(text: String?, context: MovementDraftContext): DraftCategory? {
+        if (text.isNullOrBlank()) return null
+        val expenses = context.categories.filter { it.type == null || it.type == MovementType.EXPENSE }
         val exact = expenses.filter { MerchantAliasRules.normalize(it.name) == text }
         if (exact.isNotEmpty()) return exact.singleOrNull()
         val names = when (text) {
             "comida" -> setOf("alimentacion")
             "taxi" -> setOf("transporte")
             "ocio" -> setOf("ocio y entretenimiento", "entretenimiento")
-            else -> return null
+            else -> emptySet()
         }
-        return expenses.singleOrNull { MerchantAliasRules.normalize(it.name) in names }
+        if (names.isNotEmpty()) {
+            return expenses.singleOrNull { MerchantAliasRules.normalize(it.name) in names }
+        }
+        context.resolveMerchant(text, MovementType.EXPENSE)?.categoryId?.let { id ->
+            expenses.firstOrNull { it.id == id }?.let { return it }
+        }
+        val ruleMatch = MovementLexicon.categoryRules
+            .filterNot { it.isIncome }
+            .mapNotNull { entry -> entry.keywords.find(text)?.let { entry.categoryNames to it.range.first } }
+            .minByOrNull { it.second }
+        if (ruleMatch != null) {
+            ruleMatch.first.firstNotNullOfOrNull { name ->
+                expenses.firstOrNull { MerchantAliasRules.normalize(it.name) == name }
+            }?.let { return it }
+        }
+        DraftProductPhrase.find(text)?.categoryNames?.firstNotNullOfOrNull { name ->
+            expenses.firstOrNull { MerchantAliasRules.normalize(it.name) == name }
+        }?.let { return it }
+        return null
     }
 
     private fun extractTransfer(

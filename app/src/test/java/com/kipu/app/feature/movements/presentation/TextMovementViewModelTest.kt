@@ -623,6 +623,48 @@ class TextMovementViewModelTest {
         coVerify(exactly = 0) { discovery.add(any()) }
     }
 
+    @Test
+    fun creditInstallmentPurchaseDiscoversMerchantAndHandsOffResolvedIdAndCatalogEntry() = runTest {
+        val phrase = "compré un polo de la marca Adidas a 400 soles con mi tarjeta de crédito a 12 meses"
+        val adidasCandidate = MerchantSearchCandidate(
+            name = "Adidas",
+            domain = "adidas.com",
+            logoUrl = "https://img.logo.dev/adidas.com",
+            query = "adidas",
+        )
+        val adidasEntry = MerchantCatalogEntry(
+            id = MerchantId("m-adidas"),
+            name = "Adidas",
+            normalizedName = "adidas",
+            domain = "adidas.com",
+            logoUrl = "https://img.logo.dev/adidas.com",
+        )
+        val initialProposal = ActionProposal.CreditInstallmentPurchase(
+            currency = com.kipu.app.core.finance.domain.model.Currency.PEN,
+            amountMinor = 40_000L,
+            installments = 12,
+            cardId = "visa",
+            merchant = com.kipu.app.feature.movements.domain.DraftMerchant(id = null, name = "Adidas", categoryId = null),
+            note = "Polo",
+        )
+        coEvery { interpretation.interpret(ownerId, phrase, textDraftTestContext, any(), any()) } returns
+            MovementInterpretationResult(initialProposal, InterpretationStatus.LOCAL)
+        coEvery { discovery.searchInternet("Adidas") } returns listOf(adidasCandidate)
+        coEvery { discovery.add(adidasCandidate) } returns adidasEntry
+
+        interpret(phrase)
+        runCurrent()
+
+        val resolved = viewModel.state.value.action as ActionProposal.CreditInstallmentPurchase
+        assertEquals("m-adidas", resolved.merchant?.id)
+        assertEquals("Adidas", resolved.merchant?.name)
+        assertTrue(viewModel.state.value.context?.merchantCatalog?.any { it.id == MerchantId("m-adidas") && it.logoUrl == "https://img.logo.dev/adidas.com" } == true)
+        every { handoff.put(resolved, ownerId) } returns "draft-1"
+        val draftId = viewModel.handOffAction(resolved)
+        assertEquals("draft-1", draftId)
+        verify(exactly = 1) { handoff.put(resolved, ownerId) }
+    }
+
     private fun interpret(text: String) {
         viewModel.changePhrase(text)
         viewModel.interpret()

@@ -7,9 +7,12 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 internal object LocalPurchaseAndSubscription {
-    private val amountToken = """(?:(?:s/|(?:us)?\$)\s*)?\d+(?:[.,]\d+)*(?:\s+(?:sol(?:es)?|lucas?|dolar(?:es)?|pen|usd))?"""
+    private val amountToken = """(?:(?:s/|(?:us)?\$)\s*)?\d+(?:[.,]\d+)*(?:\s+(?:s/|sol(?:es)?|lucas?|dolar(?:es)?|pen|usd))?"""
     private val amountSpan = Regex(amountToken)
-    private val installments = Regex("""\b(?:en|a) (\d+) (?:cuotas?|partes|pagos(?=\s+(?:de\s+$amountToken|sin\s+interes))|meses(?=\s+sin\s+intereses?))\b(?: de ($amountToken))?""")
+    private val cuotaWord = """(?:cuotas?|xuotas?|cuptas?|coutas?|cutoas?|quotas?)"""
+    private val installments = Regex("""\b(?:(?:en|a) )?(\d+) $cuotaWord\b(?: de ($amountToken))?|\b(?:en|a) (\d+) (?:partes|pagos(?=\s+(?:de\s+$amountToken|sin\s+interes))|meses(?=\s+sin\s+intereses?))\b(?: de ($amountToken))?""")
+    private val creditInstallments = Regex("""\b(?:(?:en|a) )?(\d+) $cuotaWord\b(?: de ($amountToken))?|\b(?:en|a) (\d+) (?:partes|pagos|meses)\b(?: de ($amountToken))?""")
+    private val creditCue = Regex("""\b(?:(?:tarjeta(?:s)?\s+(?:de\s+)?)?credito|tarjeta(?!\s+(?:de\s+)?debito)\b|visa|mastercard|amex|american express|diners|tc|terminad[ao]\s+en\s+\d{4})\b""")
     private val purchase = Regex("""\b(?:compre|compra|gaste|pague|adquiri|saque)\b""")
     private val debtPayment = Regex("""\b(?:abono|abone|prestamo|deuda)\b""")
     private val nonCreditInstrument = Regex("""\b(?:debito|efectivo|yape|plin)\b""")
@@ -31,7 +34,7 @@ internal object LocalPurchaseAndSubscription {
     private val income = Regex("""\b(?:me (?:pagan|depositan|abonan)|(?:recibo|cobro)(?=\s+(?:unos?\s+|unas?\s+)?(?:(?:s/|(?:us)?\$)\s*)?\d))\b""")
     private val paid = Regex("""\b(?:pague|abone|gaste)\b""")
     private val hasAmount = Regex("""\d""")
-    private val accountCue = Regex("""\b(?:(?:con|desde|(?:en|a) (?:mi |la )?cuenta(?: de)?) |en (?=(?:efectivo|cash|sencillo)\b))(.+?)(?=\s+(?:por $amountToken|en \d+ cuotas?|en (?!(?:efectivo|cash|sencillo)\b)[a-z]|hoy\b|ayer\b|anteayer\b|desde el\b|sin interes|con interes|tea\b|tasa efectiva anual)|$)""")
+    private val accountCue = Regex("""\b(?:(?:con|desde|(?:en|a) (?:mi |la )?cuenta(?: de)?) |a (?=credito\b)|en (?=(?:efectivo|cash|sencillo)\b))(.+?)(?=\s+(?:(?:por|de|a) $amountToken|(?:en|a) \d+ (?:$cuotaWord|partes|pagos|meses)\b|en (?!(?:efectivo|cash|sencillo)\b)[a-z]|hoy\b|ayer\b|anteayer\b|desde el\b|sin interes|con interes|tea\b|tasa efectiva anual)|$)""")
     private val trailingInAccount = Regex("""\s+en (.+)$""")
     private val months = MovementLexicon.months
     private val monthNames = MovementLexicon.monthNames
@@ -45,9 +48,28 @@ internal object LocalPurchaseAndSubscription {
     private val filler = Regex("""^(?:(?:de|del|por|para|el|la|los|las|es|debo|y|seria)\s+)+|\s+(?:(?:y )?(?:se repite|es|son|seria|sera|cuesta|vale|sale|de|por|el|con|total|dividido)\s*)+$""")
     private val cadenceContinuation = Regex("""^(?:(?:es|seria|sera|se repite) )?(?:mensual|semanal|anual|quincenal|cada\b)""")
 
-    fun isPurchase(text: String): Boolean = installments.containsMatchIn(text) &&
-        purchase.containsMatchIn(text) && !debtPayment.containsMatchIn(text) &&
-        !LocalIntentClassifier.cardPayment.containsMatchIn(text)
+    internal fun hasCreditReference(text: String, accounts: List<DraftAccount> = emptyList()): Boolean {
+        if (creditCue.containsMatchIn(text)) return true
+        if (accounts.none { it.isCredit }) return false
+        return DraftAccountMatcher.find(text, accounts, MovementType.EXPENSE, null).options.any { it.isCredit }
+    }
+
+    private fun MatchResult.installmentCount(): Int? =
+        (groups[1] ?: groups[3])?.value?.toIntOrNull()?.takeIf { it in 2..120 }
+
+    private fun MatchResult.installmentAmount(): String? = (groups[2] ?: groups[4])?.value
+
+    private fun findInstallmentTerms(text: String, accounts: List<DraftAccount>): MatchResult? {
+        val pattern = if (hasCreditReference(text, accounts)) creditInstallments else installments
+        return pattern.findAll(text).firstOrNull { it.installmentCount() != null }
+    }
+
+    fun isPurchase(text: String, accounts: List<DraftAccount> = emptyList()): Boolean {
+        if (debtPayment.containsMatchIn(text) || LocalIntentClassifier.cardPayment.containsMatchIn(text)) return false
+        val hasCredit = hasCreditReference(text, accounts)
+        if (hasCredit) return creditInstallments.findAll(text).any { it.installmentCount() != null }
+        return purchase.containsMatchIn(text) && installments.findAll(text).any { it.installmentCount() != null }
+    }
 
     fun isCadenceContinuation(text: String): Boolean =
         cadenceContinuation.containsMatchIn(text) && !ongoing.containsMatchIn(text) && !paid.containsMatchIn(text)
@@ -162,9 +184,9 @@ internal object LocalPurchaseAndSubscription {
     fun purchase(
         text: String, note: String?, context: MovementDraftContext, parser: LocalRuleParser, fallbackCurrency: Currency,
     ): ActionProposal {
-        val terms = installments.find(text)
-        val count = terms?.groupValues?.get(1)?.toIntOrNull()
-        val perInstallment = terms?.groups?.get(2)?.value?.let(parser::explicitAmount)
+        val terms = findInstallmentTerms(text, context.accounts)
+        val count = terms?.installmentCount()
+        val perInstallment = terms?.installmentAmount()?.let(parser::explicitAmount)
         val explicitTea = tea.find(text)
         val rate = explicitTea?.groupValues?.get(1)?.replace(',', '.')
         val isInterestFree = noInterest.containsMatchIn(text) || rate?.toBigDecimalOrNull()?.signum() == 0

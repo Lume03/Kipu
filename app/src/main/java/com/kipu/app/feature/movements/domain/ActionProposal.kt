@@ -92,6 +92,7 @@ internal sealed interface ActionProposal {
         val nonCreditAccount: String? = null,
         override val merchant: DraftMerchant? = null,
         override val merchantSuggestion: DraftMerchantSuggestion? = null,
+        val merchantSuggestedDomain: String? = null,
         val categoryId: String? = null,
         val date: LocalDate? = null,
         val note: String? = null,

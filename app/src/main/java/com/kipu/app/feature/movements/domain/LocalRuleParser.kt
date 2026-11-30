@@ -272,7 +272,10 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
      * movements, so it is joined before splitting ("taxi 12 y almuerzo 28" is unaffected).
      */
     internal fun joinSpokenNumbers(text: String): String =
-        spokenCompound.replace(text) { (it.groupValues[1].toInt() + it.groupValues[2].toInt()).toString() }
+        normalizeAttachedUnits(text)
+            .let { normalized ->
+                spokenCompound.replace(normalized) { (it.groupValues[1].toInt() + it.groupValues[2].toInt()).toString() }
+            }
             .let { numeric ->
                 writtenCompound.replace(numeric) {
                     val tens = spoken.getValue(normalize(it.groupValues[1]))
@@ -535,17 +538,26 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             RegexOption.IGNORE_CASE,
         )
         private val spokenDecimalCurrency = Regex(
-            """\b(\d+|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte|veinti[uú]n[oa]?|veintid[oó]s|veintitr[eé]s|veinticuatro|veinticinco|veintis[eé]is|veintisiete|veintiocho|veintinueve|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\s+(soles?|lucas?)\s+(?:con\s+)?(diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|\d{2})\b(?!\s*(?:%|(?:por ciento|de descuento|off)\b))""",
+            """\b(\d+|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte|veinti[uú]n[oa]?|veintid[oó]s|veintitr[eé]s|veinticuatro|veinticinco|veintis[eé]is|veintisiete|veintiocho|veintinueve|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\s+(soles?|lucas?)\s+(?:con\s+)?(diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|\d{2})\b(?!\s*(?:%|(?:por ciento|de descuento|off|cuotas?|xuotas?|cuptas?|coutas?|cutoas?|quotas?|pagos|partes|meses)\b))""",
             RegexOption.IGNORE_CASE,
         )
         private val spokenDecimalCon = Regex(
             """\b(\d+)\s+con\s+(diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\b(?!\s*(?:%|(?:por ciento|de descuento|off)\b))""",
             RegexOption.IGNORE_CASE,
         )
-        private val spokenBeforeUnit = Regex(
-            """\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte|veinti[uú]n[oa]?|veintid[oó]s|veintitr[eé]s|veinticuatro|veinticinco|veintis[eé]is|veintisiete|veintiocho|veintinueve|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien)\s+(soles?|lucas?|d[oó]lares?|de\s+propina)\b""",
+        private val attachedUnitAfterNumber = Regex(
+            """(?<![\p{L}\d])(\d+(?:[.,]\d+)*)(?:[.,])?\s*(s/|soles?|lucas?|d[oó]lares?|pen|usd)(?![\p{L}\d])""",
             RegexOption.IGNORE_CASE,
         )
+        private val attachedSolesPrefix = Regex("""(?<![\p{L}\d])s/\.\s*(\d)""", RegexOption.IGNORE_CASE)
+        private val spokenBeforeUnit = Regex(
+            """\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte|veinti[uú]n[oa]?|veintid[oó]s|veintitr[eé]s|veinticuatro|veinticinco|veintis[eé]is|veintisiete|veintiocho|veintinueve|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien)\s+(soles?|lucas?|d[oó]lares?|de\s+propina|cuotas?|xuotas?|cuptas?|coutas?|cutoas?|quotas?|partes|pagos|meses)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        internal fun normalizeAttachedUnits(text: String): String =
+            attachedSolesPrefix.replace(text) { "s/ ${it.groupValues[1]}" }
+                .let { attachedUnitAfterNumber.replace(it) { m -> "${m.groupValues[1]} ${m.groupValues[2]}" } }
         private val numberCorrection = Regex(
             """\b(\d+(?:[.,]\d+)?)\s*,?\s*(?:no(?:\s+mejor)?|digo|perd[oó]n)\s+(\d+(?:[.,]\d+)?)\b""",
             RegexOption.IGNORE_CASE,
@@ -636,7 +648,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         private val dayOfMonthOnly = Regex("""\bel ([1-9]|[12]\d|3[01])\b(?!\s*(?:de\s+(?:$monthNames)|sol(?:es)?|lucas?|dolar(?:es)?|%|por ciento))""")
         private val shopWords = listOf("tambo", "wong")
         private val amountPrefix = Regex("(?:s/|(?:us)?\\$|\\bpor)$")
-        private val amountSuffix = Regex("^(?:sol(?:es)?|lucas?|dolar(?:es)?|pen|usd)\\b")
+        private val amountSuffix = Regex("^(?:s/|sol(?:es)?|lucas?|dolar(?:es)?|pen|usd)(?![a-z0-9])")
         private val spoken = mapOf(
             "un" to 1L, "una" to 1L, "uno" to 1L, "dos" to 2L, "tres" to 3L, "cuatro" to 4L,
             "cinco" to 5L, "seis" to 6L, "siete" to 7L, "ocho" to 8L, "nueve" to 9L,

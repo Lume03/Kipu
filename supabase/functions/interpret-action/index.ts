@@ -72,6 +72,7 @@ const kinds = [
   "presupuesto",
   "deuda",
   "suscripcion",
+  "compra_en_cuotas",
 ] as const;
 const actions = [...kinds, "ninguna"] as const;
 const reasons = ["mixta", "sin_accion", "otra_moneda"] as const;
@@ -175,6 +176,26 @@ const subscription = objectField({
   ingreso: { type: "BOOLEAN" },
   confianza: score,
 });
+const creditInstallmentPurchase = objectField({
+  monto: amount,
+  cuotas: {
+    type: "INTEGER",
+    minimum: 2,
+    maximum: maxInstallments,
+    nullable: true,
+  },
+  sin_intereses: { type: "BOOLEAN" },
+  tea: { type: "NUMBER", minimum: 0, maximum: 999, nullable: true },
+  cuenta: label,
+  categoria: label,
+  comercio: shortName,
+  comercio_dicho: shortName,
+  dominio_sugerido: { ...label, maxLength: 100 },
+  producto: { ...label, maxLength: 120 },
+  fecha: day,
+  nota: { ...label, maxLength: 300 },
+  confianza: score,
+});
 const { nullable: _nullable, ...schema } = objectField({
   accion: { type: "STRING", enum: actions },
   motivo: enumField(reasons),
@@ -184,6 +205,7 @@ const { nullable: _nullable, ...schema } = objectField({
   presupuesto: budget,
   deuda: debt,
   suscripcion: subscription,
+  compra_en_cuotas: creditInstallmentPurchase,
 });
 
 const instruction = "Interpreta una frase financiera en español peruano. " +
@@ -199,8 +221,13 @@ const instruction = "Interpreta una frase financiera en español peruano. " +
   "con destino tarjeta_credito; no supongas la cuenta de origen. Retirar efectivo de un cajero ('saqué 100 del cajero de Cuenta BCP') " +
   "o depositar efectivo en una cuenta ('deposité 200 en efectivo a Cuenta BCP') son transferencias entre esa cuenta y Efectivo. " +
   "'Me plinearon 50' es ingreso en movimientos. " +
-  "Una compra en cuotas sigue siendo un gasto en movimientos, incluso si dice 'pagué ... en cuotas'. " +
-  "Ejemplo: 'Compré una tele en 12 cuotas de 100 con mi Visa' es movimientos. " +
+  "Usa compra_en_cuotas para una compra con tarjeta de crédito (o referencia a crédito, red o alias de tarjeta) " +
+  "dividida en cuotas, meses, pagos o partes —incluyendo erratas como 'xuotas', 'cuptas', 'coutas', 'cutoas', 'quotas' o números en palabras ('doce cuotas'). " +
+  "Ejemplos: 'Compré un polo de la marca Adidas a 400 soles con mi tarjeta de crédito a 12 meses', " +
+  "'polo Adidas 400 soles a 12 cuotas con crédito' y 'gaste 400.soles en un polo Adidas con tarjeta de crédito a 12 xuotas' son compra_en_cuotas. " +
+  "Sin referencia a crédito ni compra de artículo, un plazo como 'alquiler a 12 meses' o un contrato a 12 meses NO es compra_en_cuotas. " +
+  "En compra_en_cuotas devuelve el monto total (si solo se indica monto por cuota y es sin intereses, multiplica por el número de cuotas; si hay intereses o TEA y no se dio el total, deja monto en null), " +
+  "cuotas (entero >= 2), sin_intereses, tea si se indica, cuenta (tarjeta_credito de cuentas_detalle si coincide), categoria, comercio/comercio_dicho/dominio_sugerido/producto siguiendo las reglas de comercio, fecha (hoy o pasada, nunca futura) y nota. " +
   "Si la frase dice pagué, pago, abono, amorticé, adelanté o le devolví junto a cuota, préstamo o deuda y no indica que se abrió una deuda nueva, " +
   "trátala como gasto en movimientos. 'Pagué la cuota del préstamo, 480', 'Pagué 300 del préstamo' y 'Le devolví 150 a Diego' son movimientos. " +
   "Solo crea entidades nuevas; si la frase pide editar, subir, bajar, eliminar, cancelar, abonar o retirar de una meta, presupuesto, suscripción o fondo existente " +
@@ -208,8 +235,10 @@ const instruction = "Interpreta una frase financiera en español peruano. " +
   "Para una deuda nueva busca verbos de apertura como me prestó, saqué un préstamo, le presté, le fié, pedí prestado, le debo o me debe. " +
   "'Quiero ahorrar 3000 para un viaje a Cusco en julio' es meta con nombre literal 'viaje a Cusco', " +
   "idea trip y fecha límite en el próximo julio posterior a fecha_hoy. Un plan de ahorro o frases como 'quiero guardar plata para...', 'estoy juntando para...', 'sueño con comprarme...', 'me gustaría tener...' u 'ojalá junte...' son metas. " +
-  "'No quiero gastar más de 600 al mes en comida', 'limitar mis gastos', 'tope de', 'no pasarme de' o 'controlar mi gasto' son presupuestos, no suscripciones. " +
-  "Los periodos de presupuesto admitidos son diario, semanal, quincenal, mensual y personalizado. " +
+  "'No quiero gastar más de 600 al mes en comida', 'quiero gastar como máximo 300 soles en juegos de Steam', 'gastar máximo X en...', 'no más de X en...', 'como mucho X en...', 'hasta X en...', 'limitar mis gastos', 'tope de', 'no pasarme de' o 'controlar mi gasto' son presupuestos, no suscripciones ni gastos. " +
+  "Cuidado: frases en pasado como 'gasté como máximo 300', 'pagué hasta 50' o 'compré por como mucho 100' NO son presupuestos; son gastos en movimientos. " +
+  "Los periodos de presupuesto admitidos son diario, semanal, quincenal, mensual y personalizado. Si no se indica periodo explícito ni rango de fechas, usa periodo 'mensual'. " +
+  "Usa el comercio o rubro mencionado (p. ej. 'juegos de Steam' -> Videojuegos) para orientar categorias. " +
   "Si la frase dice 'presupuesto' explícitamente, elige siempre presupuesto aunque sea para vacaciones o un evento. " +
   "Un presupuesto personalizado requiere un intervalo explícito. Una frase de gasto recurrente no es un presupuesto. " +
   "Usa suscripcion para cobros, pagos o ingresos recurrentes. Para un pago pasado aislado usa movimientos. " +
@@ -324,9 +353,11 @@ function explicitRejection(
   );
   if (mentioned.size > 1) return "mixta";
   const words = labelWords(payload.texto);
-  const soles = /\b\d+ (?:soles?|pen|lucas?)\b/.test(words) ||
-    /\bs\/\s*\d/i.test(payload.texto);
-  const dollars = /\b\d+ (?:dolares?|usd)\b/.test(words) ||
+  const soles = /\b\d+(?:\.\d+)?\s*(?:soles?|pen|lucas?)\b/.test(words) ||
+    /\b\d+(?:[.,]\d+)?[.,]?\s*(?:soles?|pen|lucas?|s\/)/i.test(payload.texto) ||
+    /\bs\/\s*\.?\s*\d/i.test(payload.texto);
+  const dollars = /\b\d+(?:\.\d+)?\s*(?:dolares?|usd)\b/.test(words) ||
+    /\b\d+(?:[.,]\d+)?[.,]?\s*(?:d[oó]lares?|usd)\b/i.test(payload.texto) ||
     /\$\s*\d/.test(payload.texto);
   const other =
     /\b\d+ (?:euros?|eur|gbp|mxn|pesos mexicanos|pesos colombianos)\b/.test(
@@ -626,6 +657,52 @@ function validateSubscription(value: unknown, payload: ActionInput) {
   };
 }
 
+function validateCreditInstallmentPurchase(
+  value: unknown,
+  payload: ActionInput,
+) {
+  check(
+    exact(value, creditInstallmentPurchase.required) && money(value.monto) &&
+      integer(value.cuotas, 2, maxInstallments) &&
+      typeof value.sin_intereses === "boolean" &&
+      (value.tea === null ||
+        (typeof value.tea === "number" && Number.isFinite(value.tea) &&
+          value.tea >= 0 && value.tea <= 999)) &&
+      (value.categoria === null || typeof value.categoria === "string") &&
+      (value.fecha === null || date(value.fecha)) &&
+      confidence(value.confianza),
+  );
+  const text = labelWords(payload.texto);
+  const merchant = groundedMerchant(
+    value.comercio_dicho,
+    value.comercio,
+    ` ${text} `,
+    false,
+    true,
+  );
+  const interestFree = value.sin_intereses || value.tea === 0;
+  return {
+    monto: value.monto,
+    cuotas: value.cuotas,
+    sin_intereses: interestFree,
+    tea: interestFree ? null : value.tea,
+    cuenta: account(value.cuenta, payload, "only"),
+    categoria: typeof value.categoria === "string" &&
+        payload.categorias.includes(value.categoria)
+      ? value.categoria
+      : null,
+    ...merchant,
+    dominio_sugerido:
+      merchant.comercio !== null || merchant.comercio_sugerido !== null
+        ? cleanDomain(value.dominio_sugerido)
+        : null,
+    producto: cleanLabel(value.producto, 120),
+    fecha: value.fecha && value.fecha <= payload.fecha_hoy ? value.fecha : null,
+    nota: cleanLabel(value.nota, 300),
+    confianza: value.confianza,
+  };
+}
+
 function validateAction(value: unknown, payload: ActionInput) {
   check(exact(value, schema.required) && member(value.accion, actions));
   const { accion, motivo } = value;
@@ -653,6 +730,9 @@ function validateAction(value: unknown, payload: ActionInput) {
     suscripcion: accion === "suscripcion"
       ? validateSubscription(value.suscripcion, payload)
       : null,
+    compra_en_cuotas: accion === "compra_en_cuotas"
+      ? validateCreditInstallmentPurchase(value.compra_en_cuotas, payload)
+      : null,
   };
   const rejection = explicitRejection(payload) ??
     (movements?.length === 0 ? "sin_accion" : null);
@@ -666,6 +746,7 @@ function validateAction(value: unknown, payload: ActionInput) {
       presupuesto: null,
       deuda: null,
       suscripcion: null,
+      compra_en_cuotas: null,
     }
     : output;
 }
@@ -691,7 +772,8 @@ export function createInterpretActionHandler(deps: Dependencies<Counts>) {
         Number(
           (output.transferencia?.monto ?? output.meta?.monto_objetivo ??
             output.presupuesto?.limite ?? output.deuda?.monto ??
-            output.suscripcion?.monto) != null,
+            output.suscripcion?.monto ?? output.compra_en_cuotas?.monto) !=
+            null,
         ),
     }),
     maxOutputTokens: 2048,

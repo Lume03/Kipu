@@ -48,6 +48,7 @@ internal data class ActionAiResponse(
     val presupuesto: ActionAiBudget? = null,
     val deuda: ActionAiDebt? = null,
     val suscripcion: ActionAiSubscription? = null,
+    val compra_en_cuotas: ActionAiCreditInstallmentPurchase? = null,
     val quota: MovementAiQuota? = null,
     val code: String? = null,
 )
@@ -98,6 +99,24 @@ internal data class ActionAiSubscription(
     val dia_mes: Int? = null,
     val proxima_fecha: String? = null,
     val ingreso: Boolean = false,
+    val confianza: Double? = null,
+)
+
+@Serializable
+internal data class ActionAiCreditInstallmentPurchase(
+    val monto: Double? = null,
+    val cuotas: Int? = null,
+    val sin_intereses: Boolean = false,
+    val tea: Double? = null,
+    val cuenta: String? = null,
+    val categoria: String? = null,
+    val comercio: String? = null,
+    val comercio_dicho: String? = null,
+    val comercio_sugerido: String? = null,
+    val dominio_sugerido: String? = null,
+    val producto: String? = null,
+    val fecha: String? = null,
+    val nota: String? = null,
     val confianza: Double? = null,
 )
 
@@ -160,6 +179,7 @@ internal fun ActionAiResponse.toProposal(
                     category.name.trim() == name && (category.type == null || category.type == MovementType.EXPENSE)
                 }?.id
             }
+            val startDate = draft.start ?: it.fecha_inicio.toDate()
             draft.copy(
                 amountMinor = draft.amountMinor ?: it.limite.toMinor(), name = draft.name ?: it.nombre,
                 categoryIds = draft.categoryIds.ifEmpty { categories.distinct() }, period = draft.period ?: when (it.periodo) {
@@ -168,9 +188,9 @@ internal fun ActionAiResponse.toProposal(
                     "quincenal" -> BudgetPeriodType.BIWEEKLY
                     "mensual" -> BudgetPeriodType.MONTHLY
                     "personalizado" -> BudgetPeriodType.CUSTOM_RANGE
-                    else -> null
+                    else -> if (startDate == null) BudgetPeriodType.MONTHLY else BudgetPeriodType.CUSTOM_RANGE
                 },
-                start = draft.start ?: it.fecha_inicio.toDate(), confidence = it.confianza,
+                start = startDate, confidence = it.confianza,
             )
         }
         "deuda" -> deuda?.let {
@@ -228,6 +248,43 @@ internal fun ActionAiResponse.toProposal(
                 cadence = cadence,
                 nextDueDate = draft.nextDueDate ?: cadence?.dayOfMonth?.let { LocalPurchaseAndSubscription.nextMonthlyDate(context.today, it) }
                     ?: ai.proxima_fecha.toDate()?.takeIf { it >= context.today },
+                confidence = ai.confianza,
+            )
+        }
+        "compra_en_cuotas" -> compra_en_cuotas?.let { ai ->
+            val draft = local as? ActionProposal.CreditInstallmentPurchase
+                ?: ActionProposal.CreditInstallmentPurchase(currency).takeIf { ambiguous } ?: return@let null
+            val (merchant, phonetic) = LocalPurchaseAndSubscription.merchant(ai.comercio, context, MovementType.EXPENSE)
+            val sameLiteral = draft.merchant?.name?.let(MerchantAliasRules::normalize) ==
+                ai.comercio_dicho?.let(MerchantAliasRules::normalize)
+            val resolved = if (draft.merchant == null || draft.merchant.id == null && sameLiteral) {
+                merchant ?: draft.merchant
+            } else draft.merchant
+            val suggestion = if (resolved?.id == null) {
+                val spoken = ai.comercio_dicho
+                val canonical = ai.comercio_sugerido
+                draft.merchantSuggestion ?: phonetic ?: if (spoken != null && canonical != null)
+                    DraftMerchantSuggestion(spoken, canonical) else null
+            } else null
+            val card = accountId(ai.cuenta, creditOnly = true)
+            val category = context.categories.singleOrNull {
+                it.name.trim() == ai.categoria && (it.type == null || it.type == MovementType.EXPENSE)
+            }
+            val interestFree = draft.interestFree || ai.sin_intereses || ai.tea == 0.0
+            val teaText = draft.teaPercentText ?: ai.tea?.takeIf { !interestFree && it.isFinite() && it > 0.0 }
+                ?.let { java.math.BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() }
+            draft.copy(
+                amountMinor = draft.amountMinor ?: ai.monto.toMinor(),
+                installments = draft.installments ?: ai.cuotas?.takeIf { it in 2..SetDebtSchedule.MAX_INSTALLMENTS },
+                interestFree = interestFree,
+                teaPercentText = teaText,
+                cardId = draft.cardId ?: card,
+                merchant = resolved,
+                merchantSuggestion = suggestion,
+                merchantSuggestedDomain = draft.merchantSuggestedDomain ?: ai.dominio_sugerido.takeIf { resolved?.id == null },
+                categoryId = draft.categoryId ?: resolved?.categoryId ?: category?.id,
+                date = draft.date ?: ai.fecha.toDate()?.takeIf { !it.isAfter(context.today) },
+                note = draft.note ?: ai.producto?.replaceFirstChar(Char::uppercaseChar) ?: ai.nota,
                 confidence = ai.confianza,
             )
         }

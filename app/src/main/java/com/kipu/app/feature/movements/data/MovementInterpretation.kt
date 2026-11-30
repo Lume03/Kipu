@@ -58,7 +58,7 @@ class MovementInterpretation @Inject constructor(
         if (LocalIntentClassifier.isExistingEntityMutation(joinedPhrase)) {
             return MovementInterpretationResult(ActionProposal.Unsupported(UnsupportedActionReason.NO_ACTION))
         }
-        val intent = LocalIntentClassifier.classify(joinedPhrase)
+        val intent = LocalIntentClassifier.classify(joinedPhrase, context.accounts)
         val isMovement = intent == LocalIntent.MOVIMIENTOS
         if (isMovement && LocalActionExtractor.hasOtherCurrency(joinedPhrase)) {
             return MovementInterpretationResult(ActionProposal.Unsupported(UnsupportedActionReason.OTHER_CURRENCY))
@@ -86,7 +86,7 @@ class MovementInterpretation @Inject constructor(
                         draft.note.isNotBlank() && !draft.note.equals(draft.merchantProvisionalText, ignoreCase = true))
             }) return result
         } else {
-            if (intent == LocalIntent.AMBIGUA && LocalIntentClassifier.hasMixedClauses(joinedPhrase)) return result
+            if (intent == LocalIntent.AMBIGUA && LocalIntentClassifier.hasMixedClauses(joinedPhrase, context.accounts)) return result
             if (LocalActionExtractor.isComplete(proposal, phrase)) return result
         }
         if (!isCurrentOwner()) return result
@@ -94,7 +94,8 @@ class MovementInterpretation @Inject constructor(
         if (!consent.enabled(owner)) return result.copy(status = InterpretationStatus.CONSENT_OFF)
         if (phrase.codePointCount(0, phrase.length) > 300) return result
         val useActionEndpoint = !isMovement || local.isEmpty() ||
-            local.none { it.typeIdentified || it.categoryId != null || it.categoryAlternatives.isNotEmpty() }
+            local.none { it.typeIdentified || it.categoryId != null || it.categoryAlternatives.isNotEmpty() } ||
+            LocalIntentClassifier.mayNeedActionEndpoint(joinedPhrase, context.accounts)
         val currency = (proposal as? ActionProposal.Draft)?.currency
             ?: parser.explicitCurrency(phrase)
             ?: local.mapNotNull { it.currency }.distinct().singleOrNull()

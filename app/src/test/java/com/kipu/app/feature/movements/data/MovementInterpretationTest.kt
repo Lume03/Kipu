@@ -259,17 +259,17 @@ class MovementInterpretationTest {
 
     @Test
     fun actionFallbackDoesNotAddCategoriesToALocallyResolvedBudget() = runTest {
-        val phrase = "Presupuesto de 150 para taxi"
+        val phrase = "Presupuesto para taxi"
         coEvery { api.actionQuota("owner") } returns MovementAiResponse(quota = quota)
         coEvery { api.interpretAction("owner", any()) } returns ActionAiResponse(
             "presupuesto",
-            presupuesto = ActionAiBudget(categorias = listOf("Alimentación"), periodo = "mensual"),
+            presupuesto = ActionAiBudget(limite = 150.0, categorias = listOf("Alimentación"), periodo = "mensual"),
             quota = quota.copy(used = 1),
         )
         val result = interpret(phrase)
         assertEquals(InterpretationStatus.AI, result.status)
         assertEquals(
-            ActionProposal.Budget(Currency.PEN, 15_000, "Transporte", listOf("transport"), BudgetPeriodType.MONTHLY),
+            ActionProposal.Budget(Currency.PEN, 15_000, "taxi", listOf("transport"), BudgetPeriodType.MONTHLY),
             result.proposal,
         )
     }

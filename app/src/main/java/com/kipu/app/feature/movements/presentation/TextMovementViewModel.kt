@@ -234,7 +234,10 @@ class TextMovementViewModel @Inject constructor(
                         aiQuota = result.quota.takeIf { result.status == InterpretationStatus.AI })
                 }
                 discoverMerchants(user, drafts, context, prefetched)
-                if (action is ActionProposal.Draft) verifyActionMerchant(user, action)
+                if (action is ActionProposal.Draft) {
+                    verifyActionMerchant(user, action)
+                    discoverActionMerchant(user, action, context)
+                }
             } catch (error: CancellationException) {
                 prefetched.values.forEach { it.cancel() }
                 throw error
@@ -287,17 +290,27 @@ class TextMovementViewModel @Inject constructor(
         val category = merchant.categoryId?.takeIf { candidate -> context.categories.any {
             it.id == candidate && (it.type == null || it.type == MovementType.EXPENSE)
         } }
-        _state.value = current.copy(action = when (action) {
+        val updatedAction = when (action) {
             is ActionProposal.Subscription -> action.copy(merchant = merchant, categoryId = category ?: action.categoryId, merchantSuggestion = null)
             is ActionProposal.CreditInstallmentPurchase -> action.copy(merchant = merchant, categoryId = category ?: action.categoryId, merchantSuggestion = null)
             else -> action
-        })
+        }
+        _state.value = current.copy(action = updatedAction)
+        val pendingCandidate = suggestion.candidate?.takeIf { useSuggestion && id == null }
+        if (pendingCandidate != null) {
+            val user = owner ?: return
+            discovering?.launch {
+                val added = merchantLookup { discovery.add(pendingCandidate) } ?: return@launch
+                applyResolvedActionMerchant(user, updatedAction, added)
+            }
+        }
     }
 
     private fun verifyActionMerchant(user: String, action: ActionProposal.Draft) {
         val pending = action.merchantSuggestion?.takeUnless { it.verified } ?: return
+        val suggestedDomain = (action as? ActionProposal.CreditInstallmentPurchase)?.merchantSuggestedDomain
         discovering?.launch {
-            val verified = merchantLookup { verifyMerchantSuggestion(pending) }
+            val verified = merchantLookup { verifyMerchantSuggestion(pending, suggestedDomain) }
             if (owner == user) _state.update { current ->
                 if (current.action != action) current else current.copy(action = when (action) {
                     is ActionProposal.Subscription -> action.copy(merchantSuggestion = verified)
@@ -305,6 +318,110 @@ class TextMovementViewModel @Inject constructor(
                     else -> action
                 })
             }
+        }
+    }
+
+    private fun discoverActionMerchant(
+        user: String,
+        action: ActionProposal.Draft,
+        context: MovementDraftContext,
+    ) {
+        if (action !is ActionProposal.CreditInstallmentPurchase &&
+            (action !is ActionProposal.Subscription || action.income)
+        ) return
+        val pending = action.merchant ?: return
+        if (pending.id != null || action.merchantSuggestion != null) return
+        val query = pending.name.trim()
+        if (query.length !in 2..60 || sensitiveMerchant.containsMatchIn(query)) return
+        val suggestedDomain = (action as? ActionProposal.CreditInstallmentPurchase)?.merchantSuggestedDomain
+        discovering?.launch {
+            val normalized = CategoryRules.normalizeText(query)
+            val catalogMatch = context.merchantCatalog.firstOrNull {
+                it.isActive && CategoryRules.normalizeText(it.name) == normalized
+            }
+            if (catalogMatch != null) {
+                applyResolvedActionMerchant(user, action, catalogMatch)
+                return@launch
+            }
+            val candidates = merchantLookup {
+                if (suggestedDomain != null) discovery.searchInternet(query, suggestedDomain)
+                else discovery.searchInternet(query)
+            }.orEmpty()
+            if (candidates.isEmpty()) return@launch
+            val categoryHint = when (action) {
+                is ActionProposal.CreditInstallmentPurchase ->
+                    context.categories.firstOrNull { it.id == action.categoryId }?.name ?: action.note
+                is ActionProposal.Subscription ->
+                    context.categories.firstOrNull { it.id == action.categoryId }?.name
+                is ActionProposal.Transfer, is ActionProposal.Goal, is ActionProposal.Budget, is ActionProposal.Debt -> null
+            }
+            val ranking = MerchantCandidateRanker.rank(
+                query = query,
+                candidates = candidates,
+                currency = action.currency,
+                categoryHint = categoryHint,
+                suggestedDomain = suggestedDomain,
+            )
+            val selected = ranking.autoSelected
+                ?: ranking.ranked.firstOrNull { CategoryRules.normalizeText(it.name) == normalized }
+                ?: return@launch
+            logoPrefetcher.prefetch(selected.logoUrl)
+            val existing = selected.merchantId?.let { id ->
+                merchantLookup { categories.getMerchantById(MerchantId(id)) }
+            }
+            val entry = existing ?: merchantLookup { discovery.add(selected) }
+            if (entry != null) {
+                applyResolvedActionMerchant(user, action, entry)
+            } else if (selected.merchantId != null && owner == user) {
+                val resolved = com.kipu.app.feature.movements.domain.DraftMerchant(
+                    id = selected.merchantId,
+                    name = selected.name,
+                    categoryId = pending.categoryId,
+                )
+                _state.update { current ->
+                    if (current.action != action) current else current.copy(action = when (action) {
+                        is ActionProposal.Subscription -> action.copy(merchant = resolved)
+                        is ActionProposal.CreditInstallmentPurchase -> action.copy(merchant = resolved)
+                        is ActionProposal.Transfer, is ActionProposal.Goal, is ActionProposal.Budget, is ActionProposal.Debt -> action
+                    })
+                }
+            }
+        }
+    }
+
+    private fun applyResolvedActionMerchant(
+        user: String,
+        targetAction: ActionProposal.Draft,
+        entry: com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry,
+    ) {
+        if (owner != user) return
+        _state.update { current ->
+            if (current.action != targetAction) return@update current
+            val ctx = current.context
+            val updatedContext = ctx?.let {
+                if (it.merchantCatalog.any { item -> item.id == entry.id }) it
+                else it.copy(merchantCatalog = it.merchantCatalog + entry)
+            }
+            val categoryId = entry.defaultCategoryId?.value?.takeIf { id ->
+                ctx?.categories?.any { it.id == id && (it.type == null || it.type == MovementType.EXPENSE) } == true
+            }
+            val resolved = com.kipu.app.feature.movements.domain.DraftMerchant(
+                id = entry.id.value,
+                name = entry.name,
+                categoryId = targetAction.merchant?.categoryId ?: categoryId,
+            )
+            val updatedAction = when (targetAction) {
+                is ActionProposal.Subscription -> targetAction.copy(
+                    merchant = resolved,
+                    categoryId = targetAction.categoryId ?: categoryId,
+                )
+                is ActionProposal.CreditInstallmentPurchase -> targetAction.copy(
+                    merchant = resolved,
+                    categoryId = targetAction.categoryId ?: categoryId,
+                )
+                else -> targetAction
+            }
+            current.copy(context = updatedContext, action = updatedAction)
         }
     }
 

@@ -27,6 +27,7 @@ const empty = {
   presupuesto: null,
   deuda: null,
   suscripcion: null,
+  compra_en_cuotas: null,
 };
 const transfer = {
   monto: 200,
@@ -80,6 +81,21 @@ const subscription = {
   intervalo: 1,
   proxima_fecha: null,
   ingreso: false,
+  confianza: 0.9,
+};
+const creditInstallment = {
+  monto: 400,
+  cuotas: 12,
+  sin_intereses: false,
+  tea: null,
+  cuenta: "Visa",
+  categoria: null,
+  comercio: "Adidas",
+  comercio_dicho: "Adidas",
+  dominio_sugerido: "adidas.com",
+  producto: "Polo",
+  fecha: null,
+  nota: null,
   confianza: 0.9,
 };
 function action<K extends keyof typeof empty>(kind: K, draft: object) {
@@ -732,4 +748,51 @@ Deno.test("provider events contain only attempt metadata and sanitized counts", 
     },
     { outcome: "http_error", attempt: 1, status: 429 },
   ]);
+});
+
+Deno.test("compra_en_cuotas validates credit card, merchant, product, attached unit and counts", async () => {
+  const result = await bodyFor(
+    action("compra_en_cuotas", {
+      ...creditInstallment,
+      categoria: "Comida",
+    }),
+    "gaste 400.soles en un polo Adidas con tarjeta de crédito a 12 xuotas",
+  );
+  assertEquals(result.accion, "compra_en_cuotas");
+  assertEquals(result.compra_en_cuotas.monto, 400);
+  assertEquals(result.compra_en_cuotas.cuotas, 12);
+  assertEquals(result.compra_en_cuotas.cuenta, "Visa");
+  assertEquals(result.compra_en_cuotas.comercio, "Adidas");
+  assertEquals(result.compra_en_cuotas.dominio_sugerido, "adidas.com");
+  assertEquals(result.compra_en_cuotas.producto, "Polo");
+  assertEquals(result.compra_en_cuotas.categoria, "Comida");
+});
+
+Deno.test("compra_en_cuotas drops non-credit accounts and future dates and clears tea when interest free", async () => {
+  const result = await bodyFor(
+    action("compra_en_cuotas", {
+      ...creditInstallment,
+      cuenta: "BCP",
+      fecha: "2026-12-10",
+      sin_intereses: true,
+      tea: 24.5,
+    }),
+    "Compré un polo Adidas a 400 soles con mi tarjeta de crédito a 12 meses sin intereses",
+  );
+  assertEquals(result.compra_en_cuotas.cuenta, null);
+  assertEquals(result.compra_en_cuotas.fecha, null);
+  assertEquals(result.compra_en_cuotas.sin_intereses, true);
+  assertEquals(result.compra_en_cuotas.tea, null);
+});
+
+Deno.test("compra_en_cuotas rejects invalid installment counts", async () => {
+  const response = await harness([
+    action("compra_en_cuotas", { ...creditInstallment, cuotas: 1 }),
+    action("compra_en_cuotas", { ...creditInstallment, cuotas: 121 }),
+  ]).request("POST", {
+    ...input,
+    texto:
+      "Compré un polo Adidas a 400 soles con mi tarjeta de crédito a 12 meses",
+  });
+  assertEquals(response.status, 502);
 });
