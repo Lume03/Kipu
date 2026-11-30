@@ -21,6 +21,45 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AssistantViewModelTest {
+    @Test fun resumesRecentConversationAcrossEntryPointsAndStartsFreshOnDemand() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val owner = "owner"
+            val now = System.currentTimeMillis()
+            val chat = AssistantConversation("chat", owner, "Saldos", now, now, "dinero")
+            val rows = MutableStateFlow(listOf(chat))
+            val coordinator = mockk<SessionCoordinator> {
+                every { localAccess } returns MutableStateFlow(LocalAccess.Available(owner, RemoteSession.Absent))
+            }
+            val history = mockk<AssistantHistory> {
+                every { list(owner) } returns rows
+                every { open(owner, chat.id) } returns flowOf(emptyList())
+            }
+            val agent = mockk<KipuAgentSession> {
+                every { observeConsent(owner) } returns flowOf(true)
+                coEvery { quota(owner) } returns QuotaCheck(AssistantQuota(0, 20))
+            }
+            fun openChat() = AssistantViewModel(
+                SavedStateHandle(mapOf(AssistantViewModel.ARG_ORIGIN to "analisis")),
+                mockk(), coordinator, agent, history, mockk(),
+            )
+
+            val reopened = openChat()
+            runCurrent()
+            assertEquals(chat.id, reopened.state.value.conversationId)
+            reopened.newConversation()
+            assertNull(reopened.state.value.conversationId)
+            assertEquals(AssistantOrigin.ANALISIS, reopened.state.value.origin)
+
+            rows.value = listOf(chat.copy(updatedAt = now - 31 * 60_000))
+            val expired = openChat()
+            runCurrent()
+            assertNull(expired.state.value.conversationId)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
     @Test fun sendsSuggestionConfirmsOnceAndRestoresCompletedProposal() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {

@@ -108,6 +108,8 @@
     <string name="assistant_card_empty">No hay datos para mostrar.</string>
     <string name="assistant_card_accounts">Cuentas</string>
     <string name="assistant_card_cards">Tarjetas de crédito</string>
+    <string name="assistant_copy_answer">Copiar respuesta</string>
+    <string name="assistant_answer_copied">Respuesta copiada</string>
     <string name="assistant_card_worth">Patrimonio neto</string>
     <string name="assistant_card_available">Disponible %1$s</string>
     <string name="assistant_card_income">Ingresos</string>

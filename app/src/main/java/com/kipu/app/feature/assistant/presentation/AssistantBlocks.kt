@@ -1,8 +1,15 @@
 package com.kipu.app.feature.assistant.presentation
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.os.Build
+import android.os.PersistableBundle
+import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
@@ -55,11 +61,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -80,8 +89,10 @@ import com.kipu.app.feature.assistant.domain.AssistantActionError
 import com.kipu.app.feature.categories.presentation.parseHexColor
 import com.kipu.app.feature.categories.presentation.resolveCategoryIcon
 import com.kipu.app.feature.movements.domain.LocalRuleParser
+import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.formatMoneyTextDisplay
 import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.theme.at
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
@@ -139,7 +150,7 @@ private fun Amount(
 
 @Composable
 private fun plainAmount(minor: Long, currency: String?): String =
-    "${currencyOf(currency).symbol()} ${formatMinorUnits(minor)}"
+    formatMoneyTextDisplay(formatMinorUnits(minor), currencyOf(currency).symbol(), LocalBalanceMasked.current)
 
 @Composable
 private fun ProgressBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
@@ -241,9 +252,7 @@ internal fun AssistantBlockView(
     onEdit: () -> Unit,
 ) {
     when (block) {
-        is AssistantBlock.Text -> SelectionContainer {
-            Text(block.text, style = MaterialTheme.typography.bodyLarge, color = rememberCalmEmeraldColors().primaryText)
-        }
+        is AssistantBlock.Text -> CopyableAnswer(block.text)
         is AssistantBlock.Card -> DataCard(block, enabled, onOpenRoute)
         is AssistantBlock.Proposal -> ProposalCard(
             block.action, proposalState ?: AssistantProposalState.Idle, phrase, lookup, enabled, onConfirm, onEdit,
@@ -378,12 +387,22 @@ private fun ExpensesContent(data: AssistantToolData.Expenses) {
 @Composable
 private fun BalancesContent(data: AssistantToolData.Balances) {
     val colors = rememberCalmEmeraldColors()
-    if (data.cuentas.isEmpty() && data.tarjetas.isEmpty() && data.patrimonio.isEmpty()) return EmptyRows()
+    if (data.cuentas.isEmpty() && data.tarjetas.isEmpty() && data.patrimonio.isEmpty() && data.disponible.isEmpty()) {
+        return EmptyRows()
+    }
+    data.disponible.forEach {
+        Text(
+            stringResource(R.string.assistant_card_available, plainAmount(it.monto.minorUnits, it.moneda)),
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = colors.primaryText,
+        )
+    }
     if (data.patrimonio.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Muted(stringResource(R.string.assistant_card_worth))
             data.patrimonio.forEach {
-                Amount(it.monto.minorUnits, it.moneda, style = MaterialTheme.typography.headlineMedium)
+                Amount(it.monto.minorUnits, it.moneda)
             }
         }
     }
@@ -418,6 +437,38 @@ private fun BalancesContent(data: AssistantToolData.Balances) {
             }
         }
     }
+}
+
+@Composable
+private fun CopyableAnswer(text: String) {
+    val context = LocalContext.current
+    val label = stringResource(R.string.assistant_copy_answer)
+    val copy = {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        val clip = ClipData.newPlainText(label, text)
+        if (Build.VERSION.SDK_INT >= 33) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        clipboard.setPrimaryClip(clip)
+        if (Build.VERSION.SDK_INT < 33) {
+            Toast.makeText(context, R.string.assistant_answer_copied, Toast.LENGTH_SHORT).show()
+        }
+    }
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyLarge,
+        color = rememberCalmEmeraldColors().primaryText,
+        modifier = Modifier.pointerInput(text, label) {
+            detectTapGestures(onLongPress = { copy() })
+        }.semantics {
+            onLongClick(label) {
+                copy()
+                true
+            }
+        },
+    )
 }
 
 private enum class FlowType { EXPENSE, INCOME, TRANSFER }

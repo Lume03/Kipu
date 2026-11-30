@@ -184,7 +184,7 @@ internal fun AssistantRoute(
         onDeleteConversation = viewModel::deleteConversation,
         onDeleteAll = viewModel::deleteAllConversations,
         onNavigateBack = onNavigateBack,
-        onOpenRoute = onOpenRoute,
+        onOpenRoute = viewModel::openDestination,
         onOpenPrivacy = onOpenPrivacy,
         onOpenPlans = onOpenPlans,
     )

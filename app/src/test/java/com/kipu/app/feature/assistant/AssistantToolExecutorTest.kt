@@ -89,10 +89,16 @@ class AssistantToolExecutorTest {
         val affiliated = bank.copy(id = AccountId.generate(), alias = "Yape", type = AccountType.DIGITAL_WALLET,
             preset = AccountPreset.YAPE, linkedAccountId = bank.id)
         val archived = bank.copy(id = AccountId.generate(), alias = "Archivada", isArchived = true)
+        val dollar = bank.copy(id = AccountId.generate(), alias = "Dólares", currency = Currency.USD,
+            initialBalance = Money.zero(Currency.USD))
+        val otherOwner = bank.copy(id = AccountId.generate(), userId = UserId.generate())
+        val additionalAccounts = List(20) { bank.copy(id = AccountId.generate(), alias = "Cuenta ${it + 1}") }
+        val balances = mapOf(bank.id to Money(64521, Currency.PEN), dollar.id to Money(-507, Currency.USD))
         val repo = object : FakeFinancialInstrumentsRepository() {
-            override fun observeAccounts(activeOnly: Boolean) = flowOf(listOf(bank, affiliated, archived))
+            override fun observeAccounts(activeOnly: Boolean) =
+                flowOf(listOf(bank, affiliated, archived, otherOwner) + additionalAccounts + dollar)
             override fun observeAccountBalance(accountId: AccountId) =
-                flowOf(Money(if (accountId == bank.id) 64521 else 333, Currency.PEN))
+                flowOf(balances[accountId] ?: Money(333, Currency.PEN))
         }
         val dashboard = ObserveFinancialDashboard(repo)
         val worth = mockk<ObserveNetWorthSummary>()
@@ -101,9 +107,13 @@ class AssistantToolExecutorTest {
             mockk(), mockk(), mockk())
         val result = executor.execute(userId.value, AgentCall("call", "saldos", ToolArguments()), today, zone)
             .data as AssistantToolData.Balances
-        assertEquals(listOf(AccountBalance(bank.id.value, bank.alias, "PEN", AssistantMoney(64521))), result.cuentas)
-        assertEquals(com.kipu.app.feature.accounts.presentation.dashboard.availableMoneyByCurrency(dashboard().first().liquidAccounts),
-            result.cuentas.associate { Currency.valueOf(it.moneda) to it.saldo.minorUnits })
+        assertEquals(AccountBalance(bank.id.value, bank.alias, "PEN", AssistantMoney(64521)), result.cuentas.first())
+        assertEquals(20, result.cuentas.size)
+        assertEquals(listOf(CurrencyAmount("PEN", AssistantMoney(71181)), CurrencyAmount("USD", AssistantMoney(-507))),
+            result.disponible)
+        val usd = executor.execute(userId.value, AgentCall("call", "saldos", ToolArguments(moneda = "USD")), today, zone)
+            .data as AssistantToolData.Balances
+        assertEquals(listOf(CurrencyAmount("USD", AssistantMoney(-507))), usd.disponible)
     }
 
     @Test fun budgetUsesSamePeriodSnapshotAndConsumptionAsPlanning() = runTest {

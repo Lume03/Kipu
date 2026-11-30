@@ -159,3 +159,49 @@ El ADB del SDK y el descubrimiento mDNS solo registraron el A16. El S24 permanec
 - Regresión de sincronización: `SharedChangeFeedRoomTest.kt` espera el esquema 46.
 - Edge Function: `blocks.ts`, `help.ts`, `help/README.md`, `index.ts` e `index_test.ts`, en `supabase/functions/kipu-agent`.
 - Evidencia: este informe y sus imágenes enlazadas en `capturas/`.
+
+## Ronda 2 (2026-11-30)
+
+### Cambios Android
+
+- La tarjeta de saldos muestra **Disponible** por moneda antes del patrimonio neto. Comparte el cálculo de Mi dinero y calcula el total sobre todas las cuentas propias antes de limitar las filas de detalle. Las tarjetas guardadas antes de este cambio se pueden abrir desde el historial. Los importes formateados por las tarjetas respetan «Ocultar saldos e importes».
+- Desde cualquier botón de Kipu IA se reanuda la conversación más reciente de la cuenta activa si se usó en los últimos 30 minutos. Abrir un enlace de la conversación actualiza su actividad. «Nueva conversación» limpia el chat y muestra las sugerencias del punto de entrada.
+- Una pulsación prolongada en el texto de una respuesta lo copia al portapapeles. Android 13 y versiones posteriores muestran su confirmación del sistema con la vista previa sensible oculta. Las versiones anteriores muestran «Respuesta copiada».
+
+`gradlew.bat :app:compileDebugKotlin :app:testDebugUnitTest --tests "com.kipu.app.feature.assistant.*"` terminó con **24 pruebas aprobadas, 0 fallidas**. La regresión de saldos usa más de 20 cuentas visibles, una cuenta afiliada, una archivada, una de otro propietario y dos divisas.
+
+### A16 · Cuenta QA
+
+La APK release pasó R8, se firmó con la clave debug y se instaló con `adb install -r`. `cmd package compile -m speed-profile -f com.kipu.app` devolvió `Success`. La sesión QA se conservó. Antes de iniciar la batería, Supabase reportó `kipu-agent` **v6** activa.
+
+| Alta desde el chat | Resultado |
+| --- | --- |
+| Meta QA Viaje | Abrió Nueva meta con nombre y objetivo de S/ 2,500.00. Se guardó. [Formulario](capturas/ronda2-meta-formulario.png) |
+| Presupuesto QA Comida | Abrió Nuevo presupuesto con nombre, S/ 200.00 y periodo mensual. Se guardó para probar el cierre. La categoría solicitada, Alimentación, quedó en «Todos los gastos». Se reprodujo con v9 y se salió antes de guardar el segundo borrador. [Formulario inicial](capturas/ronda2-presupuesto-formulario.png) · [v9](capturas/ronda2-presupuesto-v9-formulario.png) |
+| Deuda QA Pedro | Abrió el formulario «Yo debo» con QA Pedro y S/ 100.00. Se salió antes de guardar. [Formulario](capturas/ronda2-deuda-formulario.png) |
+| Suscripción QA Netflix | Abrió Nueva suscripción con Netflix, S/ 30.00 y frecuencia mensual. El nombre perdió el prefijo QA y «Se paga con» seguía sin Cuenta BCP. Se salió antes de guardar. En v9, una consulta que precisó nombre «QA Servicio» y medio de pago pidió aclaración. [Formulario](capturas/ronda2-suscripcion-formulario.png) |
+| Compra QA Ropa en cuotas | Abrió Registrar movimiento con S/ 120.00, Bfree Visa, tipo «En cuotas» y 3 cuotas. Se salió antes de guardar. [Formulario](capturas/ronda2-cuotas-formulario.png) |
+
+El CLI confirmó `kipu-agent` **v7** al empezar los reintentos de acciones existentes y **v9** durante las comprobaciones finales.
+
+| Acción existente | Resultado |
+| --- | --- |
+| Aportar S/ 10 a QA Viaje con Cuenta BCP | Los primeros intentos pidieron aclaración. Con «Consulta mis metas activas y prepara una propuesta de confirmación…» se obtuvo la tarjeta. Confirmar reservó S/ 10.00 con respaldo de Cuenta BCP, como mostró el detalle de la meta. [Detalle de la meta](capturas/ronda2-aporte-despues.png) |
+| Archivar meta | QA Viaje siguió activa con S/ 10.00 reservados. El dominio exige liberar la reserva antes de archivar, así que se creó QA Archivo sin aportes para conservar el caso de aportación. En v9, «Editar» abrió QA Archivo con reserva cero. Se confirmó desde el chat y quedó en «Metas pausadas» con estado «Archivada» en su detalle. [Detalle de QA Archivo](capturas/ronda2-archivo-final.png) |
+| Eliminar meta vacía QA Vacia | Se creó y guardó la segunda meta con objetivo de S/ 100.00. «Editar» abrió el detalle correcto con S/ 0.00 reservado. Al confirmar, apareció «Listo, meta eliminada» y se comprobó la ausencia de QA Vacia en Metas. [Confirmación](capturas/ronda2-eliminar-confirmacion.png) · [Metas](capturas/ronda2-eliminar-despues.png) |
+| Cerrar QA Comida | La primera consulta remitió al flujo manual. Al pedir que consultara los presupuestos y preparara la tarjeta, «Editar» abrió QA Comida. Tras confirmar, el chat indicó «Listo, presupuesto cerrado» y el detalle en Planificación mostró «Finalizado». [Detalle](capturas/ronda2-cerrar-despues.png) |
+| Recategorizar gasto QA de S/ 2.31 | Se creó «QA Recategorizar» en Compras y se pidió el cambio a Alimentación. «Editar» abrió el movimiento correcto. Tras confirmar, el chat dijo «Listo, cambio aplicado». El historial y el detalle sincronizado conservaron Compras en ambos intentos, incluido v9. La tarjeta de propuesta omitió el nombre de la nueva categoría. [Detalle tras confirmar en v9](capturas/ronda2-recategorizar-v9.png) |
+| Pagar S/ 10 de Bfree Visa con Cuenta BCP | «Editar» abrió el formulario con importe, cuenta y tarjeta correctos. Al confirmar en el chat apareció «Listo, cambio aplicado» y Movimientos mostró «Pago de tarjeta», «Cuenta BCP → Bfree Visa», por S/ 10.00. [Movimiento](capturas/ronda2-pagar-despues.png) |
+| Resolver pago esperado | Mis recurrencias mostró un pendiente de Spotify por S/ 11.90 del 25/11. El pendiente carecía del prefijo QA y se dejó sin confirmar. |
+
+| Consulta o interacción | Resultado |
+| --- | --- |
+| «¿Cuánto dinero tengo disponible?» | El chat y Mi dinero mostraron **S/ 632.90**. La tarjeta mostró el total arriba, patrimonio neto de −S/ 4,919.67 debajo y deuda de Bfree Visa de S/ 45.95. [Chat](capturas/ronda2-disponible-chat.png) · [Mi dinero](capturas/ronda2-disponible-dinero.png) |
+| «¿Cómo veo el calendario financiero?» | v7 devolvió cuatro pasos de ayuda. «Ir a Calendario financiero» abrió noviembre de 2026. [Pasos](capturas/ronda2-ayuda-calendario.png) · [Destino](capturas/ronda2-calendario-destino.png) |
+| Reanudar conversación | «Ver en Mi dinero» abrió la pestaña. Los destellos de Dinero, Movimientos, Planificación y Análisis reabrieron el hilo de saldos con la pregunta, el texto y la tarjeta anteriores. «Nueva conversación» abrió las sugerencias. [Hilo reanudado](capturas/ronda2-reanudar.png) |
+| Copiar respuesta | Se mantuvo pulsado «Tu dinero disponible es de S/ 632.90.». Android mostró «Se copió». Pegar en el campo de chat recuperó ese mismo texto, sin enviarlo. [Confirmación](capturas/ronda2-copiar.png) |
+| Ocultar importes | La APK final ocultó el disponible, patrimonio y crédito de la tarjeta. La frase de respuesta aún mostró el importe. Se restauró la preferencia al terminar. |
+
+Quedaron pendientes la recategorización efectiva, el prellenado de categoría y cuenta en los borradores indicados y la ocultación de importes en el texto libre del chat. La resolución de pagos esperados requiere un pendiente con prefijo QA.
+
+El S24 no figuró en `adb devices`. Las cinco comparaciones con la cuenta real quedan pendientes.

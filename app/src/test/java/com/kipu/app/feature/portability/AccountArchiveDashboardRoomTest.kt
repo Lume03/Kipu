@@ -23,7 +23,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.flow.first
 import com.kipu.app.feature.accounts.domain.model.*
 import com.kipu.app.core.finance.domain.model.*
-import com.kipu.app.feature.accounts.presentation.dashboard.availableMoneyByCurrency
+import com.kipu.app.feature.accounts.domain.usecase.availableMoneyByCurrency
 import kotlinx.serialization.json.*
 import org.junit.*
 import org.junit.Assert.*

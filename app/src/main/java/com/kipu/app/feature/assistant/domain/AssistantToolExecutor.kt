@@ -4,6 +4,7 @@ import com.kipu.app.core.finance.domain.CreditCalculations
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.feature.accounts.domain.usecase.ObserveFinancialDashboard
+import com.kipu.app.feature.accounts.domain.usecase.availableMoneyByCurrency
 import com.kipu.app.feature.analytics.data.AnalyticsRepository
 import com.kipu.app.feature.analytics.domain.AnalyticsCalculator
 import com.kipu.app.feature.analytics.domain.AnalyticsFilters
@@ -144,8 +145,9 @@ class AssistantToolExecutor @Inject constructor(
     private suspend fun balances(owner: String, currency: String?): AssistantToolData.Balances {
         fun Money.matches() = currency == null || this.currency.name == currency
         val current = dashboard().first()
-        val accounts = current.liquidAccounts.filter {
-            it.account.userId.value == owner && !it.account.isArchived && it.account.linkedAccountId == null &&
+        val ownedAccounts = current.liquidAccounts.filter { it.account.userId.value == owner }
+        val accounts = ownedAccounts.filter {
+            !it.account.isArchived && it.account.linkedAccountId == null &&
                 it.balance.matches() && validAgentId(it.account.id.value)
         }.take(20).map {
             AccountBalance(it.account.id.value, safeAgentLabel(it.account.alias, "Cuenta"), it.balance.currency.name, it.balance.minor())
@@ -157,8 +159,12 @@ class AssistantToolExecutor @Inject constructor(
                 it.availableCredit.minor(), it.debt.minor())
         }
         val summary = worth(owner).first() as? NetWorthSummary.Available
-        return AssistantToolData.Balances(accounts, cards, summary?.byCurrency.orEmpty().filter { it.netWorth.matches() }
-            .map { Worth(it.currency.name, it.netWorth.minor()) })
+        val netWorth = summary?.byCurrency.orEmpty().filter { it.netWorth.matches() }
+            .map { CurrencyAmount(it.currency.name, it.netWorth.minor()) }
+        val available = availableMoneyByCurrency(ownedAccounts)
+            .filterKeys { currency == null || it.name == currency }
+            .map { (unit, amount) -> CurrencyAmount(unit.name, amount.minor()) }
+        return AssistantToolData.Balances(accounts, cards, netWorth, available)
     }
 
     private suspend fun payments(owner: String, today: LocalDate, days: Long): AssistantToolData.Payments {

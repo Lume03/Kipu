@@ -119,6 +119,7 @@ class AssistantHistory @Inject constructor(
     }
 
     suspend fun rename(owner: String, id: String, title: String) = dao.rename(owner, id, title.trim())
+    internal suspend fun touch(owner: String, id: String) = dao.touch(owner, id, System.currentTimeMillis())
     suspend fun delete(owner: String, id: String) = dao.delete(owner, id)
     suspend fun deleteAll(owner: String) = dao.deleteAll(owner)
     internal suspend fun status(owner: String, id: String, status: String) = dao.status(owner, id, status)

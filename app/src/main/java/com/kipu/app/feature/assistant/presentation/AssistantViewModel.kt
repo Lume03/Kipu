@@ -11,6 +11,7 @@ import com.kipu.app.feature.assistant.domain.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.UUID
+import kotlin.time.Duration.Companion.minutes
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -109,9 +110,21 @@ class AssistantViewModel @Inject constructor(
                     _state.value = AssistantUiState(initialOrigin)
                     if (userId == null) return@collectLatest
                     val previous = savedStateHandle.get<String>(ACTIVE_CONVERSATION)
-                    if (previous != null && history.get(userId, previous) != null) openConversation(previous)
+                    val openingGeneration = turnGeneration
                     launch {
-                        history.list(userId).collect { rows -> _state.update { it.copy(history = rows) } }
+                        var restoreOnOpen = true
+                        history.list(userId).collect { rows ->
+                            if (restoreOnOpen && owner == userId && turnGeneration == openingGeneration) {
+                                val recent = rows.firstOrNull()?.takeIf {
+                                    val age = System.currentTimeMillis() - it.updatedAt
+                                    age in 0..30.minutes.inWholeMilliseconds
+                                }
+                                val chat = rows.firstOrNull { it.id == previous } ?: recent
+                                if (chat != null) watch(userId, chat.id, AssistantOrigin.fromWire(chat.origin))
+                            }
+                            restoreOnOpen = false
+                            _state.update { it.copy(history = rows) }
+                        }
                     }
                     launch {
                         agent.observeConsent(userId).collect {
@@ -239,6 +252,25 @@ class AssistantViewModel @Inject constructor(
 
     fun confirmAction(id: AssistantProposalId) = act(id, confirm = true)
     fun editAction(id: AssistantProposalId) = act(id, confirm = false)
+
+    fun openDestination(route: String) {
+        val user = owner ?: return
+        val conversationId = _state.value.conversationId
+        viewModelScope.launch {
+            if (conversationId != null) {
+                try {
+                    history.touch(user, conversationId)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // Navigation remains available if the history update fails.
+                }
+            }
+            if (owner == user && _state.value.conversationId == conversationId) {
+                _events.send(AssistantEvent.Navigate(route))
+            }
+        }
+    }
 
     private fun act(id: AssistantProposalId, confirm: Boolean) {
         val user = owner ?: return

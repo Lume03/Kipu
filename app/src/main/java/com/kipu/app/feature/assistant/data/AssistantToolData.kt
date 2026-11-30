@@ -37,7 +37,12 @@ sealed interface AssistantToolData {
     data class Movements(val movimientos: List<Movement>) : AssistantToolData
 
     @Serializable
-    data class Balances(val cuentas: List<AccountBalance>, val tarjetas: List<CardBalance>, val patrimonio: List<Worth>) : AssistantToolData
+    data class Balances(
+        val cuentas: List<AccountBalance>,
+        val tarjetas: List<CardBalance>,
+        val patrimonio: List<CurrencyAmount>,
+        val disponible: List<CurrencyAmount> = emptyList(),
+    ) : AssistantToolData
 
     @Serializable
     data class Payments(val pagos: List<Payment>) : AssistantToolData
@@ -102,7 +107,7 @@ data class CardBalance(
 )
 
 @Serializable
-data class Worth(
+data class CurrencyAmount(
     val moneda: String,
     val monto: AssistantMoney,
 )

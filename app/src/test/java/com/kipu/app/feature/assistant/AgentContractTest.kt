@@ -25,7 +25,8 @@ class AgentContractTest {
                 listOf(Expense("food", "Comida", null, "PEN", AssistantMoney(1234), "food"))
             ),
             CardKind.BALANCES to AssistantToolData.Balances(emptyList(),
-                listOf(CardBalance("visa", "Visa", "USD", null, AssistantMoney(100))), emptyList()),
+                listOf(CardBalance("visa", "Visa", "USD", null, AssistantMoney(100))),
+                emptyList(), listOf(CurrencyAmount("PEN", AssistantMoney(64521)), CurrencyAmount("USD", AssistantMoney(-507)))),
             CardKind.MOVEMENTS to AssistantToolData.Movements(emptyList()),
             CardKind.PAYMENTS to AssistantToolData.Payments(emptyList()),
             CardKind.GOALS to AssistantToolData.Goals(emptyList()),
@@ -45,6 +46,17 @@ class AgentContractTest {
         val wire = ToolSnapshot("call", "resumen_gastos", fixtures.getValue(CardKind.EXPENSES)).wireResult().datos
         assertEquals(json("""{"totales":[{"moneda":"PEN","total":12.34},{"moneda":"USD","total":5.07}],
             "filas":[{"id":"food","nombre":"Comida","color":null,"moneda":"PEN","monto":12.34}]}"""), wire)
+    }
+
+    @Test fun serializesAvailableMoneyAndRestoresOldBalances() {
+        val snapshot = agentJson.decodeFromString<ToolSnapshot>(
+            """{"id":"call","tool":"saldos","data":{"type":"com.kipu.app.feature.assistant.data.AssistantToolData.Balances","cuentas":[],"tarjetas":[],"patrimonio":[]}}"""
+        )
+        val oldBalances = snapshot.data as AssistantToolData.Balances
+        assertTrue(oldBalances.disponible.isEmpty())
+        val balance = oldBalances.copy(disponible = listOf(CurrencyAmount("USD", AssistantMoney(-507))))
+        val wire = snapshot.copy(data = balance).wireResult().datos
+        assertEquals(json("""{"cuentas":[],"tarjetas":[],"patrimonio":[],"disponible":[{"moneda":"USD","monto":-5.07}]}"""), wire)
     }
 
     @Test fun decodesExistingAndCreationProposalsAndDropsUnknownActions() {
