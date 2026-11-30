@@ -13,6 +13,7 @@ import com.kipu.app.feature.movements.domain.DraftAccount
 import com.kipu.app.feature.movements.domain.DraftAccountMatcher
 import com.kipu.app.feature.movements.domain.DraftMerchantSuggestion
 import com.kipu.app.feature.movements.domain.LocalActionExtractor
+import com.kipu.app.feature.movements.domain.LocalIntentClassifier
 import com.kipu.app.feature.movements.domain.LocalPurchaseAndSubscription
 import com.kipu.app.feature.movements.domain.MAX_ACTION_AMOUNT_MINOR
 import com.kipu.app.feature.movements.domain.MovementDraftContext
@@ -244,7 +245,8 @@ internal fun ActionAiResponse.toProposal(
                 approximate = draft.approximate || ai.aproximado,
                 accountId = draft.accountId ?: account?.id,
                 accountIsCredit = if (draft.accountId == null) account?.isCredit == true else draft.accountIsCredit,
-                categoryId = if (draft.income) null else draft.categoryId ?: resolved?.categoryId ?: category?.id,
+                categoryId = if (draft.income) null else category?.id ?: draft.categoryId ?: resolved?.categoryId,
+                concept = ai.comercio_dicho ?: draft.concept,
                 cadence = cadence,
                 nextDueDate = draft.nextDueDate ?: cadence?.dayOfMonth?.let { LocalPurchaseAndSubscription.nextMonthlyDate(context.today, it) }
                     ?: ai.proxima_fecha.toDate()?.takeIf { it >= context.today },
@@ -282,9 +284,10 @@ internal fun ActionAiResponse.toProposal(
                 merchant = resolved,
                 merchantSuggestion = suggestion,
                 merchantSuggestedDomain = draft.merchantSuggestedDomain ?: ai.dominio_sugerido.takeIf { resolved?.id == null },
-                categoryId = draft.categoryId ?: resolved?.categoryId ?: category?.id,
+                categoryId = category?.id ?: draft.categoryId ?: resolved?.categoryId,
                 date = draft.date ?: ai.fecha.toDate()?.takeIf { !it.isAfter(context.today) },
-                note = draft.note ?: ai.producto?.replaceFirstChar(Char::uppercaseChar) ?: ai.nota,
+                note = LocalIntentClassifier.actionNote.find(phrase)?.groupValues?.get(1)?.trim()?.take(300)
+                    ?: ai.nota ?: draft.note ?: ai.producto?.replaceFirstChar(Char::uppercaseChar),
                 confidence = ai.confianza,
             )
         }

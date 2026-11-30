@@ -35,7 +35,10 @@ import com.kipu.app.feature.movements.domain.ActionProposal
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.LocalActionExtractor
 import com.kipu.app.feature.movements.domain.LocalIntent
+import com.kipu.app.feature.movements.domain.LocalIntentClassifier
+import com.kipu.app.feature.movements.domain.MovementDraftContext
 import com.kipu.app.feature.movements.domain.DraftCategory
+import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.MovementMaintenanceRepository
 import com.kipu.app.feature.movements.domain.MovementRepository
 import com.kipu.app.feature.movements.domain.PrefilledMovementDraft
@@ -46,6 +49,7 @@ import com.kipu.app.feature.movements.domain.model.MovementMutationResult
 import com.kipu.app.feature.movements.domain.model.MovementRevisionCommand
 import com.kipu.app.feature.movements.domain.model.MovementRevisionHead
 import com.kipu.app.feature.movements.domain.model.MovementSource
+import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.model.TransactionStatus
 import com.kipu.app.feature.recurrences.domain.ResolveExpectedPayment
 import com.kipu.app.navigation.budgetCreateDraftRoute
@@ -85,7 +89,9 @@ internal fun AssistantAction.targetTool(): String? = when (this) {
 }
 
 internal fun AssistantBlock.Proposal.confirmBlocker(phrase: String): AssistantActionError? {
-    if (action is AssistantAction.Creation) return null
+    if (action is AssistantAction.Creation) {
+        return AssistantActionError.INCOMPLETE.takeIf { action.preview?.missingMovementField != null }
+    }
     val target = review ?: return AssistantActionError.INCOMPLETE
     if (action is AssistantAction.Contribute || action is AssistantAction.PayCard) {
         if (LocalRuleParser().explicitCurrency(phrase)?.name?.let { it != target.currency } == true) {
@@ -118,6 +124,43 @@ class AssistantActionExecutor @Inject constructor(
     private val dashboard: ObserveFinancialDashboard,
     private val budgetCategories: BudgetCategoryOptionsSource,
 ) {
+    internal suspend fun prepareCreation(owner: String, action: AssistantAction.Creation, phrase: String): CreationPreview? {
+        return try {
+            requireOwner(owner)
+            val context = creationContext(owner, action.kind)
+            val payload = action.payload
+            when (val draft = creation(owner, action, phrase, context)) {
+                is ActionProposal.Movements -> CreationPreview(
+                    payload.copy(movimientos = payload.movimientos.orEmpty().zip(draft.drafts).map { (suggestion, movement) ->
+                        suggestion.copy(
+                            categoria = context.categories.firstOrNull { it.id == movement.categoryId }?.name,
+                            cuenta = context.accounts.firstOrNull { it.id == movement.accountId }?.name,
+                            nota = movement.note.ifBlank { null }, fecha = movement.date.toString(),
+                        )
+                    }), draft.drafts.map { it.categoryId },
+                    missingMovementField = draft.drafts.firstNotNullOfOrNull {
+                        if (it.typeIdentified) it.blockingField?.name else DraftField.TYPE.name
+                    },
+                )
+                is ActionProposal.Budget -> CreationPreview(payload.copy(presupuesto = payload.presupuesto?.copy(
+                    nombre = draft.name, categorias = draft.categoryIds.mapNotNull { id -> context.categories.firstOrNull { it.id == id }?.name },
+                )))
+                is ActionProposal.Subscription -> CreationPreview(payload.copy(suscripcion = payload.suscripcion?.copy(
+                    comercio = draft.concept ?: draft.merchant?.name, comercio_sugerido = null,
+                    categoria = context.categories.firstOrNull { it.id == draft.categoryId }?.name,
+                )))
+                is ActionProposal.CreditInstallmentPurchase -> CreationPreview(payload.copy(compra_en_cuotas = payload.compra_en_cuotas?.copy(
+                    nota = draft.note, categoria = context.categories.firstOrNull { it.id == draft.categoryId }?.name,
+                    cuenta = context.accounts.firstOrNull { it.id == draft.cardId }?.name,
+                )))
+                else -> null
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
     internal suspend fun prepareReview(
         owner: String,
         action: AssistantAction,
@@ -336,28 +379,66 @@ class AssistantActionExecutor @Inject constructor(
         AssistantActionResult.Navigate(route)
     }
 
-    private suspend fun creation(owner: String, action: AssistantAction.Creation, phrase: String): ActionProposal? {
+    private suspend fun creationContext(owner: String, kind: CreationKind): MovementDraftContext {
         val movementContext = drafts.loadContext(owner)
-        val context = if (action.kind == CreationKind.BUDGET) {
+        return if (kind == CreationKind.BUDGET) {
             movementContext.copy(categories = budgetCategories.observe(owner).first().map {
                 DraftCategory(it.id, it.name, parentId = it.parentId, parentName = it.parentName)
             })
         } else movementContext
+    }
+
+    private suspend fun creation(
+        owner: String,
+        action: AssistantAction.Creation,
+        phrase: String,
+        preparedContext: MovementDraftContext? = null,
+    ): ActionProposal? {
+        val context = preparedContext ?: creationContext(owner, action.kind)
         val currency = parser.explicitCurrency(phrase) ?: Currency.PEN
         val accounts = context.accounts.filter { it.currency == currency }
         if (action.kind == CreationKind.MOVEMENTS) {
-            return ActionProposal.Movements(interpretation.mergeMovementSuggestions(
+            val suggestions = action.payload.movimientos.orEmpty()
+            val inferred = interpretation.mergeMovementSuggestions(
                 phrase, parser.joinSpokenNumbers(phrase), context, accounts, currency,
-                emptyList(), action.payload.movimientos.orEmpty(),
-            ))
+                emptyList(), suggestions, keepIncomplete = true,
+            )
+            val pinned = action.preview?.movementCategoryIds
+            if (pinned != null && pinned.size != inferred.size) changed()
+            val movements = inferred.mapIndexed { index, movement ->
+                val categories = context.categories.filter { it.type == null || it.type == movement.type }
+                val mentioned = mentionedCategories(phrase, categories)
+                val selected = if (pinned != null) {
+                    pinned[index].also { id -> if (id != null && categories.none { it.id == id }) changed() }
+                } else {
+                    val stated = mentioned.singleOrNull { it.name == suggestions.getOrNull(index)?.categoria }
+                        ?: mentioned.singleOrNull().takeIf { inferred.size == 1 }
+                    stated?.id ?: movement.categoryId
+                }
+                movement.copy(categoryId = selected)
+            }
+            return ActionProposal.Movements(movements)
         }
         val local = when (action.kind) {
             CreationKind.BUDGET -> LocalActionExtractor.extract(LocalIntent.PRESUPUESTO, phrase, context, parser, currency)
             CreationKind.SUBSCRIPTION -> LocalActionExtractor.extract(LocalIntent.SUSCRIPCION, phrase, context, parser, currency)
+            CreationKind.INSTALLMENTS -> LocalActionExtractor.extract(LocalIntent.COMPRA_EN_CUOTAS, phrase, context, parser, currency)
+            CreationKind.DEBT -> LocalActionExtractor.extract(LocalIntent.DEUDA, phrase, context, parser, currency)
             else -> ActionProposal.Unsupported(UnsupportedActionReason.NO_ACTION)
         }
         val draftCurrency = (local as? ActionProposal.Draft)?.currency ?: currency
-        return action.payload.toProposal(local, context, context.accounts.filter { it.currency == draftCurrency }, draftCurrency, phrase)
+        val proposal = action.payload.toProposal(local, context, context.accounts.filter { it.currency == draftCurrency }, draftCurrency, phrase)
+        return if (proposal is ActionProposal.CreditInstallmentPurchase) {
+            val category = mentionedCategories(phrase, context.categories.filter { it.type == null || it.type == MovementType.EXPENSE })
+                .singleOrNull()
+            proposal.copy(categoryId = category?.id ?: proposal.categoryId)
+        } else proposal
+    }
+
+    private fun mentionedCategories(phrase: String, categories: List<DraftCategory>): List<DraftCategory> {
+        val beforeNote = LocalIntentClassifier.actionNote.find(phrase)?.range?.first ?: phrase.length
+        val body = " ${agentEntityKey(phrase.take(beforeNote))} "
+        return categories.filter { " ${agentEntityKey(it.name)} " in body }
     }
 
     private fun creationRoute(owner: String, proposal: ActionProposal.Draft): String {

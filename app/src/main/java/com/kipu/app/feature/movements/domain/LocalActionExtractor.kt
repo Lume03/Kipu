@@ -31,6 +31,7 @@ internal object LocalActionExtractor {
     private val trip = Regex("""\b(?:viajes?|vacaciones|escapada)\b""")
     private val tech = Regex("""\b(?:laptop|portatil|computadora|celular|tablet|tecnologia)\b""")
     private val budgetName = Regex("""\bpresupuesto\s+(?:para|de)\s++(?!$amountStart)(.+?)(?=\s+(?:de\s+$amountStart|en\b|(?:al|por|cada) (?:dia|mes|semana|quincena)\b|a la semana\b)|[;!?]|$)""", RegexOption.IGNORE_CASE)
+    private val statedBudgetName = Regex("""\b(?:llamad[oa]|de nombre)\s+(.+?)(?=\s+(?:(?:de|por)\s+$amountStart|con\s+(?:un\s+)?l[ií]mite\b|(?:para|en)\s+la\s+categor[ií]a\b|(?:al|por|cada)\s+mes\b)|[,;!?]|$)""", RegexOption.IGNORE_CASE)
     private val budgetCategory = Regex("""\b(?:en|para) (.+?)(?=\s+(?:de $amountStart|(?:al|por|cada) (?:dia|mes|semana|quincena)\b|a la semana\b|(?:diari[oa]|semanal|quincenal|mensual)(?:es)?\b|(?:desde|hasta)\b)|[;!?]|$)""")
     private val counterpartyAfter = Regex("""\b(?:a|al|de|del)\s+(?:(?:el|la|mi)\s+)?+(?!$amountStart|(?:un[ao]?s?\s+|mi cuenta|cuentas?|cuotas?|pr[eé]stamo|pagar|cobrar|devolver|ayer|hoy|anteayer|anoche|ma[nñ]ana|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|la semana|el mes|$monthNames)\b)(.+?)(?=[,;!?]|\s+(?:(?:y\s+)?(?:le pago|me paga|me devuelve|se los devuelvo)|vence|porque|xq|el \d+|en|con|desde|para|por|$amountStart\d*)\b|$)""", RegexOption.IGNORE_CASE)
     private val lenderBefore = Regex("""^(?:(?:el|la)\s+)?(.+?)\s+me\s+(?:prest[oó]|prestaron|(?:dio|dieron|otorg[oó]|aprob[oó])\s+(?:un\s+)?pr[eé]stamo)(?![\p{L}\p{M}\p{N}_])""", RegexOption.IGNORE_CASE)
@@ -95,11 +96,15 @@ internal object LocalActionExtractor {
             }
             LocalIntent.PRESUPUESTO -> {
                 val joinedBody = parser.joinSpokenNumbers(body)
-                val categoryText = budgetCategory.find(withoutDates)?.groupValues?.get(1)?.trimEnd('.', ',', ' ')
+                val explicitName = statedBudgetName.find(joinedBody)
+                val scope = explicitName?.let { match -> withoutDates.replace(MerchantAliasRules.normalize(match.value), " ") }
+                    ?: withoutDates
+                val categoryText = budgetCategory.find(scope)?.groupValues?.get(1)
+                    ?.removePrefix("la categoria ")?.removePrefix("categoria ")?.trimEnd('.', ',', ' ')
                 val category = resolveBudgetCategory(categoryText, context)
                 ActionProposal.Budget(
                     currency, parser.explicitAmount(withoutDates),
-                    budgetName.find(joinedBody)?.groups?.get(1)?.value?.shortName() ?: category?.name,
+                    (explicitName ?: budgetName.find(joinedBody))?.groups?.get(1)?.value?.shortName() ?: category?.name,
                     listOfNotNull(category?.id),
                     when {
                         daily.containsMatchIn(text) -> BudgetPeriodType.DAILY

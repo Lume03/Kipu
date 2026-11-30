@@ -91,6 +91,7 @@ import com.kipu.app.feature.assistant.data.CreationKind
 import com.kipu.app.feature.assistant.domain.AssistantActionError
 import com.kipu.app.feature.categories.presentation.parseHexColor
 import com.kipu.app.feature.categories.presentation.resolveCategoryIcon
+import com.kipu.app.feature.budgets.domain.BudgetConsumption
 import com.kipu.app.feature.goals.domain.GoalProgressCalculator
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.ui.component.LocalBalanceMasked
@@ -565,6 +566,7 @@ private fun BudgetsContent(data: AssistantToolData.Budgets) {
     val colors = rememberCalmEmeraldColors()
     if (data.presupuestos.isEmpty()) return EmptyRows()
     data.presupuestos.forEach { budget ->
+        val remaining = BudgetConsumption(budget.limite.minorUnits, budget.consumido.minorUnits).remainingMinor
         val fraction = if (budget.limite.minorUnits > 0) budget.consumido.minorUnits.toFloat() / budget.limite.minorUnits else 0f
         val (barColor, status) = when {
             fraction >= 1f -> colors.expenseCoral to R.string.assistant_card_over_limit
@@ -575,10 +577,12 @@ private fun BudgetsContent(data: AssistantToolData.Budgets) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 IconTile(Icons.Rounded.PieChart, colors.incomeBg, colors.primaryDeep, size = 32)
                 RowName(budget.nombre, Modifier.weight(1f))
-                Text("${(fraction * 100).toInt().coerceAtLeast(0)} %", style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold, color = colors.primaryText)
+                if (!LocalBalanceMasked.current) {
+                    Text("${(fraction * 100).toInt().coerceAtLeast(0)} %", style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold, color = colors.primaryText)
+                }
             }
-            ProgressBar(fraction, barColor)
+            if (!LocalBalanceMasked.current) ProgressBar(fraction, barColor)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Muted(
                     stringResource(R.string.assistant_card_of, plainAmount(budget.consumido.minorUnits, budget.moneda),
@@ -591,6 +595,10 @@ private fun BudgetsContent(data: AssistantToolData.Budgets) {
                         color = if (fraction >= 1f) colors.expenseText else colors.warningText)
                 }
             }
+            Muted(stringResource(
+                if (remaining < 0) R.string.assistant_card_budget_exceeded else R.string.assistant_card_budget_remaining,
+                plainAmount(abs(remaining), budget.moneda),
+            ))
         }
     }
 }
@@ -747,7 +755,7 @@ private fun proposalView(proposal: AssistantBlock.Proposal, phrase: String): Pro
     fun List<Pair<Int, String>>.labeled() = map { (label, value) -> stringResource(label) to value }
     return when (action) {
         is AssistantAction.Creation -> {
-            val payload = action.payload
+            val payload = action.preview?.payload ?: action.payload
             when (action.kind) {
                 CreationKind.MOVEMENTS -> {
                     val movements = payload.movimientos.orEmpty()
@@ -864,7 +872,7 @@ private fun proposalView(proposal: AssistantBlock.Proposal, phrase: String): Pro
                     val purchase = payload.compra_en_cuotas
                     ProposalView(
                         stringResource(R.string.assistant_proposal_installments),
-                        purchase?.producto ?: purchase?.comercio_sugerido ?: purchase?.comercio,
+                        purchase?.nota ?: purchase?.producto ?: purchase?.comercio_sugerido ?: purchase?.comercio,
                         Icons.Rounded.CreditCard, ProposalTone.EXPENSE,
                         purchase?.monto?.toMinor(), phraseCurrency,
                         rows(
@@ -1022,7 +1030,13 @@ private fun ProposalCard(
                 val confirming = state == AssistantProposalState.Confirming
                 if (destructive && !confirming && blocker == null) Muted(stringResource(R.string.assistant_destructive_hint))
                 if (blocker != null) {
-                    val message = if (proposal.review == null) R.string.assistant_action_target_missing else blocker.messageRes
+                    val message = when ((proposal.action as? AssistantAction.Creation)?.preview?.missingMovementField) {
+                        "TYPE" -> R.string.assistant_missing_movement_type
+                        "AMOUNT" -> R.string.assistant_missing_movement_amount
+                        "CATEGORY" -> R.string.assistant_missing_movement_category
+                        "ACCOUNT" -> R.string.assistant_missing_movement_account
+                        else -> if (proposal.review == null) R.string.assistant_action_target_missing else blocker.messageRes
+                    }
                     Muted(stringResource(message))
                     ProposalButtons(null, R.string.assistant_action_edit, false, confirming, enabled, onEdit, onEdit)
                 } else if (view.confirmLabel == null) {

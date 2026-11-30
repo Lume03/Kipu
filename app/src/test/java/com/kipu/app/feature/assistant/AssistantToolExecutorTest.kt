@@ -26,6 +26,7 @@ import com.kipu.app.feature.budgets.domain.BudgetPeriodType
 import com.kipu.app.feature.budgets.domain.BudgetRepository
 import com.kipu.app.feature.budgets.domain.BudgetSchedule
 import com.kipu.app.feature.budgets.domain.BudgetScope
+import com.kipu.app.feature.budgets.domain.BudgetStatus
 import com.kipu.app.feature.budgets.domain.GetBudgetConsumption
 import com.kipu.app.feature.home.domain.NetWorthSummary
 import com.kipu.app.feature.home.domain.ObserveNetWorthSummary
@@ -123,17 +124,23 @@ class AssistantToolExecutorTest {
             7500, "USD", BudgetSchedule.Recurring(BudgetPeriodType.MONTHLY), createdOn = dateRange.start)
         val period = BudgetPeriod("period", budget.id, budget.ownerId, dateRange, 5000, periodScope)
         val repo = mockk<BudgetRepository>()
-        coEvery { repo.listBudgets("owner") } returns listOf(budget)
+        coEvery { repo.listBudgets("owner") } returns listOf(budget.copy(id = "old", name = "QA Comida",
+            status = BudgetStatus.FINISHED), budget.copy(name = "QA IA Comida"))
         coEvery { repo.getBudget("owner", budget.id) } returns budget
         coEvery { repo.listPeriods("owner", budget.id) } returns listOf(period)
         val reader = mockk<BudgetConsumptionReader>()
         coEvery { reader.consumedMinor("owner", periodScope, "USD", dateRange, zone) } returns 2200
         val consumption = GetBudgetConsumption(repo, reader)
-        val result = AssistantToolExecutor(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(),
-            mockk(), repo, consumption).execute("owner", AgentCall("call", "presupuestos", ToolArguments()), today, zone)
+        val executor = AssistantToolExecutor(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(),
+            mockk(), repo, consumption)
+        val result = executor.execute("owner", AgentCall("call", "presupuestos", ToolArguments(texto = "qa ia comida")), today, zone)
             .data as AssistantToolData.Budgets
         val screen = consumption.current("owner", budget.id, today, zone) as BudgetOutcome.Success
         assertEquals(5000L, result.presupuestos.single().limite.minorUnits)
         assertEquals(screen.value.consumption.consumedMinor, result.presupuestos.single().consumido.minorUnits)
+        assertEquals("QA IA Comida", result.presupuestos.single().nombre)
+        val activeOnly = executor.execute("owner", AgentCall("all", "presupuestos", ToolArguments()), today, zone)
+            .data as AssistantToolData.Budgets
+        assertEquals(listOf("budget"), activeOnly.presupuestos.map { it.id })
     }
 }

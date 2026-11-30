@@ -68,6 +68,8 @@ internal data class ToolArguments(
     val dias: Long? = null,
     val estado: String? = null,
     val direccion: String? = null,
+    val solo_tarjetas: Boolean = false,
+    val finalizados: Boolean = false,
 )
 
 @Serializable
@@ -135,7 +137,11 @@ private data class CardReference(
 )
 
 sealed interface AssistantAction {
-    class Creation internal constructor(val kind: CreationKind, internal val payload: ActionAiResponse) : AssistantAction
+    class Creation internal constructor(
+        val kind: CreationKind,
+        internal val payload: ActionAiResponse,
+        internal val preview: CreationPreview? = null,
+    ) : AssistantAction
 
     @Serializable
     data class VoidMovement(@SerialName("movimiento_id") val movementId: String) : AssistantAction
@@ -172,6 +178,13 @@ sealed interface AssistantAction {
     @Serializable
     data class CloseBudget(@SerialName("presupuesto_id") val budgetId: String) : AssistantAction
 }
+
+@Serializable
+internal data class CreationPreview(
+    val payload: ActionAiResponse,
+    val movementCategoryIds: List<String?>? = null,
+    val missingMovementField: String? = null,
+)
 
 enum class CreationKind(val wireName: String) {
     MOVEMENTS("movimientos"), TRANSFER("transferencia"), GOAL("meta"), BUDGET("presupuesto"),
@@ -215,5 +228,7 @@ private fun JsonObject.proposal(): AssistantAction? = when (val action = string(
     "pausar_presupuesto" -> null
     "cerrar_presupuesto" -> decode<AssistantAction.CloseBudget>()
     else -> CreationKind.entries.firstOrNull { it.wireName == action }
-        ?.let { AssistantAction.Creation(it, decode<ActionAiResponse>()) }
+        ?.let { kind -> AssistantAction.Creation(kind, decode<ActionAiResponse>(), get("borrador_local")?.let {
+            agentJson.decodeFromJsonElement<CreationPreview>(it)
+        }) }
 }

@@ -161,6 +161,7 @@ class MovementInterpretation @Inject constructor(
         currency: com.kipu.app.core.finance.domain.model.Currency,
         local: List<MovementDraft>,
         suggestions: List<MovementAiSuggestion>,
+        keepIncomplete: Boolean = false,
     ): List<MovementDraft> {
         val explicitDate = parser.movementDateIn(MerchantAliasRules.normalize(joinedPhrase), context.today).date
         return if (local.isEmpty() || local.size == suggestions.size) {
@@ -234,7 +235,7 @@ class MovementInterpretation @Inject constructor(
                     accountId = base.accountId ?: account?.id.takeIf { base.accountAlternatives.isEmpty() },
                     currency = base.currency ?: account?.currency ?: currency.takeIf { known == null },
                     date = if (known != null && (local.size > 1 || explicitDate != null)) known.date
-                        else suggestion.fecha?.let(LocalDate::parse) ?: base.date,
+                        else explicitDate.takeIf { suggestions.size == 1 } ?: suggestion.fecha?.let(LocalDate::parse) ?: base.date,
                     note = explicitNote ?: product?.replaceFirstChar(Char::uppercaseChar)
                         ?: base.note.ifBlank { suggestion.nota.orEmpty() },
                     merchantId = merchantId,
@@ -242,7 +243,7 @@ class MovementInterpretation @Inject constructor(
                     merchantSuggestion = merchantSuggestion,
                     merchantSuggestedDomain = suggestion.dominio_sugerido.takeIf { merchantId == null && useAiMerchant },
                 )
-            }.filter { it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() ||
+            }.filter { keepIncomplete || it.amountMinor != null || it.categoryId != null || it.categoryAlternatives.isNotEmpty() ||
                 it.accountId != null || it.accountAlternatives.isNotEmpty() }
         } else local
     }

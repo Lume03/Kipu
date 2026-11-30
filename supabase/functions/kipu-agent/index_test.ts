@@ -147,6 +147,127 @@ const round = (
   };
 };
 
+Deno.test("named card debt uses the dashboard debt and the requested card ID", async () => {
+  const agent = mock([]);
+  const phrase = "¿Cuánto debo en Visa?";
+  const initial = await agent.post(phrase);
+  equals(initial.body.llamadas[0].herramienta, "saldos");
+  equals(initial.body.llamadas[0].argumentos, { cuenta_id: "visa" });
+  const { body } = await agent.post(
+    phrase,
+    round(
+      initial.body,
+      result(initial.body, {
+        cuentas: [],
+        patrimonio: [{ moneda: "PEN", monto: 1000 }],
+        tarjetas: [{
+          id: "visa",
+          nombre: "Visa",
+          moneda: "PEN",
+          deuda: 219.99,
+          disponible: 1780.01,
+        }],
+      }),
+    ),
+  );
+  equals(body.bloques[0], txt("La deuda actual de Visa es de S/ 219.99."));
+  equals(body.bloques[1].tipo, "saldos");
+  equals(agent.requests.length, 0);
+  equals(agent.actions, ["consume", "retry"]);
+});
+
+Deno.test("a named budget summary matches the full entity name and shows remaining money", async () => {
+  const agent = mock([]);
+  const phrase = "¿Cuánto me queda en mi presupuesto QA IA Comida?";
+  const initial = await agent.post(phrase);
+  equals(initial.body.llamadas[0].argumentos, { texto: "qa ia comida" });
+  const period = { moneda: "PEN", desde: "2026-11-01", hasta: "2026-11-30" };
+  const { body } = await agent.post(
+    phrase,
+    round(
+      initial.body,
+      result(initial.body, {
+        presupuestos: [
+          {
+            ...period,
+            nombre: "QA Comida",
+            id: "old",
+            consumido: 3020.44,
+            limite: 3000,
+          },
+          {
+            ...period,
+            nombre: "QA IA Comida",
+            id: "new",
+            consumido: 213.02,
+            limite: 400,
+          },
+        ],
+      }),
+    ),
+  );
+  equals(body.bloques[0], txt("En QA IA Comida, te quedan S/ 186.98."));
+  equals(body.bloques[1].tipo, "presupuestos");
+});
+
+Deno.test("a budget can be named without saying presupuesto", async () => {
+  const agent = mock([]);
+  const phrase = "Cuánto consumí de QA IA Comida y cuánto me queda";
+  const { body } = await agent.post(phrase);
+  equals(body.llamadas[0].herramienta, "presupuestos");
+  equals(body.llamadas[0].argumentos, { texto: "qa ia comida" });
+});
+
+Deno.test("mark this month's Internet payment resolves a unique pending occurrence on the first turn", async () => {
+  const agent = mock([]);
+  const phrase = "Marca como pagado mi Internet de este mes";
+  const initial = await agent.post(phrase);
+  equals(initial.body.llamadas[0].argumentos, {
+    dias: 90,
+    texto: "internet",
+    periodo: { desde: "2026-11-01", hasta: "2026-11-30" },
+  });
+  const payment = {
+    tipo: "pago_esperado",
+    id: "internet-nov",
+    nombre: "QA IA Internet",
+    moneda: "PEN",
+    monto: 99,
+    fecha: "2026-11-10",
+  };
+  const { body } = await agent.post(
+    phrase,
+    round(
+      initial.body,
+      result(initial.body, {
+        pagos: [payment, {
+          ...payment,
+          id: "internet-dec",
+          fecha: "2026-12-10",
+        }],
+      }),
+    ),
+  );
+  equals(body.bloques[1].pago_id, "internet-nov");
+  equals(body.bloques[1].accion, "resolver_pago_esperado");
+  const duplicate = await agent.post(phrase);
+  const { body: ambiguous } = await agent.post(
+    phrase,
+    round(
+      duplicate.body,
+      result(duplicate.body, {
+        pagos: [payment, {
+          ...payment,
+          id: "another",
+          nombre: "Otro Internet",
+        }],
+      }),
+    ),
+  );
+  equals(ambiguous.bloques.length, 1);
+  assert(ambiguous.bloques[0].texto.includes("fecha de vencimiento"));
+});
+
 Deno.test("off-topic requests receive the fixed refusal and a single monthly charge", async () => {
   const agent = mock([[{ text: '{"fuera_de_alcance":true}' }, call("saldos")]]);
   const { status, body } = await agent.post(

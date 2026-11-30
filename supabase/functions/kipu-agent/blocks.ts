@@ -1,15 +1,19 @@
-import { kinds, validateAction } from "../_shared/action-ai.ts";
+import { actionSchema, kinds, validateAction } from "../_shared/action-ai.ts";
 import {
   InvalidModelOutput,
   labelWords,
+  movementSchema,
   record,
 } from "../_shared/movement-ai.ts";
 import {
   actionInput,
   availableMoneyQuestion,
+  expectedPaymentQuestion,
   id,
   includes,
   type Input,
+  namedBalanceQuestion,
+  namedBudgetQuestion,
   type PhoneTool,
   positive,
   text,
@@ -153,8 +157,33 @@ function existingProposal(block: Block, input: Input, results: ToolResult[]) {
 function actionProposal(block: Block, input: Input, results: ToolResult[]) {
   if (includes(kinds, block.accion)) {
     const accion = block.accion;
+    const schema = actionSchema.properties[accion];
+    const withNullableFields = (
+      value: unknown,
+      schema: object,
+    ) => {
+      if (!record(value) || !record(schema) || !record(schema.properties)) {
+        return value;
+      }
+      const defaults = Object.fromEntries(
+        Object.entries(schema.properties)
+          .filter(([, property]) =>
+            record(property) && property.nullable === true
+          )
+          .map(([key]) => [key, null]),
+      );
+      return { ...defaults, ...value };
+    };
+    const draft = block[accion];
+    const projected = accion === "movimientos"
+      ? Array.isArray(draft)
+        ? draft.map((row) =>
+          withNullableFields(row, movementSchema.properties.movimientos.items)
+        )
+        : draft
+      : withNullableFields(draft, schema);
     const fields = Object.fromEntries(
-      kinds.map((key) => [key, key === accion ? block[key] : null]),
+      kinds.map((key) => [key, key === accion ? projected : null]),
     );
     try {
       const output = validateAction(
@@ -305,12 +334,78 @@ function amounts(rows: Record<string, unknown>[], field: string) {
   });
 }
 
-function summary(result: ToolResult, availableMoney: boolean) {
+function summary(result: ToolResult, availableMoney: boolean, input: Input) {
   if (availableMoney) {
     const totals = amounts(withRows(result, "disponible"), "monto");
     return totals.length
       ? `Tu dinero disponible es de ${currencyList.format(totals)}.`
       : "No pude obtener el total de dinero disponible.";
+  }
+  if (result.herramienta === "saldos") {
+    const filter = namedBalanceQuestion(input);
+    if (filter?.cuenta_id) {
+      const card = withRows(result, "tarjetas").find((row) =>
+        row.id === filter.cuenta_id
+      );
+      if (card) {
+        return `La deuda actual de ${card.nombre} es de ${
+          amounts([card], "deuda")[0]
+        }.`;
+      }
+      const account = withRows(result, "cuentas").find((row) =>
+        row.id === filter.cuenta_id
+      );
+      if (account) {
+        return `El saldo de ${account.nombre} es de ${
+          amounts([account], "saldo")[0]
+        }.`;
+      }
+      return "No pude obtener el saldo de la cuenta o tarjeta solicitada.";
+    }
+    if (filter?.solo_tarjetas) {
+      const cards = withRows(result, "tarjetas");
+      return cards.length
+        ? `Deuda actual por tarjeta: ${
+          currencyList.format(cards.map((card) =>
+            `${card.nombre}, ${amounts([card], "deuda")[0]}`
+          ))
+        }.`
+        : "No encontré tarjetas activas.";
+    }
+  }
+  if (result.herramienta === "presupuestos") {
+    const name = namedBudgetQuestion(input.conversacion.at(-1)!.texto);
+    const rows = withRows(result, "presupuestos");
+    const matching = name
+      ? rows.filter((row) => labelWords(String(row.nombre)) === name)
+      : rows;
+    if (name && !matching.length) {
+      return "No encontré un presupuesto con ese nombre en el periodo consultado.";
+    }
+    if (matching.length === 1) {
+      const [row] = matching;
+      const remaining = Math.round(Number(row.limite) * 100) -
+        Math.round(Number(row.consumido) * 100);
+      const [figure] = amounts([{
+        ...row,
+        restante: Math.abs(remaining) / 100,
+      }], "restante");
+      const consumed = amounts([row], "consumido")[0];
+      return `En ${row.nombre}, ${
+        /\b(?:consumo|consumi|consumido|use|usado)\b/.test(
+            labelWords(input.conversacion.at(-1)!.texto),
+          )
+          ? `has consumido ${consumed} y `
+          : ""
+      }${
+        remaining >= 0
+          ? `te quedan ${figure}`
+          : `superaste el límite por ${figure}`
+      }.`;
+    }
+    if (name) {
+      return `Encontré ${matching.length} periodos o coincidencias en presupuestos para ese nombre.`;
+    }
   }
   const [key, field, prefix] = dataSummaries[result.herramienta as PhoneTool];
   const values = amounts(withRows(result, key), field);
@@ -351,6 +446,45 @@ export function responseBlocks(
         ],
       },
     ];
+  }
+  const question = input.conversacion.at(-1)!.texto;
+  const payment = expectedPaymentQuestion(question);
+  if (payment && /^marca/.test(labelWords(question))) {
+    const result = results.find(({ herramienta }) =>
+      herramienta === "proximos_pagos"
+    );
+    const eligible = result
+      ? withRows(result, "pagos").filter((row) =>
+        row.tipo === "pago_esperado" &&
+        (!payment.esteMes ||
+          String(row.fecha).slice(0, 7) === input.fecha_local.slice(0, 7))
+      )
+      : [];
+    const exact = eligible.filter((row) =>
+      labelWords(String(row.nombre)) === payment.texto
+    );
+    const matches = exact.length
+      ? exact
+      : eligible.filter((row) =>
+        ` ${labelWords(String(row.nombre))} `.includes(` ${payment.texto} `)
+      );
+    if (matches.length === 1) {
+      return [
+        { tipo: "texto", texto: proposalReviewText },
+        {
+          tipo: "propuesta_accion",
+          accion: "resolver_pago_esperado",
+          pago_id: matches[0].id,
+          resumen: proposalLabels.resolver_pago_esperado,
+        },
+      ];
+    }
+    return [{
+      tipo: "texto",
+      texto: matches.length > 1
+        ? "Encontré varios pagos esperados con ese nombre. ¿Cuál es el nombre completo o la fecha de vencimiento?"
+        : "No encontré un pago esperado pendiente con ese nombre y periodo. ¿Cuál es el nombre de la recurrencia?",
+    }];
   }
   const grounded = grounding(input, results);
   const candidates: Block[] = [];
@@ -455,12 +589,32 @@ export function responseBlocks(
     output.splice(0, output.length, ...withoutLinks);
   }
   if (hasProposalCandidate) {
+    const clarification = output.find(({ tipo, texto }) =>
+      tipo === "texto" &&
+      typeof texto === "string" &&
+      /\b(?:monto|importe|cuenta|tarjeta|categor[ií]a|fecha|nombre|persona|comercio|cuotas|frecuencia|presupuesto|pago)\b/i
+        .test(texto) &&
+      texto.includes("?")
+    )?.texto;
+    const candidate = candidates.find(({ tipo }) =>
+      tipo === "propuesta_accion"
+    );
+    const fields: Record<string, string> = {
+      movimientos:
+        "el monto, la cuenta, la categoría y la fecha del movimiento",
+      transferencia: "el monto, la cuenta de origen y la de destino",
+      deuda: "quién debe a quién y por qué monto",
+      presupuesto: "el nombre, el límite y la categoría del presupuesto",
+      suscripcion: "el nombre, el monto y la frecuencia de la recurrencia",
+      compra_en_cuotas: "el monto, la tarjeta y el número de cuotas",
+    };
+    const missing = fields[String(candidate?.accion)] ??
+      "el nombre y los datos de la operación";
     return [
       {
         tipo: "texto",
-        texto: hasProposal
-          ? proposalReviewText
-          : "No pude preparar la propuesta. ¿Puedes darme más detalles?",
+        texto: hasProposal ? proposalReviewText : clarification ??
+          `No pude preparar la propuesta. ¿Puedes indicar ${missing}?`,
       },
       ...output.filter(({ tipo }) => tipo !== "texto"),
     ];
@@ -471,7 +625,7 @@ export function responseBlocks(
     : undefined;
   const primary = cashResult ?? cardResults.values().next().value;
   if (primary) {
-    const texto = summary(primary, Boolean(cashResult));
+    const texto = summary(primary, Boolean(cashResult), input);
     const blocks = output.filter(({ tipo }) => tipo !== "texto");
     if (!cardResults.size) return [{ tipo: "texto", texto }, ...blocks];
 

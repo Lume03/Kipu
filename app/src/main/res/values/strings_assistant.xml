@@ -12,6 +12,10 @@
     <string name="assistant_unavailable">Kipu IA no pudo completar la consulta. Inténtalo de nuevo.</string>
     <string name="assistant_action_changed">Los datos cambiaron. Consulta de nuevo antes de confirmar.</string>
     <string name="assistant_action_incomplete">Completa los datos en el formulario para continuar.</string>
+    <string name="assistant_missing_movement_type">¿Es un gasto o un ingreso?</string>
+    <string name="assistant_missing_movement_amount">¿Cuál es el monto del movimiento?</string>
+    <string name="assistant_missing_movement_category">¿En qué categoría quieres registrar el movimiento?</string>
+    <string name="assistant_missing_movement_account">¿Qué cuenta quieres usar para el movimiento?</string>
     <string name="assistant_action_currency">La moneda del importe no coincide con la del destino. Revísala en el formulario.</string>
     <string name="assistant_action_target_missing">Kipu no pudo verificar el destino. Revísalo en el formulario.</string>
     <string name="assistant_action_duplicate">Ya hay un movimiento parecido. Revisa el gasto antes de registrarlo.</string>
@@ -123,6 +127,8 @@
     <string name="assistant_card_of">%1$s de %2$s</string>
     <string name="assistant_card_near_limit">Cerca del límite</string>
     <string name="assistant_card_over_limit">Límite superado</string>
+    <string name="assistant_card_budget_remaining">Restante %1$s</string>
+    <string name="assistant_card_budget_exceeded">Excedido por %1$s</string>
     <string name="assistant_card_due">Vence %1$s</string>
     <string name="assistant_card_next_due">Próxima cuota: %1$s</string>
     <string name="assistant_card_amount_pending">Monto por confirmar</string>

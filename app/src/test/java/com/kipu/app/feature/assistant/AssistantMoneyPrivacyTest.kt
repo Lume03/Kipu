@@ -16,4 +16,9 @@ class AssistantMoneyPrivacyTest {
         assertEquals(nonAmounts, maskAssistantAmounts(nonAmounts, true))
         assertEquals("S/ •••••• y $ ••••••", maskAssistantAmounts("1 234,50 PEN y US$ 2.0", true))
     }
+
+    @Test fun masksDictationTyposAndAmountsWithoutAUnit() {
+        assertEquals("eh gaste S/ •••••• en alimetacion", maskAssistantAmounts("eh gaste 7.65 soless en alimetacion", true))
+        assertEquals("Gasté S/ •••••• en Metro. Pagué 6 cuotas.", maskAssistantAmounts("Gasté 7.65 en Metro. Pagué 6 cuotas.", true))
+    }
 }

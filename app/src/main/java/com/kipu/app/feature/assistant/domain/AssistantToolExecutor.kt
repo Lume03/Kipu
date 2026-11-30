@@ -12,9 +12,11 @@ import com.kipu.app.feature.analytics.domain.AnalyticsPeriod
 import com.kipu.app.feature.assistant.data.*
 import com.kipu.app.feature.budgets.domain.BudgetOutcome
 import com.kipu.app.feature.budgets.domain.BudgetRepository
+import com.kipu.app.feature.budgets.domain.BudgetStatus
 import com.kipu.app.feature.budgets.domain.GetBudgetConsumption
 import com.kipu.app.feature.capture.domain.ExpectedPaymentStatus
 import com.kipu.app.feature.capture.domain.ExpectedPaymentStore
+import com.kipu.app.feature.categories.domain.MerchantAliasRules
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.domain.model.DueOrigin
@@ -58,11 +60,11 @@ class AssistantToolExecutor @Inject constructor(
                 when (call.herramienta) {
                     "resumen_gastos" -> expenses(owner, arguments, zone)
                     "buscar_movimientos" -> search(owner, arguments, zone)
-                    "saldos" -> balances(owner, arguments.moneda)
-                    "proximos_pagos" -> payments(owner, today, requireNotNull(arguments.dias))
-                    "metas" -> goals(owner, arguments.estado)
-                    "presupuestos" -> budgets(owner, arguments.periodo, today, zone)
-                    "deudas" -> debts(owner, arguments.direccion)
+                    "saldos" -> balances(owner, arguments)
+                    "proximos_pagos" -> payments(owner, today, arguments)
+                    "metas" -> goals(owner, arguments.estado, arguments.texto)
+                    "presupuestos" -> budgets(owner, arguments, today, zone)
+                    "deudas" -> debts(owner, arguments.direccion, arguments.texto)
                     "flujo" -> cashFlow(owner, requireNotNull(arguments.periodo).inZone(zone), today)
                     else -> AssistantToolData.Unavailable()
                 }
@@ -142,21 +144,27 @@ class AssistantToolExecutor @Inject constructor(
         return AssistantToolData.Movements(rows)
     }
 
-    private suspend fun balances(owner: String, currency: String?): AssistantToolData.Balances {
+    private suspend fun balances(owner: String, args: ToolArguments): AssistantToolData.Balances {
+        val currency = args.moneda
         fun Money.matches() = currency == null || this.currency.name == currency
         val current = dashboard().first()
         val ownedAccounts = current.liquidAccounts.filter { it.account.userId.value == owner }
         val accounts = ownedAccounts.filter {
             !it.account.isArchived && it.account.linkedAccountId == null &&
-                it.balance.matches() && validAgentId(it.account.id.value)
+                it.balance.matches() && validAgentId(it.account.id.value) && !args.solo_tarjetas &&
+                (args.cuenta_id == null || it.account.id.value == args.cuenta_id)
         }.take(20).map {
             AccountBalance(it.account.id.value, safeAgentLabel(it.account.alias, "Cuenta"), it.balance.currency.name, it.balance.minor())
         }
         val cards = current.creditCards.filter {
-            it.card.userId.value == owner && !it.card.isArchived && it.debt.matches() && validAgentId(it.card.id.value)
+            it.card.userId.value == owner && !it.card.isArchived && it.debt.matches() && validAgentId(it.card.id.value) &&
+                (args.cuenta_id == null || it.card.id.value == args.cuenta_id)
         }.take(20).map {
             CardBalance(it.card.id.value, safeAgentLabel(it.card.label(), "Tarjeta"), it.debt.currency.name,
                 it.availableCredit.minor(), it.debt.minor())
+        }
+        if (args.cuenta_id != null || args.solo_tarjetas) {
+            return AssistantToolData.Balances(accounts, cards, emptyList())
         }
         val summary = worth(owner).first() as? NetWorthSummary.Available
         val netWorth = summary?.byCurrency.orEmpty().filter { it.netWorth.matches() }
@@ -167,9 +175,10 @@ class AssistantToolExecutor @Inject constructor(
         return AssistantToolData.Balances(accounts, cards, netWorth, available)
     }
 
-    private suspend fun payments(owner: String, today: LocalDate, days: Long): AssistantToolData.Payments {
-        val horizon = today..today.plusDays(days)
-        val installments = dues(owner).first().rows.filter {
+    private suspend fun payments(owner: String, today: LocalDate, args: ToolArguments): AssistantToolData.Payments {
+        val horizon = args.periodo?.let { LocalDate.parse(it.desde)..LocalDate.parse(it.hasta) }
+            ?: (today..today.plusDays(requireNotNull(args.dias)))
+        val installments = if (args.texto != null) emptyList() else dues(owner).first().rows.filter {
             it.status != DueStatus.PAID && it.obligationType == DebtObligationType.PAYABLE && it.dueDate in horizon
         }.map {
             Payment(it.id, safeAgentLabel(it.title, "Vencimiento"), it.outstanding.currency.name,
@@ -183,8 +192,8 @@ class AssistantToolExecutor @Inject constructor(
             val template = rules.getValue(it.recurrenceId).templateTransaction
             Payment(it.id, safeAgentLabel(template.paymentTemplateValue("concept"), "Pago esperado"),
                 it.currency, "pago_esperado", it.dueDate.toString(), it.expectedAmountMinor?.minor())
-        }
-        val cards = dashboard().first().creditCards.filter {
+        }.filter { args.texto == null || " ${agentEntityKey(it.nombre)} ".contains(" ${agentEntityKey(args.texto)} ") }
+        val cards = if (args.texto != null) emptyList() else dashboard().first().creditCards.filter {
             it.card.userId.value == owner && !it.card.isArchived && it.debt.minorUnits > 0
         }.mapNotNull {
             val date = CreditCalculations.calculateNextDate(it.card.dueDay, today)
@@ -194,19 +203,23 @@ class AssistantToolExecutor @Inject constructor(
         return AssistantToolData.Payments((installments + expected + cards).filter { validAgentId(it.id) }.sortedBy { it.fecha }.take(20))
     }
 
-    private suspend fun goals(owner: String, state: String?): AssistantToolData.Goals =
+    private suspend fun goals(owner: String, state: String?, name: String?): AssistantToolData.Goals =
         AssistantToolData.Goals(goals.observeGoals(owner).first().filter {
-            it.syncState.name != "DELETE_PENDING" && validAgentId(it.id) && (state == null || it.status.wireState() == state)
+            it.syncState.name != "DELETE_PENDING" && validAgentId(it.id) && (state == null || it.status.wireState() == state) &&
+                matchesEntity(it.name, name)
         }.take(20).map {
             val progress = GoalProgressCalculator.calculate(it, goals.observeEvents(owner, it.id).first())
             Goal(it.id, safeAgentLabel(it.name, "Meta"), it.currency.name, progress.status.wireState(),
                 progress.reserved.minor(), progress.target.minor())
         })
 
-    private suspend fun budgets(owner: String, range: AgentPeriod?, today: LocalDate, zone: ZoneId): AssistantToolData.Budgets {
+    private suspend fun budgets(owner: String, args: ToolArguments, today: LocalDate, zone: ZoneId): AssistantToolData.Budgets {
         val rows = mutableListOf<Budget>()
-        val dates = range?.inZone(zone)
-        for (budget in budgets.listBudgets(owner).filter { validAgentId(it.id) }) {
+        val dates = args.periodo?.inZone(zone)
+        for (budget in budgets.listBudgets(owner).filter {
+            validAgentId(it.id) && matchesEntity(it.name, args.texto) &&
+                (args.finalizados || dates?.endInclusive?.isBefore(today) == true || it.status == BudgetStatus.ACTIVE)
+        }) {
             val periods = if (dates == null) {
                 listOfNotNull((consumption.current(owner, budget.id, today, zone) as? BudgetOutcome.Success)?.value)
             } else budgets.listPeriods(owner, budget.id).asReversed()
@@ -222,13 +235,13 @@ class AssistantToolExecutor @Inject constructor(
         return AssistantToolData.Budgets(rows)
     }
 
-    private suspend fun debts(owner: String, direction: String?): AssistantToolData.Debts {
+    private suspend fun debts(owner: String, direction: String?, name: String?): AssistantToolData.Debts {
         val snapshot = dues(owner).first()
         val upcoming = snapshot.rows.filter { it.origin == DueOrigin.DEBT && it.status != DueStatus.PAID }
             .groupBy { it.destinationId }
         return AssistantToolData.Debts(snapshot.debts.filter {
             it.status == DebtLifecycleStatus.ACTIVE && validAgentId(it.debtId) &&
-                (direction == null || direction == it.obligationType.wireDirection())
+                (direction == null || direction == it.obligationType.wireDirection()) && matchesEntity(it.counterpartyName, name)
         }.take(20).map {
             val next = upcoming[it.debtId]?.minByOrNull { due -> due.dueDate }
             Debt(it.debtId, safeAgentLabel(it.counterpartyName, "Deuda"), it.currencyCode,
@@ -250,6 +263,8 @@ class AssistantToolExecutor @Inject constructor(
 
 private fun AgentPeriod.inZone(zone: ZoneId) = AnalyticsPeriod(LocalDate.parse(desde), LocalDate.parse(hasta), zone)
 private fun Long.minor() = AssistantMoney(this)
+internal fun agentEntityKey(value: String) = MerchantAliasRules.normalize(value).replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
+private fun matchesEntity(value: String, name: String?) = name == null || agentEntityKey(value) == agentEntityKey(name)
 private fun Money.minor() = minorUnits.minor()
 private fun netExpense(amount: Long, refunded: Long) = (amount - refunded.coerceAtMost(amount)).coerceAtLeast(0)
 private fun CreditCard.label() = alias ?: "$issuer ${network.name}"

@@ -205,13 +205,19 @@ class AssistantViewModel @Inject constructor(
                         val snapshots = response.results.associateBy { it.id }
                         val proposalTools = mutableSetOf<String>()
                         val blocks = response.blocks.mapNotNull { serverBlock ->
-                            val raw = JsonObject(serverBlock - "revision_local")
+                            val raw = JsonObject(serverBlock - "revision_local" - "borrador_local")
                             when (val block = raw.toBlock(snapshots)) {
                                 null -> null
                                 is AssistantBlock.Proposal -> {
                                     block.action.targetTool()?.let(proposalTools::add)
-                                    val review = actions.prepareReview(user, block.action, response.results)
-                                    if (review == null) raw else JsonObject(raw + ("revision_local" to agentJson.encodeToJsonElement(review)))
+                                    val action = block.action
+                                    if (action is AssistantAction.Creation) {
+                                        val preview = actions.prepareCreation(user, action, text)
+                                        if (preview == null) raw else JsonObject(raw + ("borrador_local" to agentJson.encodeToJsonElement(preview)))
+                                    } else {
+                                        val review = actions.prepareReview(user, action, response.results)
+                                        if (review == null) raw else JsonObject(raw + ("revision_local" to agentJson.encodeToJsonElement(review)))
+                                    }
                                 }
                                 else -> raw
                             }

@@ -174,6 +174,17 @@ se indica explícitamente cuándo se admite `null`.
 | `flujo`              | `periodo`                                                                                                                                         | `{totales: [{moneda,ingresos,gastos,ahorro_neto}]}`.                                                                                                                                                                                                       |
 | `ayuda_app`          | `tema` (máx. 120 caracteres)                                                                                                                      | Solo servidor. Devuelve a Gemini `{articulos: [{id,titulo,ruta_destino,palabras_clave,pasos}]}`. Puede devolver una lista vacía. Los artículos se leen al arrancar.                                                                                        |
 
+`saldos` acepta `cuenta_id` del catálogo para una cuenta o tarjeta concreta y
+`solo_tarjetas` para consultar solo tarjetas. En ambas consultas Android omite
+los totales generales y conserva la deuda actual de Mi dinero.
+`presupuestos`, `metas` y `deudas` aceptan `texto` (máx. 100) para comparar el
+nombre completo. Los presupuestos finalizados se excluyen por defecto, excepto
+para periodos pasados o cuando se pide `finalizados: true`.
+`proximos_pagos` acepta `texto` para buscar pagos esperados por nombre y `periodo`
+para consultar un rango de fechas en lugar del horizonte de `dias`. «Marca como
+pagado mi Internet de este mes» consulta las ocurrencias pendientes del mes y
+propone resolverla si el nombre identifica un solo pago.
+
 ## Respuestas y bloques
 
 ```json
@@ -208,6 +219,9 @@ consultas de dinero disponible usan los totales explícitos de
 `saldos.datos.disponible` por moneda. Si el cliente omite el campo, se indica que
 el total no está disponible. Una pregunta de seguimiento conserva el tipo de
 consulta anterior y cambia los parámetros que pide el usuario.
+La deuda de una tarjeta nombrada se resume desde `tarjetas[].deuda`.
+Para un presupuesto nombrado, el texto y la tarjeta muestran el restante del
+presupuesto consultado, calculado como límite menos consumo.
 
 Las preguntas sobre cómo usar la app se resuelven con `ayuda_app`. Por
 ejemplo, preguntar dónde ver el calendario financiero devuelve los pasos del

@@ -92,6 +92,58 @@ export function availableMoneyQuestion(
   return { moneda: /soles|pen/.test(match[1]) ? "PEN" : "USD" };
 }
 
+export function namedBalanceQuestion(input: Input) {
+  const question = labelWords(input.conversacion.at(-1)!.texto);
+  const debt = /^(?:cuanto debo|cuanta deuda tengo|cual es (?:la|mi) deuda)\b/;
+  const balance = /^(?:cuanto tengo|cual es (?:el|mi) saldo|que saldo tengo)\b/;
+  const matches = input.catalogos.cuentas.filter(({ nombre, tipo }) =>
+    (debt.test(question)
+      ? tipo === "tarjeta_credito"
+      : balance.test(question)) &&
+    ` ${question} `.includes(` ${labelWords(nombre)} `)
+  ).sort((a, b) => b.nombre.length - a.nombre.length);
+  const [first, second] = matches;
+  if (first && first.nombre.length !== second?.nombre.length) {
+    return { cuenta_id: first.id };
+  }
+  if (
+    /^(?:cuanto debo|cuanta deuda tengo) en mis tarjetas(?: de credito)?$/.test(
+      question,
+    )
+  ) {
+    return { solo_tarjetas: true };
+  }
+  return null;
+}
+
+export function namedBudgetQuestion(question: string) {
+  const words = labelWords(question);
+  const explicit =
+    /^(?:cuant[oa]s?\b|como\b|cual\b|que\b|muestrame\b|ver\b).*?\bpresupuesto\s+(?:llamado\s+)?(.+)$/
+      .exec(words);
+  const implied =
+    /^cuanto (?:he consumido|consumi|he usado|use) (?:de|en) (.+) y cuanto (?:me )?queda$/
+      .exec(words);
+  const candidate = explicit?.[1] ?? implied?.[1];
+  if (!candidate) return null;
+  const name = candidate.replace(/\s+y cuanto (?:me )?queda$/, "").replace(
+    /\s+(?:(este mes|mes pasado|este ano|esta semana)|(?:en|durante) (este mes|el mes pasado|este ano|esta semana))$/,
+    "",
+  ).trim();
+  return name && name !== "mensual" && name.length <= 100 ? name : null;
+}
+
+export function expectedPaymentQuestion(question: string) {
+  const match =
+    /^(?:marca(?:r|me)?\s+(?:como\s+)?(?:pagad[oa]|resuelt[oa])\s+|(?:confirma|resuelve)(?:\s+el)?\s+pago\s+esperado\s+(?:de\s+)?)(?:(?:mi|el|la)\s+)?(.+)$/
+      .exec(labelWords(question));
+  if (!match) return null;
+  const text = match[1].replace(/\s+(?:de\s+)?este mes$/, "").trim();
+  return text && text.length <= 100
+    ? { texto: text, esteMes: /\beste mes$/.test(match[1]) }
+    : null;
+}
+
 const allowedKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
   Object.keys(value).every((key) => keys.includes(key));
 
@@ -281,27 +333,35 @@ const tools = {
   saldos: {
     description:
       "Consulta dinero disponible total por moneda, cuentas, tarjetas y patrimonio.",
-    properties: coin,
+    properties: {
+      ...coin,
+      cuenta_id: string,
+      solo_tarjetas: { type: "BOOLEAN" },
+    },
     required: [],
   },
   proximos_pagos: {
     description: "Consulta pagos esperados, vencimientos y cuotas próximos.",
-    properties: { dias: int(90) },
+    properties: { dias: int(90), periodo: periodSchema, texto: string },
     required: ["dias"],
   },
   metas: {
     description: "Consulta las metas de ahorro y su avance.",
-    properties: { estado: enumeration(goalStates) },
+    properties: { estado: enumeration(goalStates), texto: string },
     required: [],
   },
   presupuestos: {
     description: "Consulta el uso de los presupuestos.",
-    properties: { periodo: periodSchema },
+    properties: {
+      periodo: periodSchema,
+      texto: string,
+      finalizados: { type: "BOOLEAN" },
+    },
     required: [],
   },
   deudas: {
     description: "Consulta las deudas del usuario.",
-    properties: { direccion: enumeration(debtDirections) },
+    properties: { direccion: enumeration(debtDirections), texto: string },
     required: [],
   },
   flujo: {
@@ -404,6 +464,8 @@ export function parseCall(
     tipo: () => includes(movementTypes, args.tipo),
     limite: () => integer(args.limite, 1, 20),
     dias: () => integer(args.dias, 1, 90),
+    solo_tarjetas: () => typeof args.solo_tarjetas === "boolean",
+    finalizados: () => typeof args.finalizados === "boolean",
     estado: () => includes(goalStates, args.estado),
     direccion: () => includes(debtDirections, args.direccion),
     tema: () => text(args.tema, 120),

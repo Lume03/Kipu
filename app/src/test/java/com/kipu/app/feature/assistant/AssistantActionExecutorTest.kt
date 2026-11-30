@@ -287,7 +287,7 @@ class AssistantActionExecutorTest {
         every { parser.joinSpokenNumbers(phrase) } returns phrase
         coEvery { drafts.loadContext(owner) } returns context
         every { interpretation.mergeMovementSuggestions(phrase, phrase, context, emptyList(), Currency.PEN,
-            emptyList(), any()) } returnsMany listOf(listOf(draft.copy(categoryId = null)), listOf(draft))
+            emptyList(), any(), keepIncomplete = true) } returnsMany listOf(listOf(draft.copy(categoryId = null)), listOf(draft))
         coEvery { drafts.save(owner, listOf(draft), false, MovementSource.TEXT) } returns listOf("movement")
         val raw = agentJson.decodeFromString<JsonObject>(
             """{"tipo":"propuesta_accion","accion":"movimientos","resumen":"Confirmar","movimientos":[]}"""
@@ -299,12 +299,43 @@ class AssistantActionExecutorTest {
         coVerify(exactly = 1) { drafts.save(owner, listOf(draft), false, MovementSource.TEXT) }
     }
 
+    @Test fun previewsAndSavesTheSameCategoryWithAndWithoutAnExplicitChoice() = runTest {
+        val today = LocalDate.of(2026, 11, 30)
+        val account = DraftAccount("cash", "QA IA BBVA", Currency.PEN)
+        val context = MovementDraftContext(today, listOf(
+            DraftCategory("transport", "Transporte", MovementType.EXPENSE),
+            DraftCategory("grocery", "Supermercados", MovementType.EXPENSE),
+        ), listOf(account))
+        val draft = MovementDraft(amountMinor = 453, categoryId = "grocery", accountId = account.id, date = today)
+        coEvery { drafts.loadContext(owner) } returns context
+        every { interpretation.mergeMovementSuggestions(any(), any(), context, listOf(account), Currency.PEN,
+            emptyList(), any(), keepIncomplete = true) } returns listOf(draft)
+        coEvery { drafts.save(owner, any(), false, MovementSource.TEXT) } returns listOf("movement")
+        val raw = agentJson.decodeFromString<JsonObject>(
+            """{"tipo":"propuesta_accion","accion":"movimientos","resumen":"Confirmar",
+                "movimientos":[{"tipo":"gasto","monto":4.53,"categoria":"Transporte"}]}"""
+        )
+        val action = (raw.toBlock(emptyMap()) as AssistantBlock.Proposal).action as AssistantAction.Creation
+        for ((phrase, category, id) in listOf(
+            Triple("Gasté 4.53 en Metro, categoría Transporte", "Transporte", "transport"),
+            Triple("Gasté 4.53 en Metro", "Supermercados", "grocery"),
+        )) {
+            val preview = requireNotNull(executor.prepareCreation(owner, action, phrase))
+            assertEquals(category, preview.payload.movimientos?.single()?.categoria)
+            val reviewed = AssistantAction.Creation(action.kind, action.payload, preview)
+            assertEquals(AssistantActionResult.Done, executor.confirm(owner, reviewed, phrase, operation, null))
+            coVerify(exactly = 1) { drafts.save(owner, listOf(draft.copy(categoryId = id)), false, MovementSource.TEXT) }
+        }
+    }
+
     @Test fun fillsTheBudgetCategoryAndNamedSubscriptionFromTheLocalCatalog() = runTest {
         mockkStatic(Uri::class)
         try {
             every { Uri.encode(any()) } answers { firstArg() }
-            val context = MovementDraftContext(LocalDate.of(2026, 11, 30), emptyList(),
-                listOf(DraftAccount("bcp", "Cuenta BCP", Currency.PEN)),
+            val context = MovementDraftContext(LocalDate.of(2026, 11, 30), listOf(
+                DraftCategory("telecom", "Telecomunicaciones e internet", MovementType.EXPENSE),
+                DraftCategory("shopping", "Compras", MovementType.EXPENSE),
+            ), listOf(DraftAccount("bcp", "Cuenta BCP", Currency.PEN), DraftAccount("visa", "QA IA Visa", Currency.PEN, isCredit = true)),
                 resolveMerchant = { name, _ ->
                     if ("netflix" in name.lowercase()) com.kipu.app.feature.movements.domain.DraftMerchant("netflix", "Netflix", null)
                     else null
@@ -314,13 +345,23 @@ class AssistantActionExecutorTest {
             val forwarded = mutableListOf<com.kipu.app.core.navigation.ActionDraft>()
             every { handoff.put(capture(forwarded), owner) } returns "fixture"
             val budget = creation("presupuesto", """{"limite":200,"periodo":"mensual","categorias":[]}""")
-            val subscription = creation("suscripcion", """{"comercio":"Netflix","monto":30,"frecuencia":"mensual"}""")
-            executor.editRoute(owner, budget, "Crea presupuesto de 200 para comida mensual")
-            executor.editRoute(owner, subscription, "Crea una suscripción QA Netflix de 30 soles al mes con Cuenta BCP")
-            assertEquals(listOf("food"), (forwarded[0] as ActionProposal.Budget).categoryIds)
+            val subscription = creation("suscripcion", """{"comercio_dicho":"QA IA Internet","categoria":"Telecomunicaciones e internet","monto":30,"frecuencia":"mensual"}""")
+            val purchase = creation("compra_en_cuotas", """{"producto":"Audífonos","monto":24.68,"cuotas":6}""")
+            executor.editRoute(owner, budget, "Crea un presupuesto mensual de 200 soles para comida llamado QA IA Comida")
+            executor.editRoute(owner, subscription, "Registra una recurrencia mensual QA IA Internet de 30 soles con Cuenta BCP")
+            executor.editRoute(owner, purchase,
+                "Compré QA IA Audífonos por 24.68 soles hoy con QA IA Visa en 6 cuotas sin intereses categoría Compras con nota QA IA Audífonos")
+            val budgetDraft = forwarded[0] as ActionProposal.Budget
+            assertEquals(listOf("food"), budgetDraft.categoryIds)
+            assertEquals("QA IA Comida", budgetDraft.name)
             val recurrence = forwarded[1] as ActionProposal.Subscription
-            assertEquals("QA Netflix", recurrence.concept)
+            assertEquals("QA IA Internet", recurrence.concept)
+            assertEquals("telecom", recurrence.categoryId)
             assertEquals("bcp", recurrence.accountId)
+            val purchaseDraft = forwarded[2] as ActionProposal.CreditInstallmentPurchase
+            assertEquals("QA IA Audífonos", purchaseDraft.note)
+            assertEquals("shopping", purchaseDraft.categoryId)
+            assertEquals("visa", purchaseDraft.cardId)
         } finally {
             unmockkStatic(Uri::class)
         }
