@@ -58,6 +58,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 enum class TextMovementError { UNRECOGNIZED, LOAD_FAILED, SAVE_FAILED }
 
 internal data class TextMovementState(
+    val assistantProposalId: String? = null,
     val phrase: String = "",
     val captureSource: MovementSource = MovementSource.TEXT,
     val drafts: List<MovementDraft> = emptyList(),
@@ -259,9 +260,33 @@ class TextMovementViewModel @Inject constructor(
 
     fun discard() {
         if (_state.value.busy) return
+        interpreting?.cancel()
         discovering?.cancel()
         reviewOwner = null
         _state.value = TextMovementState()
+    }
+
+    internal fun openAssistantBatch(reference: String) {
+        val user = owner ?: return
+        val batch = actionDraftHandoff.take(reference, user) as? com.kipu.app.feature.movements.domain.AssistantMovementBatch ?: return
+        interpreting?.cancel()
+        discovering?.cancel()
+        reviewOwner = user
+        _state.value = TextMovementState(phrase = batch.phrase, drafts = batch.drafts, assistantProposalId = batch.proposalId)
+        interpreting = viewModelScope.launch {
+            try {
+                val context = store.loadContext(user)
+                if (owner == user && _state.value.assistantProposalId == batch.proposalId) {
+                    _state.update { it.copy(context = context) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (owner == user && _state.value.assistantProposalId == batch.proposalId) {
+                    _state.update { it.copy(error = TextMovementError.LOAD_FAILED) }
+                }
+            }
+        }
     }
 
     internal fun handOffAction(action: ActionProposal.Draft): String? {
@@ -752,7 +777,8 @@ class TextMovementViewModel @Inject constructor(
                 }
                 check(owner == user)
                 _state.update { it.copy(drafts = drafts) }
-                val ids = store.save(user, drafts, allowDuplicate, current.captureSource)
+                val ids = store.save(user, drafts, allowDuplicate, current.captureSource, current.assistantProposalId)
+                check(ids.isNotEmpty())
                 if (user != owner) return@launch
                 deferredPublishes.forEach { (draftIndex, candidate) ->
                     val movementId = ids.getOrNull(draftIndex) ?: return@forEach

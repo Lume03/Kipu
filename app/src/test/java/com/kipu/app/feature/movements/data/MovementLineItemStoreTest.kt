@@ -1,0 +1,121 @@
+package com.kipu.app.feature.movements.data
+
+import android.app.Application
+import androidx.room.Room
+import com.kipu.app.core.database.KipuDatabase
+import com.kipu.app.core.session.SessionCoordinatorImpl
+import com.kipu.app.feature.assistant.data.AssistantConversation
+import com.kipu.app.feature.assistant.data.AssistantMessageEntity
+import com.kipu.app.feature.assistant.presentation.AssistantProposalState
+import com.kipu.app.feature.assistant.presentation.proposalState
+import com.kipu.app.feature.movements.data.local.TransactionEntity
+import com.kipu.app.feature.movements.data.remote.MovementApi
+import com.kipu.app.feature.movements.data.remote.MovementApiResponse
+import com.kipu.app.feature.movements.data.remote.RemoteMovementLineItem
+import com.kipu.app.feature.movements.data.remote.ReplaceMovementLineItemsResponse
+import com.kipu.app.feature.movements.data.sync.MovementSyncScheduler
+import com.kipu.app.feature.movements.domain.model.MovementLineItem
+import com.kipu.app.feature.movements.presentation.MovementLineItemInput
+import io.mockk.*
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [28])
+class MovementLineItemStoreTest {
+    private val owner = "owner"
+    private val transaction = TransactionEntity("expense", owner, "EXPENSE", 1200, "PEN", occurredAt = 1)
+    private val lines = listOf(MovementLineItem("Café", 0.125, 1300), MovementLineItem("Descuento", 1.0, -100))
+
+    @Test fun editsRemainAvailableUntilSavedAndAReopenedProposalCannotRegisterAgain() = runBlocking {
+        val db = database()
+        try {
+            val scheduler = mockk<MovementSyncScheduler>(relaxed = true)
+            val store = MovementLineItemStore(db, session(), mockk(), scheduler)
+            val history = db.assistantHistoryDao()
+            history.insert(AssistantConversation("chat", owner, "Boleta", 1, 1, "movimientos"))
+            history.insert(AssistantMessageEntity("proposal", "chat", "asistente", "", "[]", "[]", 1, "ready"))
+
+            assertEquals(null, store.register<String?>(owner, "proposal", null, save = { null }) { emptyList() })
+            assertEquals(AssistantProposalState.Idle, history.open(owner, "chat").first().single().proposalState(false))
+
+            val invalid = lines + MovementLineItem("", 1.0, 1)
+            val failed = runCatching {
+                store.register(owner, "proposal", false, save = {
+                    db.movementDao().insertTransaction(transaction)
+                    true
+                }) { listOf(transaction.id to invalid) }
+            }
+            assertTrue(failed.isFailure)
+            assertNull(db.movementDao().getTransactionById(owner, transaction.id))
+            assertTrue(history.isActionReady(owner, "proposal"))
+
+            assertTrue(store.register(owner, "proposal", false, save = {
+                db.movementDao().insertTransaction(transaction)
+                true
+            }) { listOf(transaction.id to lines) })
+            assertEquals(AssistantProposalState.Registered(transaction.id),
+                history.open(owner, "chat").first().single().proposalState(false))
+
+            assertFalse(store.register(owner, "proposal", false, save = {
+                fail("A settled proposal must not reach the register use case")
+                true
+            }) { emptyList() })
+            assertEquals(lines, store.observe(owner, transaction.id).first())
+            verify(exactly = 1) { scheduler.scheduleSync(owner) }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun waitsForParentAndReconcilesWithTheRemoteSnapshot() = runBlocking {
+        val db = database()
+        try {
+            val api = mockk<MovementApi>()
+            val store = MovementLineItemStore(db, session(), api, mockk(relaxed = true))
+            store.register(owner, null, false, save = {
+                db.movementDao().insertTransaction(transaction.copy(syncStatus = "PENDING"))
+                true
+            }) { listOf(transaction.id to lines) }
+            val command = requireNotNull(db.movementLineItemDao().command(owner, transaction.id))
+            assertFalse(store.push(owner))
+            store.refresh(owner, transaction.id)
+            coVerify(exactly = 0) { api.replaceLineItems(any(), any(), any(), any()); api.fetchLineItems(any(), any()) }
+
+            db.movementDao().updateTransactionSyncStatus(owner, transaction.id, "SYNCED")
+            val payload = lines.mapIndexed { i, it -> RemoteMovementLineItem(i, it.description, it.quantity, it.amountMinor, "PEN") }
+            coEvery { api.replaceLineItems(owner, transaction.id, command.requestId, payload) } returns
+                MovementApiResponse.Success(ReplaceMovementLineItemsResponse("DUPLICATE"))
+            assertTrue(store.push(owner))
+            assertNull(db.movementLineItemDao().command(owner, transaction.id))
+            coVerify(exactly = 1) { api.replaceLineItems(owner, transaction.id, command.requestId, payload) }
+
+            val updated = payload.first().copy(amountMinor = 1200)
+            coEvery { api.fetchLineItems(owner, transaction.id) } returns MovementApiResponse.Success(listOf(updated))
+            store.refresh(owner, transaction.id)
+            assertEquals(listOf(updated.item), store.observe(owner, transaction.id).first())
+            assertTrue(store.observe("other", transaction.id).first().isEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun editorRoundTripsDiscountsAndRejectsInvalidAmounts() {
+        lines.forEach { assertEquals(it, MovementLineItemInput.from(it).toItem()) }
+        assertEquals(125, MovementLineItemInput("Pan", "0,125", "1,25").toItem()?.amountMinor?.toInt())
+        assertNull(MovementLineItemInput("Pan", "1", "1,259").toItem())
+        assertNull(MovementLineItemInput("Pan", "0", "1,25").toItem())
+    }
+
+    private fun database() = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), KipuDatabase::class.java).build()
+    private suspend fun session() = SessionCoordinatorImpl().apply {
+        setActiveOwner(owner)
+        resolveLocalProtection(owner, isLocked = false)
+    }
+}

@@ -4,6 +4,8 @@ import com.kipu.app.core.network.AuthenticatedSessionProvider
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.header
+import io.ktor.client.request.get
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
@@ -15,6 +17,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import com.kipu.app.feature.movements.domain.model.MovementLineItem
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,6 +28,20 @@ sealed interface MovementApiResponse<out T> {
     data class Error(val statusCode: Int, val message: String?) : MovementApiResponse<Nothing>
     data class NetworkFailure(val exception: Throwable) : MovementApiResponse<Nothing>
 }
+
+@Serializable
+data class RemoteMovementLineItem(
+    val position: Int,
+    val description: String,
+    val quantity: Double,
+    @SerialName("amount_minor") val amountMinor: Long,
+    val currency: String,
+) {
+    val item: MovementLineItem get() = MovementLineItem(description, quantity, amountMinor)
+}
+
+@Serializable
+data class ReplaceMovementLineItemsResponse(val status: String)
 
 @Singleton
 class MovementApi @Inject constructor(
@@ -34,6 +53,47 @@ class MovementApi @Inject constructor(
         val session = sessionProvider.currentSession() ?: sessionProvider.refreshSession() ?: return null
         if (expectedOwner != null && session.userId.toString() != expectedOwner) return null
         return "Bearer ${session.accessToken}"
+    }
+
+    suspend fun replaceLineItems(
+        owner: String, transactionId: String, requestId: String, items: List<RemoteMovementLineItem>,
+    ): MovementApiResponse<ReplaceMovementLineItemsResponse> = lineItemsRequest(owner) { auth ->
+        httpClient.post("rest/v1/rpc/replace_movement_line_items") {
+            contentType(ContentType.Application.Json)
+            header(HttpHeaders.Authorization, auth)
+            setBody(buildJsonObject {
+                put("p_movement_id", transactionId)
+                put("p_request_id", requestId)
+                put("p_items", commandJson.encodeToJsonElement(items))
+            })
+        }
+    }
+
+    suspend fun fetchLineItems(owner: String, transactionId: String): MovementApiResponse<List<RemoteMovementLineItem>> =
+        lineItemsRequest(owner) { auth ->
+            httpClient.get("rest/v1/movement_line_items") {
+                header(HttpHeaders.Authorization, auth)
+                parameter("select", "position,description,quantity,amount_minor,currency")
+                parameter("owner_id", "eq.$owner")
+                parameter("transaction_id", "eq.$transactionId")
+                parameter("order", "position.asc")
+                parameter("limit", MovementLineItem.MAX_ITEMS)
+            }
+        }
+
+    private suspend inline fun <reified T> lineItemsRequest(
+        owner: String, request: (String) -> io.ktor.client.statement.HttpResponse,
+    ): MovementApiResponse<T> {
+        return try {
+            val auth = getAuthHeader(owner) ?: return MovementApiResponse.Error(401, "No active session")
+            val response = request(auth)
+            if (response.status == HttpStatusCode.OK) MovementApiResponse.Success(response.body<T>())
+            else MovementApiResponse.Error(response.status.value, response.body<String>())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            MovementApiResponse.NetworkFailure(failure)
+        }
     }
 
     suspend fun registerTransaction(

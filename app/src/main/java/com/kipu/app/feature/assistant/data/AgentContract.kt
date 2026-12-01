@@ -1,5 +1,7 @@
 package com.kipu.app.feature.assistant.data
 
+import com.kipu.app.feature.movements.domain.model.MovementLineItem
+
 import com.kipu.app.feature.movements.data.ActionAiResponse
 import com.kipu.app.core.finance.domain.model.Currency
 import kotlinx.serialization.SerialName
@@ -194,6 +196,7 @@ internal data class CreationPreview(
     val movementCategoryIds: List<String?>? = null,
     val missingMovementField: String? = null,
     val avatar: AssistantAvatar? = null,
+    val guidance: ProposalGuidance? = null,
 )
 
 enum class CreationKind(val wireName: String) {
@@ -228,7 +231,15 @@ internal fun JsonObject.toBlock(results: Map<String, ToolSnapshot>): AssistantBl
 }.getOrNull()
 
 @Serializable
-internal data class ReceiptDetails(val moneda: Currency, val medio_pago: String? = null)
+internal data class ReceiptDetails(
+    val moneda: Currency,
+    val medio_pago: String? = null,
+    val items: List<MovementLineItem> = emptyList(),
+) {
+    init {
+        require(items.size <= MovementLineItem.MAX_ITEMS && items.all { it.isValid })
+    }
+}
 
 private fun JsonObject.proposal(): AssistantAction? = when (val action = string("accion")) {
     "anular_movimiento" -> decode<AssistantAction.VoidMovement>()

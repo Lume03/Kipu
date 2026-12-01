@@ -1,5 +1,8 @@
 package com.kipu.app.feature.movements.presentation
 
+import com.kipu.app.feature.movements.data.MovementLineItemStore
+import com.kipu.app.feature.movements.domain.model.MovementLineItem
+
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -158,6 +161,7 @@ class MovementHistoryViewModel @Inject constructor(
     private val refundRepository: MovementRefundRepository? = null,
     private val syncScheduler: com.kipu.app.feature.movements.data.sync.MovementSyncScheduler? = null,
     private val displayPreferences: com.kipu.app.feature.movements.data.MovementDisplayPreferences? = null,
+    private val movementLineItems: MovementLineItemStore? = null,
 ) : ViewModel() {
 
     private val deleteState = MutableStateFlow(MovementDeleteState())
@@ -531,6 +535,19 @@ class MovementHistoryViewModel @Inject constructor(
                     if (it.key == request.key) it.copy(loadingMore = false, loadMoreError = error.message ?: "No se pudo cargar más movimientos") else it
                 }
             }
+        }
+    }
+
+    internal fun observeLineItems(owner: String, id: String) =
+        movementLineItems?.observe(owner, id) ?: flowOf(emptyList<MovementLineItem>())
+
+    internal suspend fun refreshLineItems(owner: String, id: String) {
+        try {
+            movementLineItems?.refresh(owner, id)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The details sheet still shows the last local snapshot.
         }
     }
 

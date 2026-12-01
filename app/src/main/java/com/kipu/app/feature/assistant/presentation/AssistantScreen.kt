@@ -1,5 +1,7 @@
 package com.kipu.app.feature.assistant.presentation
 
+import com.kipu.app.feature.assistant.data.FollowUpField
+
 import android.content.res.Configuration
 import kotlinx.coroutines.flow.first
 
@@ -221,7 +223,8 @@ internal fun AssistantRoute(
         onSend = {
             val text = input.text
             val image = receipt
-            if ((image != null || text.isNotBlank()) && blocker == null && !state.sending && !preparingReceipt) {
+            val merchantAnswer = image == null && state.activeFollowUp?.second?.field == FollowUpField.MERCHANT
+            if ((image != null || text.isNotBlank()) && (blocker == null || merchantAnswer) && !state.sending && !preparingReceipt) {
                 if (image != null) viewModel.sendReceipt(text, image) else viewModel.sendText(text)
                 // Keep the draft when validation rejected it, so nothing typed is lost.
                 if (viewModel.state.value.sending) {
@@ -243,6 +246,7 @@ internal fun AssistantRoute(
         onRetry = viewModel::retry,
         onConfirm = viewModel::confirmAction,
         onEdit = viewModel::editAction,
+        onProposalAnswer = viewModel::answerProposal,
         onNewConversation = {
             viewModel.newConversation()
             input = TextFieldValue()
@@ -275,6 +279,7 @@ private fun AssistantScreen(
     onRetry: () -> Unit,
     onConfirm: (AssistantProposalId) -> Unit,
     onEdit: (AssistantProposalId) -> Unit,
+    onProposalAnswer: (AssistantProposalId, String) -> Unit,
     onNewConversation: () -> Unit,
     onOpenConversation: (String) -> Unit,
     onDeleteConversation: (String) -> Unit,
@@ -291,6 +296,7 @@ private fun AssistantScreen(
     val reducedMotion = rememberReducedMotionEnabled()
     val showEmpty = state.messages.isEmpty() && state.conversationId == null && !state.sending
     val canInteract = blocker == null && !state.sending
+    val merchantAnswer = !hasReceipt && state.activeFollowUp?.second?.field == FollowUpField.MERCHANT
     val last = state.messages.lastOrNull()
     val failedTurn = last?.role == AssistantRole.USER && last.status == AssistantMessageStatus.FAILED && !state.sending
     val failedReceipt = failedTurn && isReceiptMessage(last.text, stringResource(R.string.assistant_receipt_attached))
@@ -377,11 +383,12 @@ private fun AssistantScreen(
                         value = input,
                         onValueChange = onInput,
                         focus = inputFocus,
-                        canSend = canInteract && !preparingReceipt && (input.text.isNotBlank() || hasReceipt),
+                        canSend = (canInteract || merchantAnswer && !state.sending) && !preparingReceipt && (input.text.isNotBlank() || hasReceipt),
                         canDictate = !state.sending,
                         onSend = onSend,
                         onMic = { dictating = true },
                         attachment = attachment,
+                        merchantAnswer = merchantAnswer,
                     )
                     Text(
                         stringResource(R.string.assistant_disclaimer),
@@ -430,6 +437,8 @@ private fun AssistantScreen(
                             onFollowUp = onFollowUp,
                             onConfirm = onConfirm,
                             onEdit = onEdit,
+                            activeFollowUp = state.activeFollowUp?.first,
+                            onProposalAnswer = onProposalAnswer,
                         )
                     }
                 }
@@ -651,6 +660,8 @@ private fun AssistantMessageView(
     onFollowUp: (String) -> Unit,
     onConfirm: (AssistantProposalId) -> Unit,
     onEdit: (AssistantProposalId) -> Unit,
+    activeFollowUp: AssistantProposalId?,
+    onProposalAnswer: (AssistantProposalId, String) -> Unit,
 ) {
     // Saved per item, so a reply scrolled away and back does not animate twice.
     var entered by rememberSaveable(message.id) { mutableStateOf(!animateEntrance) }
@@ -680,6 +691,8 @@ private fun AssistantMessageView(
                     onSuggestion = onFollowUp,
                     onConfirm = { onConfirm(id) },
                     onEdit = { onEdit(id) },
+                    canAnswer = enabled && activeFollowUp == id,
+                    onProposalAnswer = { onProposalAnswer(id, it) },
                 )
             }
         }
@@ -824,6 +837,7 @@ private fun InputBar(
     onSend: () -> Unit,
     onMic: () -> Unit,
     attachment: @Composable () -> Unit,
+    merchantAnswer: Boolean,
 ) {
     val colors = rememberCalmEmeraldColors()
     val label = stringResource(R.string.assistant_input_label)
@@ -854,7 +868,8 @@ private fun InputBar(
                         Box {
                             if (value.text.isEmpty()) {
                                 Text(
-                                    stringResource(R.string.assistant_input_hint), style = style, color = colors.secondaryMuted,
+                                    stringResource(if (merchantAnswer) R.string.assistant_follow_up_merchant_hint else R.string.assistant_input_hint),
+                                    style = style, color = colors.secondaryMuted,
                                     modifier = Modifier.clearAndSetSemantics { },
                                 )
                             }

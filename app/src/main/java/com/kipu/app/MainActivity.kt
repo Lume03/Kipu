@@ -145,7 +145,7 @@ import kotlinx.coroutines.currentCoroutineContext
 class MainActivity : FragmentActivity() {
     private companion object {
         const val TEXT_MOVEMENT_ROUTE = "movements/write"
-        const val TEXT_MOVEMENT_PATTERN = "$TEXT_MOVEMENT_ROUTE?voice={voice}"
+        const val TEXT_MOVEMENT_PATTERN = "$TEXT_MOVEMENT_ROUTE?voice={voice}&draft={draft}"
     }
     @Inject lateinit var foregroundSync: com.kipu.app.core.sync.ForegroundSyncCoordinator
 
@@ -619,8 +619,18 @@ class MainActivity : FragmentActivity() {
                                 ) {
                                     composable(
                                         TEXT_MOVEMENT_PATTERN,
-                                        arguments = listOf(navArgument("voice") { type = NavType.BoolType; defaultValue = false }),
+                                        arguments = listOf(
+                                            navArgument("voice") { type = NavType.BoolType; defaultValue = false },
+                                            navArgument("draft") {
+                                                type = NavType.StringType
+                                                nullable = true
+                                                defaultValue = null
+                                            },
+                                        ),
                                     ) { entry ->
+                                        LaunchedEffect(entry) {
+                                            entry.arguments?.getString("draft")?.let(textMovementViewModel::openAssistantBatch)
+                                        }
                                         QuickMovementTextScreen(
                                             viewModel = textMovementViewModel,
                                             startWithVoice = entry.arguments?.getBoolean("voice") == true,

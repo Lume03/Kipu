@@ -275,6 +275,9 @@ fun QuickMovementBottomSheet(
                 viewModel.onMerchantCleared()
             },
             onNoteChanged = viewModel::onNoteChanged,
+            onAddLineItem = viewModel::onAddLineItem,
+            onChangeLineItem = viewModel::onChangeLineItem,
+            onRemoveLineItem = viewModel::onRemoveLineItem,
             onOpenDatePicker = { showDatePicker = true },
             onToggleMoreDetails = viewModel::onToggleMoreDetails,
             onRegisterRecurrenceChanged = viewModel::onRegisterRecurrenceChanged,
@@ -405,6 +408,9 @@ fun QuickMovementContent(
     onRecurrenceConfigChanged: (QuickRecurrenceConfig) -> Unit = {},
     onOpenRecurrenceForm: (() -> Unit)? = null,
     onApplicationSelected: (String?) -> Unit = {},
+    onAddLineItem: () -> Unit = {},
+    onChangeLineItem: (Int, MovementLineItemInput) -> Unit = { _, _ -> },
+    onRemoveLineItem: (Int) -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
     val emeraldColors = rememberCalmEmeraldColors()
@@ -417,7 +423,7 @@ fun QuickMovementContent(
     var sourceAccountPickerCurrency by remember { mutableStateOf<String?>(null) }
     var showOptionalFields by rememberSaveable {
         mutableStateOf(uiState.registerRecurrenceAfterSave || uiState.selectedApplicationId != null ||
-            uiState.merchantName.isNotBlank() || uiState.note.isNotBlank())
+            uiState.hasAssistantReceipt || uiState.merchantName.isNotBlank() || uiState.note.isNotBlank())
     }
     val offline = rememberNetworkOffline()
     val balanceMasked = LocalBalanceMasked.current
@@ -987,6 +993,13 @@ fun QuickMovementContent(
                 )
             }
 
+            if (uiState.hasAssistantReceipt) {
+                MovementLineItemsEditor(
+                    uiState.lineItems, com.kipu.app.core.finance.domain.MoneyInputParser.parseMinorUnits(uiState.amountText), uiState.currency,
+                    uiState.lineItemsError, onAddLineItem, onChangeLineItem, onRemoveLineItem,
+                )
+            }
+
             val addedOptions = listOfNotNull(
                 uiState.merchantName.takeIf { showExpenseOptions && it.isNotBlank() },
                 "Nota".takeIf { showNote && uiState.note.isNotBlank() },
@@ -1083,7 +1096,7 @@ fun QuickMovementContent(
                                 .testTag("input_note"),
                         )
                     }
-                    if (!uiState.requiresCreditCard) CalmEmeraldSelectionRow(
+                    if (!uiState.requiresCreditCard && uiState.assistantProposalId == null) CalmEmeraldSelectionRow(
                         icon = Icons.Default.Link,
                         iconContainer = emeraldColors.transferBg,
                         iconTint = emeraldColors.transferBlue,

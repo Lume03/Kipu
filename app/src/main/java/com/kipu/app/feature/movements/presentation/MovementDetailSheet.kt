@@ -74,6 +74,7 @@ fun MovementDetailSheet(
     onVoidRejectedRefund: () -> Unit = {},
     recurrenceName: String? = null,
     onOpenRecurrence: () -> Unit = {},
+    lineItems: List<com.kipu.app.feature.movements.domain.model.MovementLineItem> = emptyList(),
 ) {
     val emeraldColors = rememberCalmEmeraldColors()
     val reducedMotion = rememberReducedMotionEnabled()
@@ -586,6 +587,10 @@ fun MovementDetailSheet(
                         },
                         iconColor = emeraldColors.secondaryMuted,
                     )
+
+                    if (lineItems.isNotEmpty()) {
+                        MovementLineItemsTable(lineItems, tx.currency, initiallyExpanded = false)
+                    }
 
                     tx.note?.takeIf(String::isNotBlank)?.let { noteText ->
                         HorizontalDivider(color = emeraldColors.borderSubtle, thickness = 0.8.dp)

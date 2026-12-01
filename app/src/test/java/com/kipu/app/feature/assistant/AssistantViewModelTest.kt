@@ -16,11 +16,80 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.encodeToJsonElement
 import org.junit.Assert.*
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AssistantViewModelTest {
+    @Test fun guidedReceiptContinuesLocallyAcrossHistoryReopen() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val owner = "owner"
+            val chat = AssistantConversation("chat", owner, "Boleta", 1, System.currentTimeMillis(), "movimientos")
+            val session = mockk<SessionCoordinator> {
+                every { localAccess } returns MutableStateFlow(LocalAccess.Available(owner, RemoteSession.Absent))
+            }
+            val history = mockk<AssistantHistory>()
+            val actions = mockk<AssistantActionExecutor>()
+            val agent = mockk<KipuAgentSession> {
+                every { observeConsent(owner) } returns flowOf(true)
+                coEvery { quota(owner) } returns QuotaCheck(AssistantQuota(20, 20))
+            }
+            val raw = agentJson.decodeFromString<JsonObject>(
+                """{"tipo":"propuesta_accion","accion":"movimientos","resumen":"Boleta",
+                    "movimientos":[{"tipo":"gasto","monto":30}],
+                    "boleta":{"moneda":"PEN","items":[{"description":"Pan","quantity":2,"amount_minor":3000}]}}"""
+            )
+            val creation = (raw.toBlock(emptyMap()) as AssistantBlock.Proposal).action as AssistantAction.Creation
+            val guidance = ProposalGuidance("Boleta adjunta", question = ProposalQuestion(
+                FollowUpField.ACCOUNT, 0, listOf(FollowUpOption("cash", "Efectivo")),
+            ))
+            val preview = CreationPreview(creation.payload, missingMovementField = "ACCOUNT", guidance = guidance)
+            val first = AssistantMessageEntity("receipt", chat.id, "asistente", "", agentJson.encodeToString(listOf(
+                JsonObject(raw + ("borrador_local" to agentJson.encodeToJsonElement(preview))),
+            )), "[]", 1, "ready")
+            val records = MutableStateFlow(listOf(first))
+            every { history.list(owner) } returns flowOf(listOf(chat))
+            every { history.open(owner, chat.id) } returns records
+            coEvery { history.get(owner, chat.id) } returns chat
+            coEvery { history.followProposal(owner, any(), any(), any()) } coAnswers {
+                records.value = records.value.map {
+                    if (it.id == secondArg<String>()) it.copy(status = "action_followed") else it
+                } + thirdArg<AssistantMessageEntity>() + arg<AssistantMessageEntity>(3)
+                true
+            }
+            coEvery { actions.prepareCreation(owner, any(), "Boleta adjunta", any()) } coAnswers {
+                val answer = arg<ProposalGuidance>(3)
+                val question = ProposalQuestion(FollowUpField.MERCHANT, 0).takeIf { answer.answers.size == 1 }
+                CreationPreview(creation.payload, missingMovementField = "MERCHANT".takeIf { question != null },
+                    guidance = answer.copy(question = question))
+            }
+            val vm = AssistantViewModel(SavedStateHandle(), mockk(), session, agent, history, actions)
+            runCurrent()
+            val questionId = AssistantProposalId(first.id, 0)
+            vm.answerProposal(questionId, "cash")
+            runCurrent()
+            assertEquals(AssistantProposalState.Followed, vm.state.value.proposals[questionId])
+            assertEquals(FollowUpField.MERCHANT, vm.state.value.activeFollowUp?.second?.field)
+
+            vm.newConversation()
+            vm.openConversation(chat.id)
+            runCurrent()
+            vm.sendText("Chifa Central")
+            runCurrent()
+            assertNull(vm.state.value.activeFollowUp)
+            assertEquals(listOf("Efectivo", "Chifa Central"), vm.state.value.messages.filter { it.role == AssistantRole.USER }.map { it.text })
+            val summary = (vm.state.value.messages.last().blocks.single() as AssistantBlock.Proposal).action
+                as AssistantAction.Creation
+            assertEquals(creation.receipt?.items, summary.receipt?.items)
+            assertEquals(listOf("cash", "Chifa Central"), summary.preview?.guidance?.answers?.map { it.value })
+            coVerify(exactly = 0) { agent.turn(any(), any(), any(), any(), any(), any()) }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
     @Test fun resumesRecentConversationAcrossEntryPointsAndStartsFreshOnDemand() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
@@ -103,7 +172,7 @@ class AssistantViewModelTest {
                 AssistantTurn.Answer(listOf(raw), listOf(snapshot), AssistantQuota(1, 20))
             val actions = mockk<AssistantActionExecutor>()
             coEvery { actions.prepareReview(owner, AssistantAction.VoidMovement("movement"), listOf(snapshot)) } returns reviewed
-            coEvery { actions.editRoute(owner, AssistantAction.VoidMovement("movement"), "Ver gastos") } returns
+            coEvery { actions.editRoute(owner, AssistantAction.VoidMovement("movement"), "Ver gastos", any()) } returns
                 AssistantActionResult.Navigate("movements/editor/movement")
             coEvery { actions.confirm(owner, AssistantAction.VoidMovement("movement"), "Ver gastos", any(), reviewed) } returns AssistantActionResult.Done
             val context = mockk<Context>()

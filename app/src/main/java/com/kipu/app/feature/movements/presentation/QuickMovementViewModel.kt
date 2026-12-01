@@ -1,5 +1,11 @@
 package com.kipu.app.feature.movements.presentation
 
+import com.kipu.app.feature.movements.data.MovementLineItemStore
+import com.kipu.app.feature.movements.domain.AssistantFinancialDraft
+import com.kipu.app.feature.movements.domain.PrefilledMovementDraft
+import com.kipu.app.feature.movements.domain.model.MovementLineItem
+import kotlinx.serialization.json.Json
+
 import com.kipu.app.feature.accounts.domain.usecase.PayCreditCard
 import com.kipu.app.feature.budgets.domain.BudgetCategoryLookup
 import com.kipu.app.feature.budgets.domain.BudgetConsumption
@@ -164,6 +170,10 @@ data class QuickMovementUiState(
     val creditPurchaseSimulation: InstallmentSimulation? = null,
     val creditPreviewError: String? = null,
     val creditReferenceLoading: Boolean = false,
+    val hasAssistantReceipt: Boolean = false,
+    val assistantProposalId: String? = null,
+    val lineItems: List<MovementLineItemInput> = emptyList(),
+    val lineItemsError: Boolean = false,
 )
 
 private data class CreditPreviewInput(
@@ -215,6 +225,7 @@ class QuickMovementViewModel @Inject constructor(
     private val setMerchantCategoryPreference: com.kipu.app.feature.categories.domain.usecase.SetMerchantCategoryPreference? = null,
     private val debtRepository: DebtRepository? = null,
     private val goalRepository: GoalRepository? = null,
+    private val movementLineItems: MovementLineItemStore? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(restoreActionDraft(restoreForm()))
@@ -542,7 +553,8 @@ class QuickMovementViewModel @Inject constructor(
     }
 
     fun onApplicationSelected(id: String?) {
-        if (_uiState.value.isSaving || _uiState.value.requiresCreditCard || _uiState.value.selectedApplicationId == id) return
+        if (_uiState.value.isSaving || _uiState.value.requiresCreditCard || _uiState.value.assistantProposalId != null ||
+            _uiState.value.selectedApplicationId == id) return
         _uiState.update { current -> current.copy(
             selectedApplicationId = id,
             selectedSourceCardId = if (id != null) null else current.selectedSourceCardId,
@@ -645,8 +657,9 @@ class QuickMovementViewModel @Inject constructor(
             return if (appliedTo == owner) state.copy(isFromActionDraft = true) else QuickMovementUiState()
         }
         val handoff = actionDraftHandoff.take(id.removePrefix("expense-"), owner)
-        val draft = handoff as? ActionProposal.Draft
-        val movement = handoff as? com.kipu.app.feature.movements.domain.PrefilledMovementDraft
+        val assistantDraft = handoff as? AssistantFinancialDraft
+        val draft = assistantDraft?.draft ?: handoff as? ActionProposal.Draft
+        val movement = handoff as? PrefilledMovementDraft
         val date = when (draft) {
             is ActionProposal.Transfer -> draft.date
             is ActionProposal.CreditInstallmentPurchase -> draft.date
@@ -662,6 +675,9 @@ class QuickMovementViewModel @Inject constructor(
             occurredAt = occurredAt ?: state.occurredAt,
             isDateManuallySelected = occurredAt != null,
             isFromActionDraft = true,
+            assistantProposalId = assistantDraft?.proposalId ?: movement?.assistantProposalId,
+            hasAssistantReceipt = movement?.hasReceipt == true,
+            lineItems = movement?.draft?.lineItems.orEmpty().map(MovementLineItemInput::from),
         )
         val prefill = when (draft) {
             is ActionProposal.Transfer -> base.copy(
@@ -755,6 +771,11 @@ class QuickMovementViewModel @Inject constructor(
             occurredAt = savedStateHandle["movement.occurredAt"] ?: System.currentTimeMillis(),
             isDateManuallySelected = savedStateHandle["movement.manualDate"] ?: false,
             note = savedStateHandle["movement.note"] ?: "",
+            hasAssistantReceipt = savedStateHandle["movement.hasAssistantReceipt"] ?: false,
+            assistantProposalId = savedStateHandle["movement.assistantProposalId"],
+            lineItems = savedStateHandle.get<String>("movement.lineItems")?.let {
+                runCatching { Json.decodeFromString<List<MovementLineItemInput>>(it) }.getOrNull()
+            }.orEmpty(),
             isMoreDetailsExpanded = savedStateHandle["movement.moreDetails"] ?: false,
             requiresCreditCard = savedStateHandle["movement.requiresCreditCard"] ?: false,
             isRecurringExpenseDraft = savedStateHandle["movement.isRecurringExpenseDraft"] ?: false,
@@ -790,6 +811,9 @@ class QuickMovementViewModel @Inject constructor(
         savedStateHandle["movement.occurredAt"] = state.occurredAt
         savedStateHandle["movement.manualDate"] = state.isDateManuallySelected
         savedStateHandle["movement.note"] = state.note
+        savedStateHandle["movement.hasAssistantReceipt"] = state.hasAssistantReceipt
+        savedStateHandle["movement.assistantProposalId"] = state.assistantProposalId
+        savedStateHandle["movement.lineItems"] = state.lineItems.takeIf { it.isNotEmpty() }?.let { Json.encodeToString(it) }
         savedStateHandle["movement.moreDetails"] = state.isMoreDetailsExpanded
         savedStateHandle["movement.requiresCreditCard"] = state.requiresCreditCard
         savedStateHandle["movement.isRecurringExpenseDraft"] = state.isRecurringExpenseDraft
@@ -1041,6 +1065,22 @@ class QuickMovementViewModel @Inject constructor(
         _uiState.update { it.copy(note = note) }
     }
 
+    fun onAddLineItem() = _uiState.update { state ->
+        if (state.lineItems.size >= MovementLineItem.MAX_ITEMS || state.isSaving) state
+        else state.copy(lineItems = state.lineItems + MovementLineItemInput(), lineItemsError = false)
+    }
+
+    fun onChangeLineItem(index: Int, item: MovementLineItemInput) = _uiState.update { state ->
+        if (state.isSaving) state
+        else state.copy(lineItems = state.lineItems.mapIndexed { position, current -> if (position == index) item else current },
+            lineItemsError = false)
+    }
+
+    fun onRemoveLineItem(index: Int) = _uiState.update { state ->
+        if (state.isSaving) state
+        else state.copy(lineItems = state.lineItems.filterIndexed { position, _ -> position != index }, lineItemsError = false)
+    }
+
     fun onToggleMoreDetails() {
         _uiState.update { it.copy(isMoreDetailsExpanded = !it.isMoreDetailsExpanded) }
     }
@@ -1123,6 +1163,10 @@ class QuickMovementViewModel @Inject constructor(
         refreshAutomaticTime()
         val state = _uiState.value
         if (state.isSaving) return
+        if (state.lineItems.any { it.toItem() == null }) {
+            _uiState.update { it.copy(lineItemsError = true) }
+            return
+        }
         if (receiptDraftId != null && (state.selectedSourceCardId != null ||
                 state.type == MovementType.TRANSFER || state.currency != "PEN")) {
             _uiState.update { it.copy(generalError = "El comprobante Yape registra un ingreso o gasto en soles en una cuenta, no una compra a crédito.") }
@@ -1204,8 +1248,11 @@ class QuickMovementViewModel @Inject constructor(
             }
             viewModelScope.launch {
                 val result = try {
-                    payCreditCard(CardId(state.selectedDestinationCardId), source.id,
-                        Money(amountMinor, Currency.valueOf(state.currency)), Instant.ofEpochMilli(state.occurredAt))
+                    val operation = com.kipu.app.core.finance.domain.model.OperationId.generate()
+                    saveAssistantCredit(userId, state, operation.value) {
+                        payCreditCard(CardId(state.selectedDestinationCardId), source.id,
+                            Money(amountMinor, Currency.valueOf(state.currency)), Instant.ofEpochMilli(state.occurredAt), operation)
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -1360,18 +1407,27 @@ class QuickMovementViewModel @Inject constructor(
             ?: "Compra con tarjeta"
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, generalError = null) }
-            confirmCreditPurchaseUseCase(
-                cardId = card.id,
-                operationId = confirmedOperationId,
-                amount = Money(amountMinor, card.currency),
-                merchant = merchant,
-                effectiveAt = Instant.ofEpochMilli(state.occurredAt),
-                installments = terms.installmentsCount,
-                terms = terms,
-                categoryId = requireNotNull(state.selectedCategoryId),
-                merchantId = state.selectedMerchantId,
-                note = state.note.takeIf(String::isNotBlank),
-            ).fold(
+            val result = try {
+                saveAssistantCredit(requireNotNull(purchaseOwner), state, confirmedOperationId.value) {
+                    confirmCreditPurchaseUseCase(
+                        cardId = card.id,
+                        operationId = confirmedOperationId,
+                        amount = Money(amountMinor, card.currency),
+                        merchant = merchant,
+                        effectiveAt = Instant.ofEpochMilli(state.occurredAt),
+                        installments = terms.installmentsCount,
+                        terms = terms,
+                        categoryId = requireNotNull(state.selectedCategoryId),
+                        merchantId = state.selectedMerchantId,
+                        note = state.note.takeIf(String::isNotBlank),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Result.failure(failure)
+            }
+            result.fold(
                 onSuccess = {
                     purchaseOwner?.takeIf { it == getUserId() }?.let { owner ->
                         val option = resolveRememberCategory(UserId(owner), categoriesRepository,
@@ -1387,6 +1443,15 @@ class QuickMovementViewModel @Inject constructor(
                 },
             )
         }
+    }
+
+    private suspend fun saveAssistantCredit(
+        owner: String, state: QuickMovementUiState, operationId: String, save: suspend () -> Result<Unit>,
+    ): Result<Unit> {
+        if (state.assistantProposalId == null && state.lineItems.isEmpty()) return save()
+        return checkNotNull(movementLineItems).registerCredit(
+            owner, state.assistantProposalId, operationId, state.lineItems.map { requireNotNull(it.toItem()) }, save,
+        )
     }
 
     fun onConfirmDuplicate() {
@@ -1408,7 +1473,21 @@ class QuickMovementViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, generalError = null) }
             val result = try {
-                receiptConfirmation?.invoke(command) ?: registerTransactionUseCase(command)
+                val state = _uiState.value
+                if (state.assistantProposalId == null && state.lineItems.isEmpty()) {
+                    receiptConfirmation?.invoke(command) ?: registerTransactionUseCase(command)
+                } else {
+                    checkNotNull(movementLineItems).register(
+                        owner = command.userId,
+                        proposalId = state.assistantProposalId,
+                        unavailable = RegisterTransactionResult.Conflict("Esta propuesta ya no está disponible."),
+                        save = { registerTransactionUseCase(command) },
+                    ) { registration ->
+                        if (registration is RegisterTransactionResult.Success) {
+                            listOf(registration.transaction.id to state.lineItems.map { requireNotNull(it.toItem()) })
+                        } else emptyList()
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

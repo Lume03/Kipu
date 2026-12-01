@@ -243,6 +243,11 @@
     <string name="assistant_action_resolve">Marcar resuelto</string>
     <string name="assistant_action_confirming">Confirmando…</string>
     <string name="assistant_done_registered">Listo, registrado.</string>
+    <string name="assistant_registered_movement">Registrado · Ver movimiento</string>
+    <string name="assistant_follow_up_account">¿Con qué pagaste?</string>
+    <string name="assistant_follow_up_income_account">¿En qué cuenta lo recibiste?</string>
+    <string name="assistant_follow_up_merchant">¿Dónde fue?</string>
+    <string name="assistant_follow_up_merchant_hint">Escribe el nombre del comercio</string>
     <string name="assistant_done_voided">Listo, movimiento anulado.</string>
     <string name="assistant_done_archived">Listo, meta archivada.</string>
     <string name="assistant_done_deleted">Listo, meta eliminada.</string>
