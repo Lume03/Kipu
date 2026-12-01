@@ -3,7 +3,6 @@ package com.kipu.app.feature.receipts.data
 import android.content.ContentResolver
 import android.content.Context
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import com.google.mlkit.vision.common.InputImage
@@ -57,7 +56,7 @@ class AndroidReceiptImageRecognizer @Inject constructor(
         }
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
             ?: return@withContext unreadable("decode failed")
-        val bitmap = orient(decoded, runCatching {
+        val bitmap = orientReceiptBitmap(decoded, runCatching {
             ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL))
         try {
@@ -68,24 +67,6 @@ class AndroidReceiptImageRecognizer @Inject constructor(
         } catch (error: Exception) {
             unreadable("text recognition failed", error)
         }
-    }
-
-    private fun orient(bitmap: android.graphics.Bitmap, orientation: Int): android.graphics.Bitmap {
-        val matrix = Matrix().apply {
-            when (orientation) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
-                ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
-                ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
-                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
-                ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
-                ExifInterface.ORIENTATION_TRANSPOSE -> { postScale(-1f, 1f); postRotate(270f) }
-                ExifInterface.ORIENTATION_TRANSVERSE -> { postScale(-1f, 1f); postRotate(90f) }
-            }
-        }
-        if (matrix.isIdentity) return bitmap
-        val oriented = android.graphics.Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-        if (oriented !== bitmap) bitmap.recycle()
-        return oriented
     }
 
     /** ML Kit blocks are column-oriented. Rejoin visual rows so labels retain their values. */

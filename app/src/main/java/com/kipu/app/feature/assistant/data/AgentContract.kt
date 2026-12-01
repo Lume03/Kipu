@@ -1,6 +1,7 @@
 package com.kipu.app.feature.assistant.data
 
 import com.kipu.app.feature.movements.data.ActionAiResponse
+import com.kipu.app.core.finance.domain.model.Currency
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -24,7 +25,11 @@ internal data class AgentRequest(
     val zona_horaria: String,
     val catalogos: AgentCatalogs,
     val ronda: AgentRound? = null,
+    val imagen: AgentReceiptImage? = null,
 )
+
+@Serializable
+internal data class AgentReceiptImage(val mime: String, val base64: String)
 
 @Serializable
 internal data class AgentMessage(
@@ -144,6 +149,7 @@ sealed interface AssistantAction {
         val kind: CreationKind,
         internal val payload: ActionAiResponse,
         internal val preview: CreationPreview? = null,
+        internal val receipt: ReceiptDetails? = null,
     ) : AssistantAction
 
     @Serializable
@@ -221,6 +227,9 @@ internal fun JsonObject.toBlock(results: Map<String, ToolSnapshot>): AssistantBl
     }
 }.getOrNull()
 
+@Serializable
+internal data class ReceiptDetails(val moneda: Currency, val medio_pago: String? = null)
+
 private fun JsonObject.proposal(): AssistantAction? = when (val action = string("accion")) {
     "anular_movimiento" -> decode<AssistantAction.VoidMovement>()
     "recategorizar_movimiento" -> decode<AssistantAction.Recategorize>()
@@ -232,7 +241,9 @@ private fun JsonObject.proposal(): AssistantAction? = when (val action = string(
     "pausar_presupuesto" -> null
     "cerrar_presupuesto" -> decode<AssistantAction.CloseBudget>()
     else -> CreationKind.entries.firstOrNull { it.wireName == action }
-        ?.let { kind -> AssistantAction.Creation(kind, decode<ActionAiResponse>(), get("borrador_local")?.let {
-            agentJson.decodeFromJsonElement<CreationPreview>(it)
-        }) }
+        ?.let { kind -> AssistantAction.Creation(
+            kind, decode<ActionAiResponse>(),
+            get("borrador_local")?.let { agentJson.decodeFromJsonElement<CreationPreview>(it) },
+            get("boleta")?.let { agentJson.decodeFromJsonElement<ReceiptDetails>(it) },
+        ) }
 }

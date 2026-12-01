@@ -80,6 +80,7 @@ class KipuAgentSession @Inject constructor(
         origin: AssistantOrigin,
         messages: List<AgentMessage>,
         continuation: PendingContinuation?,
+        image: AgentReceiptImage? = null,
         onProgress: (AssistantProgress) -> Unit,
     ): AssistantTurn {
         var pending = continuation
@@ -96,6 +97,7 @@ class KipuAgentSession @Inject constructor(
                     messages.dropLast(1).filter { validAgentText(it.texto, 1200) }.takeLast(11) + messages.last(),
                     origin.wireName, LocalDate.now(zone).toString(), zone.id,
                     catalogs.load(owner, (parser.explicitCurrency(latest) ?: Currency.PEN).name, latest),
+                    imagen = image,
                 )
             }
             var current = request
@@ -113,6 +115,7 @@ class KipuAgentSession @Inject constructor(
                 when (reply) {
                     is AgentReply.Answer -> return AssistantTurn.Answer(reply.bloques, results, reply.cuota)
                     is AgentReply.Tools -> {
+                        if (image != null) throw AgentFailure("INVALID_MODEL_OUTPUT")
                         val receivedAt = SystemClock.elapsedRealtime()
                         rounds++
                         if (rounds > 3 || !usedTokens.add(reply.turn_token) || reply.llamadas.size !in 1..4) {

@@ -22,6 +22,7 @@ import com.kipu.app.feature.budgets.domain.FinishBudget
 import com.kipu.app.feature.budgets.presentation.BudgetCategoryOptionsSource
 import com.kipu.app.feature.capture.domain.ExpectedPaymentStatus
 import com.kipu.app.feature.capture.domain.ExpectedPaymentStore
+import com.kipu.app.feature.categories.domain.MerchantAliasRules
 import com.kipu.app.feature.goals.domain.GoalProgressCalculator
 import com.kipu.app.feature.goals.domain.GoalRepository
 import com.kipu.app.feature.goals.domain.model.GoalCommandResult
@@ -39,6 +40,7 @@ import com.kipu.app.feature.movements.domain.LocalIntentClassifier
 import com.kipu.app.feature.movements.domain.MovementDraft
 import com.kipu.app.feature.movements.domain.MovementDraftContext
 import com.kipu.app.feature.movements.domain.DraftCategory
+import com.kipu.app.feature.movements.domain.DraftAccountMatcher
 import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.MovementMaintenanceRepository
 import com.kipu.app.feature.movements.domain.MovementRepository
@@ -403,11 +405,23 @@ class AssistantActionExecutor @Inject constructor(
         preparedContext: MovementDraftContext? = null,
     ): ActionProposal? {
         val context = preparedContext ?: creationContext(owner, action.kind)
-        val currency = parser.explicitCurrency(phrase, context.takeIf { action.kind == CreationKind.MOVEMENTS }) ?: Currency.PEN
+        val receipt = action.receipt
+        val currency = receipt?.moneda
+            ?: parser.explicitCurrency(phrase, context.takeIf { action.kind == CreationKind.MOVEMENTS }) ?: Currency.PEN
         val accounts = context.accounts.filter { it.currency == currency }
         if (action.kind == CreationKind.MOVEMENTS) {
-            val suggestions = action.payload.movimientos.orEmpty()
-            val local = if (suggestions.size == 1) {
+            val suggestions = action.payload.movimientos.orEmpty().let { movements ->
+                if (receipt == null) movements else {
+                    val payment = receipt.medio_pago?.let {
+                        DraftAccountMatcher.find(
+                            MerchantAliasRules.normalize("con $it"), accounts, MovementType.EXPENSE, currency,
+                        ).selected
+                    }
+                    movements.map { it.copy(cuenta = payment?.name) }
+                }
+            }
+            val movementPhrase = if (receipt == null) phrase else ""
+            val local = if (receipt == null && suggestions.size == 1) {
                 val type = if (suggestions.single().tipo == "ingreso") MovementType.INCOME else MovementType.EXPENSE
                 parser.parse(phrase, context.copy(accounts = accounts.filter { it.accepts(type) }))
                     .singleOrNull()?.let {
@@ -424,14 +438,14 @@ class AssistantActionExecutor @Inject constructor(
                     }
             } else null
             val inferred = interpretation.mergeMovementSuggestions(
-                phrase, parser.joinSpokenNumbers(phrase), context, accounts, currency,
+                movementPhrase, parser.joinSpokenNumbers(movementPhrase), context, accounts, currency,
                 listOfNotNull(local), suggestions, keepIncomplete = true,
             )
             val pinned = action.preview?.movementCategoryIds
             if (pinned != null && pinned.size != inferred.size) changed()
             val movements = inferred.mapIndexed { index, movement ->
                 val categories = context.categories.filter { it.type == null || it.type == movement.type }
-                val mentioned = mentionedCategories(phrase, categories)
+                val mentioned = mentionedCategories(movementPhrase, categories)
                 val selected = if (pinned != null) {
                     pinned[index].also { id -> if (id != null && categories.none { it.id == id }) changed() }
                 } else {

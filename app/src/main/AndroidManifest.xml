@@ -34,6 +34,15 @@
             </intent-filter>
         </service>
         <provider
+            android:name=".feature.assistant.data.AssistantReceiptFileProvider"
+            android:authorities="${applicationId}.assistant-receipts"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/assistant_receipt_paths" />
+        </provider>
+        <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
             android:exported="false"

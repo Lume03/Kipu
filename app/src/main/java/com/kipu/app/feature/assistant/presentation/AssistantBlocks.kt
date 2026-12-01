@@ -867,7 +867,7 @@ private fun proposalView(proposal: AssistantBlock.Proposal, phrase: String): Pro
                             subtitle = single.categoria,
                             icon = categoryIcon ?: if (income) Icons.Rounded.SouthWest else Icons.Rounded.NorthEast,
                             tone = if (income) ProposalTone.INCOME else ProposalTone.EXPENSE,
-                            amount = single.monto?.toMinor(), currency = phraseCurrency,
+                            amount = single.monto?.toMinor(), currency = action.receipt?.moneda?.name ?: phraseCurrency,
                             rows = rows(
                                 R.string.assistant_field_description to (single.nota ?: single.producto ?: single.comercio_sugerido
                                     ?: single.comercio ?: single.comercio_dicho),

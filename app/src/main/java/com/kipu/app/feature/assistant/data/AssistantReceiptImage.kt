@@ -1,0 +1,50 @@
+package com.kipu.app.feature.assistant.data
+
+import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.core.content.FileProvider
+import androidx.exifinterface.media.ExifInterface
+import com.kipu.app.feature.receipts.data.orientReceiptBitmap
+import java.io.ByteArrayOutputStream
+import kotlin.math.roundToInt
+
+class AssistantReceiptFileProvider : FileProvider()
+
+internal fun encodeAssistantReceipt(resolver: ContentResolver, uri: Uri): AgentReceiptImage? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val side = maxOf(bounds.outWidth, bounds.outHeight)
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = 1
+        while (side / inSampleSize >= 3200) inSampleSize *= 2
+    }
+    val orientation = resolver.openInputStream(uri)?.use { stream ->
+        try {
+            ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        } catch (_: java.io.IOException) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+    } ?: ExifInterface.ORIENTATION_NORMAL
+    val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) } ?: return null
+    var bitmap = decoded
+    try {
+        val scale = 1600f / maxOf(bitmap.width, bitmap.height)
+        if (scale < 1f) {
+            bitmap = Bitmap.createScaledBitmap(
+                decoded, (decoded.width * scale).roundToInt().coerceAtLeast(1),
+                (decoded.height * scale).roundToInt().coerceAtLeast(1), true,
+            )
+            if (bitmap !== decoded) decoded.recycle()
+        }
+        bitmap = orientReceiptBitmap(bitmap, orientation)
+        val output = ByteArrayOutputStream()
+        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 80, output) || output.size() > 2 * 1024 * 1024) return null
+        return AgentReceiptImage("image/jpeg", Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP))
+    } finally {
+        bitmap.recycle()
+    }
+}

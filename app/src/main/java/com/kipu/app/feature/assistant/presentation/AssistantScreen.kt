@@ -68,6 +68,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -104,6 +105,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.R
+import com.kipu.app.feature.assistant.data.AgentReceiptImage
 import com.kipu.app.feature.assistant.data.AssistantBlock
 import com.kipu.app.feature.assistant.data.AssistantConversation
 import com.kipu.app.feature.assistant.data.AssistantQuota
@@ -162,18 +164,47 @@ internal fun AssistantRoute(
     }
 
     val blocker = if (offline) AssistantError.OFFLINE else state.availabilityError?.takeIf { it in BLOCKING }
+    var receipt by remember(state.conversationId) { mutableStateOf<AgentReceiptImage?>(null) }
+    var preparingReceipt by remember(state.conversationId) { mutableStateOf(false) }
+    var receiptError by remember(state.conversationId) { mutableStateOf(false) }
     AssistantScreen(
         state = state,
         input = input,
         onInput = { input = it },
         inputFocus = inputFocus,
         blocker = blocker,
+        hasReceipt = receipt != null,
+        preparingReceipt = preparingReceipt,
+        receiptError = receiptError,
+        attachment = {
+            key(state.conversationId) {
+                AssistantReceiptAttachment(
+                    enabled = blocker == null && !state.sending && !preparingReceipt,
+                    attached = receipt != null,
+                    onPreparing = {
+                        preparingReceipt = true
+                        receiptError = false
+                    },
+                    onPrepared = {
+                        receipt = it
+                        preparingReceipt = false
+                        receiptError = it == null
+                    },
+                    onRemove = { receipt = null },
+                )
+            }
+        },
         onSend = {
             val text = input.text
-            if (text.isNotBlank() && blocker == null && !state.sending) {
-                viewModel.sendText(text)
+            val image = receipt
+            if ((image != null || text.isNotBlank()) && blocker == null && !state.sending && !preparingReceipt) {
+                if (image != null) viewModel.sendReceipt(text, image) else viewModel.sendText(text)
                 // Keep the draft when validation rejected it, so nothing typed is lost.
-                if (viewModel.state.value.sending) input = TextFieldValue()
+                if (viewModel.state.value.sending) {
+                    input = TextFieldValue()
+                    receipt = null
+                    receiptError = false
+                }
             }
         },
         onSuggestion = viewModel::useSuggestion,
@@ -203,6 +234,10 @@ private fun AssistantScreen(
     onInput: (TextFieldValue) -> Unit,
     inputFocus: FocusRequester,
     blocker: AssistantError?,
+    hasReceipt: Boolean,
+    preparingReceipt: Boolean,
+    receiptError: Boolean,
+    attachment: @Composable () -> Unit,
     onSend: () -> Unit,
     onSuggestion: (AssistantSuggestion) -> Unit,
     onFollowUp: (String) -> Unit,
@@ -227,6 +262,7 @@ private fun AssistantScreen(
     val canInteract = blocker == null && !state.sending
     val last = state.messages.lastOrNull()
     val failedTurn = last?.role == AssistantRole.USER && last.status == AssistantMessageStatus.FAILED && !state.sending
+    val failedReceipt = failedTurn && isReceiptMessage(last.text, stringResource(R.string.assistant_receipt_attached))
     val turnError = state.error?.takeIf { it != AssistantError.INVALID_MESSAGE && it !in BLOCKING }
     val showTurnError = failedTurn || (turnError != null && !state.sending)
     val lastKey = when {
@@ -286,14 +322,29 @@ private fun AssistantScreen(
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
+                    val receiptStatus = when {
+                        preparingReceipt -> R.string.assistant_receipt_preparing
+                        hasReceipt -> R.string.assistant_receipt_attached
+                        receiptError -> R.string.assistant_receipt_error
+                        else -> null
+                    }
+                    receiptStatus?.let {
+                        Text(
+                            stringResource(it),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (receiptError) MaterialTheme.colorScheme.error else colors.secondaryMuted,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
                     InputBar(
                         value = input,
                         onValueChange = onInput,
                         focus = inputFocus,
-                        canSend = canInteract && input.text.isNotBlank(),
+                        canSend = canInteract && !preparingReceipt && (input.text.isNotBlank() || hasReceipt),
                         canDictate = !state.sending,
                         onSend = onSend,
                         onMic = { dictating = true },
+                        attachment = attachment,
                     )
                     Text(
                         stringResource(R.string.assistant_disclaimer),
@@ -349,8 +400,9 @@ private fun AssistantScreen(
                     item(key = "turn_error") {
                         TurnError(
                             error = turnError,
-                            canRetry = failedTurn && blocker == null,
+                            canRetry = failedTurn && blocker == null && !failedReceipt,
                             canResume = state.canResumeTurn,
+                            failedReceipt = failedReceipt,
                             onRetry = onRetry,
                         )
                     }
@@ -588,7 +640,7 @@ private fun ProgressRow(progress: AssistantProgress) {
 }
 
 @Composable
-private fun TurnError(error: AssistantError?, canRetry: Boolean, canResume: Boolean, onRetry: () -> Unit) {
+private fun TurnError(error: AssistantError?, canRetry: Boolean, canResume: Boolean, failedReceipt: Boolean, onRetry: () -> Unit) {
     val colors = rememberCalmEmeraldColors()
     val scheme = MaterialTheme.colorScheme
     Surface(
@@ -603,8 +655,11 @@ private fun TurnError(error: AssistantError?, canRetry: Boolean, canResume: Bool
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = scheme.error, modifier = Modifier.size(20.dp))
+            val message = error?.let { stringResource(it.messageRes) }
             Text(
-                error?.let { stringResource(it.messageRes) } ?: stringResource(R.string.assistant_not_sent),
+                if (failedReceipt) {
+                    listOfNotNull(message, stringResource(R.string.assistant_receipt_reattach)).joinToString(" ")
+                } else message ?: stringResource(R.string.assistant_not_sent),
                 style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
                 modifier = Modifier.weight(1f).padding(vertical = 8.dp),
             )
@@ -629,6 +684,7 @@ private fun InputBar(
     canDictate: Boolean,
     onSend: () -> Unit,
     onMic: () -> Unit,
+    attachment: @Composable () -> Unit,
 ) {
     val colors = rememberCalmEmeraldColors()
     val label = stringResource(R.string.assistant_input_label)
@@ -675,6 +731,7 @@ private fun InputBar(
                     )
                 }
             }
+            attachment()
             IconButton(onClick = onMic, enabled = canDictate, modifier = Modifier.size(48.dp).testTag("assistant_mic")) {
                 Icon(Icons.Rounded.Mic, stringResource(R.string.assistant_dictate), tint = colors.primaryDeep)
             }

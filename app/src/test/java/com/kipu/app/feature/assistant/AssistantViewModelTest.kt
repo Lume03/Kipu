@@ -99,7 +99,7 @@ class AssistantViewModelTest {
                 listOf(Movement("movement", "Taxi QA", "2026-11-30", "gasto", "PEN", AssistantMoney(300))),
             ))
             val reviewed = ProposalReview("Taxi QA", "PEN", 300, "2026-11-30", 1)
-            coEvery { agent.turn(owner, AssistantOrigin.MOVIMIENTOS, capture(requests), null, any()) } returns
+            coEvery { agent.turn(owner, AssistantOrigin.MOVIMIENTOS, capture(requests), null, null, any()) } returns
                 AssistantTurn.Answer(listOf(raw), listOf(snapshot), AssistantQuota(1, 20))
             val actions = mockk<AssistantActionExecutor>()
             coEvery { actions.prepareReview(owner, AssistantAction.VoidMovement("movement"), listOf(snapshot)) } returns reviewed

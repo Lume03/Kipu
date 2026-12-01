@@ -81,7 +81,31 @@ export type Input = {
 export type AgentRequest = {
   input: Input;
   ronda?: { turn_token: string; resultados: unknown[] };
+  imagen?: ReceiptImage;
 };
+
+const receiptMimeTypes = ["image/jpeg", "image/png", "image/webp"] as const;
+type ReceiptImage = { mime: typeof receiptMimeTypes[number]; base64: string };
+export const maxReceiptBase64 = 4 * Math.ceil(2 * 1024 * 1024 / 3);
+
+function receiptImage(value: unknown): ReceiptImage | null {
+  if (
+    !record(value) || !allowedKeys(value, ["mime", "base64"]) ||
+    !includes(receiptMimeTypes, value.mime) || typeof value.base64 !== "string" ||
+    value.base64.length < 16 || value.base64.length > maxReceiptBase64 ||
+    value.base64.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]+={0,2}$(?!\s)/.test(value.base64)
+  ) return null;
+  const padding = value.base64.endsWith("==") ? 2 : value.base64.endsWith("=") ? 1 : 0;
+  if (value.base64.length / 4 * 3 - padding > 2 * 1024 * 1024) return null;
+  const header = atob(value.base64.slice(0, 16));
+  const matchesMime = value.mime === "image/jpeg"
+    ? header.startsWith("\xff\xd8\xff")
+    : value.mime === "image/png"
+    ? header.startsWith("\x89PNG\r\n\x1a\n")
+    : header.startsWith("RIFF") && header.slice(8) === "WEBP";
+  return matchesMime ? { mime: value.mime, base64: value.base64 } : null;
+}
 
 export function availableMoneyQuestion(
   question: string,
@@ -284,6 +308,7 @@ export function parseRequest(value: unknown): AgentRequest | null {
       "zona_horaria",
       "catalogos",
       "ronda",
+      "imagen",
     ]) ||
     !Array.isArray(value.conversacion) || value.conversacion.length < 1 ||
     value.conversacion.length > 12 ||
@@ -353,6 +378,8 @@ export function parseRequest(value: unknown): AgentRequest | null {
   if (!includes(monedas, moneda)) return null;
 
   const round = value.ronda;
+  const imagen = value.imagen === undefined ? null : receiptImage(value.imagen);
+  if (value.imagen !== undefined && (!imagen || round !== undefined)) return null;
   if (
     round !== undefined &&
     (!record(round) || !allowedKeys(round, ["turn_token", "resultados"]) ||
@@ -360,6 +387,7 @@ export function parseRequest(value: unknown): AgentRequest | null {
       !Array.isArray(round.resultados) || round.resultados.length > maxCalls)
   ) return null;
   return {
+    ...(imagen && { imagen }),
     input: {
       conversacion: messages,
       pantalla: value.pantalla,

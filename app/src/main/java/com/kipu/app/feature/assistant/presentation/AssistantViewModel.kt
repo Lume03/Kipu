@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kipu.app.R
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.assistant.data.*
@@ -32,6 +33,9 @@ import kotlinx.serialization.json.encodeToJsonElement
 
 enum class AssistantRole { USER, ASSISTANT }
 enum class AssistantMessageStatus { PENDING, READY, FAILED }
+
+internal fun isReceiptMessage(text: String, label: String) =
+    text == label || text.startsWith("$label · ")
 
 data class AssistantMessage(
     val id: String,
@@ -167,11 +171,23 @@ class AssistantViewModel @Inject constructor(
         send(message, null)
     }
 
+    internal fun sendReceipt(text: String, image: AgentReceiptImage) {
+        val label = context.getString(R.string.assistant_receipt_attached)
+        val caption = text.trim()
+        val message = if (caption.isEmpty()) label else "$label · $caption"
+        if (!validAgentText(message, 1200)) {
+            _state.update { it.copy(error = AssistantError.INVALID_MESSAGE) }
+            return
+        }
+        send(message, null, image)
+    }
+
     fun retry() {
         val current = _state.value
         val last = current.messages.lastOrNull()?.takeIf {
             it.role == AssistantRole.USER && it.status != AssistantMessageStatus.READY
         } ?: return
+        if (isReceiptMessage(last.text, context.getString(R.string.assistant_receipt_attached))) return
         if (continuation?.expired() == true) {
             continuation = null
             _state.update { it.copy(error = AssistantError.TOKEN_EXPIRED, canResumeTurn = false) }
@@ -180,7 +196,7 @@ class AssistantViewModel @Inject constructor(
         send(last.text, last.id)
     }
 
-    private fun send(text: String, replacingId: String?) {
+    private fun send(text: String, replacingId: String?, image: AgentReceiptImage? = null) {
         val user = owner ?: return
         val current = _state.value
         if (current.sending || actionJob?.isActive == true) return
@@ -198,7 +214,7 @@ class AssistantViewModel @Inject constructor(
                     history.append(user, message(id, conversationId, USER, text, PENDING))
                 } else history.status(user, id, PENDING)
                 val context = history.recentContext(user, conversationId, id).mapNotNull(::toAgentMessage) + AgentMessage(USER, text)
-                when (val response = agent.turn(user, current.origin, context, retry) { progress ->
+                when (val response = agent.turn(user, current.origin, context, retry, image) { progress ->
                     _state.update { it.copy(progress = progress) }
                 }) {
                     is AssistantTurn.Answer -> {

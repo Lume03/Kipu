@@ -66,6 +66,14 @@
     <string name="assistant_input_hint">Pregúntale a Kipu…</string>
     <string name="assistant_input_label">Mensaje para Kipu IA</string>
     <string name="assistant_send">Enviar</string>
+    <string name="assistant_receipt_attach">Adjuntar boleta</string>
+    <string name="assistant_receipt_remove">Quitar boleta adjunta</string>
+    <string name="assistant_receipt_camera">Cámara</string>
+    <string name="assistant_receipt_gallery">Galería</string>
+    <string name="assistant_receipt_attached">Boleta adjunta</string>
+    <string name="assistant_receipt_preparing">Preparando la foto…</string>
+    <string name="assistant_receipt_error">No pude abrir esa imagen. Prueba con otra foto.</string>
+    <string name="assistant_receipt_reattach">Vuelve a adjuntar la boleta para intentarlo de nuevo.</string>
     <string name="assistant_dictate">Dictar mensaje</string>
     <string name="assistant_disclaimer">La IA puede cometer errores. Revisa tus datos.</string>
     <string name="assistant_char_count">%1$d/1200</string>

@@ -28,6 +28,7 @@ import {
   functionDeclarations,
   type Input,
   maxCalls,
+  maxReceiptBase64,
   namedBalanceQuestion,
   namedBudgetQuestion,
   normalizeDictationWord,
@@ -38,6 +39,7 @@ import {
   type ToolResult,
 } from "./contract.ts";
 import { appHelpArticles, type Article, loadHelp, lookupHelp } from "./help.ts";
+import { receiptBlocks } from "./receipt.ts";
 import { routes } from "./routes.ts";
 import {
   createTurnSigner,
@@ -248,9 +250,9 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
       return quota instanceof Response ? quota : json({ quota });
     }
 
-    const payload = parseRequest(await readJson(request, 512 * 1024));
+    const payload = parseRequest(await readJson(request, 512 * 1024 + maxReceiptBase64));
     if (!payload) return error("INVALID_REQUEST", 400);
-    const { input, ronda } = payload;
+    const { input, ronda, imagen } = payload;
     const question = input.conversacion.at(-1)!.texto;
     const words = labelWords(question);
     const help = appHelpArticles(deps.articles, question);
@@ -268,7 +270,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const installments =
       /^(?:como (?:van|estan) mis cuotas|que cuotas tengo pendientes|(?:muestrame|ver) mis cuotas(?: pendientes)?)$/
         .test(words);
-    const direct = help === null &&
+    const direct = !imagen && help === null &&
       (ranking ??
         (installments
           ? { name: "proximos_pagos", args: { dias: 30, tipo: "cuota" } }
@@ -407,10 +409,15 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     }
     let attempt = 0;
     let retriedInvalidOutput = false;
-    let signal = AbortSignal.timeout(8_000);
+    let signal = AbortSignal.timeout(imagen ? 16_000 : 8_000);
     for (;;) {
       attempt++;
       try {
+        if (imagen) {
+          const blocks = await receiptBlocks(deps, input, imagen, signal);
+          deps.reportProvider?.({ outcome: "ok", attempt, calls: 0, blocks: blocks.length });
+          return json({ tipo: "respuesta", bloques: blocks, cuota: quota });
+        }
         const articles = matchedArticles(history, deps.articles);
         const previousResults = history.flatMap(({ results }) => results);
         const forceFinal = round === maxRounds ||
