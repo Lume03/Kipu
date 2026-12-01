@@ -31,6 +31,10 @@ import com.kipu.app.feature.budgets.domain.BudgetStatus
 import com.kipu.app.feature.budgets.domain.GetBudgetConsumption
 import com.kipu.app.feature.home.domain.NetWorthSummary
 import com.kipu.app.feature.home.domain.ObserveNetWorthSummary
+import com.kipu.app.feature.goals.domain.GoalRepository
+import com.kipu.app.feature.goals.domain.model.Goal
+import com.kipu.app.feature.goals.domain.model.GoalEvent
+import com.kipu.app.feature.goals.domain.model.GoalEventType
 import com.kipu.app.feature.movements.domain.MovementRepository
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.model.Transaction
@@ -180,6 +184,41 @@ class AssistantToolExecutorTest {
         assertEquals(8100L, ranking.totales.single().total.minorUnits)
         assertEquals(19200L, ranking.total_periodo.single().total.minorUnits)
         assertEquals(false, "avatar" in snapshot.wireResult().datos.toString())
+
+        every { dao.observeExpenses("owner", period.fromMillis, period.toExclusiveMillis) } returns flowOf(listOf(
+            expense.copy(amountMinor = 9540, categoryId = "convenience"),
+            expense.copy(amountMinor = 2500, categoryId = "home"),
+            expense.copy(amountMinor = 10000, categoryId = "home", merchantId = "starbucks"),
+        ))
+        val merchant = executor.execute("owner", AgentCall("merchant", "resumen_gastos", ToolArguments(
+            periodo = AgentPeriod(period.start.toString(), today.toString()), agrupar_por = "comercio", comercio_id = "tambo",
+        )), today, zone).data as AssistantToolData.Expenses
+        assertEquals(listOf("convenience", "home"), merchant.categorias_comercio)
+        assertEquals(12040L, merchant.totales.single().total.minorUnits)
+    }
+
+    @Test fun goalRemainingFindsPartialAccentlessNameAndUsesEffectiveReserves() = runTest {
+        val repo = mockk<GoalRepository>()
+        val trip = Goal("trip", "owner", "Viaje Cúsco 2027", Money(300_000, Currency.PEN),
+            createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH)
+        every { repo.observeGoals("owner") } returns flowOf(listOf(
+            trip.copy(id = "beach", name = "Viaje a la playa"),
+            trip,
+        ))
+        val deposit = GoalEvent("event", "owner", "trip", GoalEventType.DIRECT_DEPOSIT, Money(10_700, Currency.PEN),
+            backingAccountId = null, operationId = null, occurredAt = Instant.EPOCH)
+        every { repo.observeEvents("owner", "trip") } returns flowOf(listOf(
+            deposit, deposit.copy(id = "voided", transactionVoided = true),
+        ))
+        val executor = AssistantToolExecutor(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(),
+            repo, mockk(), mockk(), mockk(), mockk())
+        val args = ToolArguments(texto = "viaje cusco", solo_faltante = true)
+        val snapshot = executor.execute("owner", AgentCall("goal", "metas", args), today, zone)
+        val goal = (snapshot.data as AssistantToolData.Goals).metas.single()
+        assertEquals("trip", goal.id)
+        assertEquals(289_300L, goal.faltante?.minorUnits)
+        val missing = executor.execute("owner", AgentCall("missing", "metas", args.copy(texto = "montaña")), today, zone)
+        assertEquals(emptyList<Goal>(), (missing.data as AssistantToolData.Goals).metas)
     }
 
     @Test fun expenseRankingDefaultsToSixWithOthersAndHonorsAnExplicitLimit() = runTest {

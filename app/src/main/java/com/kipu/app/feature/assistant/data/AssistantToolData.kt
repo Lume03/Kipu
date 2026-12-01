@@ -43,6 +43,7 @@ sealed interface AssistantToolData {
         val rankingLimit: Int? = null,
         val total_periodo: List<ExpenseTotal> = emptyList(),
         val otros: List<ExpenseTotal> = emptyList(),
+        val categorias_comercio: List<String> = emptyList(),
     ) : AssistantToolData
 
     @Serializable
@@ -175,6 +176,7 @@ data class Goal(
     val estado: String,
     val ahorrado: AssistantMoney,
     val objetivo: AssistantMoney,
+    val faltante: AssistantMoney? = null,
 )
 
 @Serializable
@@ -217,7 +219,8 @@ internal data class ToolSnapshot(val id: String, val tool: String, val data: Ass
             is AssistantToolData.Products -> fields +
                 ("productos" to encoded.rowsWithoutDisplayFields("productos", "avatar")) +
                 ("comercios" to encoded.rowsWithoutDisplayFields("comercios", "avatar"))
-            is AssistantToolData.Expenses -> fields - "agrupacion" - "sin_comercio" - "rankingLimit" - "otros" +
+            is AssistantToolData.Expenses -> fields - "agrupacion" - "sin_comercio" - "rankingLimit" - "otros" -
+                (if (data.categorias_comercio.isEmpty()) setOf("categorias_comercio") else emptySet()) +
                 ("filas" to JsonArray((encoded.getValue("filas") as JsonArray).map { row ->
                     val parent = row as JsonObject
                     val children = parent.rowsWithoutDisplayFields("subcategorias", "icon", "avatar", "subcategorias")
@@ -231,6 +234,9 @@ internal data class ToolSnapshot(val id: String, val tool: String, val data: Ass
                 ("movimientos" to encoded.rowsWithoutDisplayFields("movimientos", "avatar"))
             is AssistantToolData.Payments -> (if (data.solo_cuotas) fields else fields - "solo_cuotas") +
                 ("pagos" to encoded.rowsWithoutDisplayFields("pagos", "avatar", "numero_cuota", "total_cuotas"))
+            is AssistantToolData.Goals -> if (data.metas.all { it.faltante == null }) {
+                fields + ("metas" to encoded.rowsWithoutDisplayFields("metas", "faltante"))
+            } else fields
             is AssistantInsightData -> fields - "visuales" - "logos"
             else -> fields
         }

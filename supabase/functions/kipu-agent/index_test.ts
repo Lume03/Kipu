@@ -155,6 +155,85 @@ const round = (
   };
 };
 
+Deno.test("a merchant's budget follow-up names its top category and proposes that scope", async () => {
+  const question = "¿Cuánto gasté en Tambo este mes?";
+  const category = "Tiendas de conveniencia";
+  const context = {
+    catalogos: {
+      ...base.catalogos,
+      categorias: [{ id: "conveniencia", nombre: category }, { id: "hogar", nombre: "Hogar" }],
+      comercios: [{ id: "tambo", nombre: "Tambo" }],
+    },
+  };
+  const replies = [[call("resumen_gastos", {
+    periodo: "este_mes", agrupar_por: "comercio", comercio_id: "tambo",
+  })]];
+  const agent = mock(replies);
+  const step = (await agent.post(question, context)).body;
+  replies.push(say(
+    { tipo: "resumen_gastos", id_llamada: step.llamadas[0].id_llamada },
+    { tipo: "sugerencias", opciones: ["Crear presupuesto para Tambo", "¿Y el mes pasado?"] },
+  ));
+  const { body } = await agent.post(question, {
+    ...context,
+    ...round(step, result(step, {
+      totales: [{ moneda: "PEN", total: 120.40 }],
+      filas: [{ id: "tambo", nombre: "Tambo", color: null, moneda: "PEN", monto: 120.40 }],
+      categorias_comercio: ["conveniencia", "hogar"],
+    })),
+  });
+  assert(body.bloques[0].texto.includes("la de mayor gasto es «Tiendas de conveniencia»"));
+  equals(body.bloques.at(-1).opciones, [`Crear presupuesto para ${category}`, "¿Y el mes pasado?"]);
+
+  const proposal = (await agent.post(body.bloques.at(-1).opciones[0], context)).body.bloques;
+  assert(proposal[0].texto.includes("todos los gastos de la categoría, en cualquier comercio"));
+  equals(proposal[1].presupuesto.categorias, [category]);
+  equals(proposal[1].presupuesto.nombre, category);
+  equals(agent.requests.length, 2);
+});
+
+Deno.test("a compound merchant ranking and savings question returns both phone cards", async () => {
+  const question = "¿En qué comercios gasté más este mes y cómo puedo ahorrar?";
+  const agent = mock([say(txt("Revisa tus compras frecuentes. Espacia las compras que pueden esperar."))]);
+  const step = (await agent.post(question)).body;
+  equals(step.llamadas.map(({ herramienta }: { herramienta: string }) => herramienta),
+    ["resumen_gastos", "oportunidades_ahorro"]);
+  const { body } = await agent.post(question, round(step,
+    result(step, {
+      totales: [{ moneda: "PEN", total: 95.40 }],
+      filas: [{ id: "tambo", nombre: "Tambo", color: null, moneda: "PEN", monto: 95.40 }],
+    }),
+    result(step, { oportunidades: [] }, 1),
+  ));
+  equals(body.bloques.map(({ tipo }: { tipo: string }) => tipo),
+    ["texto", "resumen_gastos", "texto", "oportunidades_ahorro", "sugerencias"]);
+  assert(body.bloques[0].texto.includes("Tambo: S/ 95.40"));
+});
+
+Deno.test("a named remaining-goal question uses the phone amount and offers the list if absent", async () => {
+  const question = "¿Cuánto falta para mi meta Viaje Cusco?";
+  const agent = mock([]);
+  const step = (await agent.post(question)).body;
+  equals(step.llamadas[0].argumentos, { texto: "viaje cusco", solo_faltante: true });
+  const { body } = await agent.post(question, round(step, result(step, {
+    metas: [{ id: "cusco", nombre: "Viaje Cúsco 2027", moneda: "PEN", estado: "activa",
+      ahorrado: 107, objetivo: 3000, faltante: 2893 }],
+  })));
+  equals(body.bloques, [
+    txt("Te faltan S/ 2,893.00 para «Viaje Cúsco 2027»."),
+    { tipo: "metas", id_llamada: step.llamadas[0].id_llamada },
+  ]);
+
+  agent.advance(1);
+  const missing = (await agent.post(question)).body;
+  const final = (await agent.post(question, round(missing, result(missing, { metas: [] })))).body;
+  equals(final.bloques, [
+    txt("No encontré una meta con ese nombre. ¿Quieres ver tu lista de metas?"),
+    { tipo: "sugerencias", opciones: ["Ver mis metas"] },
+  ]);
+  equals(agent.requests.length, 0);
+});
+
 Deno.test("expense rankings use the requested grouping and summarize the selected entries", async () => {
   for (
     const [phrase, group, limit, summary] of [

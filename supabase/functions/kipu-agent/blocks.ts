@@ -9,6 +9,8 @@ import {
   actionInput,
   availableMoneyQuestion,
   balanceInventory,
+  budgetChipCategory,
+  compoundExpenseQuestion,
   expectedPaymentQuestion,
   expenseRanking,
   id,
@@ -16,6 +18,7 @@ import {
   type Input,
   namedBalanceQuestion,
   namedBudgetQuestion,
+  namedGoalRemaining,
   type PhoneTool,
   positive,
   text,
@@ -373,7 +376,7 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
       ? `Tu dinero disponible es de ${currencyList.format(totals)}.`
       : "No pude obtener el total de dinero disponible.";
   }
-  const ranking = expenseRanking(input);
+  const ranking = compoundExpenseQuestion(input)?.ranking ?? expenseRanking(input);
   if (
     result.herramienta === "resumen_gastos" &&
     typeof result.datos.limite === "number"
@@ -582,6 +585,7 @@ export function responseBlocks(
   }
   const insights = results.filter(isInsightResult);
   const [primaryInsight, ...otherInsights] = insights;
+  const question = input.conversacion.at(-1)!.texto;
   if (primaryInsight) {
     const grounded = grounding(input, insights, true);
     const advice = Array.isArray(value.bloques)
@@ -599,9 +603,52 @@ export function responseBlocks(
           : [];
       }).slice(0, 3)
       : [];
-    return insightResponseBlocks([primaryInsight, ...otherInsights], advice);
+    const blocks = insightResponseBlocks([primaryInsight, ...otherInsights], advice);
+    const otherResults = results.filter((result) => !isInsightResult(result));
+    const ranking = compoundExpenseQuestion(input)?.ranking;
+    const ranked = ranking && otherResults.find(({ herramienta }) => herramienta === ranking.name);
+    const cards = ranked && ranking
+      ? [{ tipo: ranking.card, id_llamada: ranked.id_llamada, enlace: ranking.route }]
+      : Array.isArray(value.bloques)
+      ? value.bloques.filter((block) =>
+        record(block) && typeof block.tipo === "string" &&
+        Object.hasOwn(dataBlocks, block.tipo) && !Object.hasOwn(insightBlocks, block.tipo)
+      )
+      : [];
+    const data = responseBlocks({ bloques: cards }, input, otherResults, [], false);
+    if (ranked || data.some(({ tipo }) => Object.hasOwn(dataBlocks, tipo))) {
+      return [
+        ...data.filter(({ tipo }) => tipo !== "sugerencias"),
+        ...blocks,
+      ];
+    }
+    return blocks;
   }
-  const question = input.conversacion.at(-1)!.texto;
+  if (namedGoalRemaining(question)) {
+    const result = results.find(({ herramienta }) => herramienta === "metas");
+    if (!result || result.datos.error) {
+      return [{ tipo: "texto", texto: "No pude consultar tus metas. Inténtalo de nuevo en un momento." }];
+    }
+    const rows = withRows(result, "metas");
+    const [goal] = rows;
+    if (rows.length === 1 && typeof goal.faltante === "number") {
+      const [amount] = amounts([goal], "faltante");
+      return [
+        { tipo: "texto", texto: goal.faltante === 0
+          ? `Ya alcanzaste el monto objetivo de «${goal.nombre}».`
+          : `Te faltan ${amount} para «${goal.nombre}».` },
+        { tipo: "metas", id_llamada: result.id_llamada },
+      ];
+    }
+    return [
+      { tipo: "texto", texto: rows.length > 1
+        ? "Encontré varias metas con ese nombre. ¿Cuál es el nombre completo?"
+        : rows.length === 1
+        ? "Actualiza Kipu para consultar cuánto falta para esa meta."
+        : "No encontré una meta con ese nombre. ¿Quieres ver tu lista de metas?" },
+      { tipo: "sugerencias", opciones: ["Ver mis metas"] },
+    ];
+  }
   const payment = allowProposals ? expectedPaymentQuestion(question) : null;
   if (payment && /^marca/.test(labelWords(question))) {
     const result = results.find(({ herramienta }) =>
@@ -765,10 +812,13 @@ export function responseBlocks(
     };
     const missing = fields[String(candidate?.accion)] ??
       "el nombre y los datos de la operación";
+    const scope = candidate?.accion === "presupuesto" && budgetChipCategory(input)
+      ? " Este presupuesto cubre todos los gastos de la categoría, en cualquier comercio."
+      : "";
     return [
       {
         tipo: "texto",
-        texto: hasProposal ? proposalReviewText : clarification ??
+        texto: hasProposal ? proposalReviewText + scope : clarification ??
           `No pude preparar la propuesta. ¿Puedes indicar ${missing}?`,
       },
       ...output.filter(({ tipo }) => tipo !== "texto"),
@@ -780,7 +830,25 @@ export function responseBlocks(
     : undefined;
   const primary = cashResult ?? cardResults.values().next().value;
   if (primary) {
-    const texto = summary(primary, Boolean(cashResult), input);
+    const merchantCategories = Array.isArray(primary.datos.categorias_comercio)
+      ? primary.datos.categorias_comercio
+      : [];
+    const merchantSummary = primary.herramienta === "resumen_gastos" &&
+      (primary.datos.agrupacion === "comercio" || merchantCategories.length > 0);
+    const [topRow] = withRows(primary, "filas");
+    const categoryId = merchantSummary ? merchantCategories[0] : topRow?.id;
+    const budgetCategory = primary.herramienta === "resumen_gastos" &&
+      input.catalogos.categorias.find(({ id }) => id === categoryId);
+    const budget = budgetCategory &&
+      input.catalogos.categorias.filter(({ nombre }) =>
+        labelWords(nombre) === labelWords(budgetCategory.nombre)
+      ).length === 1
+      ? `Crear presupuesto para ${budgetCategory.nombre}`
+      : null;
+    const texto = summary(primary, Boolean(cashResult), input) +
+      (merchantCategories.length > 1 && budgetCategory
+        ? ` El comercio tiene gastos en varias categorías. En la moneda consultada, la de mayor gasto es «${budgetCategory.nombre}».`
+        : "");
     const blocks = output.filter((block) => {
       if (block.tipo === "texto") return false;
       if (block.tipo !== "resumen_gastos") return true;
@@ -794,17 +862,14 @@ export function responseBlocks(
 
     const options = blocks.flatMap(({ tipo, opciones }) =>
       tipo === "sugerencias" ? opciones as string[] : []
+    ).filter((option) =>
+      !merchantSummary || !/\bpresupuestos?\b/.test(labelWords(option))
     );
     const defaults =
       dataSuggestions[primary.herramienta as keyof typeof dataSuggestions];
-    const [topRow] = withRows(primary, "filas");
-    const budgetCategory = primary.herramienta === "resumen_gastos" &&
-      input.catalogos.categorias.find(({ id }) => id === topRow?.id);
-    const budget = budgetCategory
-      ? `Crear presupuesto para ${budgetCategory.nombre}`
-      : null;
     const opciones = [
       ...new Set([
+        ...(merchantSummary && grounded(budget, 70) ? [budget] : []),
         ...options,
         defaults[0],
         ...(grounded(budget, 70) ? [budget] : []),

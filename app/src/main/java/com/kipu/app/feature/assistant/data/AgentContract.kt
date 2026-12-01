@@ -82,6 +82,7 @@ internal data class ToolArguments(
     val subcategorias: Boolean = false,
     val aporte_menor: Long? = null,
     val fecha_objetivo: String? = null,
+    val solo_faltante: Boolean = false,
 )
 
 @Serializable

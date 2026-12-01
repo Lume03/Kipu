@@ -79,7 +79,7 @@ class AssistantToolExecutor @Inject constructor(
                     "buscar_movimientos" -> search(owner, arguments, zone)
                     "saldos" -> balances(owner, arguments)
                     "proximos_pagos" -> payments(owner, today, arguments)
-                    "metas" -> goals(owner, arguments.estado, arguments.texto)
+                    "metas" -> goals(owner, arguments)
                     "presupuestos" -> budgets(owner, arguments, today, zone)
                     "deudas" -> debts(owner, arguments.direccion, arguments.texto)
                     "flujo" -> cashFlow(owner, requireNotNull(arguments.periodo).inZone(zone), today)
@@ -174,8 +174,18 @@ class AssistantToolExecutor @Inject constructor(
             ExpenseTotal(currency, (entries.sumOf { it.monto.minorUnits } +
                 (others.firstOrNull { it.moneda == currency }?.total?.minorUnits ?: 0L)).minor())
         }
+        val merchantCategories = if (args.comercio_id != null) {
+            val currency = args.moneda ?: totals.firstOrNull { it.moneda == "PEN" }?.moneda
+                ?: totals.firstOrNull()?.moneda
+            rows.filter { it.currency == currency && it.categoryId?.let(::validAgentId) == true }
+                .groupBy { requireNotNull(it.categoryId) }
+                .mapValues { (_, items) -> items.sumOf { netExpense(it.amountMinor, it.refundedMinor) } }
+                .filterValues { it > 0 }
+                .entries.sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
+                .take(2).map { it.key }
+        } else emptyList()
         return AssistantToolData.Expenses(
-            displayed, rowsForCard, args.agrupar_por, missingMerchants, args.limite, totals, others,
+            displayed, rowsForCard, args.agrupar_por, missingMerchants, args.limite, totals, others, merchantCategories,
         )
     }
 
@@ -324,15 +334,26 @@ class AssistantToolExecutor @Inject constructor(
         return AssistantToolData.Payments((installments + expected + cards).filter { validAgentId(it.id) }.sortedBy { it.fecha }.take(20))
     }
 
-    private suspend fun goals(owner: String, state: String?, name: String?): AssistantToolData.Goals =
-        AssistantToolData.Goals(goals.observeGoals(owner).first().filter {
-            it.syncState.name != "DELETE_PENDING" && validAgentId(it.id) && (state == null || it.status.wireState() == state) &&
-                matchesEntity(it.name, name)
-        }.take(20).map {
+    private suspend fun goals(owner: String, args: ToolArguments): AssistantToolData.Goals {
+        val eligible = goals.observeGoals(owner).first().filter {
+            it.userId == owner && it.syncState.name != "DELETE_PENDING" && validAgentId(it.id) &&
+                (args.estado == null || it.status.wireState() == args.estado)
+        }
+        val exact = eligible.filter { matchesEntity(it.name, args.texto) }
+        val matches = if (args.solo_faltante) {
+            val name = args.texto?.let(::agentEntityKey)?.takeIf { it.isNotBlank() }
+                ?: return AssistantToolData.Goals(emptyList())
+            exact.ifEmpty { eligible.filter { agentEntityKey(it.name).contains(name) } }.take(2)
+        } else exact.take(20)
+        return AssistantToolData.Goals(matches.map {
             val progress = GoalProgressCalculator.calculate(it, goals.observeEvents(owner, it.id).first())
+            val remaining = if (args.solo_faltante) {
+                (progress.target.minorUnits - progress.reserved.minorUnits).coerceAtLeast(0).minor()
+            } else null
             Goal(it.id, safeAgentLabel(it.name, "Meta"), it.currency.name, progress.status.wireState(),
-                progress.reserved.minor(), progress.target.minor())
+                progress.reserved.minor(), progress.target.minor(), remaining)
         })
+    }
 
     private suspend fun budgets(owner: String, args: ToolArguments, today: LocalDate, zone: ZoneId): AssistantToolData.Budgets {
         val rows = mutableListOf<Budget>()

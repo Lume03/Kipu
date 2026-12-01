@@ -330,6 +330,37 @@ export function normalizeDictationWord(
 export const insightRoute = (question: string) =>
   insightQuestion(question, normalizeDictationWord);
 
+export function compoundExpenseQuestion(input: Input) {
+  const [first, second, ...rest] = labelWords(input.conversacion.at(-1)!.texto)
+    .split(/ y (?=(?:como|en que|cual|que|dame|muestrame|top)\b)/);
+  if (!second || rest.length) return null;
+  for (const [rankingText, insightText] of [[first, second], [second, first]]) {
+    const ranking = expenseRanking({
+      ...input,
+      conversacion: [{ rol: "usuario", texto: rankingText }],
+    });
+    const insight = insightRoute(insightText);
+    if (ranking && insight) return { ranking, insight };
+  }
+  return null;
+}
+
+export function namedGoalRemaining(question: string) {
+  const name = /^(?:cuanto (?:me )?falta|cuanto (?:me )?queda) para (?:(?:llegar a|alcanzar|completar) )?(?:mi|la) meta (.+)$/
+    .exec(labelWords(question))?.[1];
+  return text(name, 100) ? name : null;
+}
+
+export function budgetChipCategory(input: Input) {
+  const name = /^crear presupuesto para (.+)$/
+    .exec(labelWords(input.conversacion.at(-1)!.texto))?.[1];
+  if (!name) return;
+  const matches = input.catalogos.categorias.filter(({ nombre }) =>
+    labelWords(nombre) === name
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function expenseRanking(input: Input) {
   const question = labelWords(input.conversacion.at(-1)!.texto).replace(
     /\b((?:mas|que|donde) )([a-z]+)(?= mas\b| (?:hoy|este|del|el|mes|esta|en)\b|$)/g,
@@ -347,7 +378,7 @@ export function expenseRanking(input: Input) {
   );
   const group = words.match(
     new RegExp(
-      `^(?:en que (comercio|categoria) (?:gasto|gaste) mas|cual (?:es|fue) (?:el comercio|la categoria) (?:donde|en (?:el|la) que) (?:gasto|gaste) mas)(?: ${range})?$`,
+      `^(?:en que (comercios?|categorias?) (?:gasto|gaste) mas|cual (?:es|fue) (?:el comercio|la categoria) (?:donde|en (?:el|la) que) (?:gasto|gaste) mas)(?: ${range})?$`,
     ),
   );
   const grouped = words.match(
@@ -386,7 +417,7 @@ export function expenseRanking(input: Input) {
   }
   const pluralGroup = top?.[3] ?? grouped?.[2];
   const agrupar_por = pluralGroup === "categorias" || grouped?.[3] ||
-      grouped?.[4] || group?.[1] === "categoria" ||
+      grouped?.[4] || group?.[1]?.startsWith("categoria") ||
       words.startsWith("cual") && words.includes("la categoria")
     ? "categoria"
     : pluralGroup === "cuentas"
@@ -638,7 +669,7 @@ const tools = {
   },
   metas: {
     description: "Consulta las metas de ahorro y su avance.",
-    properties: { estado: enumeration(goalStates), texto: string },
+    properties: { estado: enumeration(goalStates), texto: string, solo_faltante: { type: "BOOLEAN" } },
     required: [],
   },
   presupuestos: {
@@ -779,6 +810,8 @@ export function parseCall(
       args.agrupar_por === "categoria",
     dias: () => integer(args.dias, 1, 90),
     solo_tarjetas: () => typeof args.solo_tarjetas === "boolean",
+    solo_faltante: () =>
+      args.solo_faltante === true && args.texto === namedGoalRemaining(question),
     finalizados: () => typeof args.finalizados === "boolean",
     estado: () => includes(goalStates, args.estado),
     direccion: () => includes(debtDirections, args.direccion),
@@ -1025,8 +1058,20 @@ export function parseResults(
       }
       if (call.herramienta === "resumen_gastos") {
         datos.agrupacion = call.argumentos.agrupar_por;
+        if (call.argumentos.comercio_id && Array.isArray(received.datos.categorias_comercio)) {
+          const categories = received.datos.categorias_comercio;
+          if (categories.length > 2 || !categories.every(id)) return null;
+          datos.categorias_comercio = categories;
+        }
         if (call.argumentos.limite !== undefined) {
           datos.limite = call.argumentos.limite;
+        }
+      }
+      if (call.herramienta === "metas" && call.argumentos.solo_faltante === true) {
+        const rows = received.datos.metas as Record<string, unknown>[];
+        const goals = datos.metas as Record<string, unknown>[];
+        for (const [index, row] of rows.entries()) {
+          if (nonnegative(row.faltante)) goals[index].faltante = row.faltante;
         }
       }
       if (call.herramienta === "saldos") {
