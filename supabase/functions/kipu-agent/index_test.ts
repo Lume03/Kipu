@@ -240,6 +240,49 @@ Deno.test("largest expense requests amount order and avoids claiming it on legac
   }
 });
 
+Deno.test("an installment question requests only installment dues and handles older clients", async () => {
+  const phrase = "¿Cómo van mis cuotas?";
+  const due = {
+    id: "visa-first",
+    nombre: "Plaza Vea",
+    tipo: "cuota",
+    fecha: "2026-12-25",
+    moneda: "PEN",
+    monto: 30.1,
+  };
+  for (const supportsFilter of [true, false]) {
+    const agent = mock([]);
+    const { body: first } = await agent.post(phrase);
+    equals(first.llamadas[0].herramienta, "proximos_pagos");
+    equals(first.llamadas[0].argumentos, { dias: 30, tipo: "cuota" });
+    const { body } = await agent.post(
+      phrase,
+      round(
+        first,
+        result(
+          first,
+          supportsFilter
+            ? { pagos: [due], solo_cuotas: true }
+            : { pagos: [{ ...due, tipo: "pago_esperado" }, due] },
+        ),
+      ),
+    );
+    equals(
+      body.bloques[0],
+      txt(
+        supportsFilter
+          ? "La próxima cuota pendiente es de S/ 30.10."
+          : "Actualiza Kipu para consultar solo tus cuotas.",
+      ),
+    );
+    equals(
+      body.bloques[1]?.titulo,
+      supportsFilter ? "Cuotas próximas" : undefined,
+    );
+    equals(agent.requests.length, 0);
+  }
+});
+
 Deno.test("named card debt uses the dashboard debt and the requested card ID", async () => {
   const agent = mock([]);
   const phrase = "¿Cuánto debo en Visa?";

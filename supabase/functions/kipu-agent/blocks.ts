@@ -81,7 +81,8 @@ function plainText(value: unknown) {
 
 function withRows(result: ToolResult, key: string): Record<string, unknown>[] {
   // Phone rows have already been projected by the corresponding result schema.
-  return (result.datos[key] as Record<string, unknown>[]) ?? [];
+  const rows = result.datos[key];
+  return Array.isArray(rows) ? rows : [];
 }
 
 function hasResultId(
@@ -446,6 +447,14 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
     if (name) {
       return `Encontré ${matching.length} periodos o coincidencias en presupuestos para ese nombre.`;
     }
+  }
+  if (
+    result.herramienta === "proximos_pagos" && result.datos.solo_cuotas === true
+  ) {
+    const [amount] = amounts(withRows(result, "pagos"), "monto");
+    return amount
+      ? `La próxima cuota pendiente es de ${amount}.`
+      : "No encontré cuotas pendientes en el periodo consultado.";
   }
   const [key, field, prefix] = dataSummaries[result.herramienta as PhoneTool];
   const values = amounts(withRows(result, key), field);

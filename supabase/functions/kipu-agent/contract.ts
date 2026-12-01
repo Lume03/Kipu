@@ -402,7 +402,12 @@ const tools = {
   },
   proximos_pagos: {
     description: "Consulta pagos esperados, vencimientos y cuotas próximos.",
-    properties: { dias: int(90), periodo: periodSchema, texto: string },
+    properties: {
+      dias: int(90),
+      periodo: periodSchema,
+      texto: string,
+      tipo: enumeration(["cuota"]),
+    },
     required: ["dias"],
   },
   metas: {
@@ -521,7 +526,10 @@ export function parseCall(
       catalogs.comercios.some(({ id }) => id === args.comercio_id),
     cuenta_id: () => catalogs.cuentas.some(({ id }) => id === args.cuenta_id),
     texto: () => text(args.texto, 100),
-    tipo: () => includes(movementTypes, args.tipo),
+    tipo: () =>
+      herramienta === "proximos_pagos"
+        ? args.tipo === "cuota" && !Object.hasOwn(args, "texto")
+        : includes(movementTypes, args.tipo),
     orden: () =>
       args.orden === "monto_desc" && args.tipo === "gasto" &&
       includes(catalogs.monedas, args.moneda),
@@ -682,6 +690,20 @@ export function parseResults(
         received.datos.orden === "monto_desc"
       ) {
         datos.orden = "monto_desc";
+      }
+      if (
+        call.herramienta === "proximos_pagos" &&
+        call.argumentos.tipo === "cuota" &&
+        received.datos.solo_cuotas === true
+      ) {
+        if (
+          (datos.pagos as Array<{ tipo: string }>).some((row) =>
+            row.tipo !== "cuota"
+          )
+        ) {
+          return null;
+        }
+        datos.solo_cuotas = true;
       }
     }
     results.push({

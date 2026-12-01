@@ -180,6 +180,11 @@ los totales generales y conserva la deuda actual de Mi dinero.
 `presupuestos`, `metas` y `deudas` aceptan `texto` (máx. 100) para comparar el
 nombre completo. Los presupuestos finalizados se excluyen por defecto, excepto
 para periodos pasados o cuando se pide `finalizados: true`.
+`proximos_pagos` acepta `tipo: "cuota"` para consultar solo cuotas pendientes de
+obligaciones con más de una cuota. Android filtra antes de limitar las filas y
+devuelve `solo_cuotas: true` para confirmar el filtro. La consulta «¿Cómo van mis
+cuotas?» usa ese filtro y un horizonte de 30 días.
+
 `proximos_pagos` acepta `texto` para buscar pagos esperados por nombre y `periodo`
 para consultar un rango de fechas en lugar del horizonte de `dias`. «Marca como
 pagado mi Internet de este mes» consulta las ocurrencias pendientes del mes y

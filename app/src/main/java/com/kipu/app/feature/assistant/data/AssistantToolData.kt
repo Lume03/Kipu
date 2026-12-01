@@ -52,7 +52,7 @@ sealed interface AssistantToolData {
     ) : AssistantToolData
 
     @Serializable
-    data class Payments(val pagos: List<Payment>) : AssistantToolData
+    data class Payments(val pagos: List<Payment>, val solo_cuotas: Boolean = false) : AssistantToolData
 
     @Serializable
     data class Goals(val metas: List<Goal>) : AssistantToolData
@@ -198,7 +198,7 @@ internal data class ToolSnapshot(val id: String, val tool: String, val data: Ass
                 ("filas" to encoded.rowsWithoutDisplayFields("filas", "icon", "avatar"))
             is AssistantToolData.Movements -> (if (data.orden == null) fields - "orden" else fields) +
                 ("movimientos" to encoded.rowsWithoutDisplayFields("movimientos", "avatar"))
-            is AssistantToolData.Payments -> fields +
+            is AssistantToolData.Payments -> (if (data.solo_cuotas) fields else fields - "solo_cuotas") +
                 ("pagos" to encoded.rowsWithoutDisplayFields("pagos", "avatar", "numero_cuota", "total_cuotas"))
             else -> fields
         }

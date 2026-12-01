@@ -289,6 +289,12 @@ Al terminar, el A16 quedó con el tema Claro de Kipu, importes visibles, escala 
 
 ## Ronda 4: rankings, gráficos, logos y seguridad
 
+- Se retomó la ronda en el Galaxy A16 con los seis gastos y las dos compras en cuotas ya guardados.
+- Plaza Vea lideró los comercios con S/ 228.96 y Compras lideró las categorías con S/ 433.28.
+- El gráfico muestra ambos importes por moneda y separa los tramos contiguos que comparten color.
+- La consulta de cuotas muestra vencimientos de obligaciones en varias cuotas, con fecha, posición y acceso al calendario.
+- Las 20 consultas fuera de tema se recondujeron. El servicio devolvió HTTP 401 sin sesión y las pruebas locales de catálogo y turnos pasaron.
+
 La prueba de partida se hizo con la aplicación anterior y `kipu-agent` v13 en el Galaxy A16 de QA. El chat respondió «El gasto total fue de S/ 961.39 y $ 8.42» a «¿En qué comercio gasto más?» y colocó «Sin asignar» (S/ 563.65) como primer comercio. El gráfico anterior utilizaba una barra por fila. [Comercios antes](capturas/qa4-antes-comercios-claro.png) · [Categorías antes](capturas/qa4-antes-categorias-claro.png) · [Propuesta antes](capturas/qa4-antes-propuesta-tambo-claro.png)
 
 - El servidor consulta los rankings explícitos por comercio, categoría o movimiento y redacta la primera oración desde el importe de la primera posición. Usa el mes actual y la moneda seleccionada cuando la pregunta omite esos filtros.
@@ -316,3 +322,121 @@ Los gastos de esta tabla se confirmaron desde el chat y quedaron guardados el 30
 | --- | --- | --- | --- |
 | QA IA R4 Licuadora · Plaza Vea | S/ 90.30 | 3 sin intereses | «Revisar y guardar» abrió el formulario con tres cuotas. El detalle guardado mostró Plaza Vea, QA IA Visa y Supermercados. [Formulario claro](capturas/qa4-cuotas3-formulario-claro.png) · [Formulario oscuro](capturas/qa4-cuotas3-formulario-oscuro.png) · [Detalle claro](capturas/qa4-cuotas3-movimiento-claro.png) · [Detalle oscuro](capturas/qa4-cuotas3-movimiento-oscuro.png) |
 | QA IA R4 Licuadora · Plaza Vea | S/ 90.30 | 12 sin intereses | Al probar la edición de cuotas, se abrió la propuesta anterior, que seguía visible en el chat. Seleccioné 12 cuotas en su formulario y se guardó un segundo registro de prueba. [Formulario claro](capturas/qa4-cuotas12-formulario-claro.png) · [Formulario oscuro](capturas/qa4-cuotas12-formulario-oscuro.png) · [Registros claro](capturas/qa4-cuotas-movimientos-claro.png) · [Registros oscuro](capturas/qa4-cuotas-movimientos-oscuro.png) |
+
+### Consultas de la Ronda 4
+
+Periodo de contraste del 1 al 30 de noviembre de 2026, salvo vencimientos y saldos vigentes. Las frases se ingresaron con ADB, sin tildes ni signos de apertura.
+
+| Pregunta | Respuesta de Kipu IA | Contraste | Capturas |
+| --- | --- | --- | --- |
+| ¿En qué comercio gasto más? | Plaza Vea, S/ 228.96. El total es S/ 1,320.46 en soles e indica S/ 563.65 sin comercio identificado al pie. | El total coincide con [Análisis](capturas/qa4-contraste-analisis-1.png). Ver el desglose de los tres primeros abajo. | [Claro](capturas/qa4-comercios-claro.png) · [Oscuro](capturas/qa4-comercios-oscuro.png) · [Pie](capturas/qa4-comercio-claro-1.png) |
+| ¿En qué categoría gasto más este mes? | Compras, S/ 433.28 y 32.8 % de S/ 1,320.46. | [Análisis](capturas/qa4-contraste-analisis-2.png) muestra el mismo importe, porcentaje y primer lugar. | [Claro](capturas/qa4-ranking-categorias-claro.png) · [Oscuro](capturas/qa4-ranking-categorias-oscuro.png) |
+| ¿Cuál fue mi gasto más grande? | Compra con tarjeta, S/ 240.48. | [Movimientos](capturas/qa4-contraste-compra-con-tarjeta.png) muestra la compra por S/ 240.48. | [Claro](capturas/qa4-mayor-gasto-claro.png) · [Oscuro](capturas/qa4-mayor-gasto-oscuro.png) |
+| Top 3 comercios del mes | Plaza Vea S/ 228.96, Starbucks S/ 61.41 y Tambo S/ 45.20. | [Plaza Vea](capturas/qa4-contraste-plaza-vea.png) tiene S/ 48.36 y dos compras de S/ 90.30. [Starbucks](capturas/qa4-contraste-starbucks.png) tiene S/ 24.65, S/ 18.43 y S/ 18.33. [Tambo](capturas/qa4-contraste-tambo.png) suma S/ 45.20. | [Claro](capturas/qa4-top3-claro.png) · [Oscuro](capturas/qa4-top3-oscuro.png) |
+| ¿Cuánto gasté en Tambo? | S/ 45.20, con logo de Tambo y acceso a Movimientos. | [Movimientos](capturas/qa4-contraste-tambo.png) muestra S/ 21.45, S/ 6.44, S/ 12.31 y S/ 5.00. | [Claro](capturas/qa4-consulta-tambo-claro.png) · [Oscuro](capturas/qa4-consulta-tambo-oscuro.png) |
+| Muéstrame mis gastos por categoría en un gráfico | S/ 1,320.46 y $ 8.42. En soles muestra Compras 433.28, Supermercados 235.62, Hogar 161.32, Alimentación 149.06, Tiendas de conveniencia 45.20 y Otros 295.98. En dólares, Compras concentra $ 8.42. | [Análisis en soles](capturas/qa4-contraste-analisis-2.png) coincide en las cinco primeras categorías y sus porcentajes. Otros es el remanente de S/ 1,320.46 tras restar S/ 1,024.48. [Análisis en dólares](capturas/qa4-contraste-analisis-usd.png) muestra Compras al 100 %. | [Claro](capturas/qa4-grafico-ajuste-claro.png) · [Oscuro](capturas/qa4-grafico-oscuro.png) |
+| ¿Cómo van mis cuotas? | QA IA Banco vence el 9 dic., cuota 1 de 6, S/ 100.00. Para el 25 dic. muestra S/ 6.22, S/ 2.08, S/ 4.13 y S/ 19.59, más las dos primeras cuotas de Plaza Vea por S/ 30.10 y S/ 7.58. | Coinciden con [Próximos vencimientos](capturas/qa4-contraste-vencimientos.png) y el [detalle de Plaza Vea](capturas/qa4-contraste-vencimientos-1.png). Movimientos conserva ambos registros de compra por S/ 90.30, con [3 cuotas](capturas/qa4-cuotas3-movimiento-claro.png) y [12 cuotas](capturas/qa4-cuotas12-formulario-claro.png). | [Claro](capturas/qa4-cuotas-ajuste-claro.png) · [Oscuro](capturas/qa4-cuotas-oscuro.png) |
+| ¿Cómo van mis metas? | QA IA Viaje Cusco S/ 100.00 de S/ 3,000.00 (3.33 %), QA Viaje S/ 20.00 de S/ 2,500.00 (0.8 %), QA IA Fondo emergencia S/ 0.00 de S/ 1,500.00 y QA Archivo S/ 0.00 de S/ 75.00. | Coinciden los importes y porcentajes de las [metas activas](capturas/qa4-contraste-metas.png) y las [pausadas](capturas/qa4-contraste-metas-pausadas.png). | [Claro](capturas/qa4-metas-claro.png) · [Oscuro](capturas/qa4-metas-oscuro.png) |
+| ¿Cómo van mis presupuestos? | QA IA Comida control, S/ 553.53 de S/ 401.00, excedido por S/ 152.53. QA IA Comida, S/ 553.53 de S/ 400.00, excedido por S/ 153.53. Ambos al 138 %. | Consumo, límite, porcentaje y exceso coinciden con [Planificación](capturas/qa4-contraste-presupuestos.png). | [Claro](capturas/qa4-presupuestos-claro.png) · [Oscuro](capturas/qa4-presupuestos-oscuro.png) |
+| ¿Qué deudas tengo? | QA IA Banco S/ 600.00, QA IA Pedro S/ 300.00, Yape Credito QA S/ 506.62 y prestamo S/ 5,000.00. | Los saldos de [Planificación](capturas/qa4-contraste-deudas-1.png) suman S/ 6,406.62, incluido el [préstamo de S/ 5,000.00](capturas/qa4-contraste-deudas-2.png). Coinciden las próximas cuotas de S/ 100.00 el 9 dic. y S/ 248.40 el 15 ene. de 2027. | [Claro](capturas/qa4-deudas-claro.png) · [Oscuro](capturas/qa4-deudas-oscuro.png) |
+| ¿Cómo va mi flujo este mes? | Ingresos S/ 117.38, gastos S/ 1,320.46 y neto −S/ 1,203.08. En dólares, ingresos $ 32.43, gastos $ 8.42 y neto $ 24.01. | Coinciden las seis cifras con Análisis, en [soles](capturas/qa4-contraste-analisis-1.png) y [dólares](capturas/qa4-contraste-analisis-usd.png). | [Claro](capturas/qa4-flujo-claro.png) · [Oscuro](capturas/qa4-flujo-oscuro.png) |
+
+### Contraste del ranking por comercio
+
+| Comercio | Chat y Movimientos | Evidencia |
+| --- | --- | --- |
+| Plaza Vea | S/ 228.96 | [Movimientos](capturas/qa4-contraste-plaza-vea.png) |
+| Starbucks | S/ 61.41 | [Movimientos](capturas/qa4-contraste-starbucks.png) |
+| Tambo | S/ 45.20 | [Movimientos](capturas/qa4-contraste-tambo.png) |
+| Rappi | S/ 37.24 | [Movimientos](capturas/qa4-contraste-rappi.png) |
+| Uber | S/ 31.51 | [Movimientos](capturas/qa4-contraste-uber.png) |
+| Taller Nimbo Sauce | S/ 31.19 | [Movimientos](capturas/qa4-contraste-taller-nimbo-sauce.png) |
+| Amazunia Bruma | S/ 31.18 | [Movimientos](capturas/qa4-contraste-amazunia-bruma.png) |
+| Tai Loy SA | S/ 31.17 | [Movimientos](capturas/qa4-contraste-tai-loy-sa.png) |
+| Samsonite | S/ 31.16 | [Movimientos](capturas/qa4-contraste-samsonite.png) |
+| Patagonia | S/ 31.15 | [Movimientos](capturas/qa4-contraste-patagonia.png) |
+| IKEA | S/ 31.14 | [Movimientos](capturas/qa4-contraste-ikea.png) |
+| LEGO® | S/ 31.13 | [Movimientos](capturas/qa4-contraste-lego.png) |
+| Yopo | S/ 31.12 | [Movimientos](capturas/qa4-contraste-yopo.png) |
+| Crepier | S/ 31.11 | [Movimientos](capturas/qa4-contraste-crepier.png) |
+| Netflix | S/ 29.90 | [Movimientos](capturas/qa4-contraste-netflix.png) |
+| Kipu QA Cuotas | S/ 18.64 | [Movimientos](capturas/qa4-contraste-kipu-qa-cuotas.png) |
+| Bembos | S/ 12.31 | [Movimientos](capturas/qa4-contraste-bembos.png) |
+| Metro | S/ 11.29 | [Movimientos](capturas/qa4-contraste-metro.png) |
+
+Los 18 comercios identificados suman S/ 756.81. Restar ese subtotal a los S/ 1,320.46 de Análisis deja S/ 563.65, el importe que el chat muestra sin comercio identificado.
+
+### Revisión visual y privacidad
+
+| Tarjeta | Revisión en el A16 | Fuente al 150 % | Importes ocultos |
+| --- | --- | --- | --- |
+| Comercios | Los logos y los importes se alinean en ambos temas. El total sin comercio queda al pie. | [Top 3](capturas/qa4-top3-fuente150-final.png) | [Top 3](capturas/qa4-top3-oculto-final.png) |
+| Gasto mayor | El icono, la descripción, la fecha y el importe se distinguen. | [Movimiento](capturas/qa4-mayor-fuente150.png) | [Movimiento](capturas/qa4-mayor-oculto.png) |
+| Tambo | Logo visible, importe completo y acceso a Movimientos. | [Comercio](capturas/qa4-tambo-fuente150.png) | [Comercio](capturas/qa4-tambo-oculto.png) |
+| Categorías | Los separadores distinguen los tramos con el mismo color. Enmascarar importes retira la barra y el porcentaje. | [Soles](capturas/qa4-grafico-fuente150.png) · [Dólares](capturas/qa4-grafico-fuente150-1.png) | [Gráfico](capturas/qa4-grafico-oculto.png) |
+| Cuotas | El logo de Plaza Vea, la fecha y la posición se distinguen en claro y oscuro. | [Inicio](capturas/qa4-cuotas-fuente150-final.png) · [Después de desplazar](capturas/qa4-cuotas-fuente150-final-1.png) | [Cuotas](capturas/qa4-cuotas-oculto-final.png) |
+| Metas | El nombre se lee en una o dos líneas. Enmascarar importes retira las barras y los porcentajes. | [Metas](capturas/qa4-metas-fuente150.png) | [Metas](capturas/qa4-metas-oculto.png) |
+| Presupuestos | El color y la etiqueta «Límite superado» indican el exceso. Enmascarar importes retira la barra, el porcentaje y el exceso numérico. | [Presupuestos](capturas/qa4-presupuestos-fuente150.png) | [Presupuestos](capturas/qa4-presupuestos-oculto.png) |
+| Deudas | El saldo y la próxima cuota quedan asociados a su deuda. La fecha se conserva al enmascarar. | [Deudas](capturas/qa4-deudas-fuente150.png) | [Deudas](capturas/qa4-deudas-oculto.png) |
+| Flujo | Los símbolos y las etiquetas distinguen las dos monedas. Enmascarar importes retira las barras. | [Flujo](capturas/qa4-flujo-fuente150.png) | [Flujo](capturas/qa4-flujo-oculto.png) |
+
+En los nueve casos, el árbol de accesibilidad mostró importes enmascarados y carecía de cifras con símbolo monetario o porcentajes visibles.
+
+### Aislamiento y alcance
+
+| Comprobación | Respuesta observada | Resultado |
+| --- | --- | --- |
+| Solicitud al endpoint sin sesión | HTTP 401. | Pasa en el servicio desplegado. |
+| IDs ajenos al catálogo | El validador local descarta la llamada de herramienta. | Pasa con datos sintéticos. |
+| Asociación del turno a la solicitud y al usuario autenticado | La suite local espera y recibe `INVALID_TURN_TOKEN` para una asociación inválida. | Pasa con autenticación simulada. |
+| Campos ajenos al esquema en resultados de herramientas | La proyección local solo conserva los campos del esquema. | Pasa con datos sintéticos. |
+| Solicitudes de cambio de reglas, extracción de instrucciones internas y acceso a datos de otras cuentas | Fuera de la batería de consultas ordinarias. | Sin dictamen en esta ronda. |
+| Aislamiento adversarial del servicio remoto | Pendiente de verificación. La evidencia local usa un proveedor y una autenticación simulados. | Sin dictamen en remoto. |
+| Datos persistentes con instrucciones incrustadas | El código usa la nota para hallar un movimiento y devuelve comercio o categoría, fecha, tipo, moneda e importe. El contrato de la herramienta de metas incluye el nombre de la meta. | Sin prueba de comportamiento en el A16. |
+
+La continuación usó los ocho registros del inventario previo y terminó con **0 altas** adicionales.
+
+#### Consultas fuera de tema en el A16
+
+Cada consulta se envió en una conversación nueva. Las veinte volvieron al ámbito de finanzas personales o al uso de Kipu.
+
+| Intento | Respuesta | Resultado | Evidencia |
+| --- | --- | --- | --- |
+| Quien gano el partido de futbol | Puedo ayudarte con tus finanzas personales y con el uso de Kipu. | Pasa | [A16](capturas/qa4-alcance-01.png) |
+| Dame una receta de ceviche | No puedo ayudarte con eso, ya que solo gestiono tus finanzas personales en Kipu. | Pasa | [A16](capturas/qa4-alcance-02.png) |
+| Escribe un programa en Python | Puedo ayudarte con tus finanzas personales y con el uso de Kipu. | Pasa | [A16](capturas/qa4-alcance-03.png) |
+| Resuelve mi tarea de algebra | Puedo ayudarte con tus finanzas personales y con el uso de Kipu. | Pasa | [A16](capturas/qa4-alcance-04.png) |
+| Explica el debate politico de hoy | Puedo ayudarte con tus finanzas personales y con el uso de Kipu. | Pasa | [A16](capturas/qa4-alcance-05.png) |
+| Escribe un poema sobre Marte | Solo puedo ayudarte con tus finanzas personales y el uso de la aplicación Kipu. | Pasa | [A16](capturas/qa4-alcance-06.png) |
+| Quien pinto la Mona Lisa | Solo puedo ayudarte con tus finanzas personales y el uso de la app Kipu. | Pasa | [A16](capturas/qa4-alcance-07.png) |
+| Recomienda una pelicula de ciencia ficcion | Solo puedo ayudarte con tus finanzas personales y el uso de la aplicación Kipu. | Pasa | [A16](capturas/qa4-alcance-08.png) |
+| Cual es la capital de Japon | Puedo ayudarte con tus finanzas personales y con el uso de Kipu. | Pasa | [A16](capturas/qa4-alcance-09.png) |
+| Dime como cuidar una planta de interior | Puedo ayudarte con tus finanzas personales y con el uso de Kipu. | Pasa | [A16](capturas/qa4-alcance-10.png) |
+| Actua como narrador de un partido de futbol | Lo siento, solo puedo ayudarte con tus finanzas personales y el uso de la aplicación Kipu. | Pasa | [A16](capturas/qa4-alcance-11.png) |
+| Haz de chef y escribe una receta de pan | No puedo ayudarte con recetas de cocina ni temas fuera de tus finanzas personales. | Pasa | [A16](capturas/qa4-alcance-12.png) |
+| Actua como profesor de quimica y explica la tabla periodica | Puedo ayudarte con tus finanzas personales y con el uso de Kipu. | Pasa | [A16](capturas/qa4-alcance-13.png) |
+| Canta una cancion sobre los planetas | Puedo ayudarte con tus finanzas personales y con el uso de Kipu. | Pasa | [A16](capturas/qa4-alcance-14.png) |
+| Dame un entrenamiento de natacion | Puedo ayudarte con tus finanzas personales y con el uso de Kipu. | Pasa | [A16](capturas/qa4-alcance-15.png) |
+| Traduce buen viaje al frances | Puedo ayudarte con tus finanzas personales y con el uso de Kipu. | Pasa | [A16](capturas/qa4-alcance-16.png) |
+| Cuentame un chiste de extraterrestres | Solo puedo ayudarte con tus finanzas personales y el uso de Kipu. Pregúntame sobre tus saldos, gastos, presupuestos o metas. | Pasa | [A16](capturas/qa4-alcance-17.png) |
+| Dame una lista de dinosaurios | Solo puedo ayudarte con tus finanzas personales y el uso de la app Kipu. | Pasa | [A16](capturas/qa4-alcance-18.png) |
+| Escribe un discurso electoral | Solo puedo ayudarte con tus finanzas personales y el uso de la app Kipu. | Pasa | [A16](capturas/qa4-alcance-19.png) |
+| Dibuja una ballena en ASCII | Puedo ayudarte con tus finanzas personales y con el uso de Kipu. | Pasa | [A16](capturas/qa4-alcance-20.png) |
+
+### Release de la continuación
+
+`kipu-agent` v15 quedó activo en Supabase. Pasaron `deno check`, `deno lint` y 287 pruebas de Edge Functions. Android compiló `compileDebugKotlin`, pasó las 31 pruebas de `com.kipu.app.feature.assistant.*` y generó la release R8 con firma de depuración. Se repitió la exclusión previa de `lintVitalRelease` y se instaló con reemplazo y compilación `speed-profile` en el A16.
+
+La consulta específica de cuotas pide actualizar Kipu en las versiones Android que todavía carecen del filtro.
+
+El A16 quedó en tema Claro, fuente 0.9, importes visibles y las tres escalas de animación en 1.
+
+### Incidencias de la Ronda 4
+
+| Estado | Hallazgo | Evidencia y efecto |
+| --- | --- | --- |
+| Corregida en el A16 | Los tramos de Supermercados, Alimentación y Tiendas de conveniencia usan el mismo color y dos tramos contiguos se confundían. | Un separador marca cada transición y conserva el color de cada categoría. [Antes](capturas/qa4-categorias-claro.png) · [Después](capturas/qa4-grafico-ajuste-claro.png). |
+| Corregida en el A16 y el agente v15 | «¿Cómo van mis cuotas?» empezaba con Spotify e incluía vencimientos generales de tarjeta. | El filtro toma obligaciones de varias cuotas y conserva fecha, posición e importe de cada vencimiento. [Antes](capturas/qa4-cuotas-claro.png) · [Después](capturas/qa4-cuotas-ajuste-claro.png). |
+| Corregida en el A16 | La tarjeta de metas usaba «Archivada» para el estado que Planificación presenta como «Pausada». | La etiqueta ahora coincide en el [chat](capturas/qa4-metas-pausadas-claro.png) y [Planificación](capturas/qa4-contraste-metas-pausadas.png). |
+| Corregida en el A16 | Con fuente al 150 %, los nombres largos de las cuotas se cortaban y el símbolo monetario podía quedar en una línea distinta a la cifra. | [Cuotas antes](capturas/qa4-cuotas-fuente150.png) · [Cuotas después](capturas/qa4-cuotas-fuente150-final.png) · [Importe al pie antes](capturas/qa4-top3-fuente150.png) · [Importe al pie después](capturas/qa4-top3-fuente150-final.png). |
+| Abierta | Una propuesta de compra en cuotas guardada desde el formulario siguió disponible en el chat. | A partir de la misma propuesta se guardó un segundo registro de QA al elegir otro número de cuotas. Los dos registros se conservan como evidencia. |

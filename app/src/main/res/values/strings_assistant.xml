@@ -139,7 +139,7 @@
     <string name="assistant_card_i_owe">Debes</string>
     <string name="assistant_card_owed_to_me">Te deben</string>
     <string name="assistant_goal_completed">Completada</string>
-    <string name="assistant_goal_archived">Archivada</string>
+    <string name="assistant_goal_archived">Pausada</string>
     <string name="assistant_goal_locked">Bloqueada por tu plan</string>
     <string name="assistant_payment_installment">Cuota</string>
     <string name="assistant_payment_debt">Deuda</string>

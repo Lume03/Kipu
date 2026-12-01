@@ -164,6 +164,7 @@ private fun Amount(
 @Composable
 private fun plainAmount(minor: Long, currency: String?): String =
     formatMoneyTextDisplay(formatMinorUnits(minor), currencyOf(currency).symbol(), LocalBalanceMasked.current)
+        .replace(' ', '\u00A0')
 
 @Composable
 private fun ProgressBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
@@ -301,7 +302,9 @@ private fun Muted(text: String, modifier: Modifier = Modifier) {
 private fun RowName(text: String, modifier: Modifier = Modifier) {
     Text(
         assistantDisplayText(text), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
-        color = rememberCalmEmeraldColors().primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = modifier,
+        color = rememberCalmEmeraldColors().primaryText,
+        maxLines = if (LocalDensity.current.fontScale >= 1.3f) Int.MAX_VALUE else 2,
+        overflow = TextOverflow.Ellipsis, modifier = modifier,
     )
 }
 
@@ -378,6 +381,18 @@ private fun ExpensesContent(data: AssistantToolData.Expenses) {
                     left += width
                 }
                 if (others > 0) drawRect(otherColor, topLeft = Offset(left, 0f), size = Size((size.width - left).coerceAtLeast(0f), size.height))
+                var boundary = 0f
+                rows.forEach { (row, _) ->
+                    boundary += size.width * (row.monto.minorUnits.toFloat() / totalMinor)
+                    if (boundary < size.width - 1.dp.toPx()) {
+                        drawLine(
+                            color = colors.surfaceCard,
+                            start = Offset(boundary, 0f),
+                            end = Offset(boundary, size.height),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                    }
+                }
             }
         }
         rows.forEach { (row, color) ->

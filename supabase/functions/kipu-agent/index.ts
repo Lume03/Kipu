@@ -251,9 +251,16 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const payment = expectedPaymentQuestion(question);
     const words = labelWords(question);
     const ranking = expenseRanking(input);
+    const installments =
+      /^(?:como (?:van|estan) mis cuotas|que cuotas tengo pendientes|(?:muestrame|ver) mis cuotas(?: pendientes)?)$/
+        .test(words);
     const direct = help === null &&
       (ranking ??
-        (namedBalance ? { name: "saldos", args: namedBalance } : namedBudget
+        (installments
+          ? { name: "proximos_pagos", args: { dias: 30, tipo: "cuota" } }
+          : namedBalance
+          ? { name: "saldos", args: namedBalance }
+          : namedBudget
           ? {
             name: "presupuestos",
             args: {
@@ -339,6 +346,8 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
           tipo: ranking?.card ?? direct.name,
           id_llamada: result.id_llamada,
           ...(ranking && { enlace: ranking.route }),
+          ...(installments &&
+            { titulo: "Cuotas próximas", enlace: "calendar" }),
         }]
         : [];
       if (
@@ -351,6 +360,19 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
           bloques: [{
             tipo: "texto",
             texto: "Actualiza Kipu para consultar tu gasto más grande.",
+          }],
+          cuota: quota,
+        });
+      }
+      if (
+        installments && result && !result.datos.error &&
+        !result.datos.solo_cuotas
+      ) {
+        return json({
+          tipo: "respuesta",
+          bloques: [{
+            tipo: "texto",
+            texto: "Actualiza Kipu para consultar solo tus cuotas.",
           }],
           cuota: quota,
         });

@@ -198,10 +198,12 @@ class AssistantToolExecutor @Inject constructor(
     }
 
     private suspend fun payments(owner: String, today: LocalDate, args: ToolArguments): AssistantToolData.Payments {
+        val onlyInstallments = args.tipo == "cuota"
         val horizon = args.periodo?.let { LocalDate.parse(it.desde)..LocalDate.parse(it.hasta) }
             ?: (today..today.plusDays(requireNotNull(args.dias)))
         val dueRows = if (args.texto != null) emptyList() else dues(owner).first().rows.filter {
-            it.status != DueStatus.PAID && it.obligationType == DebtObligationType.PAYABLE && it.dueDate in horizon
+            it.status != DueStatus.PAID && it.obligationType == DebtObligationType.PAYABLE && it.dueDate in horizon &&
+                (!onlyInstallments || (it.installmentNumber != null && it.installmentCount > 1))
         }
         val purchases = if (dueRows.any { it.purchaseId != null }) {
             movements.observeTransactions(owner).first().associateBy { it.transaction.id }
@@ -212,6 +214,10 @@ class AssistantToolExecutor @Inject constructor(
                 it.dueDate.toString(), it.outstanding.minor(), purchases[it.purchaseId]?.avatar(),
                 it.installmentNumber, it.installmentCount.takeIf { count -> count > 0 })
         }
+        if (onlyInstallments) return AssistantToolData.Payments(
+            installments.filter { validAgentId(it.id) }.sortedBy { it.fecha }.take(20),
+            solo_cuotas = true,
+        )
         val rules = recurrences.observeAll(owner).first().filter { it.status == RecurrenceStatus.ACTIVE }.associateBy { it.id }
         val pending = expectedPayments.observeByOwner(owner).first().filter {
             it.status == ExpectedPaymentStatus.EXPECTED && it.dueDate in horizon && it.recurrenceId in rules
