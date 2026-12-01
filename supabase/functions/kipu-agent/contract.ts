@@ -7,6 +7,7 @@ import {
   money,
   record,
 } from "../_shared/movement-ai.ts";
+import { insightQuestion, insightTools, type InsightTool, isInsightTool, parseInsightResult } from "./insights.ts";
 
 const screens = [
   "dinero",
@@ -211,6 +212,9 @@ export function normalizeDictationWord(
     ? matches[0].candidate
     : word;
 }
+
+export const insightRoute = (question: string) =>
+  insightQuestion(question, normalizeDictationWord);
 
 export function expenseRanking(input: Input) {
   const question = labelWords(input.conversacion.at(-1)!.texto).replace(
@@ -459,6 +463,7 @@ const filters = {
 const coin = { moneda: enumeration(currencies) };
 
 const tools = {
+  ...insightTools,
   resumen_gastos: {
     description: "Resume gastos y agrupaciones del usuario en un periodo.",
     properties: {
@@ -778,7 +783,7 @@ const shapes = {
       ahorro_neto: signedMoney,
     },
   },
-} satisfies Record<PhoneTool, Record<string, Shape>>;
+} satisfies Record<Exclude<PhoneTool, InsightTool>, Record<string, Shape>>;
 
 function projectRow(row: unknown, shape: Shape) {
   if (!record(row)) return null;
@@ -812,6 +817,10 @@ export function parseResults(
       Object.keys(received.datos).length === 1
     ) {
       datos.error = received.datos.error;
+    } else if (isInsightTool(call.herramienta)) {
+      const insight = parseInsightResult(call.herramienta, received.datos, call.argumentos);
+      if (!insight) return null;
+      Object.assign(datos, insight);
     } else {
       for (const [key, shape] of Object.entries(shapes[call.herramienta])) {
         const rows = received.datos[key];

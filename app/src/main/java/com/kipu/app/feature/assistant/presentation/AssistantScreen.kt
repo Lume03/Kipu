@@ -130,10 +130,12 @@ import com.kipu.app.R
 import com.kipu.app.feature.assistant.data.AgentReceiptImage
 import com.kipu.app.feature.assistant.data.AssistantBlock
 import com.kipu.app.feature.assistant.data.AssistantConversation
+import com.kipu.app.feature.assistant.data.AssistantInsightBudget
 import com.kipu.app.feature.assistant.data.AssistantQuota
 import com.kipu.app.feature.assistant.domain.AssistantError
 import com.kipu.app.feature.assistant.domain.AssistantProgress
 import com.kipu.app.feature.assistant.domain.AssistantSuggestion
+import com.kipu.app.feature.assistant.domain.proposalId
 import com.kipu.app.feature.movements.presentation.VoiceMovementSheet
 import com.kipu.app.feature.notifications.presentation.relativeReceivedLabel
 import com.kipu.app.ui.component.KipuBottomSheet
@@ -243,6 +245,7 @@ internal fun AssistantRoute(
         onRetry = viewModel::retry,
         onConfirm = viewModel::confirmAction,
         onEdit = viewModel::editAction,
+        onBudgetSuggestion = viewModel::proposeInsightBudget,
         onNewConversation = {
             viewModel.newConversation()
             input = TextFieldValue()
@@ -275,6 +278,7 @@ private fun AssistantScreen(
     onRetry: () -> Unit,
     onConfirm: (AssistantProposalId) -> Unit,
     onEdit: (AssistantProposalId) -> Unit,
+    onBudgetSuggestion: (AssistantProposalId, AssistantInsightBudget) -> Unit,
     onNewConversation: () -> Unit,
     onOpenConversation: (String) -> Unit,
     onDeleteConversation: (String) -> Unit,
@@ -315,6 +319,7 @@ private fun AssistantScreen(
     }
     var nearBottom by remember { mutableStateOf(true) }
     var previousSending by remember { mutableStateOf(false) }
+    var requestedBudgetDraft by remember(state.conversationId) { mutableStateOf<String?>(null) }
     LaunchedEffect(listState) {
         snapshotFlow {
             val layout = listState.layoutInfo
@@ -327,7 +332,9 @@ private fun AssistantScreen(
     LaunchedEffect(state.conversationId, lastKey, expectedItems) {
         val sent = state.sending && !previousSending
         previousSending = state.sending
-        if (lastKey != null && (sent || nearBottom)) {
+        val draftedBudget = lastKey != null && lastKey == requestedBudgetDraft
+        if (draftedBudget) requestedBudgetDraft = null
+        if (lastKey != null && (sent || nearBottom || draftedBudget)) {
             withFrameNanos {}
             snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it == expectedItems }
             val lastIndex = expectedItems - 1
@@ -430,6 +437,11 @@ private fun AssistantScreen(
                             onFollowUp = onFollowUp,
                             onConfirm = onConfirm,
                             onEdit = onEdit,
+                            hasBudgetProposal = { id -> id in phrases },
+                            onBudgetSuggestion = { source, entry ->
+                                requestedBudgetDraft = entry.proposalId(source.messageId)
+                                onBudgetSuggestion(source, entry)
+                            },
                         )
                     }
                 }
@@ -651,6 +663,8 @@ private fun AssistantMessageView(
     onFollowUp: (String) -> Unit,
     onConfirm: (AssistantProposalId) -> Unit,
     onEdit: (AssistantProposalId) -> Unit,
+    hasBudgetProposal: (String) -> Boolean,
+    onBudgetSuggestion: (AssistantProposalId, AssistantInsightBudget) -> Unit,
 ) {
     // Saved per item, so a reply scrolled away and back does not animate twice.
     var entered by rememberSaveable(message.id) { mutableStateOf(!animateEntrance) }
@@ -680,6 +694,8 @@ private fun AssistantMessageView(
                     onSuggestion = onFollowUp,
                     onConfirm = { onConfirm(id) },
                     onEdit = { onEdit(id) },
+                    hasBudgetProposal = { hasBudgetProposal(it.proposalId(message.id)) },
+                    onBudgetSuggestion = { onBudgetSuggestion(id, it) },
                 )
             }
         }

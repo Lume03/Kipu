@@ -135,6 +135,8 @@ data class ProposalReview(
 enum class CardKind(val wireName: String, val tool: String = wireName) {
     EXPENSES("resumen_gastos"), BALANCES("saldos"), MOVEMENTS("lista_movimientos", "buscar_movimientos"),
     PAYMENTS("proximos_pagos"), GOALS("metas"), BUDGETS("presupuestos"), DEBTS("deudas"), CASH_FLOW("flujo"),
+    MONTH_COMPARISON("comparacion_mensual", SPENDING_INSIGHT), SAVINGS_OPPORTUNITIES(SAVINGS_INSIGHT),
+    BUDGET_SUGGESTIONS(BUDGET_INSIGHT), MONTH_TREND("tendencia_mensual", PACE_INSIGHT),
 }
 
 @Serializable
@@ -194,6 +196,7 @@ internal data class CreationPreview(
     val movementCategoryIds: List<String?>? = null,
     val missingMovementField: String? = null,
     val avatar: AssistantAvatar? = null,
+    val insightBudget: AssistantInsightBudget? = null,
 )
 
 enum class CreationKind(val wireName: String) {

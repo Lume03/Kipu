@@ -64,6 +64,8 @@ class AssistantToolExecutor @Inject constructor(
     private val consumption: GetBudgetConsumption,
     private val catalog: CategoriesRepository,
 ) {
+    private val insights = AssistantInsightQueries(analytics, catalog, budgets, recurrences)
+
     internal suspend fun execute(owner: String, call: AgentCall, today: LocalDate, zone: ZoneId): ToolSnapshot {
         val arguments = call.argumentos
         val data = try {
@@ -77,6 +79,8 @@ class AssistantToolExecutor @Inject constructor(
                     "presupuestos" -> budgets(owner, arguments, today, zone)
                     "deudas" -> debts(owner, arguments.direccion, arguments.texto)
                     "flujo" -> cashFlow(owner, requireNotNull(arguments.periodo).inZone(zone), today)
+                    SPENDING_INSIGHT, SAVINGS_INSIGHT, BUDGET_INSIGHT, PACE_INSIGHT ->
+                        insights.execute(owner, call.herramienta, arguments.moneda, today, zone)
                     else -> AssistantToolData.Unavailable()
                 }
             } ?: AssistantToolData.Unavailable()

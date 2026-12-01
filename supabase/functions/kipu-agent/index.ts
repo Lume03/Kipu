@@ -26,6 +26,7 @@ import {
   expectedPaymentQuestion,
   expenseRanking,
   functionDeclarations,
+  insightRoute,
   type Input,
   maxCalls,
   maxReceiptBase64,
@@ -39,6 +40,7 @@ import {
   type ToolResult,
 } from "./contract.ts";
 import { appHelpArticles, type Article, loadHelp, lookupHelp } from "./help.ts";
+import { insightInstruction } from "./insights.ts";
 import { receiptBlocks } from "./receipt.ts";
 import { routes } from "./routes.ts";
 import {
@@ -74,6 +76,7 @@ const baseInstruction = [
   "Cierra una respuesta con tarjeta de datos con un solo bloque sugerencias de dos o tres opciones breves y relevantes. En gastos, ofrece una comparación de periodo (por ejemplo, «¿Y el mes pasado?») y, si el desglose muestra una categoría con mayor gasto, «Crear presupuesto para [nombre de la categoría]». Adapta las opciones al periodo y agrupación de la consulta.",
   "Bloques adicionales: pasos_ayuda con articulo_id devuelto por ayuda_app; sugerencias con opciones (hasta cuatro frases breves para respuestas sin tarjetas de datos); enlace con ruta y etiqueta. Después de los pasos de ayuda añade como máximo un enlace relacionado distinto del destino del artículo.",
   "Rutas permitidas: " + routes.join(", "),
+  insightInstruction,
 ].join("\n");
 const proposalInstruction = [
   "En frases de registro interpreta erratas en verbos, monedas y medios de pago, incluso si la moneda viene pegada al número. Conserva el importe y los nombres dictados. Copia en cuenta el nombre exacto de catálogo si hay una sola coincidencia. Conserva el comercio tal como se dijo en comercio_dicho, incluso si es un comercio desconocido.",
@@ -212,6 +215,7 @@ function askGemini(
   forceFinal: boolean,
   preferredTool: ToolName | undefined,
   signal: AbortSignal,
+  directResult?: ToolResult,
 ) {
   return geminiParts(deps, {
     systemInstruction: {
@@ -223,7 +227,9 @@ function askGemini(
       }],
     },
     contents: [
-      { role: "user", parts: [{ text: JSON.stringify(input) }] },
+      { role: "user", parts: [{ text: JSON.stringify(directResult
+        ? { ...input, resultado_herramienta: directResult }
+        : input) }] },
       ...modelHistory(history),
     ],
     tools: [{ functionDeclarations }],
@@ -256,9 +262,10 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const question = input.conversacion.at(-1)!.texto;
     const words = labelWords(question);
     const ranking = expenseRanking(input);
+    const insight = !imagen ? insightRoute(question) : null;
     const inventory = balanceInventory(question);
-    const help = ranking || inventory ? null : appHelpArticles(deps.articles, question);
-    const allowProposals = help === null && !inventory && !ranking && !readQuestion.test(words);
+    const help = insight || ranking || inventory ? null : appHelpArticles(deps.articles, question);
+    const allowProposals = help === null && !insight && !inventory && !ranking && !readQuestion.test(words);
     const instruction =
       allowProposals && needsProposalInstructions(input, words)
         ? baseInstruction + "\n" + proposalInstruction
@@ -271,7 +278,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
       /^(?:como (?:van|estan) mis cuotas|que cuotas tengo pendientes|(?:muestrame|ver) mis cuotas(?: pendientes)?)$/
         .test(words);
     const direct = !imagen && help === null &&
-      (ranking ??
+      (insight ?? ranking ??
         (installments
           ? { name: "proximos_pagos", args: { dias: 30, tipo: "cuota" } }
           : namedBalance
@@ -362,6 +369,21 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
       const result = results.find(({ herramienta }) =>
         herramienta === direct.name
       );
+      if (insight && result) {
+        let output: Record<string, unknown> = {};
+        if (!result.datos.error) {
+          try {
+            const parts = await askGemini(
+              deps, baseInstruction, input, [], true, undefined, AbortSignal.timeout(8_000), result,
+            );
+            output = modelOutput(parts) ?? {};
+          } catch {
+            // The local figures and an actionable fallback remain available when the provider fails.
+          }
+        }
+        const blocks = responseBlocks({ bloques: output.bloques }, input, results, [], false);
+        return json({ tipo: "respuesta", bloques: blocks, cuota: quota });
+      }
       const candidates = result && !result.datos.error
         ? [{
           tipo: ranking?.card ?? direct.name,
