@@ -273,19 +273,19 @@ class TextMovementViewModel @Inject constructor(
         interpreting?.cancel()
         discovering?.cancel()
         reviewOwner = user
-        _state.value = TextMovementState(phrase = batch.phrase, drafts = batch.drafts,
+        _state.value = TextMovementState(phrase = batch.phrase, busy = true,
             assistantProposalId = batch.proposalId, receiptSplit = batch.receiptSplit)
         interpreting = viewModelScope.launch {
             try {
                 val context = store.loadContext(user)
                 if (owner == user && _state.value.assistantProposalId == batch.proposalId) {
-                    _state.update { it.copy(context = context) }
+                    _state.update { it.copy(context = context, drafts = batch.drafts, busy = false) }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 if (owner == user && _state.value.assistantProposalId == batch.proposalId) {
-                    _state.update { it.copy(error = TextMovementError.LOAD_FAILED) }
+                    _state.update { it.copy(error = TextMovementError.LOAD_FAILED, busy = false) }
                 }
             }
         }

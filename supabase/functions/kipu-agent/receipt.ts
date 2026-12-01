@@ -49,7 +49,8 @@ const instruction = [
   "Extrae la marca del logo cuando se lea y si no, el nombre impreso (hasta 60 caracteres). Si no se lee el comercio usa null y continúa con el resto. Extrae la fecha ISO YYYY-MM-DD, moneda PEN o USD y total final impreso. No calcules cifras ni supongas datos faltantes.",
   "Lista productos y servicios en orden (hasta 100 filas). Usa el importe impreso de toda la línea, no el precio unitario. Si la cantidad no está indicada para una línea individual usa 1. Omite filas ilegibles, subtotales, impuestos globales, vuelto y datos personales. Incluye descuentos impresos con importe negativo.",
   "Medio de pago solo si aparece: efectivo, billetera, red, tipo de tarjeta o banco impreso. Omite números de tarjeta e identificadores.",
-  "Para cada producto y para el comprobante sugiere una categoría copiando exactamente un nombre de la lista, según el comercio y los productos, o usa null.",
+  "Clasifica cada fila por separado según el producto. Copia el nombre exacto de la categoría más específica de la lista que corresponda al producto. Por ejemplo, en una compra mixta usa la categoría de alimentación para la leche y la de hogar o limpieza para el detergente si están en la lista. Usa null si ninguna corresponde.",
+  "Sugiere aparte la categoría general del comprobante según el comercio y la compra, copiando un nombre exacto de la lista o usando null.",
 ].join("\n");
 
 const unreadable = [{

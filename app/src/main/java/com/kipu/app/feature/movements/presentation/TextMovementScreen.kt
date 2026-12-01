@@ -192,6 +192,9 @@ internal fun TextMovementScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val reviewing = state.drafts.isNotEmpty() || state.action != null
     val interpreting = !reviewing && state.busy
+    // The phrase field may focus before drafts arrive (receipt split from Camayoc); the review has no field.
+    val reviewKeyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(reviewing) { if (reviewing) reviewKeyboard?.hide() }
     var slowLocal by remember { mutableStateOf(false) }
     LaunchedEffect(interpreting) {
         slowLocal = false

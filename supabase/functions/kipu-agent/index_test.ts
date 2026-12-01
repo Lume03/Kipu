@@ -362,6 +362,12 @@ Deno.test("SUNAT QR establishes amount, date, PEN and receipt key despite OCR di
     imagen: { ...receiptImage, qr },
   });
   equals(status, 200);
+  const instruction = agent.requests[0].systemInstruction as {
+    parts: { text: string }[];
+  };
+  assert(
+    instruction.parts[0].text.includes("Clasifica cada fila por separado"),
+  );
   const draft = body.bloques.find((block: Part) =>
     block.tipo === "propuesta_accion"
   );

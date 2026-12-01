@@ -25,6 +25,7 @@ import com.kipu.app.feature.movements.data.TextMovementWriteException
 import com.kipu.app.feature.movements.data.TextMovementWriteIssue
 import com.kipu.app.feature.movements.domain.DraftField
 import com.kipu.app.feature.movements.domain.ActionProposal
+import com.kipu.app.feature.movements.domain.AssistantMovementBatch
 import com.kipu.app.feature.movements.domain.DraftMerchantDiscovery
 import com.kipu.app.feature.movements.domain.DraftMerchantSuggestion
 import com.kipu.app.feature.movements.domain.DraftAccount
@@ -85,6 +86,32 @@ class TextMovementViewModelTest {
 
     @After
     fun tearDown() = Dispatchers.resetMain()
+
+    @Test
+    fun receiptSplitWaitsForContextBeforeShowingDrafts() = runTest {
+        val contextReady = CompletableDeferred<Unit>()
+        coEvery { store.loadContext(ownerId) } coAnswers {
+            contextReady.await()
+            textDraftTestContext
+        }
+        val draft = LocalRuleParser().parse("Pagué 25 en café con efectivo", textDraftTestContext).single()
+        val batch = AssistantMovementBatch(listOf(draft, draft), "proposal", "Boleta adjunta", receiptSplit = true)
+        every { handoff.take("receipt", ownerId) } returns batch
+
+        viewModel.openAssistantBatch("receipt")
+        runCurrent()
+        assertTrue(viewModel.state.value.busy)
+        assertTrue(viewModel.state.value.drafts.isEmpty())
+        assertFalse(viewModel.state.value.canSave)
+
+        contextReady.complete(Unit)
+        runCurrent()
+        val state = viewModel.state.value
+        assertEquals(textDraftTestContext, state.context)
+        assertEquals(batch.drafts, state.drafts)
+        assertTrue(state.receiptSplit)
+        assertFalse(state.busy)
+    }
 
     @Test
     fun accountSwitchBeforeObserverRunsCannotSavePreviousOwnersDraft() = runTest {
