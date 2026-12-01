@@ -72,6 +72,7 @@ import com.kipu.app.feature.goals.presentation.GoalListViewModel
 import com.kipu.app.ui.component.KipuMainTopBar
 import com.kipu.app.ui.component.KipuMainTopBarAction
 import com.kipu.app.ui.component.RootTabTopBar
+import com.kipu.app.ui.component.rootTabSafeDrawingInsets
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.KipuEasingTokens
 import com.kipu.app.ui.theme.KipuMotionTokens
@@ -148,7 +149,7 @@ internal fun PlanningRootContent(navController: NavController, backStackEntry: N
     val budgetListState = rememberLazyListState()
     val debtListState = rememberLazyListState()
 
-    Column(Modifier.fillMaxSize().testTag("planning_screen")) {
+    Column(Modifier.fillMaxSize().rootTabSafeDrawingInsets().testTag("planning_screen")) {
         RootTabTopBar {
             KipuMainTopBar(
                 title = "Planificación",

@@ -9,6 +9,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
@@ -34,6 +39,10 @@ import androidx.compose.ui.unit.sp
 import com.kipu.app.R
 
 internal val LocalRootTabStatus = compositionLocalOf<(@Composable () -> Unit)?> { null }
+
+@Composable
+internal fun Modifier.rootTabSafeDrawingInsets(): Modifier =
+    windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
 
 @Composable
 internal fun RootTabTopBar(topBar: @Composable () -> Unit) {

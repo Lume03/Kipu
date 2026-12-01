@@ -33,7 +33,7 @@ import com.kipu.app.feature.recurrences.presentation.RecurrencePresentationViewM
 import com.kipu.app.feature.settings.presentation.SettingsViewModel
 
 const val MOVEMENTS_HISTORY_ROUTE = "movements/history"
-const val MOVEMENTS_HISTORY_PATTERN = "movements/history?accountId={accountId}&categoryId={categoryId}&query={query}&paymentChannel={paymentChannel}&transactionId={transactionId}"
+const val MOVEMENTS_HISTORY_PATTERN = "movements/history?accountId={accountId}&categoryId={categoryId}&query={query}&paymentChannel={paymentChannel}&transactionId={transactionId}&fromInclusive={fromInclusive}&toExclusive={toExclusive}&currency={currency}"
 const val MOVEMENT_EDITOR_ROUTE = "movements/editor/{transactionId}?merchantName={merchantName}"
 private const val MANUAL_MOVEMENT_ROUTE = "movements/new"
 private const val MANUAL_MOVEMENT_PATTERN = "$MANUAL_MOVEMENT_ROUTE?draft={draft}"
@@ -104,12 +104,18 @@ fun NavController.navigateToMovementHistory(
     categoryId: String? = null,
     query: String? = null,
     paymentChannel: String? = null,
+    fromInclusive: Long? = null,
+    toExclusive: Long? = null,
+    currency: String? = null,
 ) {
     val params = mutableListOf<String>()
     if (!accountId.isNullOrBlank()) params.add("accountId=${Uri.encode(accountId)}")
     if (!categoryId.isNullOrBlank()) params.add("categoryId=${Uri.encode(categoryId)}")
     if (!query.isNullOrBlank()) params.add("query=${Uri.encode(query)}")
     if (!paymentChannel.isNullOrBlank()) params.add("paymentChannel=${Uri.encode(paymentChannel)}")
+    fromInclusive?.let { params.add("fromInclusive=$it") }
+    toExclusive?.let { params.add("toExclusive=$it") }
+    if (!currency.isNullOrBlank()) params.add("currency=${Uri.encode(currency)}")
     val route = if (params.isEmpty()) MOVEMENTS_HISTORY_ROUTE else "$MOVEMENTS_HISTORY_ROUTE?${params.joinToString("&")}"
     navigate(route)
 }
@@ -152,9 +158,12 @@ fun NavGraphBuilder.movementsDestinations(
                 nullable = true
                 defaultValue = null
             },
+            navArgument("fromInclusive") { type = NavType.StringType; nullable = true; defaultValue = null },
+            navArgument("toExclusive") { type = NavType.StringType; nullable = true; defaultValue = null },
+            navArgument("currency") { type = NavType.StringType; nullable = true; defaultValue = null },
         ),
         deepLinks = listOf(
-            navDeepLink { uriPattern = "kipu://movements/history?accountId={accountId}&categoryId={categoryId}&query={query}&paymentChannel={paymentChannel}" },
+            navDeepLink { uriPattern = "kipu://movements/history?accountId={accountId}&categoryId={categoryId}&query={query}&paymentChannel={paymentChannel}&fromInclusive={fromInclusive}&toExclusive={toExclusive}&currency={currency}" },
             navDeepLink { uriPattern = "kipu://movements/history?accountId={accountId}" },
             navDeepLink { uriPattern = "kipu://movements/history?paymentChannel={paymentChannel}" },
         )

@@ -303,11 +303,17 @@ class MovementHistoryViewModelTest {
 
     @Test
     fun deepLinkArgumentsPopulateQueryAndFilters() = runTest {
+        val repository = FakeHistoryRepository()
+        val fromInclusive = 1_796_515_200_000L
+        val toExclusive = 1_799_193_600_000L
         val viewModel = MovementHistoryViewModel(
             movementRepository = mockk(relaxed = true),
             sessionCoordinator = TestSessionCoordinator(),
-            queryMovementHistoryUseCase = QueryMovementHistory(FakeHistoryRepository()),
-            savedStateHandle = SavedStateHandle(mapOf("query" to "farmacia", "accountId" to "acc-test-1", "categoryId" to "cat-test-2")),
+            queryMovementHistoryUseCase = QueryMovementHistory(repository),
+            savedStateHandle = SavedStateHandle(mapOf(
+                "query" to "farmacia", "accountId" to "acc-test-1", "categoryId" to "cat-test-2",
+                "fromInclusive" to fromInclusive.toString(), "toExclusive" to toExclusive.toString(), "currency" to "PEN",
+            )),
         )
 
         advanceUntilIdle()
@@ -316,6 +322,9 @@ class MovementHistoryViewModelTest {
         assertEquals(setOf("acc-test-1"), viewModel.uiState.value.selectedAccountIds)
         assertEquals(setOf("cat-test-2"), viewModel.uiState.value.selectedCategoryIds)
         assertTrue(viewModel.uiState.value.hasActiveAdvancedFilters)
+        assertEquals(fromInclusive, repository.queries.last().fromInclusive)
+        assertEquals(toExclusive, repository.queries.last().toExclusive)
+        assertEquals("PEN", repository.queries.last().advancedCriteria?.currency)
     }
 
     @Test

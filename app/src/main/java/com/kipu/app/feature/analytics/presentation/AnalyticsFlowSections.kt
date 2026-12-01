@@ -265,7 +265,7 @@ internal fun CategoriesSection(
     currency: Currency,
     options: AnalyticsFilterOptions,
     previousLabel: String,
-    onOpenMovements: () -> Unit,
+    onOpenMovements: (categoryId: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val names = options.categories.associate { it.id to it.name }
@@ -363,7 +363,7 @@ internal fun CategoriesSection(
                         }
                     }
                 }
-                DetailAction(stringResource(R.string.analytics_cats_cta), onOpenMovements)
+                DetailAction(stringResource(R.string.analytics_cats_cta)) { onOpenMovements(picked.categoryId) }
             }
         }
     }

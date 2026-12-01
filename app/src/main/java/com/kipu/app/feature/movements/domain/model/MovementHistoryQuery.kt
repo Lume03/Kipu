@@ -55,6 +55,7 @@ data class AdvancedHistoryCriteria(
         return hasInstrumentSelection ||
             categoryIds.isNotEmpty() ||
             merchantIds.isNotEmpty() ||
+            currency != null ||
             sources.isNotEmpty() ||
             minAmountMinor != null ||
             maxAmountMinor != null ||

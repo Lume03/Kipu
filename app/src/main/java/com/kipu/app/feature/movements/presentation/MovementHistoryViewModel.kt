@@ -144,7 +144,7 @@ data class AdvancedFiltersState(
         accountIds.isNotEmpty() || categoryIds.isNotEmpty() || minAmountMinor != null ||
             maxAmountMinor != null || fromDate != null || toDate != null || financialStates.isNotEmpty() ||
             cardIds.isNotEmpty() || merchantIds.isNotEmpty() || syncStatuses.isNotEmpty() ||
-            paymentChannels.isNotEmpty() || sources.isNotEmpty()
+            paymentChannels.isNotEmpty() || sources.isNotEmpty() || currency != null
 }
 
 @HiltViewModel
@@ -239,6 +239,9 @@ class MovementHistoryViewModel @Inject constructor(
         val initialQuery = savedStateHandle?.get<String>("query")
         val initialAccountId = savedStateHandle?.get<String>("accountId")
         val initialCategoryId = savedStateHandle?.get<String>("categoryId")
+        val initialFromInclusive = savedStateHandle?.get<String>("fromInclusive")?.toLongOrNull()
+        val initialToExclusive = savedStateHandle?.get<String>("toExclusive")?.toLongOrNull()
+        val initialCurrency = savedStateHandle?.get<String>("currency")
         val initialPaymentChannel = savedStateHandle?.get<String>("paymentChannel")
             ?.uppercase(Locale.ROOT)
             ?.let { value -> WalletPaymentChannel.entries.firstOrNull { it.name == value } }
@@ -246,7 +249,9 @@ class MovementHistoryViewModel @Inject constructor(
         if (!initialQuery.isNullOrBlank()) {
             _searchQuery.value = initialQuery
         }
-        if (!initialAccountId.isNullOrBlank() || !initialCategoryId.isNullOrBlank() || initialPaymentChannel != null) {
+        if (!initialAccountId.isNullOrBlank() || !initialCategoryId.isNullOrBlank() || initialPaymentChannel != null ||
+            initialFromInclusive != null || initialToExclusive != null || !initialCurrency.isNullOrBlank()
+        ) {
             _advancedFilters.update { current ->
                 current.copy(
                     // A wallet deep link is channel-scoped. Never reinterpret its wallet ID as a ledger account filter.
@@ -257,6 +262,9 @@ class MovementHistoryViewModel @Inject constructor(
                     },
                     categoryIds = if (!initialCategoryId.isNullOrBlank()) setOf(initialCategoryId) else current.categoryIds,
                     paymentChannels = initialPaymentChannel?.let(::setOf) ?: current.paymentChannels,
+                    fromDate = initialFromInclusive ?: current.fromDate,
+                    toDate = initialToExclusive ?: current.toDate,
+                    currency = initialCurrency ?: current.currency,
                 )
             }
         }

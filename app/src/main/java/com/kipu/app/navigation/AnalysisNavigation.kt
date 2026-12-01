@@ -33,7 +33,14 @@ fun NavGraphBuilder.analyticsDestinations(navController: NavController) {
                 onOpenDues = navController::navigateToUpcomingDues,
                 onOpenDebts = { navController.navigateToPlanning(PlanningTab.DEBTS) },
                 onAddAccount = navController::navigateToAccountForm,
-                onOpenMovements = { navController.selectRootTab(RootTab.MOVEMENTS) },
+                onOpenMovements = { categoryId, fromInclusive, toExclusive, currency ->
+                    navController.navigateToMovementHistory(
+                        categoryId = categoryId,
+                        fromInclusive = fromInclusive,
+                        toExclusive = toExclusive,
+                        currency = currency.name,
+                    )
+                },
             ),
         )
     }

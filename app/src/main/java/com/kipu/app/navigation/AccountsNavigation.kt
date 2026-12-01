@@ -140,7 +140,14 @@ fun NavGraphBuilder.accountsDestinations(navController: NavController) {
                             onOpenDues = navController::navigateToUpcomingDues,
                             onOpenDebts = { navController.navigateToPlanning(PlanningTab.DEBTS) },
                             onAddAccount = navController::navigateToAccountForm,
-                            onOpenMovements = { backStackEntry.savedStateHandle[ROOT_TAB_KEY] = RootTab.MOVEMENTS },
+                            onOpenMovements = { categoryId, fromInclusive, toExclusive, currency ->
+                                navController.navigateToMovementHistory(
+                                    categoryId = categoryId,
+                                    fromInclusive = fromInclusive,
+                                    toExclusive = toExclusive,
+                                    currency = currency.name,
+                                )
+                            },
                             onOpenAssistant = { navController.navigateToAssistant(AssistantOrigin.ANALISIS) },
                         ),
                         viewModel = hiltViewModel(backStackEntry),

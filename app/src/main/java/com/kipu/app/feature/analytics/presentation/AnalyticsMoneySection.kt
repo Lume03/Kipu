@@ -95,7 +95,7 @@ data class AnalyticsNavigation(
     val onOpenDues: () -> Unit = {},
     val onOpenDebts: () -> Unit = {},
     val onAddAccount: () -> Unit = {},
-    val onOpenMovements: () -> Unit = {},
+    val onOpenMovements: (categoryId: String, fromInclusive: Long, toExclusive: Long, currency: Currency) -> Unit = { _, _, _, _ -> },
     val onOpenAssistant: (() -> Unit)? = null,
 )
 

@@ -83,6 +83,7 @@ import com.kipu.app.ui.component.KipuMainTopBar
 import com.kipu.app.ui.component.KipuMainTopBarAction
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.RootTabTopBar
+import com.kipu.app.ui.component.rootTabSafeDrawingInsets
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import kotlinx.coroutines.launch
 
@@ -170,7 +171,7 @@ fun DashboardScreen(
                 }
             },
             containerColor = emeraldColors.background,
-            modifier = modifier,
+            modifier = modifier.rootTabSafeDrawingInsets(),
         ) { innerPadding ->
             Box(
                 modifier = Modifier
