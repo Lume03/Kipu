@@ -202,6 +202,7 @@ data class FlowTotal(
 @Serializable
 internal data class ToolSnapshot(val id: String, val tool: String, val data: AssistantToolData) {
     fun wireResult(): AgentToolResult {
+        if (data is GoalProjections) return AgentToolResult(id, tool, JsonObject(emptyMap()))
         val encoded = wireJson.encodeToJsonElement<AssistantToolData>(data) as JsonObject
         val fields = encoded - "type"
         val wire = when (data) {

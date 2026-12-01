@@ -26,6 +26,7 @@ import {
   expectedPaymentQuestion,
   expenseRanking,
   functionDeclarations,
+  goalProjectionRoute,
   insightRoute,
   type Input,
   maxCalls,
@@ -264,9 +265,10 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const words = labelWords(question);
     const ranking = expenseRanking(input);
     const insight = !imagen ? insightRoute(question) : null;
+    const projection = !imagen ? goalProjectionRoute(question, input.fecha_local) : null;
     const inventory = balanceInventory(question);
-    const help = insight || ranking || inventory ? null : appHelpArticles(deps.articles, question);
-    const allowProposals = help === null && !insight && !inventory && !ranking && !readQuestion.test(words);
+    const help = projection || insight || ranking || inventory ? null : appHelpArticles(deps.articles, question);
+    const allowProposals = help === null && !projection && !insight && !inventory && !ranking && !readQuestion.test(words);
     const instruction =
       allowProposals && needsProposalInstructions(input, words)
         ? baseInstruction + "\n" + proposalInstruction
@@ -279,7 +281,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
       /^(?:como (?:van|estan) mis cuotas|que cuotas tengo pendientes|(?:muestrame|ver) mis cuotas(?: pendientes)?)$/
         .test(words);
     const direct = !imagen && help === null &&
-      (insight ?? ranking ??
+      (projection ?? insight ?? ranking ??
         (installments
           ? { name: "proximos_pagos", args: { dias: 30, tipo: "cuota" } }
           : namedBalance
@@ -370,6 +372,9 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
       const result = results.find(({ herramienta }) =>
         herramienta === direct.name
       );
+      if (projection && result && !result.datos.error) {
+        return json({ tipo: "respuesta", bloques: [{ tipo: projection.name, id_llamada: result.id_llamada }], cuota: quota });
+      }
       if (insight && result) {
         let output: Record<string, unknown> = {};
         if (!result.datos.error) {
