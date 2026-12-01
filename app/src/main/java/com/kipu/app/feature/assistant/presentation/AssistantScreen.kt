@@ -162,6 +162,8 @@ internal fun AssistantRoute(
     onOpenPrivacy: () -> Unit,
     onOpenPlans: () -> Unit,
     viewModel: AssistantViewModel = hiltViewModel(),
+    pickReceipt: Boolean = false,
+    onPickerHandled: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var input by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
@@ -207,6 +209,8 @@ internal fun AssistantRoute(
         attachment = {
             key(state.conversationId) {
                 AssistantReceiptAttachment(
+                    pickFromGallery = pickReceipt && state.historyReady,
+                    onPickerHandled = onPickerHandled,
                     enabled = blocker == null && !state.sending && !preparingReceipt,
                     attached = receipt != null,
                     onPreparing = {

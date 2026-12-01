@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +46,8 @@ internal fun AssistantReceiptAttachment(
     onPreparing: () -> Unit,
     onPrepared: (AgentReceiptImage?) -> Unit,
     onRemove: () -> Unit,
+    pickFromGallery: Boolean = false,
+    onPickerHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = rememberCalmEmeraldColors()
@@ -86,6 +89,19 @@ internal fun AssistantReceiptAttachment(
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { imageUri ->
         if (imageUri != null) prepare(imageUri)
     }
+    fun openGallery() {
+        try {
+            gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } catch (_: Exception) {
+            onPrepared(null)
+        }
+    }
+    LaunchedEffect(pickFromGallery, enabled) {
+        if (pickFromGallery && enabled) {
+            onPickerHandled()
+            openGallery()
+        }
+    }
     Box {
         IconButton(
             onClick = { if (attached) onRemove() else expanded = true },
@@ -122,11 +138,7 @@ internal fun AssistantReceiptAttachment(
                 leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = colors.primaryDeep) },
                 onClick = {
                     expanded = false
-                    try {
-                        gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    } catch (_: Exception) {
-                        onPrepared(null)
-                    }
+                    openGallery()
                 },
             )
         }

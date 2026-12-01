@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="drawable" name="camayoc_widget_logo">@drawable/ic_camayoc_dark</item>
+</resources>

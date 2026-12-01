@@ -62,6 +62,7 @@ sealed interface AssistantProposalState {
 data class AssistantUiState(
     val origin: AssistantOrigin,
     val conversationId: String? = null,
+    val historyReady: Boolean = false,
     val messages: List<AssistantMessage> = emptyList(),
     val progress: AssistantProgress = AssistantProgress.IDLE,
     val error: AssistantError? = null,
@@ -145,7 +146,7 @@ class AssistantViewModel @Inject constructor(
                                 if (chat != null) watch(userId, chat.id, AssistantOrigin.fromWire(chat.origin))
                             }
                             restoreOnOpen = false
-                            _state.update { it.copy(history = rows) }
+                            _state.update { it.copy(history = rows, historyReady = true) }
                         }
                     }
                     launch {

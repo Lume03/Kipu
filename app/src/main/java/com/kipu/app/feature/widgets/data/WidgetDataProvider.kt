@@ -75,7 +75,11 @@ class WidgetDataProvider @Inject constructor(
         val owner = session.ownerId ?: return WidgetState.SignedOut
         return try {
             val result = withTimeoutOrNull(LOAD_TIMEOUT_MILLIS) { build(owner) } ?: WidgetState.Unavailable
-            if (session.locked) WidgetState.Locked else result
+            when {
+                session.locked -> WidgetState.Locked
+                session.ownerId != owner -> WidgetState.Unavailable
+                else -> result
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

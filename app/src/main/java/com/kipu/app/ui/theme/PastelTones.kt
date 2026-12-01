@@ -38,7 +38,9 @@ private val DarkTones = listOf(
 @Composable
 fun rememberPastelTones(): List<PastelTone> {
     val dark = rememberCalmEmeraldColors().isDark
-    return remember(dark) { if (dark) DarkTones else LightTones }
+    return remember(dark) { pastelTones(dark) }
 }
+
+internal fun pastelTones(dark: Boolean): List<PastelTone> = if (dark) DarkTones else LightTones
 
 fun List<PastelTone>.at(index: Int): PastelTone = this[Math.floorMod(index, size)]

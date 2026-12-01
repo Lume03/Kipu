@@ -5,6 +5,8 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.feature.assistant.domain.AssistantOrigin
 import com.kipu.app.feature.assistant.presentation.AssistantRoute
 import com.kipu.app.feature.assistant.presentation.AssistantViewModel
@@ -44,8 +46,11 @@ fun NavGraphBuilder.assistantDestinations(navController: NavController) {
             nullable = true
             defaultValue = null
         }),
-    ) {
+    ) { entry ->
+        val pickReceipt by entry.savedStateHandle.getStateFlow(PICK_CAMAYOC_RECEIPT, false).collectAsStateWithLifecycle()
         AssistantRoute(
+            pickReceipt = pickReceipt,
+            onPickerHandled = { entry.savedStateHandle[PICK_CAMAYOC_RECEIPT] = false },
             onNavigateBack = { navController.popBackStack() },
             onOpenRoute = navController::openAssistantDestination,
             onOpenPrivacy = { navController.navigate(DATA_PRIVACY_ROUTE) { launchSingleTop = true } },

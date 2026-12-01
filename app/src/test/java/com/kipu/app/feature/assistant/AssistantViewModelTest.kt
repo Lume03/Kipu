@@ -240,7 +240,9 @@ class AssistantViewModelTest {
             val context = mockk<Context>()
             val vm = AssistantViewModel(SavedStateHandle(mapOf(AssistantViewModel.ARG_ORIGIN to chat.origin)),
                 context, coordinator, agent, history, actions)
+            assertFalse(vm.state.value.historyReady)
             runCurrent()
+            assertTrue(vm.state.value.historyReady)
             assertEquals(listOf(chat), vm.state.value.history)
             val suggestions = vm.state.value.suggestions
             val prefill = suggestions.first { it.requiresInput }
@@ -284,6 +286,7 @@ class AssistantViewModelTest {
             coVerify { history.rename(owner, chat.id, "Renombrado"); history.delete(owner, chat.id); history.deleteAll(owner) }
             access.value = LocalAccess.NoOwner
             runCurrent()
+            assertFalse(vm.state.value.historyReady)
             assertTrue(vm.state.value.history.isEmpty())
         } finally {
             Dispatchers.resetMain()
