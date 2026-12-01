@@ -175,8 +175,10 @@ fun NavGraphBuilder.movementsDestinations(
         val transactionId = backStackEntry.arguments?.getString("transactionId").orEmpty()
         MovementEditorRoute(
             transactionId = transactionId,
-            onDismiss = { navController.popBackStack() },
-            onSaved = { navController.previousBackStackEntry?.savedStateHandle?.set("movement_saved", true); navController.popBackStack() },
+            onDismiss = {
+                if (navController.currentBackStackEntry == backStackEntry) navController.popBackStack()
+            },
+            onSaved = { navController.previousBackStackEntry?.savedStateHandle?.set("movement_saved", true) },
         )
     }
 }
@@ -187,7 +189,6 @@ internal fun MovementHistoryContent(navController: NavController, historyEntry: 
         val saved by historyEntry.savedStateHandle.getStateFlow("movement_saved", false).collectAsStateWithLifecycle()
         val openRegisterMovement by historyEntry.savedStateHandle.getStateFlow("open_register_movement", false).collectAsStateWithLifecycle()
         MovementHistoryRoute(
-            isMainTab = movementsSelected != null,
             recurrenceViewModel = hiltViewModel<RecurrencePresentationViewModel>(),
             savedMessage = saved,
             onSavedMessageConsumed = { historyEntry.savedStateHandle["movement_saved"] = false },

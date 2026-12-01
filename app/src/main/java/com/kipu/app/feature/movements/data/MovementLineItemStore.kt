@@ -14,6 +14,8 @@ import com.kipu.app.feature.movements.data.sync.MovementSyncScheduler
 import com.kipu.app.feature.movements.data.sync.ownerRequest
 import com.kipu.app.feature.movements.data.sync.ownerTransaction
 import com.kipu.app.feature.movements.domain.model.MovementLineItem
+import com.kipu.app.feature.movements.domain.model.MovementMutationResult
+import com.kipu.app.feature.movements.domain.model.MovementRevisionCommand
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -32,8 +34,14 @@ class MovementLineItemStore @Inject constructor(
     private val network = Mutex()
 
     fun observe(owner: String, id: String) = dao.observe(owner, id).map { rows ->
-        rows.map { MovementLineItem(it.description, it.quantity, it.amountMinor) }
+        rows.map { it.toItem() }
     }
+
+    internal suspend fun cachedSnapshot(owner: String, id: String): List<MovementLineItem>? =
+        db.withTransaction {
+            val items = dao.list(owner, id).map { it.toItem() }
+            items.takeIf { it.isNotEmpty() || dao.command(owner, id) != null }
+        }
 
     /** Register and consume the local proposal in the same transaction as its optional details. */
     internal suspend fun <T> register(
@@ -53,13 +61,7 @@ class MovementLineItemStore @Inject constructor(
             if (saved.isNotEmpty()) {
                 if (proposalId != null) check(history.registerAction(owner, proposalId, saved.first().first) == 1)
                 for ((id, items) in saved) if (items.isNotEmpty()) {
-                    require(items.size <= MovementLineItem.MAX_ITEMS && items.all { it.isValid })
-                    val movement = checkNotNull(db.movementDao().getTransactionById(owner, id))
-                    dao.delete(owner, id)
-                    dao.insert(items.mapIndexed { index, item ->
-                        MovementLineItemEntity(owner, id, index, item.description.trim(), item.quantity, item.amountMinor, movement.currencyCode)
-                    })
-                    dao.enqueue(MovementLineItemCommand(owner, id, UUID.randomUUID().toString()))
+                    replaceLocal(owner, id, items)
                 }
                 check((session.localAccess.value as? LocalAccess.Available)?.userId == owner)
                 committedMovement = true
@@ -70,6 +72,53 @@ class MovementLineItemStore @Inject constructor(
         if (committedMovement) runCatching { scheduler.scheduleSync(owner) }
         return result
     }
+
+    /** Commit the revision and its receipt replacement together, including a receipt cleared by the user. */
+    internal suspend fun revise(
+        owner: String,
+        command: MovementRevisionCommand.Revise,
+        original: List<MovementLineItem>,
+        replacement: List<MovementLineItem>,
+        save: suspend () -> MovementMutationResult,
+    ): MovementMutationResult {
+        val id = command.transactionId
+        val result = ownerTransaction(db, session, owner) {
+            check((session.localAccess.value as? LocalAccess.Available)?.userId == owner)
+            if (dao.list(owner, id).map { it.toItem() } != original) {
+                return@ownerTransaction MovementMutationResult.Rejected("LINE_ITEMS_CHANGED")
+            }
+            val revision = save()
+            if (revision is MovementMutationResult.Success && !revision.isDuplicate) {
+                replaceLocal(owner, id, replacement, requestId = command.idempotencyKey)
+                check((session.localAccess.value as? LocalAccess.Available)?.userId == owner)
+            }
+            revision
+        }
+        if (result is MovementMutationResult.Success && !result.isDuplicate) {
+            // Schedule after both commands are visible to the sync worker.
+            runCatching { scheduler.scheduleSync(owner) }
+        }
+        return result
+    }
+
+    private suspend fun replaceLocal(
+        owner: String,
+        id: String,
+        items: List<MovementLineItem>,
+        requestId: String = UUID.randomUUID().toString(),
+    ) {
+        require(items.size <= MovementLineItem.MAX_ITEMS && items.all { it.isValid })
+        val movement = checkNotNull(db.movementDao().getTransactionById(owner, id))
+        dao.delete(owner, id)
+        if (items.isNotEmpty()) {
+            dao.insert(items.mapIndexed { index, item ->
+                MovementLineItemEntity(owner, id, index, item.description.trim(), item.quantity, item.amountMinor, movement.currencyCode)
+            })
+        }
+        dao.enqueue(MovementLineItemCommand(owner, id, requestId))
+    }
+
+    private fun MovementLineItemEntity.toItem() = MovementLineItem(description, quantity, amountMinor)
 
     internal suspend fun push(owner: String): Boolean = network.withLock {
         var retry = false
@@ -106,24 +155,25 @@ class MovementLineItemStore @Inject constructor(
     }
 
     /** Pull a full snapshot for the opened transaction, retaining edits still queued locally. */
-    suspend fun refresh(owner: String, id: String) = network.withLock {
-        if (dao.command(owner, id) != null) return@withLock
+    suspend fun refresh(owner: String, id: String): Boolean = network.withLock {
+        if (dao.command(owner, id) != null) return@withLock true
         val response = ownerRequest(session, owner) { api.fetchLineItems(owner, id) }
-        if (response !is MovementApiResponse.Success) return@withLock
+        if (response !is MovementApiResponse.Success) return@withLock false
         ownerTransaction(db, session, owner) {
-            if (dao.command(owner, id) != null) return@ownerTransaction
-            val movement = db.movementDao().getTransactionById(owner, id) ?: return@ownerTransaction
+            if (dao.command(owner, id) != null) return@ownerTransaction true
+            val movement = db.movementDao().getTransactionById(owner, id) ?: return@ownerTransaction false
             val items = response.data
             if (items.size > MovementLineItem.MAX_ITEMS || items.withIndex().any { (index, row) ->
                     row.position != index || row.currency != movement.currencyCode || !row.item.isValid
-                }) return@ownerTransaction
+                }) return@ownerTransaction false
             val snapshot = items.map { row ->
                 MovementLineItemEntity(owner, id, row.position, row.description, row.quantity, row.amountMinor, row.currency)
             }
             if (dao.list(owner, id) != snapshot) {
                 dao.delete(owner, id)
-                dao.insert(snapshot)
+                if (snapshot.isNotEmpty()) dao.insert(snapshot)
             }
+            true
         }
     }
 }

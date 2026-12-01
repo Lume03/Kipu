@@ -78,7 +78,6 @@ import com.kipu.app.feature.accounts.presentation.detail.DeleteInstrumentSheet
 import com.kipu.app.feature.movements.presentation.QuickMovementBottomSheet
 import com.kipu.app.feature.notifications.presentation.UnreadNotificationBadge
 import com.kipu.app.ui.component.KipuErrorState
-import com.kipu.app.feature.assistant.presentation.AssistantAccessCard
 import com.kipu.app.feature.assistant.presentation.AssistantTopBarAction
 import com.kipu.app.ui.component.KipuMainTopBar
 import com.kipu.app.ui.component.KipuMainTopBarAction
@@ -106,8 +105,6 @@ fun DashboardScreen(
     openRegisterMovement: Boolean = false,
     onConsumeRegisterMovement: () -> Unit = {},
     onNavigateToCalendar: (() -> Unit)? = null,
-    pendingRecurringPayments: Int = 0,
-    onNavigateToRecurrences: () -> Unit = {},
     profileViewModel: DashboardProfileViewModel = hiltViewModel(),
     onNavigateToNewTransport: () -> Unit = onNavigateToNewAccount,
     onOpenAssistant: (() -> Unit)? = null,
@@ -212,10 +209,6 @@ fun DashboardScreen(
                                 TextButton(onClick = viewModel::retryDashboard) { Text("Reintentar") }
                             }
                         }
-                        if (pendingRecurringPayments > 0) TextButton(onClick = onNavigateToRecurrences,
-                            modifier = Modifier.padding(horizontal = 16.dp)) {
-                            Text(if (pendingRecurringPayments == 1) "1 pago recurrente pendiente" else "$pendingRecurringPayments pagos recurrentes pendientes")
-                        }
                         DashboardContent(
                             listState = listState,
                             data = state.dashboardData,
@@ -244,7 +237,6 @@ fun DashboardScreen(
                             onNavigateToNewTransport = onNavigateToNewTransport,
                             onNavigateToNewCard = onNavigateToNewCard,
                             onNavigateToCalendar = onNavigateToCalendar,
-                            onOpenAssistant = onOpenAssistant,
                         )
                     }
                 }
@@ -412,7 +404,6 @@ private fun DashboardContent(
     onNavigateToNewTransport: () -> Unit = onNavigateToNewAccount,
     onReactivateArchived: (ArchivedRow) -> Unit = {},
     onDeleteArchived: (ArchivedRow) -> Unit = {},
-    onOpenAssistant: (() -> Unit)? = null,
 ) {
     val emeraldColors = rememberCalmEmeraldColors()
     val computableCount = data?.activeComputableCount ?: instruments.activeComputableCount
@@ -504,11 +495,6 @@ private fun DashboardContent(
         if (onNavigateToCalendar != null) {
             item(key = "calendar_entry") { DashboardCalendarEntryCard(onClick = onNavigateToCalendar) }
         }
-        // Below the hero and the calendar, so the balances stay first on screen.
-        if (onOpenAssistant != null) {
-            item(key = "assistant_entry") { AssistantAccessCard(onClick = onOpenAssistant) }
-        }
-
         if (creditNotifications.isNotEmpty()) {
             items(creditNotifications, key = { it.id }) { notification ->
                 Card(

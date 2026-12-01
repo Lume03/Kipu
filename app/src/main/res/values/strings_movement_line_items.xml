@@ -9,6 +9,12 @@
     <string name="movement_line_item_quantity">Cant.</string>
     <string name="movement_line_item_amount">Importe</string>
     <string name="movement_line_item_total">Total de productos</string>
+    <string name="movement_line_item_row">Productos (%1$d)</string>
+    <string name="movement_line_item_edit">Editar productos</string>
+    <string name="movement_line_item_new">Nuevo producto</string>
+    <string name="movement_line_item_done">Listo</string>
+    <string name="movement_line_item_back">Volver al movimiento</string>
+    <string name="movement_line_item_review">Revisa los productos</string>
     <string name="movement_line_item_add">Agregar producto</string>
     <string name="movement_line_item_remove">Quitar producto</string>
     <string name="movement_line_item_invalid">Completa el producto, la cantidad y el importe de cada fila.</string>

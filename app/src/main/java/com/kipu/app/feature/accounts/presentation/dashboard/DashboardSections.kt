@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -59,12 +60,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
@@ -106,8 +107,6 @@ internal const val DASHBOARD_LOADING_TAG = "dashboard_loading"
 internal const val DASHBOARD_ERROR_TAG = "dashboard_error"
 
 private val HeroLabel = Color(0xFFBDEFE6)
-private val HeroDot = Color(0xFF7DE0CF)
-private val HeroSubtitle = Color(0xFFCFEFE9)
 
 /** A bank (or standalone) account and the wallets that spend from its balance. */
 internal data class DashboardAccountGroup(
@@ -131,6 +130,7 @@ internal fun groupAccountsWithWallets(accounts: List<AccountWithBalance>): List<
 
 
 /** H1/H2: own money only (accounts and cash); credit is never part of this figure. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DashboardHero(
     totalPen: Money,
@@ -142,132 +142,96 @@ internal fun DashboardHero(
     modifier: Modifier = Modifier,
 ) {
     val colors = rememberCalmEmeraldColors()
-    val fontScale = LocalDensity.current.fontScale
-    val compactLayout = isCompactAccountsLayout()
-    val hasUsd = totalUsd != null
+    val compact = isCompactAccountsLayout()
     Surface(
         modifier = modifier.fillMaxWidth().testTag(DASHBOARD_HERO_TAG),
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(24.dp),
         color = colors.heroGradientStart,
         contentColor = Color.White,
-        shadowElevation = 6.dp,
+        shadowElevation = 2.dp,
     ) {
-        Column(modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 16.dp)) {
-            val visibilityControl: @Composable () -> Unit = {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Switch, onClick = onToggleMasked)
-                        .semantics {
-                            contentDescription = if (isMasked) "Mostrar importes" else "Ocultar importes"
-                            stateDescription = if (isMasked) "Importes ocultos" else "Importes visibles"
-                        },
-                    contentAlignment = Alignment.Center,
+        Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    FinancialTerminology.REAL_MONEY_AVAILABLE,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = HeroLabel,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+                IconButton(
+                    onClick = onToggleMasked,
+                    modifier = Modifier.semantics {
+                        role = Role.Switch
+                        stateDescription = if (isMasked) "Importes ocultos" else "Importes visibles"
+                    },
                 ) {
-                    Box(
-                        Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (isMasked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-            }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(HeroDot))
-                    Text(
-                        text = FinancialTerminology.REAL_MONEY_AVAILABLE,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, letterSpacing = 0.7.sp),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = HeroLabel,
-                        modifier = Modifier.weight(1f),
+                    Icon(
+                        if (isMasked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        contentDescription = if (isMasked) "Mostrar importes" else "Ocultar importes",
+                        tint = Color.White,
                     )
                 }
-                visibilityControl()
             }
-            val heroSize = when {
-                hasUsd -> 28.sp
-                fontScale >= 1.25f -> 32.sp
-                else -> 38.sp
-            }
-            if (hasUsd) {
-                Text("Soles (PEN)", style = MaterialTheme.typography.labelSmall, color = HeroLabel)
-            }
-            MoneyText(
-                money = totalPen,
-                isMasked = isMasked,
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontSize = heroSize,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.5).sp,
-                    fontFeatureSettings = "tnum",
-                ),
-                color = Color.White,
-            )
-            if (totalUsd != null) {
-                Text("Dólares (USD)", style = MaterialTheme.typography.labelSmall, color = HeroLabel)
-                MoneyText(
-                    money = totalUsd,
-                    isMasked = isMasked,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum"),
-                    color = Color.White,
-                )
-            }
-            Text(
-                text = "Dinero propio en cuentas y efectivo · No incluye crédito",
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                color = HeroSubtitle,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-            Spacer(Modifier.height(14.dp))
             FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                maxItemsInEachRow = if (compactLayout) 1 else 2,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().padding(end = 4.dp),
+                maxItemsInEachRow = if (compact) 1 else 2,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                HeroPanel("En cuentas bancarias", bankByCurrency, isMasked, Modifier.weight(1f))
-                HeroPanel("En efectivo", cashByCurrency, isMasked, Modifier.weight(1f))
+                listOfNotNull(totalPen, totalUsd).forEach { money ->
+                    val principal = money.currency == Currency.PEN
+                    Column(Modifier.weight(if (principal) 1.25f else 1f)) {
+                        Text(
+                            if (principal) "Soles" else "Dólares",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = HeroLabel,
+                        )
+                        MoneyText(
+                            money = money,
+                            isMasked = isMasked,
+                            style = (if (principal) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge)
+                                .copy(fontWeight = if (principal) FontWeight.Bold else FontWeight.SemiBold),
+                            color = Color.White,
+                        )
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = 8.dp)
+                                .background(colors.heroSubcardBg, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            HeroBreakdown("Banco", bankByCurrency[money.currency] ?: 0L, money.currency, isMasked)
+                            HeroBreakdown("Efectivo", cashByCurrency[money.currency] ?: 0L, money.currency, isMasked)
+                        }
+                    }
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HeroPanel(label: String, byCurrency: Map<Currency, Long>, isMasked: Boolean, modifier: Modifier) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.Black.copy(alpha = 0.18f))
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .semantics(mergeDescendants = true) {},
+private fun HeroBreakdown(label: String, minor: Long, currency: Currency, isMasked: Boolean) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), fontWeight = FontWeight.SemiBold, color = HeroLabel)
-        byCurrency.forEach { (currency, minor) ->
-            MoneyText(
-                minorUnits = minor,
-                currency = currency,
-                isMasked = isMasked,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum"),
-                color = Color.White,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-        }
+        Text(
+            label,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelMedium,
+            color = HeroLabel,
+        )
+        MoneyText(
+            minorUnits = minor,
+            currency = currency,
+            isMasked = isMasked,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+        )
     }
 }
 

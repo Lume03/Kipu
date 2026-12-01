@@ -1,5 +1,6 @@
 package com.kipu.app.feature.calendar.presentation
 
+import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.calendar.domain.CalendarDay
 import com.kipu.app.feature.calendar.domain.CalendarEvent
 import com.kipu.app.feature.calendar.domain.CalendarEventKind
@@ -50,21 +51,22 @@ internal fun monthSubtitle(month: YearMonth, today: LocalDate): String = when (m
     MonthPosition.FUTURE -> "Mes futuro"
 }
 
-/**
- * Mes actual: hoy si tiene eventos; si no, el próximo día con eventos; si no, el último pasado.
- * Otros meses: el primer día con eventos, o el día 1 si no hay ninguno.
- */
-internal fun defaultSelectedDate(month: YearMonth, today: LocalDate, days: List<CalendarDay>): LocalDate {
-    val dates = days.filter { it.events.isNotEmpty() }.map { it.date }.sorted()
-    return if (YearMonth.from(today) == month) {
-        dates.firstOrNull { it == today }
-            ?: dates.firstOrNull { it.isAfter(today) }
-            ?: dates.lastOrNull()
-            ?: today
-    } else {
-        dates.firstOrNull() ?: month.atDay(1)
-    }
-}
+internal fun calendarDays(days: List<CalendarDay>, filter: CalendarFilter): List<CalendarDay> =
+    days.mapNotNull { day ->
+        val events = day.events.filter(filter::matches)
+        events.takeIf { it.isNotEmpty() }?.let { day.copy(events = it) }
+    }.sortedBy(CalendarDay::date)
+
+internal fun calendarTotals(days: List<CalendarDay>): List<Money> =
+    days.flatMap { day -> day.events.mapNotNull(CalendarEvent::amount) }
+        .groupingBy(Money::currency)
+        .fold(0L) { total, amount -> total + amount.minorUnits }
+        .toSortedMap()
+        .map { (currency, total) -> Money(total, currency) }
+
+internal fun calendarAgenda(filteredDays: List<CalendarDay>, selected: LocalDate?): List<CalendarDay> =
+    if (selected == null) filteredDays
+    else listOf(filteredDays.firstOrNull { it.date == selected } ?: CalendarDay(selected, emptyList()))
 
 internal fun eventSubtitle(event: CalendarEvent): String = when (event.kind) {
     CalendarEventKind.MOVEMENT -> when (event.moneyDirection) {

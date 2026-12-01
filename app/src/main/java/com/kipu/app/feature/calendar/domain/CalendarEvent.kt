@@ -38,6 +38,8 @@ data class CalendarEvent(
     /** Emisor de la tarjeta fuente, para mostrar su marca; solo presentación. */
     val institution: String? = null,
     val merchantLogo: CalendarMerchantLogo? = null,
+    val categoryIcon: String? = null,
+    val categoryId: String? = null,
 )
 
 data class CalendarMerchantLogo(val key: String?, val url: String?, val darkUrl: String?)

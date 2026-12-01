@@ -1,5 +1,7 @@
 package com.kipu.app.feature.calendar.presentation
 
+import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.calendar.domain.CalendarDay
 import com.kipu.app.feature.calendar.domain.CalendarEvent
 import com.kipu.app.feature.calendar.domain.CalendarEventKind
@@ -52,19 +54,38 @@ class CalendarPresentationTest {
     }
 
     @Test
-    fun `dia por defecto en el mes actual prioriza hoy y luego el proximo evento`() {
-        assertEquals(october.atDay(24), defaultSelectedDate(october, today, listOf(day(3), day(24), day(28))))
-        assertEquals(october.atDay(28), defaultSelectedDate(october, today, listOf(day(3), day(28))))
-        assertEquals(october.atDay(15), defaultSelectedDate(october, today, listOf(day(3), day(15))))
-        assertEquals(today, defaultSelectedDate(october, today, emptyList()))
+    fun `previstos y realizados agrupan todos los dias antes de elegir uno`() {
+        val realized = event(today, CalendarEventKind.MOVEMENT, CalendarEventStatus.REALIZED)
+        val realizedEarlier = realized.copy(date = october.atDay(2), id = "earlier")
+        val mixed = listOf(
+            CalendarDay(today, listOf(realized, event(today))),
+            CalendarDay(realizedEarlier.date, listOf(realizedEarlier)),
+            day(9),
+        )
+
+        val plannedDays = calendarDays(mixed, CalendarFilter.PLANNED)
+        assertEquals(listOf(october.atDay(9), today), calendarAgenda(plannedDays, null).map(CalendarDay::date))
+        assertEquals(listOf(event(today)), calendarAgenda(plannedDays, today).single().events)
+        assertTrue(calendarAgenda(plannedDays, october.atDay(2)).single().events.isEmpty())
+        assertEquals(listOf(realizedEarlier, realized), calendarDays(mixed, CalendarFilter.REALIZED).flatMap { it.events })
     }
 
     @Test
-    fun `dia por defecto en otros meses es el primer evento o el dia 1`() {
-        val september = YearMonth.of(2026, 9)
-        val days = listOf(CalendarDay(september.atDay(12), listOf(event(september.atDay(12)))))
-        assertEquals(september.atDay(12), defaultSelectedDate(september, today, days))
-        assertEquals(YearMonth.of(2026, 12).atDay(1), defaultSelectedDate(YearMonth.of(2026, 12), today, emptyList()))
+    fun `total mensual considera los importes del filtro en su propia moneda`() {
+        val days = listOf(
+            CalendarDay(today, listOf(
+                event(today).copy(id = "soles", amount = Money(1_000, Currency.PEN)),
+                event(today).copy(id = "dolares", amount = Money(200, Currency.USD)),
+                event(today).copy(id = "sin_importe"),
+                event(today, status = CalendarEventStatus.REALIZED).copy(id = "realizado", amount = Money(500, Currency.PEN)),
+            )),
+            day(9).let { it.copy(events = listOf(it.events.single().copy(amount = Money(300, Currency.PEN)))) },
+        )
+
+        assertEquals(listOf(Money(1_300, Currency.PEN), Money(200, Currency.USD)),
+            calendarTotals(calendarDays(days, CalendarFilter.PLANNED)))
+        assertEquals(listOf(Money(500, Currency.PEN)), calendarTotals(calendarDays(days, CalendarFilter.REALIZED)))
+        assertTrue(calendarTotals(listOf(day(9))).isEmpty())
     }
 
     @Test

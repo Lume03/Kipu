@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -91,11 +92,13 @@ import com.kipu.app.ui.component.KipuStatusChip
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.rememberNetworkOffline
 import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.theme.CalmEmeraldColors
 import com.kipu.app.ui.theme.KipuExpense
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import com.kipu.app.ui.theme.rememberKipuColors
+import com.kipu.app.ui.theme.rememberPastelTones
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -118,9 +121,15 @@ fun MovementEditorRoute(
     val receiptOwner = uiState.cardPurchaseDetails?.ownerId?.takeIf { !uiState.isLoading && uiState.transactionId == transactionId }
     var receiptMessage by remember(transactionId) { mutableStateOf<String?>(null) }
     val receipt = rememberMovementReceiptActions(receiptOwner, transactionId) { receiptMessage = it }
+    val offline = rememberNetworkOffline()
+    val loaded = !uiState.isLoading && uiState.transactionId == transactionId
 
     LaunchedEffect(transactionId) {
         viewModel.loadTransaction(transactionId)
+    }
+
+    LaunchedEffect(transactionId, loaded, offline) {
+        if (loaded && !offline) viewModel.refreshLineItems(transactionId)
     }
 
     LaunchedEffect(viewModel) {
@@ -147,6 +156,7 @@ fun MovementEditorRoute(
         merchantDiscovery = merchantDiscovery,
         onDateChanged = viewModel::onDateChanged,
         onNoteChanged = viewModel::onNoteChanged,
+        onLineItemsChanged = viewModel::onLineItemsChanged,
         onSave = viewModel::onSave,
         onClose = viewModel::onAttemptClose,
         onConfirmDiscard = viewModel::onConfirmDiscard,
@@ -188,6 +198,7 @@ fun MovementEditorSheet(
     onAttachReceipt: (() -> Unit)? = null,
     onOpenReceipt: (() -> Unit)? = null,
     receiptMessage: String? = null,
+    onLineItemsChanged: (List<MovementLineItemInput>) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -214,6 +225,7 @@ fun MovementEditorSheet(
             merchantDiscovery = merchantDiscovery,
             onDateChanged = onDateChanged,
             onNoteChanged = onNoteChanged,
+            onLineItemsChanged = onLineItemsChanged,
             onSave = onSave,
             onClose = onClose,
             onConfirmDiscard = onConfirmDiscard,
@@ -228,7 +240,7 @@ fun MovementEditorSheet(
     }
 }
 
-private enum class EditorPicker { SOURCE, DESTINATION, CATEGORY, MERCHANT, NOTE }
+private enum class EditorPicker { SOURCE, DESTINATION, CATEGORY, MERCHANT, PRODUCTS, NOTE }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -257,13 +269,14 @@ fun MovementEditorContent(
     onAttachReceipt: (() -> Unit)? = null,
     onOpenReceipt: (() -> Unit)? = null,
     receiptMessage: String? = null,
+    onLineItemsChanged: (List<MovementLineItemInput>) -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val ec = rememberCalmEmeraldColors()
     val scrollState = rememberScrollState()
     var showDatePicker by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf<EditorPicker?>(null) }
-    val editable = !uiState.isSpecialized && !uiState.hasConflict
+    val editable = !uiState.isSpecialized && !uiState.hasConflict && !uiState.isOfficialVoided
     val cardPurchase = uiState.cardPurchaseDetails
     val financialFieldsEditable = editable && cardPurchase == null
     val changeCount = editorChangeCount(uiState)
@@ -627,6 +640,29 @@ fun MovementEditorContent(
                             ec = ec,
                             onClick = { picker = EditorPicker.NOTE },
                         )
+                        if (uiState.supportsLineItems && uiState.hasLineItemsSnapshot) {
+                            EditorRowDivider(ec)
+                            val tone = rememberPastelTones()[3]
+                            val itemCount = uiState.lineItems.size
+                            val total = uiState.lineItems.sumOf { it.amountMinor() ?: 0L }
+                            EditorRow(
+                                icon = Icons.Outlined.ReceiptLong,
+                                iconBg = tone.tile,
+                                iconTint = tone.ink,
+                                label = stringResource(R.string.movement_line_item_row, itemCount),
+                                value = when {
+                                    !uiState.lineItemsValid -> stringResource(R.string.movement_line_item_review)
+                                    itemCount == 0 -> stringResource(R.string.movement_line_item_add)
+                                    else -> lineItemAmount(total, uiState.currency)
+                                },
+                                modified = uiState.lineItemsChanged,
+                                before = null,
+                                enabled = editable && !uiState.isSaving,
+                                tag = "editor_line_items",
+                                ec = ec,
+                                onClick = { picker = EditorPicker.PRODUCTS },
+                            )
+                        }
                         if (editable && onAttachReceipt != null) {
                             EditorRowDivider(ec)
                             EditorRow(
@@ -678,7 +714,8 @@ fun MovementEditorContent(
                     .padding(top = 8.dp, bottom = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val canSave = editable && uiState.hasUnsavedChanges && !uiState.isSaving && !amountInvalid
+                val canSave = editable && uiState.hasUnsavedChanges && !uiState.isSaving && !amountInvalid &&
+                    uiState.lineItemsValid
                 Button(
                     onClick = onSave,
                     enabled = canSave,
@@ -772,6 +809,13 @@ fun MovementEditorContent(
             onClearSelection = { onMerchantChanged("") },
             onDismiss = { onMerchantQueryChanged(""); picker = null },
             discovery = merchantDiscovery,
+        )
+        EditorPicker.PRODUCTS -> MovementProductsSheet(
+            rows = uiState.lineItems,
+            amountMinor = parsedAmount,
+            currency = uiState.currency,
+            onChange = onLineItemsChanged,
+            onDismiss = { picker = null },
         )
         EditorPicker.NOTE -> TextEditSheet(
             title = "Editar nota",
@@ -1127,6 +1171,7 @@ private fun editorChangeCount(s: MovementEditorUiState): Int {
         s.selectedCategoryId != s.initialCategoryId,
         s.merchantName.trim() != s.initialMerchantName.orEmpty().trim() || s.selectedMerchantId != s.initialMerchantId,
         s.note.trim() != s.initialNote.orEmpty().trim(),
+        s.lineItemsChanged,
     ).count { it }
 }
 

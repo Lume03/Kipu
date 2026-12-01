@@ -1,6 +1,5 @@
 package com.kipu.app.feature.movements.presentation
 
-import androidx.lifecycle.SavedStateHandle
 import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.core.session.LocalOwner
 import com.kipu.app.core.session.SessionCoordinator
@@ -9,6 +8,7 @@ import com.kipu.app.feature.categories.domain.CategoriesRepository
 import com.kipu.app.feature.categories.domain.model.*
 import com.kipu.app.feature.categories.domain.usecase.ObserveCategories
 import com.kipu.app.feature.categories.domain.usecase.SetMerchantCategoryPreference
+import com.kipu.app.feature.movements.data.MovementLineItemStore
 import com.kipu.app.feature.movements.domain.*
 import com.kipu.app.feature.movements.domain.model.*
 import io.mockk.*
@@ -33,6 +33,7 @@ class MovementEditorRememberTest {
     private val movements = mockk<MovementRepository>()
     private val instruments = mockk<ObserveInstruments>()
     private val session = mockk<SessionCoordinator>()
+    private val lineItemStore = mockk<MovementLineItemStore>()
     private val payload = MovementRevisionPayload(MovementType.EXPENSE, null, 100, "PEN", "account", categoryId = "old", merchantId = "merchant", occurredAt = 100)
     private val head = MovementRevisionHead("tx", owner.value, payload, MovementFinancialState.CONFIRMED, 1)
 
@@ -49,6 +50,7 @@ class MovementEditorRememberTest {
         coEvery { maintenance.getRevisionHead(owner.value, "tx") } returns head
         coEvery { maintenance.getConflictProposals(owner.value, "tx") } returns emptyList()
         coEvery { maintenance.getRevisionAudit(owner.value, "tx") } returns emptyList()
+        coEvery { lineItemStore.cachedSnapshot(owner.value, "tx") } returns null
         coEvery { movements.getTransactionById(owner.value, "tx") } returns Transaction(
             id = "tx", userId = owner.value, type = MovementType.EXPENSE, amountMinor = 100,
             currency = "PEN", sourceAccountId = "account", categoryId = "old", occurredAt = 100)
@@ -57,8 +59,49 @@ class MovementEditorRememberTest {
     }
     @After fun tearDown() = Dispatchers.resetMain()
 
-    private fun create() = MovementEditorViewModel(SavedStateHandle(mapOf("transactionId" to "tx")), session,
-        ReviseTransaction(maintenance), maintenance, movements, instruments, ObserveCategories(repo), repo, SetMerchantCategoryPreference(repo))
+    private fun create() = MovementEditorViewModel(session,
+        ReviseTransaction(maintenance), maintenance, movements, instruments, ObserveCategories(repo), repo, lineItemStore,
+        SetMerchantCategoryPreference(repo)).apply { loadTransaction("tx") }
+
+    @Test fun `products alone are saved through a revision and leaving prompts to discard`() = runTest(dispatcher) {
+        val original = listOf(MovementLineItem("Pan", 1.0, 100))
+        val edited = listOf(MovementLineItem("Pan", 2.0, 150))
+        val saveRevision = slot<suspend () -> MovementMutationResult>()
+        coEvery { lineItemStore.cachedSnapshot(owner.value, "tx") } returns original
+        coEvery { lineItemStore.revise(owner.value, any(), original, edited, capture(saveRevision)) } coAnswers {
+            saveRevision.captured()
+        }
+        val vm = create()
+        advanceUntilIdle()
+        assertEquals(original.map(MovementLineItemInput::from), vm.uiState.value.lineItems)
+
+        vm.onLineItemsChanged(edited.map(MovementLineItemInput::from))
+        vm.onAttemptClose()
+        assertTrue(vm.uiState.value.showConfirmDiscardDialog)
+        vm.onDismissDiscardDialog()
+
+        vm.onSave()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.generalError, vm.uiState.value.isSuccess)
+        coVerify(exactly = 1) { maintenance.revise(owner.value, match { it.payload == payload }) }
+        coVerify(exactly = 1) { lineItemStore.revise(owner.value, any(), original, edited, any()) }
+    }
+
+    @Test fun `invalid rows block saving and equivalent formatting is unchanged`() = runTest(dispatcher) {
+        val original = MovementLineItem("Pan", 1.0, 100)
+        coEvery { lineItemStore.cachedSnapshot(owner.value, "tx") } returns listOf(original)
+        val vm = create()
+        advanceUntilIdle()
+
+        vm.onLineItemsChanged(listOf(MovementLineItemInput("Pan", "1,0", "1,00")))
+        assertFalse(vm.uiState.value.hasUnsavedChanges)
+        vm.onLineItemsChanged(listOf(MovementLineItemInput("Pan", "1", "1,001")))
+        assertTrue(vm.uiState.value.hasUnsavedChanges)
+        assertFalse(vm.uiState.value.lineItemsValid)
+        vm.onSave()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { maintenance.revise(any(), any()) }
+    }
 
     @Test fun `rejected correction restores editable draft against current official revision`() = runTest(dispatcher) {
         coEvery { maintenance.getRevisionAudit(owner.value, "tx") } returns listOf(

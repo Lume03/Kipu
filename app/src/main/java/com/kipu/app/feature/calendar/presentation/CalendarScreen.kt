@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Autorenew
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -77,12 +78,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.kipu.app.feature.calendar.domain.CalendarDay
+import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.calendar.domain.CalendarEvent
 import com.kipu.app.feature.calendar.domain.CalendarEventKind
 import com.kipu.app.feature.calendar.domain.CalendarEventStatus
 import com.kipu.app.feature.categories.presentation.components.MerchantAvatar
 import com.kipu.app.feature.categories.presentation.components.MerchantLogoDrawables
+import com.kipu.app.feature.categories.presentation.components.MovementCategoryIconAvatar
 import com.kipu.app.feature.categories.presentation.components.getMerchantVisualProfile
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.ui.component.BrandLogo
@@ -95,7 +97,9 @@ import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.component.loadingSemantics
 import com.kipu.app.ui.theme.CalmEmeraldColors
+import com.kipu.app.ui.theme.at
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
+import com.kipu.app.ui.theme.rememberPastelTones
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -144,10 +148,11 @@ fun CalendarScreen(
     var selectedEventId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val days = (state.content as? CalendarContent.Loaded)?.month?.days.orEmpty()
-    // La selección vuelve al día por defecto al cambiar de mes o cuando cambian los eventos del mes.
     var selectedDateText by rememberSaveable(state.month) { mutableStateOf<String?>(null) }
     val selectedDate = selectedDateText?.let(LocalDate::parse)?.takeIf { YearMonth.from(it) == state.month }
-        ?: defaultSelectedDate(state.month, state.today, days)
+    val filteredDays = remember(days, filter) { calendarDays(days, filter) }
+    val totals = remember(filteredDays) { calendarTotals(filteredDays) }
+    val eventsByDate = remember(filteredDays) { filteredDays.associate { it.date to it.events } }
 
     CompositionLocalProvider(LocalBalanceMasked provides masked) {
         Scaffold(
@@ -207,34 +212,49 @@ fun CalendarScreen(
                                     style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
                             }
                         }
-                        item(key = "filters") { FilterRow(filter) { filter = it } }
+                        item(key = "filters") {
+                            FilterRow(filter) {
+                                if (filter != it) {
+                                    filter = it
+                                    selectedDateText = null
+                                }
+                            }
+                        }
                         item(key = "grid") {
                             MonthGrid(
                                 month = state.month,
                                 today = state.today,
-                                days = days,
-                                filter = filter,
+                                eventsByDate = eventsByDate,
                                 selected = selectedDate,
                                 onSelect = { selectedDateText = it.toString() },
                             )
                         }
-                        if (content is CalendarContent.Empty) {
-                            item(key = "empty") { EmptyMonthCard() }
-                        } else {
-                            val dayEvents = days.firstOrNull { it.date == selectedDate }?.events.orEmpty()
-                                .filter(filter::matches)
-                            item(key = "day_header") { DayHeader(selectedDate, dayEvents.size) }
-                            if (dayEvents.isEmpty()) {
-                                item(key = "day_empty") {
-                                    Text(
-                                        text = "No hay eventos ${filterSuffix(filter)}para este día.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.secondaryMuted,
-                                    )
-                                }
+                        if (filteredDays.isNotEmpty() || selectedDate != null) {
+                            item(key = "month_total") {
+                                MonthTotal(
+                                    count = filteredDays.sumOf { it.events.size },
+                                    totals = totals,
+                                    onShowMonth = if (selectedDate != null) ({ selectedDateText = null }) else null,
+                                )
                             }
-                            items(dayEvents, key = { it.id }) { event ->
-                                EventRow(event, state.today, onClick = { selectedEventId = event.id })
+                        }
+                        val agenda = calendarAgenda(filteredDays, selectedDate)
+                        when {
+                            agenda.isEmpty() && content is CalendarContent.Empty ->
+                                item(key = "empty") { EmptyMonthCard() }
+                            agenda.isEmpty() -> item(key = "month_empty") {
+                                AgendaEmpty("No hay eventos ${filterSuffix(filter)}para este mes.")
+                            }
+                            else -> for (day in agenda) {
+                                item(key = "day_${day.date}") { DayHeader(day.date, day.events.size) }
+                                if (day.events.isEmpty()) {
+                                    item(key = "day_empty") {
+                                        AgendaEmpty("No hay eventos ${filterSuffix(filter)}para este día.")
+                                    }
+                                }
+                                items(day.events, key = { it.id }) { event ->
+                                    EventRow(event, state.today, onClick = { selectedEventId = event.id })
+                                }
                             }
                         }
                         monthFootnote(state.month, state.today)?.let { note ->
@@ -247,7 +267,7 @@ fun CalendarScreen(
             }
         }
 
-        val selectedEvent = selectedEventId?.let { id -> days.flatMap { it.events }.firstOrNull { it.id == id } }
+        val selectedEvent = selectedEventId?.let { id -> days.asSequence().flatMap { it.events }.firstOrNull { it.id == id } }
         if (selectedEvent != null) {
             EventDetailSheet(
                 event = selectedEvent,
@@ -361,15 +381,11 @@ private fun FilterRow(selected: CalendarFilter, onSelect: (CalendarFilter) -> Un
 private fun MonthGrid(
     month: YearMonth,
     today: LocalDate,
-    days: List<CalendarDay>,
-    filter: CalendarFilter,
-    selected: LocalDate,
+    eventsByDate: Map<LocalDate, List<CalendarEvent>>,
+    selected: LocalDate?,
     onSelect: (LocalDate) -> Unit,
 ) {
     val colors = rememberCalmEmeraldColors()
-    val eventsByDate = remember(days, filter) {
-        days.associate { day -> day.date to day.events.filter(filter::matches) }
-    }
     val leading = month.atDay(1).dayOfWeek.value - 1
     val cells: List<LocalDate?> = List(leading) { null } + (1..month.lengthOfMonth()).map(month::atDay)
     KipuCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), borderColor = null) {
@@ -493,6 +509,48 @@ private fun Legend() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun MonthTotal(count: Int, totals: List<Money>, onShowMonth: (() -> Unit)?) {
+    val colors = rememberCalmEmeraldColors()
+    val tone = rememberPastelTones().first()
+    KipuCard(modifier = Modifier.fillMaxWidth(), borderColor = colors.borderSubtle) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.size(36.dp).background(tone.tile, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Outlined.CalendarMonth, contentDescription = null, tint = tone.ink, modifier = Modifier.size(20.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("Total del mes", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(eventCountLabel(count), style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
+                }
+                if (onShowMonth != null) {
+                    TextButton(onClick = onShowMonth) { Text("Todo el mes") }
+                }
+            }
+            if (totals.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    totals.forEach { total ->
+                        MoneyText(money = total, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgendaEmpty(message: String) {
+    Text(message, style = MaterialTheme.typography.bodyMedium, color = rememberCalmEmeraldColors().secondaryMuted)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun DayHeader(date: LocalDate, count: Int) {
     val colors = rememberCalmEmeraldColors()
     FlowRow(
@@ -524,11 +582,11 @@ private fun EventRow(event: CalendarEvent, today: LocalDate, onClick: () -> Unit
         borderColor = colors.borderSubtle,
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            EventIcon(event, size = 48)
+            EventIcon(event, size = 40)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(event.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                 Text(eventSubtitle(event), style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
@@ -581,6 +639,12 @@ private fun EventIcon(event: CalendarEvent, size: Int) {
 
 @Composable
 private fun EventKindIcon(event: CalendarEvent, size: Int) {
+    val iconKey = event.categoryIcon
+    if (!iconKey.isNullOrBlank()) {
+        val tone = rememberPastelTones().at((event.categoryId ?: iconKey).hashCode())
+        MovementCategoryIconAvatar(iconKey, tone.tile, tone.ink, RoundedCornerShape(12.dp), size.dp, (size / 2).dp)
+        return
+    }
     val colors = rememberCalmEmeraldColors()
     val (icon, tint, background) = when (event.kind) {
         CalendarEventKind.MOVEMENT -> when (event.moneyDirection) {
@@ -679,7 +743,7 @@ private fun EventDetailSheet(event: CalendarEvent, today: LocalDate, onOpen: () 
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                EventIcon(event, size = 48)
+                EventIcon(event, size = 40)
                 Column(Modifier.weight(1f)) {
                     Text(
                         event.title,
