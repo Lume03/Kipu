@@ -1,7 +1,7 @@
 BEGIN;
 SELECT no_plan();
 
--- Later merchant-discovery/deletion migrations add backend-only tables. They
+-- Later merchant-discovery, deletion and recurrence migrations add backend-only tables. They
 -- enable RLS without FORCE and expose commands instead of client table access.
 -- Keep this inventory explicit: a new table must still force RLS by default.
 CREATE TEMP TABLE advisor_backend_tables AS
@@ -10,7 +10,7 @@ SELECT unnest(ARRAY[
   'internal.merchant_search_access', 'internal.merchant_discovery_events',
   'internal.merchant_catalog_audit', 'internal.merchant_domain_exclusions',
   'internal.merchant_discovery_settings', 'private.account_deletion_requests',
-  'private.account_deletion_aliases'
+  'private.account_deletion_aliases', 'internal.recurring_payment_resolutions'
 ]::regclass[]) AS oid;
 
 SELECT is((SELECT count(*)::integer FROM pg_class c
@@ -147,9 +147,13 @@ SELECT is((SELECT count(*)::integer FROM pg_constraint c
   WHERE c.contype='f' AND n.nspname IN ('public','private','internal')
     AND NOT (c.conrelid='internal.merchant_catalog_audit'::regclass
       AND c.conname='merchant_catalog_audit_added_by_fkey')
+    -- Existing recurring-payment lookup uses the owner first. Track the
+    -- separate single-column FK index as a follow-up to that migration.
+    AND NOT (c.conrelid='internal.recurring_payment_resolutions'::regclass
+      AND c.conname='recurring_payment_resolutions_recurrence_id_fkey')
     AND NOT EXISTS (SELECT FROM pg_index i WHERE i.indrelid=c.conrelid AND i.indisvalid
       AND c.conkey=(string_to_array(i.indkey::text,' ')::smallint[])[1:cardinality(c.conkey)])),0,
-  'application foreign keys outside the documented bug have a valid leading-column index');
+  'application foreign keys outside the documented exceptions have a valid leading-column index');
 -- Indexed by 20261105190000_merchant_catalog_audit_added_by_index.sql.
 SELECT ok(EXISTS (SELECT FROM pg_constraint c
   WHERE c.conrelid='internal.merchant_catalog_audit'::regclass

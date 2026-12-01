@@ -23,6 +23,7 @@ CREATE FUNCTION pg_temp.receipt_lines() RETURNS jsonb LANGUAGE sql AS $$
     SELECT '[{"description":"Café","quantity":1.25,"amount_minor":1300,"currency":"PEN"},
              {"description":"Descuento","quantity":1,"amount_minor":-100,"currency":"PEN"}]'::jsonb
 $$;
+GRANT EXECUTE ON FUNCTION pg_temp.receipt_lines() TO authenticated;
 
 SET LOCAL request.jwt.claim.sub = 'a9100000-0000-4000-8000-000000000001';
 SET LOCAL ROLE authenticated;

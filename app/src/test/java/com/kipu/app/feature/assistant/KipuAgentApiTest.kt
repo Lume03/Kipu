@@ -16,6 +16,7 @@ import io.ktor.client.plugins.defaultRequest
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import java.util.UUID
@@ -26,6 +27,36 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class KipuAgentApiTest {
+    @Test fun renewsExpiredSessionAndOnlySendsForTheVerifiedOwner() = runBlocking {
+        val id = UUID.randomUUID()
+        val owner = id.toString()
+        val sessions = mockk<AuthenticatedSessionProvider> {
+            coEvery { currentSession() } returns null
+            coEvery { refreshSession() } returnsMany listOf(
+                AuthenticatedSession(id, "renewed-token"),
+                AuthenticatedSession(UUID.randomUUID(), "different-owner-token"),
+            )
+        }
+        val coordinator = mockk<SessionCoordinator> {
+            every { localAccess } returns MutableStateFlow(LocalAccess.Available(owner, RemoteSession.Absent))
+            every { currentOwner } returns LocalOwner(owner)
+        }
+        val consent = mockk<MovementAiConsent> { every { enabled(owner) } returns true }
+        val http = HttpClient(MockEngine { request ->
+            assertEquals("Bearer renewed-token", request.headers["Authorization"])
+            respond("""{"quota":{"used":0,"limit":3,"reset_on":"2026-12-01"}}""")
+        }) {
+            defaultRequest { url("https://agent.example.test/") }
+        }
+        http.use {
+            val api = KipuAgentApi(http, sessions, consent, coordinator)
+            assertEquals(AssistantQuota(0, 3, "2026-12-01"), api.quota(owner))
+            val failure = runCatching { api.quota(owner) }.exceptionOrNull() as AgentFailure
+            assertEquals("UNAUTHENTICATED", failure.code)
+            coVerify(exactly = 2) { sessions.refreshSession() }
+        }
+    }
+
     @Test fun usesAgentRouteAndAuthHeadersAndMapsQuotaAndConsumedTurnFailures() = runBlocking {
         val id = UUID.randomUUID()
         val owner = id.toString()

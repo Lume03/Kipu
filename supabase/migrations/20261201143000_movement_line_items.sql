@@ -14,6 +14,7 @@ CREATE TABLE public.movement_line_items (
 );
 
 ALTER TABLE public.movement_line_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.movement_line_items FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON public.movement_line_items FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.movement_line_items TO authenticated;
 CREATE POLICY movement_line_items_select_owner ON public.movement_line_items
@@ -30,6 +31,7 @@ CREATE TABLE internal.movement_line_item_requests (
 CREATE INDEX movement_line_item_requests_transaction_idx
     ON internal.movement_line_item_requests (owner_id, transaction_id);
 ALTER TABLE internal.movement_line_item_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE internal.movement_line_item_requests FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON internal.movement_line_item_requests FROM PUBLIC, anon, authenticated;
 
 CREATE FUNCTION public.replace_movement_line_items(
@@ -110,3 +112,5 @@ GRANT EXECUTE ON FUNCTION public.replace_movement_line_items(uuid, jsonb, uuid) 
 -- Covers the owner/transaction foreign key for joins, owner reads and parent deletes.
 CREATE INDEX idx_movement_line_items_owner_transaction_fk
     ON public.movement_line_items (owner_id, transaction_id);
+CREATE INDEX idx_movement_line_items_currency_fk
+    ON public.movement_line_items (currency);

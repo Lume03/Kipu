@@ -35,7 +35,7 @@ SELECT throws_like(
     VALUES ('53444444-4444-4444-4444-444444444444', '53111111-1111-1111-1111-111111111111',
             'Yape de prueba', 'WALLET', 'PEN', 'YAPE', '53333333-3333-3333-3333-333333333333');
     $$,
-    '%accounts_linked_account_owner_fkey%',
+    '%INVALID_WALLET_AFFILIATION: Wallet requires a compatible active bank account%',
     'wallet cannot link to an account owned by another user'
 );
 
