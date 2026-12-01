@@ -5,6 +5,8 @@ import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.categories.domain.MerchantSearchCandidate
 import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
 import com.kipu.app.feature.movements.domain.model.MovementType
+import com.kipu.app.feature.movements.domain.model.MovementLineItem
+import com.kipu.app.core.navigation.ActionDraft
 import java.time.LocalDate
 
 enum class DraftField { TYPE, AMOUNT, CATEGORY, ACCOUNT, DATE, NOTE }
@@ -74,6 +76,7 @@ data class MovementDraft(
     val confirmedMerchantAlias: String? = null,
     val merchantSuggestedDomain: String? = null,
     val amountAlternativeMinor: Long? = null,
+    val lineItems: List<MovementLineItem> = emptyList(),
 ) {
     fun status(field: DraftField): DraftStatus = when (field) {
         DraftField.TYPE -> if (typeIdentified) DraftStatus.OK else DraftStatus.MISSING
@@ -104,8 +107,14 @@ internal data class PrefilledMovementDraft(
     val draft: MovementDraft,
     val isCard: Boolean,
     val merchantName: String? = null,
+    val assistantProposalId: String? = null,
+    val hasReceipt: Boolean = false,
 ) :
-    com.kipu.app.core.navigation.ActionDraft
+    ActionDraft
+
+internal data class AssistantFinancialDraft(val draft: ActionProposal.Draft, val proposalId: String) : ActionDraft
+
+internal data class AssistantMovementBatch(val drafts: List<MovementDraft>, val proposalId: String, val phrase: String) : ActionDraft
 
 data class MovementDraftContext(
     val today: LocalDate,

@@ -33,7 +33,7 @@ import com.kipu.app.feature.recurrences.presentation.RecurrencePresentationViewM
 import com.kipu.app.feature.settings.presentation.SettingsViewModel
 
 const val MOVEMENTS_HISTORY_ROUTE = "movements/history"
-const val MOVEMENTS_HISTORY_PATTERN = "movements/history?accountId={accountId}&categoryId={categoryId}&query={query}&paymentChannel={paymentChannel}"
+const val MOVEMENTS_HISTORY_PATTERN = "movements/history?accountId={accountId}&categoryId={categoryId}&query={query}&paymentChannel={paymentChannel}&transactionId={transactionId}"
 const val MOVEMENT_EDITOR_ROUTE = "movements/editor/{transactionId}?merchantName={merchantName}"
 private const val MANUAL_MOVEMENT_ROUTE = "movements/new"
 private const val MANUAL_MOVEMENT_PATTERN = "$MANUAL_MOVEMENT_ROUTE?draft={draft}"
@@ -76,8 +76,9 @@ internal fun NavGraphBuilder.manualMovementDestination(
                 onMessage = onMessage,
                 onSaved = {
                     if (navController.currentBackStackEntry == entry) {
+                        val fromAssistant = navController.previousBackStackEntry?.destination?.route?.startsWith("assistant?") == true
                         navController.popBackStack()
-                        navController.selectRootTab(RootTab.MOVEMENTS)
+                        if (!fromAssistant) navController.selectRootTab(RootTab.MOVEMENTS)
                     }
                 },
                 onNavigateToNewAccount = { navController.navigateToAccountForm() },
@@ -146,6 +147,11 @@ fun NavGraphBuilder.movementsDestinations(
                 nullable = true
                 defaultValue = null
             },
+            navArgument("transactionId") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            },
         ),
         deepLinks = listOf(
             navDeepLink { uriPattern = "kipu://movements/history?accountId={accountId}&categoryId={categoryId}&query={query}&paymentChannel={paymentChannel}" },
@@ -197,5 +203,6 @@ internal fun MovementHistoryContent(navController: NavController, historyEntry: 
             onOpenRecurrence = { navController.navigate("calendar/recurrence/${android.net.Uri.encode(it)}") },
             onOpenRecurrences = { navController.navigate("recurrences") },
             onOpenAssistant = { navController.navigateToAssistant(AssistantOrigin.MOVIMIENTOS) },
+            initialDetailId = historyEntry.arguments?.getString("transactionId"),
         )
 }

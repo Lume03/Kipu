@@ -63,6 +63,7 @@ class TextMovementStore @Inject constructor(
     private val voidTransaction: VoidTransaction,
     private val syncScheduler: MovementSyncScheduler,
     private val displayPreferences: MovementDisplayPreferences,
+    private val lineItems: MovementLineItemStore? = null,
 ) {
     suspend fun loadContext(owner: String): MovementDraftContext = withContext(Dispatchers.Default) {
         val user = UserId(owner)
@@ -156,6 +157,7 @@ class TextMovementStore @Inject constructor(
 
     suspend fun save(
         owner: String, drafts: List<MovementDraft>, allowDuplicate: Boolean, captureSource: MovementSource,
+        assistantProposalId: String? = null,
     ): List<String> {
         require(captureSource.isPhraseEntry)
         require(drafts.all { draft ->
@@ -167,7 +169,7 @@ class TextMovementStore @Inject constructor(
         val now = ZonedDateTime.now()
         val zone = now.zone
         val dao = database.movementDao()
-        val ids = database.withTransaction {
+        val register: suspend () -> List<String> = {
             drafts.map { draft ->
                 require(draft.date <= now.toLocalDate())
                 val account = context.accounts.single { it.id == draft.accountId }
@@ -230,6 +232,13 @@ class TextMovementStore @Inject constructor(
                 }
             }
         }
+        if (assistantProposalId != null || drafts.any { it.lineItems.isNotEmpty() }) {
+            val store = checkNotNull(lineItems)
+            return store.register(owner, assistantProposalId, emptyList(), register) { ids ->
+                ids.zip(drafts) { id, draft -> id to draft.lineItems }
+            }
+        }
+        val ids = database.withTransaction { register() }
         // The existing registration paths also enqueue work; this enqueue observes the complete batch.
         runCatching { syncScheduler.scheduleSync(owner) }
         return ids

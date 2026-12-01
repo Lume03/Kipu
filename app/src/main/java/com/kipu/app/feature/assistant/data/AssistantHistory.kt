@@ -44,6 +44,7 @@ data class AssistantMessageEntity(
     val toolResultsJson: String,
     val createdAt: Long,
     val status: String,
+    val registeredMovementId: String? = null,
 )
 
 @Dao
@@ -63,7 +64,7 @@ interface AssistantHistoryDao {
     @Query("""
         SELECT m.* FROM assistant_message m JOIN assistant_conversation c ON m.conversationId = c.id
         WHERE c.ownerId = :owner AND c.id = :id AND m.id != :excludedId
-        AND m.status IN ('ready', 'action_claimed', 'action_done')
+        AND m.status IN ('ready', 'action_claimed', 'action_done', 'action_followed')
         AND (trim(m.text) != '' OR m.blocksJson != '[]')
         ORDER BY m.createdAt DESC, m.rowid DESC LIMIT 11
     """)
@@ -92,6 +93,25 @@ interface AssistantHistoryDao {
         AND status = 'ready' AND conversationId IN (SELECT id FROM assistant_conversation WHERE ownerId = :owner)
     """)
     suspend fun claimAction(owner: String, id: String): Int
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM assistant_message m JOIN assistant_conversation c ON m.conversationId = c.id
+        WHERE c.ownerId = :owner AND m.id = :id AND m.role = 'asistente' AND m.status = 'ready')
+    """)
+    suspend fun isActionReady(owner: String, id: String): Boolean
+
+    @Query("""
+        UPDATE assistant_message SET status = 'action_done', registeredMovementId = :movementId
+        WHERE id = :id AND role = 'asistente' AND status = 'ready'
+        AND conversationId IN (SELECT id FROM assistant_conversation WHERE ownerId = :owner)
+    """)
+    suspend fun registerAction(owner: String, id: String, movementId: String): Int
+
+    @Query("""
+        UPDATE assistant_message SET status = 'action_followed' WHERE id = :id AND role = 'asistente'
+        AND status = 'ready' AND conversationId IN (SELECT id FROM assistant_conversation WHERE ownerId = :owner)
+    """)
+    suspend fun followAction(owner: String, id: String): Int
 
     @Query("""
         UPDATE assistant_message SET status = 'failed' WHERE id = :id AND status = 'pending'
@@ -146,6 +166,16 @@ class AssistantHistory @Inject constructor(
             append(owner, reply)
             dao.status(owner, userMessageId, "ready")
         }
+
+    internal suspend fun followProposal(
+        owner: String, previousId: String, answer: AssistantMessageEntity, reply: AssistantMessageEntity,
+    ): Boolean = database.withTransaction {
+        checkOwner(owner)
+        if (dao.followAction(owner, previousId) != 1) return@withTransaction false
+        append(owner, answer)
+        append(owner, reply)
+        true
+    }
 
     internal suspend fun append(owner: String, message: AssistantMessageEntity) = database.withTransaction {
         checkOwner(owner)

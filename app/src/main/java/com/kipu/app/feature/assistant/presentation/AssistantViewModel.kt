@@ -30,6 +30,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 
 enum class AssistantRole { USER, ASSISTANT }
 enum class AssistantMessageStatus { PENDING, READY, FAILED }
@@ -52,6 +54,8 @@ sealed interface AssistantProposalState {
     data object Idle : AssistantProposalState
     data object Confirming : AssistantProposalState
     data object Done : AssistantProposalState
+    data class Registered(val movementId: String) : AssistantProposalState
+    data object Followed : AssistantProposalState
     data class Failed(val error: AssistantActionError) : AssistantProposalState
 }
 
@@ -70,6 +74,18 @@ data class AssistantUiState(
     val canResumeTurn: Boolean = false,
 ) {
     val sending get() = progress != AssistantProgress.IDLE
+
+    internal val activeFollowUp: Pair<AssistantProposalId, ProposalQuestion>?
+        get() {
+            val message = messages.lastOrNull()?.takeIf { it.role == AssistantRole.ASSISTANT } ?: return null
+            return message.blocks.withIndex().firstNotNullOfOrNull { (index, block) ->
+                val id = AssistantProposalId(message.id, index)
+                val action = (block as? AssistantBlock.Proposal)?.action as? AssistantAction.Creation
+                action?.preview?.guidance?.question
+                    ?.takeIf { proposals[id] == AssistantProposalState.Idle }
+                    ?.let { id to it }
+            }
+        }
 }
 
 sealed interface AssistantEvent {
@@ -168,7 +184,51 @@ class AssistantViewModel @Inject constructor(
             _state.update { it.copy(error = AssistantError.INVALID_MESSAGE) }
             return
         }
+        val pending = _state.value.activeFollowUp
+        if (pending?.second?.field == FollowUpField.MERCHANT) {
+            answerProposal(pending.first, message)
+            return
+        }
         send(message, null)
+    }
+
+    fun answerProposal(id: AssistantProposalId, value: String) {
+        val user = owner ?: return
+        val current = _state.value
+        val active = current.activeFollowUp ?: return
+        if (active.first != id || current.sending || actionJob?.isActive == true) return
+        val conversation = current.conversationId ?: return
+        val proposal = current.messages.last().blocks.getOrNull(id.blockIndex) as? AssistantBlock.Proposal ?: return
+        val action = proposal.action as? AssistantAction.Creation ?: return
+        val guidance = action.preview?.guidance?.answer(value)
+        if (guidance == null) {
+            _state.update { it.copy(error = AssistantError.INVALID_MESSAGE) }
+            return
+        }
+        val label = active.second.options.firstOrNull { it.id == value }?.label ?: value.trim()
+        _state.update { it.copy(progress = AssistantProgress.SENDING, error = null) }
+        actionJob = viewModelScope.launch {
+            try {
+                val preview = actions.prepareCreation(user, action, guidance.originalPhrase, guidance)
+                    ?: error("Proposal unavailable")
+                val raw = JsonObject(agentJson.encodeToJsonElement(action.payload).jsonObject + buildMap {
+                    put("tipo", JsonPrimitive("propuesta_accion"))
+                    put("resumen", JsonPrimitive(proposal.summary))
+                    put("borrador_local", agentJson.encodeToJsonElement(preview))
+                    action.receipt?.let { put("boleta", agentJson.encodeToJsonElement(it)) }
+                })
+                val answer = message(UUID.randomUUID().toString(), conversation, USER, label, READY)
+                val reply = message(UUID.randomUUID().toString(), conversation, ASSISTANT, "", READY)
+                    .copy(blocksJson = agentJson.encodeToString(listOf(raw)))
+                history.followProposal(user, id.messageId, answer, reply)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (owner == user) _state.update { it.copy(error = AssistantError.UNAVAILABLE) }
+            } finally {
+                if (owner == user) _state.update { it.copy(progress = AssistantProgress.IDLE) }
+            }
+        }
     }
 
     internal fun sendReceipt(text: String, image: AgentReceiptImage) {
@@ -228,7 +288,7 @@ class AssistantViewModel @Inject constructor(
                                     block.action.targetTool()?.let(proposalTools::add)
                                     val action = block.action
                                     if (action is AssistantAction.Creation) {
-                                        val preview = actions.prepareCreation(user, action, text)
+                                        val preview = actions.prepareCreation(user, action, text, ProposalGuidance(text))
                                         if (preview == null) raw else JsonObject(raw + ("borrador_local" to agentJson.encodeToJsonElement(preview)))
                                     } else {
                                         val review = actions.prepareReview(user, action, response.results)
@@ -305,15 +365,19 @@ class AssistantViewModel @Inject constructor(
         val messageIndex = current.messages.indexOfFirst { it.id == id.messageId }
         val proposal = current.messages.getOrNull(messageIndex)?.blocks?.getOrNull(id.blockIndex) as? AssistantBlock.Proposal ?: return
         val status = current.proposals[id]
-        if (status == AssistantProposalState.Done || status == AssistantProposalState.Confirming) return
+        if (status == AssistantProposalState.Done || status == AssistantProposalState.Confirming ||
+            status == AssistantProposalState.Followed || status is AssistantProposalState.Registered) return
         if (confirm && status == AssistantProposalState.Failed(AssistantActionError.INTERRUPTED)) return
-        val phrase = current.messages.take(messageIndex).lastOrNull { it.role == AssistantRole.USER }?.text.orEmpty()
+        val creation = proposal.action as? AssistantAction.Creation
+        val phrase = creation?.preview?.guidance?.originalPhrase
+            ?: current.messages.take(messageIndex).lastOrNull { it.role == AssistantRole.USER }?.text.orEmpty()
         if (confirm && proposal.confirmBlocker(phrase) != null) return
         proposalStatus(id, AssistantProposalState.Confirming)
         actionJob = viewModelScope.launch {
             var claimed = false
             try {
-                if (confirm) {
+                // Movement creation claims and consumes the proposal in the same Room transaction as the save.
+                if (confirm && creation?.kind != CreationKind.MOVEMENTS) {
                     claimed = history.claimAction(user, id.messageId)
                     if (!claimed) {
                         proposalStatus(id, AssistantProposalState.Failed(AssistantActionError.CHANGED))
@@ -321,8 +385,10 @@ class AssistantViewModel @Inject constructor(
                     }
                 }
                 val outcome = if (confirm) actions.confirm(user, proposal.action, phrase, id.messageId, proposal.review)
-                    else actions.editRoute(user, proposal.action, phrase)
+                    else actions.editRoute(user, proposal.action, phrase, id.messageId)
                 when (outcome) {
+                    is AssistantActionResult.Registered ->
+                        proposalStatus(id, AssistantProposalState.Registered(outcome.movementId))
                     AssistantActionResult.Done -> {
                         history.status(user, id.messageId, ACTION_DONE)
                         proposalStatus(id, AssistantProposalState.Done)
@@ -403,12 +469,8 @@ class AssistantViewModel @Inject constructor(
                 val messages = rows.map(::toUiMessage)
                 val stored = rows.zip(messages).flatMap { (row, message) ->
                     message.blocks.mapIndexedNotNull { index, block ->
-                        if (block !is AssistantBlock.Proposal) null else AssistantProposalId(row.id, index) to when (row.status) {
-                            ACTION_DONE -> AssistantProposalState.Done
-                            ACTION_CLAIMED -> if (actionJob?.isActive == true) AssistantProposalState.Confirming
-                            else AssistantProposalState.Failed(AssistantActionError.INTERRUPTED)
-                            else -> AssistantProposalState.Idle
-                        }
+                        if (block !is AssistantBlock.Proposal) null else AssistantProposalId(row.id, index) to
+                            row.proposalState(actionJob?.isActive == true)
                     }
                 }.toMap()
                 _state.update { current ->
@@ -476,7 +538,14 @@ class AssistantViewModel @Inject constructor(
         private const val READY = "ready"
         private const val PENDING = "pending"
         private const val FAILED = "failed"
-        private const val ACTION_CLAIMED = "action_claimed"
         private const val ACTION_DONE = "action_done"
     }
+}
+
+internal fun AssistantMessageEntity.proposalState(actionRunning: Boolean): AssistantProposalState = when (status) {
+    "action_done" -> registeredMovementId?.let(AssistantProposalState::Registered) ?: AssistantProposalState.Done
+    "action_claimed" -> if (actionRunning) AssistantProposalState.Confirming
+        else AssistantProposalState.Failed(AssistantActionError.INTERRUPTED)
+    "action_followed" -> AssistantProposalState.Followed
+    else -> AssistantProposalState.Idle
 }

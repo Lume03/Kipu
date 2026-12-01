@@ -32,9 +32,10 @@ escritura nuevas salvo la de ítems de boleta definida aquí, datos mínimos al 
 
 ### Decisión de datos (orquestador, delegada por el dueño)
 
-Tabla nueva `public.movement_line_items` (id uuid, owner_id, movement_id → financial_movements,
+Tabla nueva `public.movement_line_items` (id uuid, owner_id, transaction_id → public.transactions,
 position, description, quantity numeric, amount_minor bigint, currency, created_at), RLS solo del
-dueño, índice por movement_id. Escritura por un RPC propio idempotente
+dueño, índice por transaction_id. `public.transactions` contiene los movimientos y las compras con
+tarjeta que registra Camayoc. Escritura por un RPC propio idempotente
 `replace_movement_line_items(p_movement_id, p_items jsonb, p_request_id)` que valida propiedad,
 máximo 100 ítems y textos acotados. Room: tabla `movement_line_items` + comando de sincronización
 propio que se envía después de que el movimiento existe en remoto. Motivo: no reemplazar el RPC

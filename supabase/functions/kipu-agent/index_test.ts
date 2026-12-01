@@ -302,8 +302,12 @@ Deno.test("a mismatched receipt uses its printed total and charges one monthly u
   );
   equals(draft.movimientos[0].monto, 25);
   equals(draft.movimientos[0].comercio, "Plaza Vea");
-  equals(draft.movimientos[0].nota, "2× Café S/ 24.00");
-  equals(draft.boleta, { moneda: "PEN", medio_pago: "efectivo" });
+  equals(draft.movimientos[0].nota, null);
+  equals(draft.boleta, {
+    moneda: "PEN",
+    medio_pago: "efectivo",
+    items: [{ description: "Café", quantity: 2, amount_minor: 2400 }],
+  });
   assert(
     body.bloques.some((block: Part) =>
       String(block.texto).includes("total impreso")
@@ -311,6 +315,57 @@ Deno.test("a mismatched receipt uses its printed total and charges one monthly u
   );
   equals(agent.actions.length, 1);
   equals(agent.requests.length, 1);
+});
+
+Deno.test("a readable receipt preserves all rows when merchant and payment are missing", async () => {
+  const lines = Array.from({ length: 98 }, (_, i) => ({
+    descripcion: `Producto ${i + 1}`,
+    cantidad: 0.125,
+    importe: 0.20,
+  })).concat([
+    { descripcion: "Descuento", cantidad: 1, importe: -0.55 },
+    { descripcion: "Promoción", cantidad: 1, importe: 0 },
+  ]);
+  const agent = mock([[{
+    text: JSON.stringify({
+      legible: true,
+      comercio: null,
+      fecha: base.fecha_local,
+      moneda: "PEN",
+      total: 19.05,
+      items: lines,
+      medio_pago: null,
+      categoria: "Comida",
+    }),
+  }]]);
+  const { status, body } = await agent.post("Boleta adjunta", {
+    imagen: receiptImage,
+  });
+  equals(status, 200);
+  const draft = body.bloques.find((block: Part) =>
+    block.tipo === "propuesta_accion"
+  );
+  assert(draft);
+  equals(draft.movimientos[0].comercio, null);
+  equals(draft.movimientos[0].nota, null);
+  equals(draft.boleta.medio_pago, null);
+  equals(draft.boleta.items.length, 100);
+  equals(draft.boleta.items[0], {
+    description: "Producto 1",
+    quantity: 0.125,
+    amount_minor: 20,
+  });
+  equals(draft.boleta.items[98], {
+    description: "Descuento",
+    quantity: 1,
+    amount_minor: -55,
+  });
+  assert(
+    !body.bloques.some((block: Part) =>
+      String(block.texto).includes("total impreso")
+    ),
+  );
+  equals(agent.actions.length, 1);
 });
 
 Deno.test("an image is rejected on continuation before another quota charge", async () => {

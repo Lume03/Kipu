@@ -33,6 +33,8 @@ import com.kipu.app.feature.movements.data.TextMovementWriteException
 import com.kipu.app.feature.movements.data.TextMovementWriteIssue
 import com.kipu.app.feature.movements.data.toProposal
 import com.kipu.app.feature.movements.domain.ActionProposal
+import com.kipu.app.feature.movements.domain.AssistantFinancialDraft
+import com.kipu.app.feature.movements.domain.AssistantMovementBatch
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.LocalActionExtractor
 import com.kipu.app.feature.movements.domain.LocalIntent
@@ -68,6 +70,7 @@ import kotlinx.coroutines.flow.first
 
 sealed interface AssistantActionResult {
     data object Done : AssistantActionResult
+    data class Registered(val movementId: String) : AssistantActionResult
     data class Navigate(val route: String) : AssistantActionResult
     data class Failed(val error: AssistantActionError) : AssistantActionResult
 }
@@ -127,12 +130,15 @@ class AssistantActionExecutor @Inject constructor(
     private val dashboard: ObserveFinancialDashboard,
     private val budgetCategories: BudgetCategoryOptionsSource,
 ) {
-    internal suspend fun prepareCreation(owner: String, action: AssistantAction.Creation, phrase: String): CreationPreview? {
+    internal suspend fun prepareCreation(
+        owner: String, action: AssistantAction.Creation, phrase: String,
+        guidance: ProposalGuidance = ProposalGuidance(phrase),
+    ): CreationPreview? {
         return try {
             requireOwner(owner)
             val context = creationContext(owner, action.kind)
             val payload = action.payload
-            when (val draft = creation(owner, action, phrase, context)) {
+            when (val draft = creation(owner, action, phrase, context, guidance)) {
                 is ActionProposal.Movements -> CreationPreview(
                     payload.copy(movimientos = payload.movimientos.orEmpty().zip(draft.drafts).map { (suggestion, movement) ->
                         suggestion.copy(
@@ -144,12 +150,16 @@ class AssistantActionExecutor @Inject constructor(
                             nota = movement.note.ifBlank { null }, fecha = movement.date.toString(),
                         )
                     }), draft.drafts.map { it.categoryId },
-                    missingMovementField = draft.drafts.firstNotNullOfOrNull {
-                        if (it.typeIdentified) it.blockingField?.name else DraftField.TYPE.name
+                    missingMovementField = draft.drafts.firstNotNullOfOrNull { movement ->
+                        if (!movement.typeIdentified) DraftField.TYPE.name
+                        else movement.blockingField?.name ?: "MERCHANT".takeIf { movement.needsMerchant() }
                     },
                     avatar = draft.drafts.firstOrNull()?.let {
                         context.avatar(it.merchantId, it.merchantProvisionalText, it.categoryId)
                     },
+                    guidance = guidance.copy(question = nextProposalQuestion(
+                        draft.drafts, context.accounts, action.receipt?.moneda ?: Currency.PEN, guidance,
+                    )),
                 )
                 is ActionProposal.Budget -> CreationPreview(payload.copy(presupuesto = payload.presupuesto?.copy(
                     nombre = draft.name, categorias = draft.categoryIds.mapNotNull { id -> context.categories.firstOrNull { it.id == id }?.name },
@@ -258,13 +268,13 @@ class AssistantActionExecutor @Inject constructor(
                 is AssistantAction.Creation -> when (val proposal = creation(owner, action, phrase)) {
                     is ActionProposal.Movements -> {
                         if (proposal.drafts.isEmpty() || proposal.drafts.any {
-                                it.blockingField != null || !it.typeIdentified || it.merchantSuggestion != null
+                                it.blockingField != null || !it.typeIdentified || it.needsMerchant()
                             }) reject(AssistantActionError.INCOMPLETE)
                         requireOwner(owner)
-                        drafts.save(owner, proposal.drafts, allowDuplicate = false, MovementSource.TEXT)
-                        AssistantActionResult.Done
+                        val ids = drafts.save(owner, proposal.drafts, allowDuplicate = false, MovementSource.TEXT, operationId)
+                        AssistantActionResult.Registered(ids.firstOrNull() ?: changed())
                     }
-                    is ActionProposal.Draft -> AssistantActionResult.Navigate(creationRoute(owner, proposal))
+                    is ActionProposal.Draft -> AssistantActionResult.Navigate(creationRoute(owner, proposal, operationId))
                     else -> reject(AssistantActionError.INCOMPLETE)
                 }
                 is AssistantAction.VoidMovement -> {
@@ -307,8 +317,8 @@ class AssistantActionExecutor @Inject constructor(
                 is AssistantAction.PayCard -> {
                     val card = card(owner, action.cardId)
                     requireCurrency(phrase, card.currency)
-                    val source = action.accountId ?: return@guarded AssistantActionResult.Navigate(cardRoute(owner, action))
-                    val amount = action.amount ?: return@guarded AssistantActionResult.Navigate(cardRoute(owner, action))
+                    val source = action.accountId ?: return@guarded AssistantActionResult.Navigate(cardRoute(owner, action, operationId))
+                    val amount = action.amount ?: return@guarded AssistantActionResult.Navigate(cardRoute(owner, action, operationId))
                     val context = drafts.loadContext(owner)
                     if (context.accounts.none { it.id == source && !it.isCredit && it.currency == card.currency }) changed()
                     val debt = dashboard().first().creditCards.singleOrNull {
@@ -356,18 +366,21 @@ class AssistantActionExecutor @Inject constructor(
         }
 
     /** Navigate normally to the returned route. Draft arguments are one-shot, owner-bound handoffs. */
-    suspend fun editRoute(owner: String, action: AssistantAction, phrase: String): AssistantActionResult = guarded(owner) {
+    suspend fun editRoute(owner: String, action: AssistantAction, phrase: String, proposalId: String): AssistantActionResult = guarded(owner) {
         val route = when (action) {
             is AssistantAction.Creation -> when (val proposal = creation(owner, action, phrase)) {
-                is ActionProposal.Draft -> creationRoute(owner, proposal)
+                is ActionProposal.Draft -> creationRoute(owner, proposal, proposalId)
                 is ActionProposal.Movements -> {
                     val draft = proposal.drafts.singleOrNull()
-                    if (draft == null) "movements/write"
+                    if (draft == null) {
+                        val id = handoff.put(AssistantMovementBatch(proposal.drafts, proposalId, phrase), owner) ?: changed()
+                        "movements/write?draft=${Uri.encode(id)}"
+                    }
                     else {
                         val context = drafts.loadContext(owner)
                         val isCard = context.accounts.any { it.id == draft.accountId && it.isCredit }
                         val merchantName = context.merchantCatalog.firstOrNull { it.id.value == draft.merchantId }?.name
-                        draftRoute(owner, PrefilledMovementDraft(draft, isCard, merchantName), expense = true)
+                        draftRoute(owner, PrefilledMovementDraft(draft, isCard, merchantName, proposalId, action.receipt != null), expense = true)
                     }
                 }
                 else -> reject(AssistantActionError.INCOMPLETE)
@@ -377,7 +390,7 @@ class AssistantActionExecutor @Inject constructor(
             is AssistantAction.Contribute -> goalRoute(owner, action.goalId) + "/contribute"
             is AssistantAction.ArchiveGoal -> goalRoute(owner, action.goalId)
             is AssistantAction.DeleteGoal -> goalRoute(owner, action.goalId)
-            is AssistantAction.PayCard -> cardRoute(owner, action)
+            is AssistantAction.PayCard -> cardRoute(owner, action, proposalId)
             is AssistantAction.ResolvePayment -> {
                 val payment = expected.get(owner, action.paymentId) ?: changed()
                 if (payment.status != ExpectedPaymentStatus.EXPECTED) changed()
@@ -403,6 +416,7 @@ class AssistantActionExecutor @Inject constructor(
         action: AssistantAction.Creation,
         phrase: String,
         preparedContext: MovementDraftContext? = null,
+        guidance: ProposalGuidance? = action.preview?.guidance,
     ): ActionProposal? {
         val context = preparedContext ?: creationContext(owner, action.kind)
         val receipt = action.receipt
@@ -453,7 +467,21 @@ class AssistantActionExecutor @Inject constructor(
                         ?: mentioned.singleOrNull().takeIf { inferred.size == 1 }
                     stated?.id ?: movement.categoryId
                 }
-                movement.copy(categoryId = selected)
+                val answers = guidance?.answers.orEmpty().filter { it.index == index }
+                val accountAnswer = answers.findLast { it.field == FollowUpField.ACCOUNT }
+                val merchantAnswer = answers.findLast { it.field == FollowUpField.MERCHANT }
+                val account = accountAnswer?.let { answer -> accounts.singleOrNull { it.id == answer.value && it.accepts(movement.type) } }
+                val merchant = merchantAnswer?.let { context.resolveMerchant(it.value, movement.type) }
+                movement.copy(
+                    categoryId = selected ?: merchant?.categoryId?.takeIf { id -> categories.any { it.id == id } },
+                    accountId = if (accountAnswer == null) movement.accountId else account?.id,
+                    accountAlternatives = if (accountAnswer == null) movement.accountAlternatives else emptyList(),
+                    merchantId = if (merchantAnswer == null) movement.merchantId else merchant?.id,
+                    merchantProvisionalText = if (merchantAnswer == null) movement.merchantProvisionalText
+                        else merchantAnswer.value.takeIf { merchant?.id == null },
+                    merchantSuggestion = movement.merchantSuggestion.takeIf { merchantAnswer == null },
+                    lineItems = receipt?.items.orEmpty().takeIf { inferred.size == 1 }.orEmpty(),
+                )
             }
             return ActionProposal.Movements(movements)
         }
@@ -479,8 +507,12 @@ class AssistantActionExecutor @Inject constructor(
         return categories.filter { " ${agentEntityKey(it.name)} " in body }
     }
 
-    private fun creationRoute(owner: String, proposal: ActionProposal.Draft): String {
-        val draftId = handoff.put(proposal, owner) ?: changed()
+    private fun creationRoute(owner: String, proposal: ActionProposal.Draft, proposalId: String): String {
+        val draft = when (proposal) {
+            is ActionProposal.Transfer, is ActionProposal.CreditInstallmentPurchase -> AssistantFinancialDraft(proposal, proposalId)
+            else -> proposal
+        }
+        val draftId = handoff.put(draft, owner) ?: changed()
         return when (proposal) {
             is ActionProposal.Transfer -> manualRoute(draftId, expense = false)
             is ActionProposal.Goal -> goalCreateDraftRoute(draftId)
@@ -508,13 +540,14 @@ class AssistantActionExecutor @Inject constructor(
     private suspend fun card(owner: String, id: String) =
         drafts.loadContext(owner).accounts.singleOrNull { it.id == id && it.isCredit } ?: changed()
 
-    private suspend fun cardRoute(owner: String, action: AssistantAction.PayCard): String {
+    private suspend fun cardRoute(owner: String, action: AssistantAction.PayCard, proposalId: String): String {
         val card = card(owner, action.cardId)
         val source = action.accountId?.takeIf { id ->
             drafts.loadContext(owner).accounts.any { it.id == id && !it.isCredit && it.currency == card.currency }
         }
-        return draftRoute(owner, ActionProposal.Transfer(card.currency, action.amount?.minorUnits,
-            originId = source, destinationId = card.id, destinationIsCard = true), expense = false)
+        val draft = ActionProposal.Transfer(card.currency, action.amount?.minorUnits,
+            originId = source, destinationId = card.id, destinationIsCard = true)
+        return draftRoute(owner, AssistantFinancialDraft(draft, proposalId), expense = false)
     }
 
     private fun draftRoute(owner: String, draft: ActionDraft, expense: Boolean): String =

@@ -145,8 +145,16 @@ fun MovementHistoryRoute(
     onOpenRecurrences: (() -> Unit)? = null,
     isMainTab: Boolean = true,
     onOpenAssistant: (() -> Unit)? = null,
+    initialDetailId: String? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var openedInitialDetail by rememberSaveable(initialDetailId) { mutableStateOf(false) }
+    LaunchedEffect(initialDetailId, uiState.ownerId) {
+        if (initialDetailId != null && uiState.ownerId != null && !openedInitialDetail) {
+            openedInitialDetail = true
+            viewModel.onOpenDetailById(initialDetailId)
+        }
+    }
     val remoteSession by viewModel.remoteSession.collectAsStateWithLifecycle()
     val needsReauthentication = remoteSession is com.kipu.app.core.session.RemoteSession.ReauthenticationRequired
     val recurrenceState by recurrenceViewModel?.state?.collectAsStateWithLifecycle()
@@ -605,6 +613,13 @@ fun MovementHistoryRoute(
     }
 
     uiState.selectedDetail?.let { item ->
+        val owner = item.transaction.userId
+        val id = item.transaction.id
+        val products by remember(owner, id) { viewModel.observeLineItems(owner, id) }
+            .collectAsStateWithLifecycle(initialValue = emptyList())
+        LaunchedEffect(owner, id, offline) {
+            if (!offline) viewModel.refreshLineItems(owner, id)
+        }
         MovementDetailSheet(
             item,
             uiState.detailRevisions,
@@ -619,6 +634,7 @@ fun MovementHistoryRoute(
             onVoid = { viewModel.onCloseDetail(); viewModel.onSelectTransactionForVoid(item) },
             onDiscardRejected = viewModel::onDiscardRejectedMovement,
             receiptAttached = detailReceipt.attached,
+            lineItems = products,
             onAttachReceipt = detailReceipt.attach,
             onOpenReceipt = detailReceipt.open,
             recurrenceName = recurrenceState.expectedPayments.firstOrNull { it.matchedTransactionId == item.transaction.id }

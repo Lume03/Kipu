@@ -88,6 +88,7 @@ class SyncMovementsWorker @AssistedInject constructor(
     private val debtSyncScheduler: com.kipu.app.feature.debts.data.sync.DebtSyncScheduler,
     private val sharedChangeFeed: com.kipu.app.core.sync.SharedChangeFeed,
     private val sessionProvider: AuthenticatedSessionProvider,
+    private val lineItems: com.kipu.app.feature.movements.data.MovementLineItemStore? = null,
 ) : CoroutineWorker(appContext, workerParams) {
 
     private val hydration = MovementHydration(movementDao, financialApi, accountDao, cardDao, database, sessionCoordinator)
@@ -156,6 +157,7 @@ class SyncMovementsWorker @AssistedInject constructor(
         currentCoroutineContext().ensureActive()
         val hadAppliedFeed = movementDao.getSyncCheckpoint(targetUserId) != null
         if (!sharedChangeFeed.pullChanges(targetUserId)) anyFailed = true
+        if (lineItems?.push(targetUserId) == false) anyFailed = true
 
         val hydrationRepairKey = "refund-links-conflict-head-20261114-v1:$targetUserId"
         if (!recovery.getBoolean(hydrationRepairKey, false)) {

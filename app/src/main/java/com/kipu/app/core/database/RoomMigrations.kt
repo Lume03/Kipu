@@ -1678,3 +1678,25 @@ val MIGRATION_45_46 = object : Migration(45, 46) {
         db.execSQL("CREATE INDEX IF NOT EXISTS index_assistant_message_conversationId_createdAt ON assistant_message (conversationId, createdAt)")
     }
 }
+
+val MIGRATION_46_47 = object : Migration(46, 47) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE assistant_message ADD COLUMN registeredMovementId TEXT")
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS movement_line_items (
+                owner_id TEXT NOT NULL, transaction_id TEXT NOT NULL, position INTEGER NOT NULL,
+                description TEXT NOT NULL, quantity REAL NOT NULL, amount_minor INTEGER NOT NULL, currency TEXT NOT NULL,
+                PRIMARY KEY (owner_id, transaction_id, position),
+                FOREIGN KEY (owner_id, transaction_id) REFERENCES transactions (user_id, id) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_movement_line_items_transaction_id ON movement_line_items (transaction_id)")
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS movement_line_item_outbox (
+                owner_id TEXT NOT NULL, transaction_id TEXT NOT NULL, request_id TEXT NOT NULL, error_code TEXT,
+                PRIMARY KEY (owner_id, transaction_id),
+                FOREIGN KEY (owner_id, transaction_id) REFERENCES transactions (user_id, id) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+        """.trimIndent())
+    }
+}

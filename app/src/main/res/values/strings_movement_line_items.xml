@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="movement_line_item_count">
+        <item quantity="one">%d producto</item>
+        <item quantity="other">%d productos</item>
+    </plurals>
+    <string name="movement_line_items">Productos de la boleta</string>
+    <string name="movement_line_item_description">Producto</string>
+    <string name="movement_line_item_quantity">Cant.</string>
+    <string name="movement_line_item_amount">Importe</string>
+    <string name="movement_line_item_total">Total de productos</string>
+    <string name="movement_line_item_add">Agregar producto</string>
+    <string name="movement_line_item_remove">Quitar producto</string>
+    <string name="movement_line_item_invalid">Completa el producto, la cantidad y el importe de cada fila.</string>
+    <string name="movement_line_item_mismatch">La suma de los productos no coincide con el monto del movimiento.</string>
+</resources>

@@ -209,7 +209,9 @@ internal fun TextMovementScreen(
             onClose()
         }
     }
-    BackHandler { if (reviewing && !state.busy) viewModel.editPhrase() else close() }
+    BackHandler {
+        if (reviewing && !state.busy && state.assistantProposalId == null) viewModel.editPhrase() else close()
+    }
     val title = when {
         !reviewing -> stringResource(R.string.text_movement_title)
         state.action != null -> stringResource(R.string.text_action_detected)

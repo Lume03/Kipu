@@ -269,7 +269,9 @@ class AssistantActionExecutorTest {
                 )
                 val action = (raw.toBlock(emptyMap()) as AssistantBlock.Proposal).action
                 val outcome = confirm(action) as AssistantActionResult.Navigate
-                assertEquals(expected, forwarded.last()::class)
+                val handedOff = forwarded.last()
+                val formDraft = (handedOff as? com.kipu.app.feature.movements.domain.AssistantFinancialDraft)?.draft ?: handedOff
+                assertEquals(expected, formDraft::class)
                 assertEquals("fixture", outcome.route.substringAfter("?draft=").removePrefix("expense-"))
             }
             assertEquals(fixtures.size, forwarded.size)
@@ -281,22 +283,23 @@ class AssistantActionExecutorTest {
     @Test fun savesOnlyCompleteMovementDraftsWithTheTextSource() = runTest {
         val today = LocalDate.of(2026, 11, 30)
         val context = MovementDraftContext(today, emptyList(), emptyList())
-        val draft = MovementDraft(amountMinor = 1250L, categoryId = "food", accountId = "cash", date = today)
+        val draft = MovementDraft(amountMinor = 1250L, categoryId = "food", accountId = "cash",
+            date = today, merchantProvisionalText = "Chifa")
         val phrase = "Gasté 12.50 en efectivo"
         every { parser.explicitCurrency(phrase) } returns Currency.PEN
         every { parser.joinSpokenNumbers(phrase) } returns phrase
         coEvery { drafts.loadContext(owner) } returns context
         every { interpretation.mergeMovementSuggestions(phrase, phrase, context, emptyList(), Currency.PEN,
             emptyList(), any(), keepIncomplete = true) } returnsMany listOf(listOf(draft.copy(categoryId = null)), listOf(draft))
-        coEvery { drafts.save(owner, listOf(draft), false, MovementSource.TEXT) } returns listOf("movement")
+        coEvery { drafts.save(owner, listOf(draft), false, MovementSource.TEXT, operation) } returns listOf("movement")
         val raw = agentJson.decodeFromString<JsonObject>(
             """{"tipo":"propuesta_accion","accion":"movimientos","resumen":"Confirmar","movimientos":[]}"""
         )
         val action = (raw.toBlock(emptyMap()) as AssistantBlock.Proposal).action
         assertEquals(AssistantActionResult.Failed(AssistantActionError.INCOMPLETE),
             executor.confirm(owner, action, phrase, operation, null))
-        assertEquals(AssistantActionResult.Done, executor.confirm(owner, action, phrase, operation, null))
-        coVerify(exactly = 1) { drafts.save(owner, listOf(draft), false, MovementSource.TEXT) }
+        assertEquals(AssistantActionResult.Registered("movement"), executor.confirm(owner, action, phrase, operation, null))
+        coVerify(exactly = 1) { drafts.save(owner, listOf(draft), false, MovementSource.TEXT, operation) }
     }
 
     @Test fun previewsAndSavesTheSameCategoryWithAndWithoutAnExplicitChoice() = runTest {
@@ -306,11 +309,12 @@ class AssistantActionExecutorTest {
             DraftCategory("transport", "Transporte", MovementType.EXPENSE),
             DraftCategory("grocery", "Supermercados", MovementType.EXPENSE),
         ), listOf(account))
-        val draft = MovementDraft(amountMinor = 453, categoryId = "grocery", accountId = account.id, date = today)
+        val draft = MovementDraft(amountMinor = 453, categoryId = "grocery", accountId = account.id,
+            date = today, merchantProvisionalText = "Metro")
         coEvery { drafts.loadContext(owner) } returns context
         every { interpretation.mergeMovementSuggestions(any(), any(), context, listOf(account), Currency.PEN,
             any(), any(), keepIncomplete = true) } returns listOf(draft)
-        coEvery { drafts.save(owner, any(), false, MovementSource.TEXT) } returns listOf("movement")
+        coEvery { drafts.save(owner, any(), false, MovementSource.TEXT, operation) } returns listOf("movement")
         val raw = agentJson.decodeFromString<JsonObject>(
             """{"tipo":"propuesta_accion","accion":"movimientos","resumen":"Confirmar",
                 "movimientos":[{"tipo":"gasto","monto":4.53,"categoria":"Transporte"}]}"""
@@ -323,8 +327,8 @@ class AssistantActionExecutorTest {
             val preview = requireNotNull(executor.prepareCreation(owner, action, phrase))
             assertEquals(category, preview.payload.movimientos?.single()?.categoria)
             val reviewed = AssistantAction.Creation(action.kind, action.payload, preview)
-            assertEquals(AssistantActionResult.Done, executor.confirm(owner, reviewed, phrase, operation, null))
-            coVerify(exactly = 1) { drafts.save(owner, listOf(draft.copy(categoryId = id)), false, MovementSource.TEXT) }
+            assertEquals(AssistantActionResult.Registered("movement"), executor.confirm(owner, reviewed, phrase, operation, null))
+            coVerify(exactly = 1) { drafts.save(owner, listOf(draft.copy(categoryId = id)), false, MovementSource.TEXT, operation) }
         }
     }
 
@@ -347,10 +351,11 @@ class AssistantActionExecutorTest {
             val budget = creation("presupuesto", """{"limite":200,"periodo":"mensual","categorias":[]}""")
             val subscription = creation("suscripcion", """{"comercio_dicho":"QA IA Internet","categoria":"Telecomunicaciones e internet","monto":30,"frecuencia":"mensual"}""")
             val purchase = creation("compra_en_cuotas", """{"producto":"Audífonos","monto":24.68,"cuotas":6}""")
-            executor.editRoute(owner, budget, "Crea un presupuesto mensual de 200 soles para comida llamado QA IA Comida")
-            executor.editRoute(owner, subscription, "Registra una recurrencia mensual QA IA Internet de 30 soles con Cuenta BCP")
+            executor.editRoute(owner, budget, "Crea un presupuesto mensual de 200 soles para comida llamado QA IA Comida", operation)
+            executor.editRoute(owner, subscription, "Registra una recurrencia mensual QA IA Internet de 30 soles con Cuenta BCP", operation)
             executor.editRoute(owner, purchase,
-                "Compré QA IA Audífonos por 24.68 soles hoy con QA IA Visa en 6 cuotas sin intereses categoría Compras con nota QA IA Audífonos")
+                "Compré QA IA Audífonos por 24.68 soles hoy con QA IA Visa en 6 cuotas sin intereses categoría Compras con nota QA IA Audífonos",
+                operation)
             val budgetDraft = forwarded[0] as ActionProposal.Budget
             assertEquals(listOf("food"), budgetDraft.categoryIds)
             assertEquals("QA IA Comida", budgetDraft.name)
@@ -358,7 +363,8 @@ class AssistantActionExecutorTest {
             assertEquals("QA IA Internet", recurrence.concept)
             assertEquals("telecom", recurrence.categoryId)
             assertEquals("bcp", recurrence.accountId)
-            val purchaseDraft = forwarded[2] as ActionProposal.CreditInstallmentPurchase
+            val purchaseDraft = (forwarded[2] as com.kipu.app.feature.movements.domain.AssistantFinancialDraft)
+                .draft as ActionProposal.CreditInstallmentPurchase
             assertEquals("QA IA Audífonos", purchaseDraft.note)
             assertEquals("shopping", purchaseDraft.categoryId)
             assertEquals("visa", purchaseDraft.cardId)

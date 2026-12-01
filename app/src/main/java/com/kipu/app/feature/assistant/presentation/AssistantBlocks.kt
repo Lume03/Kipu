@@ -1,5 +1,10 @@
 package com.kipu.app.feature.assistant.presentation
 
+import android.net.Uri
+import com.kipu.app.feature.assistant.data.FollowUpField
+import com.kipu.app.feature.assistant.data.ProposalQuestion
+import com.kipu.app.feature.movements.presentation.MovementLineItemsTable
+
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -273,15 +278,18 @@ internal fun AssistantBlockView(
     onSuggestion: (String) -> Unit,
     onConfirm: () -> Unit,
     onEdit: () -> Unit,
+    canAnswer: Boolean = false,
+    onProposalAnswer: (String) -> Unit = {},
 ) {
     when (block) {
         is AssistantBlock.Text -> CopyableAnswer(assistantDisplayText(block.text))
         is AssistantBlock.Card -> DataCard(block, enabled, onOpenRoute)
         is AssistantBlock.Proposal -> ProposalCard(
             block, proposalState ?: AssistantProposalState.Idle, phrase, enabled, onConfirm, onEdit,
+            onOpenRoute, canAnswer, onProposalAnswer,
         )
         is AssistantBlock.Help -> HelpCard(block, enabled, onOpenRoute)
-        is AssistantBlock.Suggestions -> SuggestionChips(block.options, enabled, onSuggestion)
+        is AssistantBlock.Suggestions -> SuggestionChips(block.options.map { it to it }, enabled, onSuggestion)
         is AssistantBlock.Link -> RouteLink(block.label, enabled, { onOpenRoute(block.route) })
     }
 }
@@ -958,15 +966,15 @@ private fun helpStepText(step: String) = buildAnnotatedString {
 }
 
 @Composable
-private fun SuggestionChips(options: List<String>, enabled: Boolean, onSuggestion: (String) -> Unit) {
+private fun SuggestionChips(options: List<Pair<String, String>>, enabled: Boolean, onSuggestion: (String) -> Unit) {
     val colors = rememberCalmEmeraldColors()
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        options.forEach { option ->
+        options.forEach { (id, option) ->
             Surface(
-                onClick = { onSuggestion(option) },
+                onClick = { onSuggestion(id) },
                 enabled = enabled,
                 shape = RoundedCornerShape(20.dp),
                 color = colors.surfaceCard,
@@ -993,7 +1001,7 @@ private data class ProposalView(
     val amount: Long? = null,
     val currency: String? = null,
     val rows: List<Pair<String, String>> = emptyList(),
-    /** Null when Confirm only opens the T7 form; the card then offers a single review button. */
+    /** Null when confirming uses the default label and continues in the form. */
     @StringRes val confirmLabel: Int? = R.string.assistant_action_confirm,
     @StringRes val doneLabel: Int = R.string.assistant_done_generic,
     val receiptLines: List<ReceiptLine> = emptyList(),
@@ -1227,10 +1235,19 @@ private fun ProposalCard(
     enabled: Boolean,
     onConfirm: () -> Unit,
     onEdit: () -> Unit,
+    onOpenRoute: (String) -> Unit,
+    canAnswer: Boolean,
+    onAnswer: (String) -> Unit,
 ) {
+    val creation = proposal.action as? AssistantAction.Creation
+    val question = creation?.preview?.guidance?.question
+    if (state == AssistantProposalState.Followed) {
+        question?.let { CopyableAnswer(stringResource(it.labelRes())) }
+        return
+    }
     val colors = rememberCalmEmeraldColors()
     val scheme = MaterialTheme.colorScheme
-    val view = proposalView(proposal, phrase)
+    val view = proposalView(proposal, creation?.preview?.guidance?.originalPhrase ?: phrase)
     val blocker = proposal.confirmBlocker(phrase)
     val tone = when (view.tone) {
         ProposalTone.EXPENSE -> Tone(colors.expenseBg, colors.expenseText, colors.expenseText)
@@ -1245,7 +1262,7 @@ private fun ProposalCard(
         else -> ""
     }
     val destructive = view.tone == ProposalTone.DESTRUCTIVE
-    val avatar = (proposal.action as? AssistantAction.Creation)?.preview?.avatar ?: proposal.review?.avatar
+    val avatar = creation?.preview?.avatar ?: proposal.review?.avatar
     val largeFont = LocalDensity.current.fontScale >= 1.3f
     BlockSurface {
         Row(
@@ -1281,8 +1298,17 @@ private fun ProposalCard(
                 }
             }
         }
-        if (view.receiptLines.isNotEmpty()) ReceiptItems(view.receiptLines, view.currency)
+        val receipt = creation?.receipt
+        if (receipt != null && receipt.items.isNotEmpty()) {
+            MovementLineItemsTable(receipt.items, receipt.moneda.name, initiallyExpanded = true)
+        } else if (view.receiptLines.isNotEmpty()) {
+            ReceiptItems(view.receiptLines, view.currency)
+        }
         when (state) {
+            is AssistantProposalState.Registered -> RouteLink(
+                stringResource(R.string.assistant_registered_movement), enabled,
+                { onOpenRoute("movements/history?transactionId=${Uri.encode(state.movementId)}") },
+            )
             AssistantProposalState.Done -> Row(
                 Modifier.fillMaxWidth().background(colors.incomeBg, RoundedCornerShape(12.dp)).padding(12.dp)
                     .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
@@ -1297,39 +1323,53 @@ private fun ProposalCard(
                     stringResource(state.error.messageRes), style = MaterialTheme.typography.bodyMedium, color = scheme.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
-                val canRetry = view.confirmLabel != null && blocker == null && state.error !in setOf(
+                val canRetry = blocker == null && state.error !in setOf(
                     AssistantActionError.INTERRUPTED, AssistantActionError.CHANGED, AssistantActionError.INCOMPLETE,
                     AssistantActionError.CURRENCY,
                 )
                 ProposalButtons(
-                    secondary = if (canRetry) R.string.assistant_action_edit else null,
-                    primary = if (canRetry) R.string.assistant_retry else R.string.assistant_action_edit,
+                    secondary = if (blocker == null) R.string.assistant_action_edit else null,
+                    primary = if (blocker == null) view.confirmLabel ?: R.string.assistant_action_confirm else R.string.assistant_action_edit,
                     destructive = destructive && canRetry,
                     confirming = false, enabled = enabled,
                     onSecondary = onEdit, onPrimary = if (canRetry) onConfirm else onEdit,
+                    primaryEnabled = canRetry || blocker != null,
                 )
             }
             else -> {
                 val confirming = state == AssistantProposalState.Confirming
                 if (destructive && !confirming && blocker == null) Muted(stringResource(R.string.assistant_destructive_hint))
                 if (blocker != null) {
-                    val message = when ((proposal.action as? AssistantAction.Creation)?.preview?.missingMovementField) {
+                    val message = when (creation?.preview?.missingMovementField) {
                         "TYPE" -> R.string.assistant_missing_movement_type
                         "AMOUNT" -> R.string.assistant_missing_movement_amount
                         "CATEGORY" -> R.string.assistant_missing_movement_category
                         "ACCOUNT" -> R.string.assistant_missing_movement_account
+                        "MERCHANT" -> R.string.assistant_follow_up_merchant_hint
                         else -> if (proposal.review == null) R.string.assistant_action_target_missing else blocker.messageRes
                     }
-                    Muted(stringResource(message))
+                    if (question == null) Muted(stringResource(message))
+                    else {
+                        Text(stringResource(question.labelRes()), style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold, color = colors.primaryText)
+                        if (question.options.isNotEmpty()) {
+                            SuggestionChips(question.options.map { it.id to it.label }, canAnswer, onAnswer)
+                        }
+                    }
                     ProposalButtons(null, R.string.assistant_action_edit, false, confirming, enabled, onEdit, onEdit)
-                } else if (view.confirmLabel == null) {
-                    ProposalButtons(null, R.string.assistant_action_review, false, confirming, enabled, onEdit, onEdit)
                 } else {
-                    ProposalButtons(R.string.assistant_action_edit, view.confirmLabel, destructive, confirming, enabled, onEdit, onConfirm)
+                    ProposalButtons(R.string.assistant_action_edit, view.confirmLabel ?: R.string.assistant_action_confirm,
+                        destructive, confirming, enabled, onEdit, onConfirm)
                 }
             }
         }
     }
+}
+
+private fun ProposalQuestion.labelRes(): Int = when {
+    field == FollowUpField.MERCHANT -> R.string.assistant_follow_up_merchant
+    income -> R.string.assistant_follow_up_income_account
+    else -> R.string.assistant_follow_up_account
 }
 
 /** One printed line of a receipt as the server writes it in the note: "2× Leche gloria PEN 5.40". */
@@ -1403,6 +1443,7 @@ private fun ProposalButtons(
     enabled: Boolean,
     onSecondary: () -> Unit,
     onPrimary: () -> Unit,
+    primaryEnabled: Boolean = true,
 ) {
     val colors = rememberCalmEmeraldColors()
     val scheme = MaterialTheme.colorScheme
@@ -1421,7 +1462,7 @@ private fun ProposalButtons(
         }
         Button(
             onClick = onPrimary,
-            enabled = enabled && !confirming,
+            enabled = enabled && !confirming && primaryEnabled,
             modifier = width.heightIn(min = 48.dp),
             shape = RoundedCornerShape(14.dp),
             colors = if (destructive) ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError)
