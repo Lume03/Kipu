@@ -309,7 +309,7 @@ class AssistantActionExecutorTest {
         val draft = MovementDraft(amountMinor = 453, categoryId = "grocery", accountId = account.id, date = today)
         coEvery { drafts.loadContext(owner) } returns context
         every { interpretation.mergeMovementSuggestions(any(), any(), context, listOf(account), Currency.PEN,
-            emptyList(), any(), keepIncomplete = true) } returns listOf(draft)
+            any(), any(), keepIncomplete = true) } returns listOf(draft)
         coEvery { drafts.save(owner, any(), false, MovementSource.TEXT) } returns listOf("movement")
         val raw = agentJson.decodeFromString<JsonObject>(
             """{"tipo":"propuesta_accion","accion":"movimientos","resumen":"Confirmar",

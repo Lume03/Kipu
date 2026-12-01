@@ -165,6 +165,42 @@ class QuickMovementViewModelTest {
     }
 
     @Test
+    fun `assistant receipt draft keeps merchant account and products when edited and saved`() = runTest {
+        val merchantId = MerchantId.generate().value
+        val handoff = mockk<ActionDraftHandoff> {
+            every { take("receipt", testUserId.value) } returns
+                com.kipu.app.feature.movements.domain.PrefilledMovementDraft(
+                    draft = com.kipu.app.feature.movements.domain.MovementDraft(
+                        amountMinor = 2550,
+                        categoryId = testCategoryId.value,
+                        accountId = testAccountId.value,
+                        currency = Currency.PEN,
+                        date = LocalDate.of(2026, 11, 28),
+                        note = "2× Café S/ 25.50",
+                        merchantId = merchantId,
+                    ),
+                    isCard = false,
+                    merchantName = "Tambo",
+                )
+        }
+        val form = newViewModel(SavedStateHandle(mapOf("draft" to "expense-receipt")), handoff)
+        advanceUntilIdle()
+        assertEquals("Tambo", form.uiState.value.merchantName)
+        assertEquals(merchantId, form.uiState.value.selectedMerchantId)
+        assertEquals(testAccountId.value, form.uiState.value.selectedSourceAccountId)
+        assertTrue(fakeMovementRepo.registeredCommands.isEmpty())
+
+        form.onAmountChanged("24.50")
+        form.onSave()
+        advanceUntilIdle()
+        val command = fakeMovementRepo.registeredCommands.single()
+        assertEquals(2450L, command.amountMinor)
+        assertEquals(merchantId, command.merchantId)
+        assertEquals(testAccountId.value, command.sourceAccountId)
+        assertEquals("2× Café S/ 25.50", command.note)
+    }
+
+    @Test
     fun `transfer draft prefills and restores edits without consuming again`() = runTest {
         val date = LocalDate.of(2026, 11, 28)
         val savedState = SavedStateHandle(mapOf("draft" to "transfer"))

@@ -255,18 +255,18 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const { input, ronda, imagen } = payload;
     const question = input.conversacion.at(-1)!.texto;
     const words = labelWords(question);
-    const help = appHelpArticles(deps.articles, question);
-    const allowProposals = help === null && !readQuestion.test(words);
+    const ranking = expenseRanking(input);
+    const inventory = balanceInventory(question);
+    const help = ranking || inventory ? null : appHelpArticles(deps.articles, question);
+    const allowProposals = help === null && !inventory && !ranking && !readQuestion.test(words);
     const instruction =
       allowProposals && needsProposalInstructions(input, words)
         ? baseInstruction + "\n" + proposalInstruction
         : baseInstruction;
     const availableMoney = availableMoneyQuestion(question);
     const namedBalance = namedBalanceQuestion(input);
-    const inventory = balanceInventory(question);
     const namedBudget = namedBudgetQuestion(question);
     const payment = expectedPaymentQuestion(question);
-    const ranking = expenseRanking(input);
     const installments =
       /^(?:como (?:van|estan) mis cuotas|que cuotas tengo pendientes|(?:muestrame|ver) mis cuotas(?: pendientes)?)$/
         .test(words);

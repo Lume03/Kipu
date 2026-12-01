@@ -55,7 +55,7 @@ class KipuAgentSessionTest {
         val replies = ArrayDeque(listOf(tool("1"), tool("2"), tool("3"), AgentReply.Answer(emptyList(), quota)))
         coEvery { api.turn(owner, capture(requests)) } answers { replies.removeFirst() }
         val turn = session.turn(owner, AssistantOrigin.ANALISIS,
-            history + AgentMessage("asistente", "private@example.test") + latest, null, progress::add)
+            history + AgentMessage("asistente", "private@example.test") + latest, null, onProgress = progress::add)
         assertEquals(AssistantTurn.Answer(emptyList(), List(3) { snapshot }, quota), turn)
         val first = requests.first()
         assertEquals(history.takeLast(11) + latest, first.conversacion)
@@ -140,5 +140,5 @@ class KipuAgentSessionTest {
     private fun tool(token: String) = AgentReply.Tools(token, listOf(call))
     private suspend fun turn(pending: PendingContinuation? = null) =
         session.turn(owner, AssistantOrigin.OTHER, listOf(AgentMessage("usuario", "Ver mis metas")),
-            pending, progress::add)
+            pending, onProgress = progress::add)
 }

@@ -1,0 +1,41 @@
+# T9 W3: Camayoc AI, diseño del chat (informe)
+
+## Resumen por punto
+- **F1, nombre:** «Kipu IA» pasa a «Camayoc AI» en strings_assistant.xml (también la pista «Pregúntale a Camayoc…» y un microcopy más cálido en el estado vacío: «Hola, soy Camayoc»), en el prompt de kipu-agent (`Eres Camayoc AI…`), en index_test.ts, help/README.md, help/registrar-movimiento.md y en el KDoc de AssistantNavigation. Los documentos de QA y arquitectura no se tocaron.
+- **F1, logo:** tres drawables nuevos: `ic_camayoc` (claro), `ic_camayoc_dark` y `ic_camayoc_mono`. Muestran un robot de cabeza redondeada con visor, ojos redondos y sonrisa; la antena termina en un nudo ámbar y bajo la cabeza cuelgan tres cuerdas con nudos de quipu. Los colores salen de DESIGN.md. `CamayocLogo` elige el drawable con LocalKipuDarkTheme. `AssistantLogoTile` sustituye al destello en la barra del chat, el estado vacío, el avatar de cada respuesta y la tarjeta de Mi dinero. El botón de las barras de Mi dinero, Movimientos, Análisis y Planificación usa el logo mono, teñido con onPrimaryDeep sobre el círculo primaryDeep.
+- **P3:** al enviar un texto, una boleta o una sugerencia de seguimiento se oculta el teclado (`keyboard.hide()` y `clearFocus()`). El efecto de desplazamiento que ya existía lleva la lista a la fila «pensando» y después a la respuesta.
+- **P11:** ProgressRow muestra una burbuja con frases rotativas cada 2,2 s, sacadas de string-arrays: pensando, consultando, continuando, y «Leyendo tu boleta…» si el último mensaje del usuario es una boleta. Las frases cambian con un fade y un slide corto, y el logo hace un vaivén de ±2 dp. La respuesta nueva entra con un fade y un slide de 12 dp en 320 ms; la marca vive en rememberSaveable por mensaje, así que no se repite al hacer scroll. El historial que se abre después aparece sin animación. Con «reducir animaciones» no hay vaivén, ni slide, ni animación de entrada.
+- **P4:** arriba va «Disponible para usar» con la cifra grande por moneda. Debajo, «Cuentas» con el logo del banco (KipuBrand.from sobre banco o preset) o, si no hay logo, una baldosa pastel con el icono del tipo (efectivo, banco, ahorro, billetera, transporte); después, «Tarjetas de crédito» con su deuda y su línea disponible. El patrimonio neto queda al final como texto discreto. Si el bloque trae solo tarjetas, se muestra solo esa sección, encabezada por «Deuda total de tus tarjetas» y la línea disponible sumada por moneda.
+- **P9:** la paleta pastel sale del color real de cada categoría con `categoryTone`: en claro, relleno = lerp hacia blanco 38 %, fondo de la baldosa 85 % e ink = lerp hacia negro 45 %; en oscuro se mezcla hacia surfaceCard y blanco. Sin color, se usa rememberPastelTones. Cada fila lleva su icono real en una baldosa tintada, que sustituye al punto de leyenda. La barra segmentada es más alta (14 dp), con separadores de 2 dp, y «Otros» va en pillTrack. El titular es la suma de las filas y `total_periodo` se muestra como texto secundario («Total del periodo: …») solo cuando difiere. El ranking de comercios mantiene los logos. No se muestran monedas sin filas.
+- **P10:** una fila de categoría con `subcategorias` muestra un chevron y se puede tocar (rol Button, 48 dp, stateDescription «Subcategorías visibles/ocultas», estado guardado). Al expandirla aparece un panel sangrado con cada subcategoría: icono, monto y «X % de <categoría>». Sin subcategorías, la fila es la de siempre.
+- **P7:** la causa era que `movements/new` era un destino `composable`: NavHost deja de dibujar la pantalla anterior y la hoja se abría sobre un fondo vacío. Ahora es un destino `dialog` (`usePlatformDefaultWidth=false`, `decorFitsSystemWindows=false`) con la ventana anfitriona sin atenuación (`TransparentDialogWindow`), así que el chat sigue visible bajo el scrim normal de la hoja. El cambio vale para todos los que llaman a navigateToManualMovement / draftRoute; el SavedStateHandle conserva el argumento `draft`.
+- **P8:** `BudgetImpactSummary` reemplaza las tarjetas, una por presupuesto. Es una fila de 48 dp: ámbar con borde e icono de aviso y el texto «Supera N presupuesto(s)», o neutra con «Suma a N presupuesto(s)». Al tocarla se despliega «nombre: a% → b% · te pasas en S/ X» por cada presupuesto y una sola vez la nota «El gasto se registra igual…». Conserva el testTag budget_impact y aplica al formulario en general.
+- **F2:** el botón adjuntar usa el icono de boleta en primaryDeep (una X gris cuando ya hay boleta adjunta), y el menú lleva iconos de cámara y galería. En el campo de texto aparece un chip «Boleta adjunta · Envíala y preparo el gasto…», con un spinner mientras se prepara. La burbuja de una boleta enviada muestra una baldosa con icono de boleta, «Boleta adjunta» y el comentario, si lo hay. La propuesta de boleta lleva el título «Gasto de tu boleta», el comercio como subtítulo con su logo (vía preview.avatar) y las filas Comercio, Fecha, Cuenta y Categoría. La lista de productos sale de la nota del servidor («2× Leche PEN 5.40; …»): se ve en un panel y, si tiene más de 4 líneas, se pliega con «Ver N productos más / Ver menos».
+- **Cariño:** el texto de las respuestas usa lineHeight 26sp y hay más aire entre bloques (14 dp). El avatar mide 36 dp. El microcopy es más cálido: rol «Tu asistente financiero», estado vacío y pista de la boleta.
+
+## Archivos
+- app/.../assistant/presentation/AssistantScreen.kt, AssistantBlocks.kt, AssistantEntryPoints.kt, AssistantReceiptAttachment.kt
+- app/.../movements/presentation/QuickMovementScreen.kt (P8)
+- app/.../navigation/MovementsNavigation.kt (P7), AssistantNavigation.kt (KDoc)
+- app/src/main/res/values/strings_assistant.xml
+- app/src/main/res/drawable/ic_camayoc.xml, ic_camayoc_dark.xml, ic_camayoc_mono.xml (nuevos)
+- supabase/functions/kipu-agent/index.ts, index_test.ts, help/README.md, help/registrar-movimiento.md
+- docs/DESIGN.md (una viñeta en Components sobre el logo, los tonos derivados y la reducción de movimiento)
+
+## Compilación
+- `./gradlew :app:compileDebugKotlin -Pkotlin.daemon.jvmargs=-Xmx4g`: OK.
+- `deno check index.ts index_test.ts`: OK. No se ejecutaron los tests de Deno ni las pruebas instrumentadas.
+
+## Comprobaciones visuales en el dispositivo
+1. Logo a 24 dp (botón de la barra) y a 44/88 dp (barra del chat y estado vacío), en claro y en oscuro: la cara se lee, el nudo de la antena y los nudos de las cuerdas se distinguen y no hay recortes.
+2. Enviar un texto: el teclado se cierra, la lista baja a «pensando», las frases rotan, el logo hace un vaivén suave y la respuesta entra con un fade y un slide corto. Abrir una conversación del historial: sin animación.
+3. «Reducir animaciones» activado (Ajustes > Accesibilidad > Quitar animaciones): sin vaivén, sin slide, sin entrada animada; las frases siguen cambiando.
+4. «¿Qué cuentas tengo?»: disponible arriba, cuentas con logo o icono por tipo, tarjetas y patrimonio pequeño al final. «¿Qué tarjetas tengo?»: solo la sección de tarjetas con su deuda total.
+5. «¿En qué gasté más?», «categorías y subcategorías» y «top 3 comercios»: barras pastel con los colores de la categoría, iconos correctos, chevron que despliega las subcategorías con %, titular igual a la suma de las filas y total del periodo como texto secundario.
+6. Editar o Confirmar desde el chat: el formulario se abre sobre el chat con el scrim normal, sin fondo blanco. Al cerrarlo se vuelve al chat; al guardar se va a Movimientos, como antes. Repetirlo desde la captura de texto y voz de MainActivity.
+7. En el formulario, un gasto que supera 2 presupuestos: un chip ámbar «Supera 2 presupuestos» que al tocarlo despliega el detalle.
+8. Boleta: icono del botón, menú con iconos, chip en el campo, burbuja enviada, «Leyendo tu boleta…», propuesta con logo, fecha y lista plegable si tiene más de 4 productos.
+9. Modo oscuro en todo lo anterior (contraste de las baldosas pastel, del ink y del chip ámbar).
+10. Fuente grande (1,3 y 2,0): las cifras bajan de línea en ExpenseLine, los botones se apilan y las filas de productos no se cortan.
+11. Horizontal: estado vacío compacto (sin logo grande), la burbuja de «pensando» y la hoja del formulario sobre el chat.
+12. TalkBack: el botón «Camayoc AI», las filas fusionadas leen nombre, monto y %, la categoría desplegable anuncia su estado y el chip de presupuesto anuncia «Toca para ver el detalle».

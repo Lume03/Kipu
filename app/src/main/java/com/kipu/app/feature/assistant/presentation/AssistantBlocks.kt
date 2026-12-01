@@ -97,6 +97,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onLongClick
@@ -530,7 +531,12 @@ private fun ExpenseLine(
                             )
                             Column(horizontalAlignment = Alignment.End) {
                                 Amount(child.monto.minorUnits, child.moneda, fontWeight = FontWeight.Medium)
-                                if (!masked && minor > 0) Muted(stringResource(R.string.assistant_card_share_of, percentLabel(child.monto.minorUnits, minor), name))
+                                if (!masked && minor > 0) {
+                                    // The share alone keeps the name column wide enough; TalkBack still hears the parent.
+                                    val share = percentLabel(child.monto.minorUnits, minor)
+                                    val spoken = stringResource(R.string.assistant_card_share_of, share, name)
+                                    Muted(share, Modifier.semantics { contentDescription = spoken })
+                                }
                             }
                         }
                     }

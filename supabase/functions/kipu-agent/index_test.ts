@@ -46,7 +46,10 @@ const base = {
       { id: "visa", nombre: "Visa", tipo: "tarjeta_credito" },
     ],
     categorias: [{ id: "comida", nombre: "Comida" }],
-    comercios: [{ id: "starbucks", nombre: "Starbucks" }],
+    comercios: [{ id: "starbucks", nombre: "Starbucks" }, {
+      id: "kfc",
+      nombre: "KFC",
+    }, { id: "plaza-vea", nombre: "Plaza Vea" }],
     monedas: ["PEN", "USD"],
   },
 };
@@ -157,7 +160,7 @@ Deno.test("expense rankings use the requested grouping and summarize the selecte
         "Donde más gastas este mes es Tambo: S/ 45.20.",
       ],
       [
-        "Top 3 comercios del mes",
+        "Quiero los 3 comercios donde más gashe",
         "comercio",
         3,
         "Tus 2 comercios con más gasto suman S/ 57.50.",
@@ -201,6 +204,125 @@ Deno.test("expense rankings use the requested grouping and summarize the selecte
     equals(body.bloques[1].enlace, "analysis");
     equals(agent.requests.length, 0);
   }
+});
+
+Deno.test("category requests preserve all rows, nested rows and today's period", async () => {
+  for (
+    const [phrase, expected] of [
+      ["Todas las categorías", { limite: 20 }],
+      ["Categorías y subcategorías hoy", {
+        subcategorias: true,
+        periodo: { desde: base.fecha_local, hasta: base.fecha_local },
+      }],
+    ] as const
+  ) {
+    const agent = mock([], { articles: await loadHelp() });
+    const { body } = await agent.post(phrase);
+    const request = body.llamadas[0];
+    equals(request.argumentos, {
+      periodo: { desde: "2026-11-01", hasta: base.fecha_local },
+      moneda: "PEN",
+      agrupar_por: "categoria",
+      ...expected,
+    });
+    if ("subcategorias" in expected) {
+      const child = {
+        id: "cafes",
+        nombre: "Cafés",
+        color: null,
+        moneda: "PEN",
+        monto: 8,
+      };
+      const wire = round(
+        body,
+        result(body, {
+          filas: [{
+            id: "comida",
+            nombre: "Comida",
+            color: null,
+            moneda: "PEN",
+            monto: 12,
+            subcategorias: [child],
+          }],
+          totales: [{ moneda: "PEN", total: 12 }],
+        }),
+      );
+      const parsed = parseResults(wire.ronda.resultados, [request]);
+      equals(parsed?.[0].datos.filas, [{
+        id: "comida",
+        nombre: "Comida",
+        color: null,
+        moneda: "PEN",
+        monto: 12,
+        subcategorias: [child],
+      }]);
+    }
+  }
+});
+
+Deno.test("misspelled inventory requests ask for the right balances without Gemini", async () => {
+  for (
+    const [phrase, expected] of [
+      ["Que cuenfas tengo?", {}],
+      ["Quw tarjeras tenfo?", { solo_tarjetas: true }],
+    ] as const
+  ) {
+    const agent = mock([]);
+    const { body } = await agent.post(phrase);
+    equals(body.llamadas[0].herramienta, "saldos");
+    equals(body.llamadas[0].argumentos, expected);
+    equals(agent.requests, []);
+  }
+});
+
+const receiptImage = {
+  mime: "image/jpeg",
+  base64: btoa("\xff\xd8\xff" + "0".repeat(9)),
+};
+
+Deno.test("a mismatched receipt uses its printed total and charges one monthly unit", async () => {
+  const agent = mock([[{
+    text: JSON.stringify({
+      legible: true,
+      comercio: "plazavea",
+      fecha: base.fecha_local,
+      moneda: "PEN",
+      total: 25,
+      items: [{ descripcion: "Café", cantidad: 2, importe: 24 }],
+      medio_pago: "efectivo",
+      categoria: "Comida",
+    }),
+  }]]);
+  const { status, body } = await agent.post("Boleta adjunta", {
+    imagen: receiptImage,
+  });
+  equals(status, 200);
+  const draft = body.bloques.find((block: Part) =>
+    block.tipo === "propuesta_accion"
+  );
+  equals(draft.movimientos[0].monto, 25);
+  equals(draft.movimientos[0].comercio, "Plaza Vea");
+  equals(draft.movimientos[0].nota, "2× Café S/ 24.00");
+  equals(draft.boleta, { moneda: "PEN", medio_pago: "efectivo" });
+  assert(
+    body.bloques.some((block: Part) =>
+      String(block.texto).includes("total impreso")
+    ),
+  );
+  equals(agent.actions.length, 1);
+  equals(agent.requests.length, 1);
+});
+
+Deno.test("an image is rejected on continuation before another quota charge", async () => {
+  const agent = mock([]);
+  const { body: first } = await agent.post("Top 2 cuentas");
+  const { status } = await agent.post("Top 2 cuentas", {
+    ...round(first, result(first, { filas: [], totales: [] })),
+    imagen: receiptImage,
+  });
+  equals(status, 400);
+  equals(agent.actions.length, 1);
+  equals(agent.requests.length, 0);
 });
 
 Deno.test("largest expense requests amount order and avoids claiming it on legacy clients", async () => {
@@ -1165,6 +1287,12 @@ const movements = [{
 }];
 const creationCases = [
   ["movimientos", "Gasté 20 en Starbucks con BCP", movements],
+  ["movimientos", "Fastd 80 soles en kfc com efexgivo", [{
+    ...movements[0],
+    monto: 80,
+    comercio: "KFC",
+    comercio_dicho: "KFC",
+  }]],
   ["movimientos", "Me ingresaron 20 en BCP", [{
     ...movements[0],
     tipo: "ingreso",

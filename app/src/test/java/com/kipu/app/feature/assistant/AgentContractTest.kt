@@ -45,7 +45,7 @@ class AgentContractTest {
         }
         val wire = ToolSnapshot("call", "resumen_gastos", fixtures.getValue(CardKind.EXPENSES)).wireResult().datos
         assertEquals(json("""{"totales":[{"moneda":"PEN","total":12.34},{"moneda":"USD","total":5.07}],
-            "filas":[{"id":"food","nombre":"Comida","color":null,"moneda":"PEN","monto":12.34}]}"""), wire)
+            "filas":[{"id":"food","nombre":"Comida","color":null,"moneda":"PEN","monto":12.34}],"total_periodo":[]}"""), wire)
     }
 
     @Test fun serializesAvailableMoneyAndRestoresOldBalances() {
@@ -56,7 +56,8 @@ class AgentContractTest {
         assertTrue(oldBalances.disponible.isEmpty())
         val balance = oldBalances.copy(disponible = listOf(CurrencyAmount("USD", AssistantMoney(-507))))
         val wire = snapshot.copy(data = balance).wireResult().datos
-        assertEquals(json("""{"cuentas":[],"tarjetas":[],"patrimonio":[],"disponible":[{"moneda":"USD","monto":-5.07}]}"""), wire)
+        assertEquals(json("""{"cuentas":[],"tarjetas":[],"patrimonio":[],"disponible":[{"moneda":"USD","monto":-5.07}],
+            "total_cuentas":null,"total_tarjetas":null}"""), wire)
     }
 
     @Test fun decodesExistingAndCreationProposalsAndDropsUnknownActions() {

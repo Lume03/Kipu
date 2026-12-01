@@ -373,7 +373,6 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
       total.count++;
       totals.set(moneda, total);
     }
-    const femenino = group !== "comercio";
     return [...totals.values()].map(({ moneda, total, count }) => {
       const [figure] = amounts([{ moneda, total: total / 100 }], "total");
       if (count === 1) return `Tu ${labels[0]} con más gasto suma ${figure}.`;

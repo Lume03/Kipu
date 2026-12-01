@@ -113,7 +113,7 @@ class AssistantToolExecutorTest {
             mockk(), mockk(), mockk(), mockk())
         val result = executor.execute(userId.value, AgentCall("call", "saldos", ToolArguments()), today, zone)
             .data as AssistantToolData.Balances
-        assertEquals(AccountBalance(bank.id.value, bank.alias, "PEN", AssistantMoney(64521)), result.cuentas.first())
+        assertEquals(AccountBalance(bank.id.value, bank.alias, "PEN", AssistantMoney(64521), tipo = "ahorro"), result.cuentas.first())
         assertEquals(20, result.cuentas.size)
         assertEquals(listOf(CurrencyAmount("PEN", AssistantMoney(71181)), CurrencyAmount("USD", AssistantMoney(-507))),
             result.disponible)
@@ -174,8 +174,37 @@ class AssistantToolExecutorTest {
         assertEquals("Tambo", ranking.filas.single().nombre)
         assertEquals("tambo", ranking.filas.single().avatar?.logoKey)
         assertEquals(9900L, ranking.sin_comercio.single().total.minorUnits)
-        assertEquals(15600L, ranking.totales.single().total.minorUnits)
+        assertEquals(4500L, ranking.totales.single().total.minorUnits)
+        assertEquals(15600L, ranking.total_periodo.single().total.minorUnits)
         assertEquals(false, "avatar" in snapshot.wireResult().datos.toString())
+    }
+
+    @Test fun expenseRankingDefaultsToSixWithOthersAndHonorsAnExplicitLimit() = runTest {
+        val period = AnalyticsPeriod(today, today, zone)
+        val ids = (1..8).map { "merchant-$it" }
+        val dao = mockk<AnalyticsDao>()
+        every { dao.observeExpenses("owner", period.fromMillis, period.toExclusiveMillis) } returns flowOf(
+            ids.mapIndexed { index, id ->
+                AnalyticsExpenseEntity("EXPENSE", "ACTIVE", "SYNCED", "STANDARD", null,
+                    (index + 1) * 100L, 0, "PEN", "food", "cash", null, id, period.fromMillis)
+            },
+        )
+        every { dao.observeCategoryOptions("owner") } returns flowOf(emptyList())
+        every { dao.observeAccountOptions("owner") } returns flowOf(emptyList())
+        every { dao.observeCardOptions("owner") } returns flowOf(emptyList())
+        every { dao.observeMerchantOptions("owner") } returns flowOf(ids.map {
+            AnalyticsMerchantRow(it, it, null, null, null, null)
+        })
+        val executor = AssistantToolExecutor(AnalyticsRepository(dao), mockk(), mockk(), mockk(), mockk(), mockk(),
+            mockk(), mockk(), mockk(), mockk(), mockk())
+        val args = ToolArguments(periodo = AgentPeriod(today.toString(), today.toString()), agrupar_por = "comercio")
+        for ((limit, expectedRows) in listOf(null to 6, 20 to 8, 3 to 3)) {
+            val result = executor.execute("owner", AgentCall("call", "resumen_gastos", args.copy(limite = limit)),
+                today, zone).data as AssistantToolData.Expenses
+            assertEquals(ids.reversed().take(expectedRows), result.filas.map { it.id })
+            assertEquals(if (limit == 3) 2100L else 3600L, result.totales.single().total.minorUnits)
+            assertEquals(if (limit == null) 300L else null, result.otros.singleOrNull()?.total?.minorUnits)
+        }
     }
 
     @Test fun largestExpenseOrdersBeforeLimitingAndKeepsOneCurrency() = runTest {

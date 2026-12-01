@@ -127,6 +127,11 @@ export async function receiptBlocks(
     lines.pop();
     note = lines.join("; ") + " …";
   }
+  const merchantKey = labelWords(receipt.comercio).replaceAll(" ", "");
+  const matches = input.catalogos.comercios.filter(({ nombre }) =>
+    labelWords(nombre).replaceAll(" ", "") === merchantKey
+  );
+  const merchant = matches.length === 1 ? matches[0]!.nombre : receipt.comercio;
   const blocks = responseBlocks(
     {
       bloques: [{
@@ -135,8 +140,8 @@ export async function receiptBlocks(
         movimientos: [{
           tipo: "gasto",
           monto: receipt.total,
-          comercio: receipt.comercio,
-          comercio_dicho: receipt.comercio,
+          comercio: merchant,
+          comercio_dicho: merchant,
           fecha: receipt.fecha,
           categoria: text(receipt.categoria, 120) ? receipt.categoria : null,
           nota: note || null,
@@ -146,7 +151,7 @@ export async function receiptBlocks(
     },
     {
       ...input,
-      conversacion: [{ rol: "usuario", texto: labelWords(receipt.comercio) }],
+      conversacion: [{ rol: "usuario", texto: labelWords(merchant) }],
       catalogos: { ...input.catalogos, moneda: receipt.moneda },
     },
     [],

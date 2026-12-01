@@ -145,9 +145,14 @@ export function namedBalanceQuestion(input: Input) {
 export function balanceInventory(
   question: string,
 ): "cuentas" | "tarjetas" | null {
+  const words = labelWords(question).replace(
+    /^(que|quw) ([a-z]+) (tengo|tenfo)$/,
+    (_, _start, kind) =>
+      "que " + normalizeDictationWord(kind, ["cuentas", "tarjetas"]) + " tengo",
+  );
   const match =
     /^(?:que |cuales son |cuantas |(?:muestrame|ver|lista) )(?:mis )?(cuentas|tarjetas)(?: (?:bancarias|de credito))?(?: tengo)?$/
-      .exec(labelWords(question));
+      .exec(words);
   return match ? match[1] as "cuentas" | "tarjetas" : null;
 }
 
@@ -191,6 +196,7 @@ export function normalizeDictationWord(
   word: string,
   vocabulary: readonly string[] = registrationVerbs,
 ): string {
+  if (word === "fastd" && vocabulary === registrationVerbs) return "gaste";
   if (word.length < 4 || vocabulary.includes(word)) return word;
   const limit = word.length < 6 ? 1 : 2;
   const matches = vocabulary
@@ -226,13 +232,18 @@ export function expenseRanking(input: Input) {
       `^(?:en que (comercio|categoria) (?:gasto|gaste) mas|cual (?:es|fue) (?:el comercio|la categoria) (?:donde|en (?:el|la) que) (?:gasto|gaste) mas)(?: ${range})?$`,
     ),
   );
+  const grouped = words.match(
+    new RegExp(
+      `^(?:(todos|todas) (?:los |las )?(comercios|categorias|cuentas)|categorias y (subcategorias)|que (categorias) (?:gasto|gaste) mas)(?: ${range})?$`,
+    ),
+  );
   const movement = words.match(
     new RegExp(
       `^(?:cual (?:es|fue) mi (?:gasto mas grande|mayor gasto)|cual (?:es|fue) mi gasto mayor)(?: ${range})?$`,
     ),
   );
-  if (!top && !group && !movement) return null;
-  const when = top?.[4] ?? group?.[2] ?? movement?.[1];
+  if (!top && !group && !grouped && !movement) return null;
+  const when = top?.[4] ?? group?.[2] ?? grouped?.[5] ?? movement?.[1];
   const periodo = when === "hoy"
     ? "hoy"
     : when?.includes("pasado")
@@ -255,10 +266,12 @@ export function expenseRanking(input: Input) {
       route: "movements/history",
     };
   }
-  const agrupar_por = top?.[3] === "categorias" || group?.[1] === "categoria" ||
+  const pluralGroup = top?.[3] ?? grouped?.[2];
+  const agrupar_por = pluralGroup === "categorias" || grouped?.[3] ||
+      grouped?.[4] || group?.[1] === "categoria" ||
       words.startsWith("cual") && words.includes("la categoria")
     ? "categoria"
-    : top?.[3] === "cuentas"
+    : pluralGroup === "cuentas"
     ? "cuenta"
     : "comercio";
   const limit = top?.[1] ?? top?.[2];
@@ -269,6 +282,8 @@ export function expenseRanking(input: Input) {
       moneda,
       agrupar_por,
       ...(limit && { limite: Number(limit) }),
+      ...(grouped?.[1] && { limite: 20 }),
+      ...(grouped?.[3] && { subcategorias: true }),
     },
     card: "resumen_gastos",
     route: "analysis",

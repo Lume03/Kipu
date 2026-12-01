@@ -175,7 +175,7 @@ private fun cases() = buildList {
         movement("comercios", "Gasté $amount en Starbucks", minor, "food", merchant = "starbucks")
         movement("comercios", "Gasté $amount en 7-Eleven", minor, "home", merchant = "seven")
         movement("comercios", "Gasté $amount en Tambo 24h", minor, "home", merchant = "tambo")
-        movement("comercios", "Gasté $amount en starbuks", minor, null, suggestion = "Starbucks")
+        movement("comercios", "Gasté $amount en starbuks", minor, "food", merchant = "starbucks")
         movement("comercios", "Gasté $amount en plaza bea", minor, null, suggestion = "Plaza Vea")
         movement("comercios", "Gasté $amount en tamvo", minor, null, suggestion = "Tambo 24h")
     }
