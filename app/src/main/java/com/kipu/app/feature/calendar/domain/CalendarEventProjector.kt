@@ -54,6 +54,8 @@ object CalendarEventProjector {
                 amount = currencyOrNull(tx.currency)?.let { Money(tx.amountMinor, it) },
                 source = CalendarEventSource.Movement(tx.id),
                 moneyDirection = tx.type,
+                categoryIcon = item.categoryIcon,
+                categoryId = tx.categoryId,
                 merchantLogo = tx.merchantId?.let {
                     CalendarMerchantLogo(item.merchantLogoKey, item.merchantLogoUrl, item.merchantLogoDarkUrl)
                 },

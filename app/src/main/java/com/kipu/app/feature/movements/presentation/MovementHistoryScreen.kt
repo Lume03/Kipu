@@ -54,8 +54,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -143,7 +141,6 @@ fun MovementHistoryRoute(
     onReauthenticate: () -> Unit = {},
     onOpenRecurrence: ((String) -> Unit)? = null,
     onOpenRecurrences: (() -> Unit)? = null,
-    isMainTab: Boolean = true,
     onOpenAssistant: (() -> Unit)? = null,
     initialDetailId: String? = null,
 ) {
@@ -230,100 +227,37 @@ fun MovementHistoryRoute(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             RootTabTopBar {
-                if (isMainTab) {
-                    KipuMainTopBar(
-                        title = stringResource(R.string.movements_title),
-                        scrolled = listState.canScrollBackward,
-                    ) {
-                        onNavigateToImport?.let { openImport ->
-                            KipuMainTopBarAction(
-                                icon = Icons.Rounded.FileUpload,
-                                onClick = openImport,
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .testTag("btn_import_movements")
-                                    .semantics { contentDescription = "Importar movimientos" },
-                            )
-                        }
+                KipuMainTopBar(
+                    title = stringResource(R.string.movements_title),
+                    scrolled = listState.canScrollBackward,
+                ) {
+                    onNavigateToImport?.let { openImport ->
                         KipuMainTopBarAction(
-                            icon = if (masked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            onClick = onToggleMasked,
+                            icon = Icons.Rounded.FileUpload,
+                            onClick = openImport,
                             contentDescription = null,
                             modifier = Modifier
-                                .testTag("btn_toggle_amounts")
-                                .semantics {
-                                    role = Role.Switch
-                                    contentDescription = if (masked) "Mostrar importes" else "Ocultar importes"
-                                },
-                        )
-                        onOpenAssistant?.let { AssistantTopBarAction(onClick = it) }
-                        KipuMainTopBarAction(
-                            icon = Icons.Rounded.Settings,
-                            onClick = onNavigateToSettings,
-                            contentDescription = null,
-                            modifier = Modifier.semantics { contentDescription = settingsContentDescription },
+                                .testTag("btn_import_movements")
+                                .semantics { contentDescription = "Importar movimientos" },
                         )
                     }
-                } else {
-                    TopAppBar(
-                        title = {
-                            Text(
-                                text = stringResource(R.string.movements_title),
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = emeraldColors.primaryText,
-                            )
-                        },
-                        actions = {
-                            onNavigateToImport?.let { openImport ->
-                                IconButton(
-                                    onClick = openImport,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("btn_import_movements")
-                                        .semantics { contentDescription = "Importar movimientos" },
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.FileUpload,
-                                        contentDescription = null,
-                                        tint = emeraldColors.primaryText,
-                                        modifier = Modifier.size(24.dp),
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = onToggleMasked,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("btn_toggle_amounts")
-                                    .semantics {
-                                        role = Role.Switch
-                                        contentDescription = if (masked) "Mostrar importes" else "Ocultar importes"
-                                    },
-                            ) {
-                                Icon(
-                                    imageVector = if (masked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                    contentDescription = null,
-                                    tint = emeraldColors.primaryText,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
-                            IconButton(
-                                onClick = onNavigateToSettings,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .semantics { contentDescription = settingsContentDescription },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Settings,
-                                    contentDescription = null,
-                                    tint = emeraldColors.secondaryMuted,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = emeraldColors.background),
+                    KipuMainTopBarAction(
+                        icon = if (masked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        onClick = onToggleMasked,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .testTag("btn_toggle_amounts")
+                            .semantics {
+                                role = Role.Switch
+                                contentDescription = if (masked) "Mostrar importes" else "Ocultar importes"
+                            },
+                    )
+                    onOpenAssistant?.let { AssistantTopBarAction(onClick = it) }
+                    KipuMainTopBarAction(
+                        icon = Icons.Rounded.Settings,
+                        onClick = onNavigateToSettings,
+                        contentDescription = null,
+                        modifier = Modifier.semantics { contentDescription = settingsContentDescription },
                     )
                 }
             }
@@ -672,7 +606,6 @@ fun MovementHistoryRoute(
                 transactionId = transactionId,
                 onDismiss = { editingTransactionId = null },
                 onSaved = {
-                    editingTransactionId = null
                     scope.launch { snackbarHostState.showSnackbar("Corrección pendiente de sincronizar") }
                 },
                 viewModel = hiltViewModel(key = "movement_editor_${transactionId}_$editorSession"),

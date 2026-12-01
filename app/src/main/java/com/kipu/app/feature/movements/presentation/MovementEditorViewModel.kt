@@ -1,6 +1,5 @@
 package com.kipu.app.feature.movements.presentation
 
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kipu.app.core.finance.domain.MoneyInputParser
@@ -13,20 +12,25 @@ import com.kipu.app.feature.categories.domain.CategoriesRepository
 import com.kipu.app.feature.categories.domain.model.MerchantId
 import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
 import com.kipu.app.feature.categories.domain.usecase.ObserveCategories
+import com.kipu.app.feature.movements.data.MovementLineItemStore
 import com.kipu.app.feature.movements.data.local.MovementConflictProposalEntity
 import com.kipu.app.feature.movements.data.local.MovementRevisionSnapshotCodec
 import com.kipu.app.feature.movements.domain.MovementMaintenanceRepository
 import com.kipu.app.feature.movements.domain.MovementRepository
 import com.kipu.app.feature.movements.domain.ReviseTransaction
 import com.kipu.app.feature.movements.domain.model.MovementFinancialState
+import com.kipu.app.feature.movements.domain.model.MovementLineItem
 import com.kipu.app.feature.movements.domain.model.MovementMutationResult
 import com.kipu.app.feature.movements.domain.model.MovementRevisionCommand
 import com.kipu.app.feature.movements.domain.model.MovementRevisionPayload
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.model.MovementSyncStatus
+import com.kipu.app.feature.movements.domain.model.TransactionItem
 import com.kipu.app.feature.movements.domain.model.isCardPurchase
 import com.kipu.app.ui.component.formatMinorUnits
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -63,6 +67,8 @@ data class MovementEditorUiState(
     val initialMerchantId: String? = null,
     val initialOccurredAt: Long = 0L,
     val initialNote: String? = null,
+    val initialOperationKind: String? = null,
+    val initialLineItems: List<MovementLineItem> = emptyList(),
 
     // Form inputs
     val amountText: String = "",
@@ -99,8 +105,14 @@ data class MovementEditorUiState(
     val conflictProposedOccurredAt: Long? = null,
     val conflictProposedSourceAccountId: String? = null,
     val isOfficialVoided: Boolean = false,
+    val lineItems: List<MovementLineItemInput> = emptyList(),
+    val hasLineItemsSnapshot: Boolean = false,
 ) {
     val selectableCategories: List<CategoryOption> get() = availableCategories.forMovementType(movementType)
+    val supportsLineItems: Boolean get() = movementType == MovementType.EXPENSE && !isSpecialized && !isOfficialVoided
+    val lineItemsChanged: Boolean get() = lineItems != initialLineItems.map(MovementLineItemInput::from) &&
+        lineItems.map(MovementLineItemInput::toItem) != initialLineItems
+    val lineItemsValid: Boolean get() = lineItems.all { it.toItem() != null }
 
     val hasUnsavedChanges: Boolean
         get() {
@@ -113,7 +125,7 @@ data class MovementEditorUiState(
             val merchantChanged = merchantName.trim() != (initialMerchantName ?: "").trim() || selectedMerchantId != initialMerchantId
             val dateChanged = occurredAt != initialOccurredAt
             val noteChanged = note.trim() != (initialNote ?: "").trim()
-            return amountChanged || sourceChanged || destChanged || catChanged || merchantChanged || dateChanged || noteChanged
+            return amountChanged || sourceChanged || destChanged || catChanged || merchantChanged || dateChanged || noteChanged || lineItemsChanged
         }
 
     val isOnlyNoteChanged: Boolean
@@ -127,7 +139,7 @@ data class MovementEditorUiState(
             val catSame = selectedCategoryId == initialCategoryId
             val merchantSame = merchantName.trim() == (initialMerchantName ?: "").trim() && selectedMerchantId == initialMerchantId
             val dateSame = occurredAt == initialOccurredAt
-            return noteChanged && amountSame && sourceSame && destSame && catSame && merchantSame && dateSame
+            return noteChanged && amountSame && sourceSame && destSame && catSame && merchantSame && dateSame && !lineItemsChanged
         }
 }
 
@@ -139,7 +151,6 @@ sealed interface MovementEditorUiEvent {
 
 @HiltViewModel
 class MovementEditorViewModel @Inject constructor(
-    private val savedStateHandle: SavedStateHandle,
     private val sessionCoordinator: SessionCoordinator,
     private val reviseTransactionUseCase: ReviseTransaction,
     private val maintenanceRepository: MovementMaintenanceRepository,
@@ -147,6 +158,7 @@ class MovementEditorViewModel @Inject constructor(
     private val observeInstruments: ObserveInstruments,
     private val observeCategories: ObserveCategories,
     private val categoriesRepository: CategoriesRepository,
+    private val lineItemStore: MovementLineItemStore,
     private val setMerchantCategoryPreference: com.kipu.app.feature.categories.domain.usecase.SetMerchantCategoryPreference? = null,
 ) : ViewModel() {
 
@@ -155,6 +167,7 @@ class MovementEditorViewModel @Inject constructor(
 
     private val _events = Channel<MovementEditorUiEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
+    private var transactionLoad: Job? = null
 
     init {
         val ownerId = getUserId()
@@ -205,17 +218,13 @@ class MovementEditorViewModel @Inject constructor(
                 }
             }
         }
-        val initialTxId = savedStateHandle.get<String>("transactionId")
-        if (!initialTxId.isNullOrBlank()) {
-            loadTransaction(initialTxId)
-        }
     }
 
-    fun loadTransaction(txId: String) {
+    internal fun loadTransaction(txId: String) {
         val userId = getUserId() ?: return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, transactionId = txId, generalError = null) }
-
+        transactionLoad?.cancel()
+        _uiState.update { it.copy(isLoading = true, transactionId = txId, generalError = null) }
+        transactionLoad = viewModelScope.launch {
             val head = maintenanceRepository.getRevisionHead(userId, txId)
             val tx = movementRepository.getTransactionById(userId, txId)
 
@@ -232,12 +241,11 @@ class MovementEditorViewModel @Inject constructor(
                 val label = card?.alias ?: card?.let { "${it.issuer} · •••• ${it.lastFourDigits}" } ?: "Tarjeta de crédito"
                 CardPurchaseEditorDetails(userId, label, tx.installmentCount)
             } else null
-            val isSpecialized = cardPurchaseAwaitingSync || (!cardPurchase && (!head.payload.operationKind.isNullOrBlank() ||
-                tx.cardId != null ||
-                tx.installmentCount != null ||
-                tx.operationKind.equals("CARD_PAYMENT", ignoreCase = true) ||
-                tx.operationKind.equals("CARD_PURCHASE", ignoreCase = true) ||
-                tx.legacyKind in setOf("OPENING", "ADJUSTMENT", "REVERSAL", "CARD_PAYMENT_CASH")))
+            val isSpecialized = cardPurchaseAwaitingSync || (!cardPurchase && isSpecializedMovement(TransactionItem(tx)))
+            val supportsLineItems = tx.type == MovementType.EXPENSE && !isSpecialized &&
+                head.financialState != MovementFinancialState.VOIDED
+            val cachedProducts = if (supportsLineItems) lineItemStore.cachedSnapshot(userId, txId) else null
+            val products = cachedProducts.orEmpty()
 
             val specializedMsg = if (cardPurchaseAwaitingSync) {
                 "Podrás editar la compra cuando termine de sincronizarse."
@@ -283,6 +291,10 @@ class MovementEditorViewModel @Inject constructor(
                     initialMerchantId = head.payload.merchantId,
                     initialOccurredAt = head.payload.occurredAt,
                     initialNote = head.payload.note,
+                    initialOperationKind = head.payload.operationKind,
+                    initialLineItems = products,
+                    lineItems = products.map(MovementLineItemInput::from),
+                    hasLineItemsSnapshot = cachedProducts != null,
                     amountText = rejectedDraft?.takeUnless { cardPurchase }?.let { formatMinorUnits(it.amountMinor) } ?: formattedAmount,
                     selectedSourceAccountId = rejectedDraft?.takeUnless { cardPurchase }?.sourceAccountId ?: head.payload.sourceAccountId,
                     selectedDestinationAccountId = if (rejectedDraft != null && !cardPurchase) rejectedDraft.destinationAccountId else head.payload.destinationAccountId,
@@ -300,6 +312,38 @@ class MovementEditorViewModel @Inject constructor(
                     isOfficialVoided = head.financialState == MovementFinancialState.VOIDED,
                 )
             }
+        }
+    }
+
+    internal suspend fun refreshLineItems(txId: String) {
+        val owner = getUserId() ?: return
+        val state = _uiState.value
+        if (state.transactionId != txId || state.isLoading || !state.supportsLineItems) return
+        val refreshed = try {
+            lineItemStore.refresh(owner, txId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (!refreshed || getUserId() != owner) return
+        val latest = lineItemStore.observe(owner, txId).first()
+        _uiState.update {
+            if (it.transactionId != txId || it.isLoading || it.isSaving || it.lineItemsChanged) it
+            else it.copy(
+                initialLineItems = latest,
+                lineItems = latest.map(MovementLineItemInput::from),
+                hasLineItemsSnapshot = true,
+            )
+        }
+    }
+
+    internal fun onLineItemsChanged(items: List<MovementLineItemInput>) {
+        _uiState.update { state ->
+            if (state.supportsLineItems && state.hasLineItemsSnapshot && !state.isSaving && !state.hasConflict &&
+                items.size <= MovementLineItem.MAX_ITEMS
+            ) state.copy(lineItems = items)
+            else state
         }
     }
 
@@ -369,7 +413,9 @@ class MovementEditorViewModel @Inject constructor(
 
     fun onSave() {
         val currentState = _uiState.value
-        if (currentState.isSpecialized || currentState.isSaving || currentState.hasConflict) return
+        if (currentState.isLoading || currentState.isSpecialized || currentState.isSaving || currentState.hasConflict ||
+            currentState.isOfficialVoided || !currentState.hasUnsavedChanges || !currentState.lineItemsValid
+        ) return
 
         val userId = getUserId() ?: return
         val cardPurchase = currentState.cardPurchaseDetails != null
@@ -395,7 +441,9 @@ class MovementEditorViewModel @Inject constructor(
             }
         }
 
-        if (currentState.movementType == MovementType.EXPENSE && currentState.selectedCategoryId.isNullOrBlank()) {
+        if (currentState.movementType == MovementType.EXPENSE && currentState.selectedCategoryId.isNullOrBlank() &&
+            !(currentState.lineItemsChanged && currentState.initialCategoryId == null)
+        ) {
             _uiState.update { it.copy(categoryError = "Selecciona una categoría para el gasto") }
             hasError = true
         }
@@ -407,7 +455,7 @@ class MovementEditorViewModel @Inject constructor(
         viewModelScope.launch {
             val revisedPayload = MovementRevisionPayload(
                 type = currentState.movementType,
-                operationKind = "CARD_PURCHASE".takeIf { cardPurchase },
+                operationKind = currentState.initialOperationKind,
                 amountMinor = parsedAmount!!,
                 currency = currentState.currency,
                 sourceAccountId = if (cardPurchase) currentState.initialSourceAccountId else currentState.selectedSourceAccountId,
@@ -426,7 +474,22 @@ class MovementEditorViewModel @Inject constructor(
                 payload = revisedPayload,
             )
 
-            when (val result = reviseTransactionUseCase(userId, command)) {
+            val result = try {
+                if (currentState.lineItemsChanged) {
+                    lineItemStore.revise(
+                        userId, command, currentState.initialLineItems,
+                        currentState.lineItems.map { checkNotNull(it.toItem()) },
+                    ) { reviseTransactionUseCase(userId, command) }
+                } else {
+                    reviseTransactionUseCase(userId, command)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update { it.copy(isSaving = false, generalError = "No se pudo guardar la corrección. Intenta de nuevo.") }
+                return@launch
+            }
+            when (result) {
                 is MovementMutationResult.Success -> {
                     if (getUserId() == userId) {
                         val input = RememberCategoryInput(currentState.selectedMerchantId, currentState.merchantName,
@@ -453,7 +516,11 @@ class MovementEditorViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             isSaving = false,
-                            generalError = "No se pudo guardar la corrección (${result.code})",
+                            generalError = if (result.code == "LINE_ITEMS_CHANGED") {
+                                "Los productos cambiaron. Vuelve a abrir el movimiento para revisar la lista actual."
+                            } else {
+                                "No se pudo guardar la corrección (${result.code})"
+                            },
                         )
                     }
                 }

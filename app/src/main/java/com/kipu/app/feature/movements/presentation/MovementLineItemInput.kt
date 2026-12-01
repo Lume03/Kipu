@@ -10,9 +10,12 @@ data class MovementLineItemInput(
     val quantity: String = "1",
     val amount: String = "",
 ) {
+    internal fun amountMinor(): Long? =
+        runCatching { amount.decimal()?.movePointRight(2)?.longValueExact() }.getOrNull()
+
     fun toItem(): MovementLineItem? {
         val units = quantity.decimal() ?: return null
-        val minor = runCatching { amount.decimal()?.movePointRight(2)?.longValueExact() }.getOrNull() ?: return null
+        val minor = amountMinor() ?: return null
         return MovementLineItem(description.trim(), units.toDouble(), minor).takeIf {
             units.stripTrailingZeros().scale() <= 6 && it.isValid
         }
@@ -27,5 +30,7 @@ data class MovementLineItemInput(
     }
 }
 
-private fun String.decimal(): BigDecimal? = trim().takeIf { it.matches(Regex("""-?\d+(?:[.,]\d+)?""")) }
+private val decimalPattern = Regex("""-?\d+(?:[.,]\d+)?""")
+
+private fun String.decimal(): BigDecimal? = trim().takeIf { it.matches(decimalPattern) }
     ?.replace(',', '.')?.toBigDecimalOrNull()

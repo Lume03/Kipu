@@ -114,8 +114,6 @@
         <item quantity="other">Te quedan %1$d consultas de IA este mes.</item>
     </plurals>
     <string name="assistant_read_only">Puedes leer tus conversaciones, pero no enviar mensajes por ahora.</string>
-    <string name="assistant_entry_title">Pregúntale a Camayoc AI</string>
-    <string name="assistant_entry_hint">Consulta tus gastos, saldos y metas, o registra un movimiento.</string>
 
     <!-- History -->
     <string name="assistant_history_title">Conversaciones</string>

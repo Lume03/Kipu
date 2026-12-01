@@ -61,6 +61,12 @@ fun MovementChangeSummary(state: MovementEditorUiState, reducedMotion: Boolean =
                 }
                 if (state.initialNote.orEmpty().trim() != state.note.trim())
                     ChangeField(stringResource(R.string.history_note), state.initialNote.orEmpty(), state.note.trim())
+                if (state.lineItemsChanged) {
+                    Text(
+                        stringResource(R.string.movement_line_item_row, state.lineItems.size),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
         }
     }

@@ -68,10 +68,15 @@ interface MovementLineItemDao {
     @Query("SELECT * FROM movement_line_item_outbox WHERE owner_id = :owner AND transaction_id = :id")
     suspend fun command(owner: String, id: String): MovementLineItemCommand?
 
+    // For a revision, its idempotency key is also the receipt request ID.
+    // A pull can mark the movement synced even when this specific revision was rejected.
     @Query("""
         SELECT o.* FROM movement_line_item_outbox o
         JOIN transactions t ON t.user_id = o.owner_id AND t.id = o.transaction_id
+        LEFT JOIN movement_outbox r ON r.user_id = o.owner_id AND r.aggregate_id = o.transaction_id
+            AND r.idempotency_key = o.request_id AND r.command_type = 'REVISE_TRANSACTION'
         WHERE o.owner_id = :owner AND o.error_code IS NULL AND t.sync_status = 'SYNCED'
+          AND (r.id IS NULL OR r.state = 'SYNCED')
         ORDER BY o.transaction_id
     """)
     suspend fun ready(owner: String): List<MovementLineItemCommand>
@@ -79,7 +84,11 @@ interface MovementLineItemDao {
     @Query("""
         SELECT EXISTS(SELECT 1 FROM movement_line_item_outbox o
         JOIN transactions t ON t.user_id = o.owner_id AND t.id = o.transaction_id
-        WHERE o.owner_id = :owner AND o.error_code IS NULL AND t.sync_status IN ('PENDING','IN_FLIGHT'))
+        LEFT JOIN movement_outbox r ON r.user_id = o.owner_id AND r.aggregate_id = o.transaction_id
+            AND r.idempotency_key = o.request_id AND r.command_type = 'REVISE_TRANSACTION'
+        WHERE o.owner_id = :owner AND o.error_code IS NULL
+          AND (r.state IN ('PENDING','IN_FLIGHT','RETRY')
+            OR ((r.id IS NULL OR r.state = 'SYNCED') AND t.sync_status IN ('PENDING','IN_FLIGHT'))))
     """)
     suspend fun waitingForParent(owner: String): Boolean
 
