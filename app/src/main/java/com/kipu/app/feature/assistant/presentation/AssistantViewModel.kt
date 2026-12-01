@@ -104,6 +104,7 @@ class AssistantViewModel @Inject constructor(
     private val actions: AssistantActionExecutor,
 ) : ViewModel() {
     private val initialOrigin = AssistantOrigin.fromWire(savedStateHandle[ARG_ORIGIN])
+    internal val noticeQuestion: String? = savedStateHandle[ARG_NOTICE_QUESTION]
     private val _state = MutableStateFlow(AssistantUiState(initialOrigin))
     val state = _state.asStateFlow()
 
@@ -141,7 +142,7 @@ class AssistantViewModel @Inject constructor(
                                     val age = System.currentTimeMillis() - it.updatedAt
                                     age in 0..30.minutes.inWholeMilliseconds
                                 }
-                                val chat = rows.firstOrNull { it.id == previous } ?: recent
+                                val chat = rows.firstOrNull { it.id == previous } ?: recent.takeIf { noticeQuestion == null }
                                 if (chat != null) watch(userId, chat.id, AssistantOrigin.fromWire(chat.origin))
                             }
                             restoreOnOpen = false
@@ -577,6 +578,7 @@ class AssistantViewModel @Inject constructor(
 
     companion object {
         const val ARG_ORIGIN = "origin"
+        internal const val ARG_NOTICE_QUESTION = "noticeQuestion"
         private const val ACTIVE_CONVERSATION = "assistant.conversationId"
         private const val USER = "usuario"
         private const val ASSISTANT = "asistente"

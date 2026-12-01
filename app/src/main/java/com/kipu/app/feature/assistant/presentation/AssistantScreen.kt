@@ -164,7 +164,10 @@ internal fun AssistantRoute(
     viewModel: AssistantViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var input by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    var input by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        val question = viewModel.noticeQuestion.orEmpty()
+        mutableStateOf(TextFieldValue(question, TextRange(question.length)))
+    }
     val inputFocus = remember { FocusRequester() }
     val offline = rememberNetworkOffline()
     val keyboard = LocalSoftwareKeyboardController.current
