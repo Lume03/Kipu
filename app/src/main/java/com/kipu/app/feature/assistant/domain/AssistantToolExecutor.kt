@@ -73,6 +73,7 @@ class AssistantToolExecutor @Inject constructor(
         val data = try {
             withTimeoutOrNull(5_000) {
                 when (call.herramienta) {
+                    GOAL_PROJECTION -> goals.projectGoals(owner, arguments, today)
                     "resumen_gastos" -> expenses(owner, arguments, zone)
                     "productos" -> products(owner, arguments)
                     "buscar_movimientos" -> search(owner, arguments, zone)

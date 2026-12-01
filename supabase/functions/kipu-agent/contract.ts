@@ -1,4 +1,6 @@
 import { accountTypes, type ActionInput } from "../_shared/action-ai.ts";
+import { goalProjectionRoute, projectionTool } from "./goal_projection.ts";
+export { goalProjectionRoute } from "./goal_projection.ts";
 import {
   cleanLabel,
   date,
@@ -665,7 +667,7 @@ const tools = {
   },
 };
 
-export type ToolName = keyof typeof tools;
+export type ToolName = keyof typeof tools | typeof projectionTool;
 export type PhoneTool = Exclude<ToolName, "ayuda_app">;
 export type Call = {
   id_llamada: string;
@@ -729,10 +731,14 @@ export function parseCall(
   args: unknown,
   input: Input,
 ): Call | null {
+  if (name === projectionTool) {
+    const route = goalProjectionRoute(input.conversacion.at(-1)!.texto, input.fecha_local);
+    return route && { id_llamada: crypto.randomUUID(), herramienta: name, argumentos: route.args };
+  }
   if (
     typeof name !== "string" || !Object.hasOwn(tools, name) || !record(args)
   ) return null;
-  const herramienta = name as ToolName;
+  const herramienta = name as keyof typeof tools;
   const tool = tools[herramienta];
   if (
     !allowedKeys(args, Object.keys(tool.properties)) ||
@@ -930,7 +936,7 @@ const shapes = {
       ahorro_neto: signedMoney,
     },
   },
-} satisfies Record<Exclude<PhoneTool, InsightTool>, Record<string, Shape>>;
+} satisfies Record<Exclude<PhoneTool, InsightTool | typeof projectionTool>, Record<string, Shape>>;
 
 function projectRow(row: unknown, shape: Shape) {
   if (!record(row)) return null;
@@ -964,6 +970,8 @@ export function parseResults(
       Object.keys(received.datos).length === 1
     ) {
       datos.error = received.datos.error;
+    } else if (call.herramienta === projectionTool) {
+      if (Object.keys(received.datos).length !== 0) return null;
     } else if (isInsightTool(call.herramienta)) {
       const insight = parseInsightResult(
         call.herramienta,

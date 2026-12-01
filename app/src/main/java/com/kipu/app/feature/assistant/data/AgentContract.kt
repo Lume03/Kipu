@@ -80,6 +80,8 @@ internal data class ToolArguments(
     val orden: String? = null,
     val modo: String? = null,
     val subcategorias: Boolean = false,
+    val aporte_menor: Long? = null,
+    val fecha_objetivo: String? = null,
 )
 
 @Serializable
@@ -136,6 +138,7 @@ data class ProposalReview(
 )
 
 enum class CardKind(val wireName: String, val tool: String = wireName) {
+    GOAL_SIMULATION(GOAL_PROJECTION),
     PRODUCTS("productos"), EXPENSES("resumen_gastos"), BALANCES("saldos"), MOVEMENTS("lista_movimientos", "buscar_movimientos"),
     PAYMENTS("proximos_pagos"), GOALS("metas"), BUDGETS("presupuestos"), DEBTS("deudas"), CASH_FLOW("flujo"),
     MONTH_COMPARISON("comparacion_mensual", SPENDING_INSIGHT), SAVINGS_OPPORTUNITIES(SAVINGS_INSIGHT),

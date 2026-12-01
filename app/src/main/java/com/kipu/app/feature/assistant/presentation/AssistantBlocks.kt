@@ -126,6 +126,7 @@ import com.kipu.app.feature.assistant.data.AssistantBlock
 import com.kipu.app.feature.assistant.data.AssistantInsightBudget
 import com.kipu.app.feature.assistant.data.AssistantInsightData
 import com.kipu.app.feature.assistant.data.AssistantToolData
+import com.kipu.app.feature.assistant.data.GoalProjections
 import com.kipu.app.feature.assistant.data.CardKind
 import com.kipu.app.feature.assistant.data.CreationKind
 import com.kipu.app.feature.assistant.domain.AssistantActionError
@@ -200,7 +201,7 @@ internal fun plainAmount(minor: Long, currency: String?): String =
         .replace(' ', '\u00A0')
 
 @Composable
-private fun ProgressBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
+internal fun ProgressBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
     val track = rememberCalmEmeraldColors().pillTrack
     Canvas(modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))) {
         drawRect(track)
@@ -210,7 +211,7 @@ private fun ProgressBar(fraction: Float, color: Color, modifier: Modifier = Modi
 }
 
 @Composable
-private fun IconTile(icon: ImageVector, background: Color, tint: Color, size: Int = 40) {
+internal fun IconTile(icon: ImageVector, background: Color, tint: Color, size: Int = 40) {
     Box(Modifier.size(size.dp).background(background, RoundedCornerShape((size * 0.32f).dp)), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size((size * 0.52f).dp))
     }
@@ -351,6 +352,7 @@ internal fun RowName(text: String, modifier: Modifier = Modifier) {
 @StringRes
 private fun CardKind.defaultTitle(): Int = when (this) {
     CardKind.PRODUCTS -> R.string.assistant_card_products
+    CardKind.GOAL_SIMULATION -> R.string.assistant_projection_title
     CardKind.EXPENSES -> R.string.assistant_card_expenses
     CardKind.BALANCES -> R.string.assistant_card_balances
     CardKind.MOVEMENTS -> R.string.assistant_card_movements
@@ -382,6 +384,7 @@ private fun DataCard(
             is AssistantToolData.Movements -> MovementsContent(data)
             is AssistantToolData.Payments -> PaymentsContent(data)
             is AssistantToolData.Goals -> GoalsContent(data)
+            is GoalProjections -> GoalProjectionContent(data, enabled, onOpenRoute)
             is AssistantToolData.Budgets -> BudgetsContent(data)
             is AssistantToolData.Debts -> DebtsContent(data)
             is AssistantToolData.CashFlow -> CashFlowContent(data)

@@ -289,4 +289,18 @@
     <string name="assistant_insight_budget_limit">Límite mensual sugerido</string>
     <string name="assistant_insight_budget_create">Proponer presupuesto</string>
     <string name="assistant_insight_budget_created">Creado · Ver presupuesto</string>
+    <string name="assistant_projection_title">Proyección de meta</string>
+    <string name="assistant_projection_empty">No encontré una meta disponible. Prueba con el nombre que aparece en Metas.</string>
+    <string name="assistant_projection_arrival">%1$s · Llegarías el %2$s</string>
+    <string name="assistant_projection_monthly">%1$s al mes desde el %2$s</string>
+    <string name="assistant_projection_need_input">Indica un aporte mensual positivo o una fecha objetivo para simular.</string>
+    <string name="assistant_projection_currency">Indica el aporte en la moneda de la meta.</string>
+    <string name="assistant_projection_too_soon">El primer aporte sería en un mes. Prueba con una fecha posterior.</string>
+    <string name="assistant_projection_out_of_range">Prueba con un aporte mensual mayor para estimar la fecha.</string>
+    <string name="assistant_projection_masked">Muestra los saldos para ver la proyección.</string>
+    <string name="assistant_projection_contribute">Aportar a la meta</string>
+    <plurals name="assistant_projection_duration">
+        <item quantity="one">%d mes</item>
+        <item quantity="other">%d meses</item>
+    </plurals>
 </resources>
