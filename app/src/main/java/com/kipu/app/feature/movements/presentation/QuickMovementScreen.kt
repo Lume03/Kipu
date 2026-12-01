@@ -1144,6 +1144,11 @@ fun QuickMovementContent(
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        if (uiState.duplicateAssistantReceipt) {
+            Text(stringResource(R.string.assistant_receipt_duplicate), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error)
+        }
+
         // Sticky Pinned Footer Save Button
         val saveButtonText = if (uiState.selectedApplicationId != null) when (uiState.type) {
             MovementType.EXPENSE -> "Aplicar pago de principal"

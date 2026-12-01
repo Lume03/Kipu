@@ -361,7 +361,9 @@ class AssistantActionExecutorTest {
             executor.editRoute(owner, purchase,
                 "Compré QA IA Audífonos por 24.68 soles hoy con QA IA Visa en 6 cuotas sin intereses categoría Compras con nota QA IA Audífonos",
                 operation)
-            val budgetDraft = forwarded[0] as ActionProposal.Budget
+            val budgetHandoff = forwarded[0] as com.kipu.app.feature.movements.domain.AssistantFinancialDraft
+            assertEquals(operation, budgetHandoff.proposalId)
+            val budgetDraft = budgetHandoff.draft as ActionProposal.Budget
             assertEquals(listOf("food"), budgetDraft.categoryIds)
             assertEquals("QA IA Comida", budgetDraft.name)
             val recurrence = forwarded[1] as ActionProposal.Subscription

@@ -9,6 +9,6 @@
     <string name="camayoc_widget_ask_short">Chat</string>
     <string name="camayoc_widget_expense_short">Gasto</string>
     <string name="camayoc_widget_scan_short">Boleta</string>
-    <string name="camayoc_widget_available">Disponible</string>
+    <string name="camayoc_widget_available">Libre para gastar</string>
     <string name="camayoc_widget_locked">Kipu bloqueado</string>
 </resources>

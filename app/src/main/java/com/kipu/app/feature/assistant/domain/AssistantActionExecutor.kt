@@ -287,7 +287,7 @@ class AssistantActionExecutor @Inject constructor(
                                 it.blockingField != null || !it.typeIdentified || it.needsMerchant()
                             }) reject(AssistantActionError.INCOMPLETE)
                         requireOwner(owner)
-                        val ids = drafts.save(owner, proposal.drafts, allowDuplicate = false, MovementSource.TEXT, operationId)
+                        val ids = drafts.save(owner, proposal.drafts, allowDuplicate = false, if (action.receipt != null) MovementSource.OCR else MovementSource.TEXT, operationId)
                         AssistantActionResult.Registered(ids.firstOrNull() ?: changed())
                     }
                     is ActionProposal.Draft -> if (proposal is ActionProposal.Budget && action.preview?.insightBudget != null) {
@@ -406,14 +406,18 @@ class AssistantActionExecutor @Inject constructor(
                             val receipt = action.receipt ?: changed()
                             splitReceipt(source, receipt, drafts.loadContext(owner).expenseCategoryIds()).ifEmpty { changed() }
                         } else proposal.drafts
-                        val id = handoff.put(AssistantMovementBatch(batch, proposalId, phrase, split), owner) ?: changed()
+                        val id = handoff.put(AssistantMovementBatch(batch, proposalId, phrase, split, action.receipt != null,
+                            (action.preview?.duplicateReceipt == true ||
+                                action.receipt?.comprobante?.let { lineItems.hasReceipt(owner, it) } == true)), owner) ?: changed()
                         "movements/write?draft=${Uri.encode(id)}"
                     }
                     else {
                         val context = drafts.loadContext(owner)
                         val isCard = context.accounts.any { it.id == draft.accountId && it.isCredit }
                         val merchantName = context.merchantCatalog.firstOrNull { it.id.value == draft.merchantId }?.name
-                        draftRoute(owner, PrefilledMovementDraft(draft, isCard, merchantName, proposalId, action.receipt != null), expense = true)
+                        draftRoute(owner, PrefilledMovementDraft(draft, isCard, merchantName, proposalId, action.receipt != null,
+                            (action.preview?.duplicateReceipt == true ||
+                                action.receipt?.comprobante?.let { lineItems.hasReceipt(owner, it) } == true)), expense = true)
                     }
                 }
                 else -> reject(AssistantActionError.INCOMPLETE)
@@ -569,7 +573,7 @@ class AssistantActionExecutor @Inject constructor(
 
     private fun creationRoute(owner: String, proposal: ActionProposal.Draft, proposalId: String): String {
         val draft = when (proposal) {
-            is ActionProposal.Transfer, is ActionProposal.CreditInstallmentPurchase -> AssistantFinancialDraft(proposal, proposalId)
+            is ActionProposal.Transfer, is ActionProposal.CreditInstallmentPurchase, is ActionProposal.Budget -> AssistantFinancialDraft(proposal, proposalId)
             else -> proposal
         }
         val draftId = handoff.put(draft, owner) ?: changed()

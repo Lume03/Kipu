@@ -95,7 +95,7 @@ class TextMovementViewModelTest {
             textDraftTestContext
         }
         val draft = LocalRuleParser().parse("Pagué 25 en café con efectivo", textDraftTestContext).single()
-        val batch = AssistantMovementBatch(listOf(draft, draft), "proposal", "Boleta adjunta", receiptSplit = true)
+        val batch = AssistantMovementBatch(listOf(draft, draft), "proposal", "Boleta adjunta", receiptSplit = true, hasReceipt = true, duplicateReceipt = true)
         every { handoff.take("receipt", ownerId) } returns batch
 
         viewModel.openAssistantBatch("receipt")
@@ -110,6 +110,8 @@ class TextMovementViewModelTest {
         assertEquals(textDraftTestContext, state.context)
         assertEquals(batch.drafts, state.drafts)
         assertTrue(state.receiptSplit)
+        assertTrue(state.duplicateReceipt)
+        assertEquals(com.kipu.app.feature.movements.domain.model.MovementSource.OCR, state.captureSource)
         assertFalse(state.busy)
     }
 

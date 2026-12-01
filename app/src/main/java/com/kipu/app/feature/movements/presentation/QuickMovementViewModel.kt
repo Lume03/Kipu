@@ -171,6 +171,7 @@ data class QuickMovementUiState(
     val creditPreviewError: String? = null,
     val creditReferenceLoading: Boolean = false,
     val hasAssistantReceipt: Boolean = false,
+    val duplicateAssistantReceipt: Boolean = false,
     val assistantProposalId: String? = null,
     val assistantReceiptKey: String? = null,
     val lineItems: List<MovementLineItemInput> = emptyList(),
@@ -679,6 +680,7 @@ class QuickMovementViewModel @Inject constructor(
             assistantProposalId = assistantDraft?.proposalId ?: movement?.assistantProposalId,
             assistantReceiptKey = movement?.draft?.receiptKey,
             hasAssistantReceipt = movement?.hasReceipt == true,
+            duplicateAssistantReceipt = movement?.duplicateReceipt == true,
             lineItems = movement?.draft?.lineItems.orEmpty().map(MovementLineItemInput::from),
         )
         val prefill = when (draft) {
@@ -774,6 +776,7 @@ class QuickMovementViewModel @Inject constructor(
             isDateManuallySelected = savedStateHandle["movement.manualDate"] ?: false,
             note = savedStateHandle["movement.note"] ?: "",
             hasAssistantReceipt = savedStateHandle["movement.hasAssistantReceipt"] ?: false,
+            duplicateAssistantReceipt = savedStateHandle["movement.duplicateAssistantReceipt"] ?: false,
             assistantProposalId = savedStateHandle["movement.assistantProposalId"],
             assistantReceiptKey = savedStateHandle["movement.assistantReceiptKey"],
             lineItems = savedStateHandle.get<String>("movement.lineItems")?.let {
@@ -815,6 +818,7 @@ class QuickMovementViewModel @Inject constructor(
         savedStateHandle["movement.manualDate"] = state.isDateManuallySelected
         savedStateHandle["movement.note"] = state.note
         savedStateHandle["movement.hasAssistantReceipt"] = state.hasAssistantReceipt
+        savedStateHandle["movement.duplicateAssistantReceipt"] = state.duplicateAssistantReceipt
         savedStateHandle["movement.assistantProposalId"] = state.assistantProposalId
         savedStateHandle["movement.assistantReceiptKey"] = state.assistantReceiptKey
         savedStateHandle["movement.lineItems"] = state.lineItems.takeIf { it.isNotEmpty() }?.let { Json.encodeToString(it) }
@@ -1297,6 +1301,7 @@ class QuickMovementViewModel @Inject constructor(
             occurredAt = state.occurredAt,
             note = state.note.takeIf { it.isNotBlank() },
             ignoreSimilarityWarning = false,
+            captureSource = if (state.hasAssistantReceipt) com.kipu.app.feature.movements.domain.model.MovementSource.OCR else com.kipu.app.feature.movements.domain.model.MovementSource.MANUAL,
             paymentChannel = if (receiptDraftId != null) "YAPE" else movementSource.paymentChannel,
         )
 
@@ -1455,7 +1460,7 @@ class QuickMovementViewModel @Inject constructor(
         if (state.assistantProposalId == null && state.lineItems.isEmpty()) return save()
         return checkNotNull(movementLineItems).registerCredit(
             owner, state.assistantProposalId, operationId, state.lineItems.map { requireNotNull(it.toItem()) },
-            state.assistantReceiptKey, save,
+            state.assistantReceiptKey, state.hasAssistantReceipt, save,
         )
     }
 

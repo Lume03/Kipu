@@ -86,6 +86,16 @@ class AssistantBudgetHistoryTest {
             assertTrue(BudgetOutcome.Rejected(BudgetError.AlreadyExists) in results)
             assertEquals(listOf(pending), repository.listBudgets(owner).map { it.id })
             assertEquals("action_done", AssistantHistory(database, session).open(owner, chat.id).first().single().status)
+
+            val ordinary = "00000000-0000-0000-0000-000000000003"
+            history.append(owner, AssistantMessageEntity(ordinary, chat.id, "asistente", "", "[]", "[]", 1, "ready"))
+            val ordinaryCommand = command.copy(id = ordinary, name = "Otro")
+            assertTrue(history.createSuggestedBudget(owner, ordinary) { create(ordinaryCommand) } is BudgetOutcome.Success)
+            val saved = AssistantHistory(database, session).open(owner, chat.id).first().single { it.id == ordinary }
+            assertEquals("action_done", saved.status)
+            assertEquals(ordinary, saved.registeredMovementId)
+            assertEquals(BudgetOutcome.Rejected(BudgetError.AlreadyExists),
+                history.createSuggestedBudget(owner, ordinary) { create(ordinaryCommand) })
         } finally {
             database.close()
         }

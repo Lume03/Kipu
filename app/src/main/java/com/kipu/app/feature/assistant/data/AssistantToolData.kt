@@ -133,6 +133,7 @@ data class AccountBalance(
     val tipo: String? = null,
     val banco: String? = null,
     val preset: String? = null,
+    val afiliadas: List<String> = emptyList(),
 )
 
 @Serializable

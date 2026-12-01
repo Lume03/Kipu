@@ -141,7 +141,6 @@ import com.kipu.app.feature.assistant.domain.proposalId
 import com.kipu.app.feature.movements.presentation.VoiceMovementSheet
 import com.kipu.app.feature.notifications.presentation.relativeReceivedLabel
 import com.kipu.app.ui.component.KipuBottomSheet
-import com.kipu.app.ui.component.KipuOfflineBanner
 import com.kipu.app.ui.component.rememberNetworkOffline
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
@@ -149,6 +148,9 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+internal fun assistantCanSend(blocker: AssistantError?, merchantAnswer: Boolean, sending: Boolean): Boolean =
+    !sending && (blocker == null || merchantAnswer && blocker != AssistantError.OFFLINE)
 
 /** States in which the chat stays readable but cannot send (offline is read live from the network). */
 private val BLOCKING = setOf(
@@ -233,7 +235,7 @@ internal fun AssistantRoute(
             val text = input.text
             val image = receipt
             val merchantAnswer = image == null && state.activeFollowUp?.second?.field == FollowUpField.MERCHANT
-            if ((image != null || text.isNotBlank()) && (blocker == null || merchantAnswer) && !state.sending && !preparingReceipt) {
+            if ((image != null || text.isNotBlank()) && assistantCanSend(blocker, merchantAnswer, state.sending) && !preparingReceipt) {
                 if (image != null) viewModel.sendReceipt(text, image) else viewModel.sendText(text)
                 // Keep the draft when validation rejected it, so nothing typed is lost.
                 if (viewModel.state.value.sending) {
@@ -396,7 +398,7 @@ private fun AssistantScreen(
                         value = input,
                         onValueChange = onInput,
                         focus = inputFocus,
-                        canSend = (canInteract || merchantAnswer && !state.sending) && !preparingReceipt && (input.text.isNotBlank() || hasReceipt),
+                        canSend = assistantCanSend(blocker, merchantAnswer, state.sending) && !preparingReceipt && (input.text.isNotBlank() || hasReceipt),
                         canDictate = !state.sending,
                         onSend = onSend,
                         onMic = { dictating = true },
@@ -962,7 +964,9 @@ private fun QuotaHint(quota: AssistantQuota?) {
 @Composable
 private fun AvailabilityNotice(error: AssistantError, quota: AssistantQuota?, onOpenPrivacy: () -> Unit, onOpenPlans: () -> Unit) {
     if (error == AssistantError.OFFLINE) {
-        KipuOfflineBanner(stringResource(R.string.assistant_read_only), title = stringResource(R.string.assistant_offline))
+        Text(stringResource(R.string.assistant_offline), style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         return
     }
     val colors = rememberCalmEmeraldColors()

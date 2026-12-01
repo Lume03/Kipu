@@ -185,7 +185,9 @@ class AssistantHistory @Inject constructor(
             if (result is BudgetOutcome.Success) {
                 check(result.value.id == proposalId && result.value.ownerId == owner)
                 checkOwner(owner)
-                dao.status(owner, proposalId, "action_done")
+                if (dao.registerAction(owner, proposalId, result.value.id) == 0) {
+                    dao.status(owner, proposalId, "action_done")
+                }
             }
         }
     }

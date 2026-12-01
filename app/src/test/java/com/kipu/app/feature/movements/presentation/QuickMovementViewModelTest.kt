@@ -181,10 +181,12 @@ class QuickMovementViewModelTest {
                     ),
                     isCard = false,
                     merchantName = "Tambo",
+                    hasReceipt = true, duplicateReceipt = true,
                 )
         }
         val form = newViewModel(SavedStateHandle(mapOf("draft" to "expense-receipt")), handoff)
         advanceUntilIdle()
+        assertTrue(form.uiState.value.duplicateAssistantReceipt)
         assertEquals("Tambo", form.uiState.value.merchantName)
         assertEquals(merchantId, form.uiState.value.selectedMerchantId)
         assertEquals(testAccountId.value, form.uiState.value.selectedSourceAccountId)
@@ -194,6 +196,7 @@ class QuickMovementViewModelTest {
         form.onSave()
         advanceUntilIdle()
         val command = fakeMovementRepo.registeredCommands.single()
+        assertEquals(com.kipu.app.feature.movements.domain.model.MovementSource.OCR, command.captureSource)
         assertEquals(2450L, command.amountMinor)
         assertEquals(merchantId, command.merchantId)
         assertEquals(testAccountId.value, command.sourceAccountId)

@@ -110,6 +110,7 @@ internal data class PrefilledMovementDraft(
     val merchantName: String? = null,
     val assistantProposalId: String? = null,
     val hasReceipt: Boolean = false,
+    val duplicateReceipt: Boolean = false,
 ) :
     ActionDraft
 
@@ -117,6 +118,7 @@ internal data class AssistantFinancialDraft(val draft: ActionProposal.Draft, val
 
 internal data class AssistantMovementBatch(
     val drafts: List<MovementDraft>, val proposalId: String, val phrase: String, val receiptSplit: Boolean = false,
+    val hasReceipt: Boolean = false, val duplicateReceipt: Boolean = false,
 ) : ActionDraft
 
 data class MovementDraftContext(

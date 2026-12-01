@@ -77,8 +77,10 @@ internal fun rememberNetworkOffline(): Boolean {
     DisposableEffect(connectivity) {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) { offline = !connected() }
-            override fun onLost(network: Network) { offline = !connected() }
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) { offline = !connected() }
+            override fun onLost(network: Network) { offline = true }
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                offline = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            }
         }
         connectivity.registerDefaultNetworkCallback(callback)
         onDispose { connectivity.unregisterNetworkCallback(callback) }

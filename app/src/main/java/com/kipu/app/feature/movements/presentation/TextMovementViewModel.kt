@@ -60,6 +60,7 @@ enum class TextMovementError { UNRECOGNIZED, LOAD_FAILED, SAVE_FAILED }
 internal data class TextMovementState(
     val assistantProposalId: String? = null,
     val receiptSplit: Boolean = false,
+    val duplicateReceipt: Boolean = false,
     val phrase: String = "",
     val captureSource: MovementSource = MovementSource.TEXT,
     val drafts: List<MovementDraft> = emptyList(),
@@ -274,7 +275,8 @@ class TextMovementViewModel @Inject constructor(
         discovering?.cancel()
         reviewOwner = user
         _state.value = TextMovementState(phrase = batch.phrase, busy = true,
-            assistantProposalId = batch.proposalId, receiptSplit = batch.receiptSplit)
+            assistantProposalId = batch.proposalId, receiptSplit = batch.receiptSplit,
+            duplicateReceipt = batch.duplicateReceipt, captureSource = if (batch.hasReceipt) MovementSource.OCR else MovementSource.TEXT)
         interpreting = viewModelScope.launch {
             try {
                 val context = store.loadContext(user)

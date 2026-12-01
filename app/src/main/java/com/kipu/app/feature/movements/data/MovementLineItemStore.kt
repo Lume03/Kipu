@@ -160,10 +160,15 @@ class MovementLineItemStore @Inject constructor(
     internal suspend fun registerCredit(
         owner: String, proposalId: String?, operationId: String, items: List<MovementLineItem>,
         receiptKey: String? = null,
+        receiptImage: Boolean = false,
         save: suspend () -> Result<Unit>,
     ): Result<Unit> = register(owner, proposalId, Result.failure(IllegalStateException("Proposal unavailable")), save, listOf(receiptKey)) { result ->
         if (result.isFailure) emptyList()
-        else listOf(checkNotNull(db.movementDao().getReceipt(owner, operationId)?.transactionId) to items)
+        else {
+            val id = checkNotNull(db.movementDao().getReceipt(owner, operationId)?.transactionId)
+            if (receiptImage) db.movementDao().setCaptureSource(owner, id, "OCR")
+            listOf(id to items)
+        }
     }
 
     /** Pull a full snapshot for the opened transaction, retaining edits still queued locally. */

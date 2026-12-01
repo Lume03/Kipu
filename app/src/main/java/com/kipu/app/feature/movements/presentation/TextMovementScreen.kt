@@ -264,6 +264,10 @@ internal fun TextMovementScreen(
                                 else -> stringResource(R.string.text_movement_save_multiple, state.drafts.size)
                             }
                         }
+                        if (state.duplicateReceipt) {
+                            Text(stringResource(R.string.assistant_receipt_duplicate), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error)
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = close, enabled = !state.busy, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
                                 Text(stringResource(R.string.text_movement_discard))
@@ -615,5 +619,6 @@ private val recognitionHints = listOf(
 internal fun movementSourceLabel(source: MovementSource): String = when (source) {
     MovementSource.TEXT -> stringResource(R.string.text_movement_source)
     MovementSource.VOICE -> stringResource(R.string.voice_movement_source)
+    MovementSource.OCR -> "Foto de comprobante"
     else -> source.label
 }

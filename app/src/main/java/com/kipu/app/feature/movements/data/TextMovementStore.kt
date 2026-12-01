@@ -159,7 +159,7 @@ class TextMovementStore @Inject constructor(
         owner: String, drafts: List<MovementDraft>, allowDuplicate: Boolean, captureSource: MovementSource,
         assistantProposalId: String? = null,
     ): List<String> {
-        require(captureSource.isPhraseEntry)
+        require(captureSource.isPhraseEntry || captureSource == MovementSource.OCR)
         require(drafts.all { draft ->
             draft.blockingField == null && draft.merchantSuggestion == null &&
                 draft.merchantDiscovery != DraftMerchantDiscovery.Searching &&

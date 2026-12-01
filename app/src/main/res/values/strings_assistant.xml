@@ -303,4 +303,5 @@
         <item quantity="one">%d mes</item>
         <item quantity="other">%d meses</item>
     </plurals>
+    <string name="assistant_account_affiliated">%1$s afiliado</string>
 </resources>

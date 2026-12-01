@@ -113,7 +113,8 @@ class AssistantToolExecutorTest {
             mockk(), mockk(), mockk(), mockk(), mockk())
         val result = executor.execute(userId.value, AgentCall("call", "saldos", ToolArguments()), today, zone)
             .data as AssistantToolData.Balances
-        assertEquals(AccountBalance(bank.id.value, bank.alias, "PEN", AssistantMoney(64521), tipo = "ahorro"), result.cuentas.first())
+        assertEquals(AccountBalance(bank.id.value, bank.alias, "PEN", AssistantMoney(64521), tipo = "ahorro", afiliadas = listOf("Yape")), result.cuentas.first())
+        assertEquals(false, result.cuentas.any { it.id == affiliated.id.value })
         assertEquals(20, result.cuentas.size)
         assertEquals(listOf(CurrencyAmount("PEN", AssistantMoney(71181)), CurrencyAmount("USD", AssistantMoney(-507))),
             result.disponible)

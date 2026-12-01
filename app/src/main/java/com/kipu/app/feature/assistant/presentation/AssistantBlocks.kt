@@ -680,7 +680,10 @@ private fun BalancesContent(data: AssistantToolData.Balances) {
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     AccountMark(account.tipo, account.banco, account.preset, account.nombre)
-                    RowName(account.nombre, Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) {
+                        RowName(account.nombre)
+                        account.afiliadas.forEach { Muted(stringResource(R.string.assistant_account_affiliated, it)) }
+                    }
                     Amount(account.saldo.minorUnits, account.moneda, fontWeight = FontWeight.SemiBold,
                         color = if (account.saldo.minorUnits < 0) colors.expenseText else colors.primaryText)
                 }
@@ -1375,7 +1378,10 @@ private fun ProposalCard(
             }
         }
         when (state) {
-            is AssistantProposalState.Registered -> RouteLink(
+            is AssistantProposalState.Registered -> if (creation?.kind == CreationKind.BUDGET) {
+                RouteLink(stringResource(R.string.assistant_insight_budget_created), enabled,
+                    { onOpenRoute("budgets/${Uri.encode(state.movementId)}") })
+            } else RouteLink(
                 stringResource(R.string.assistant_registered_movement), enabled,
                 { onOpenRoute("movements/history?transactionId=${Uri.encode(state.movementId)}") },
             )

@@ -227,10 +227,12 @@ class AssistantToolExecutor @Inject constructor(
         fun Money.matches() = currency == null || this.currency.name == currency
         val current = dashboard().first()
         val ownedAccounts = current.liquidAccounts.filter { it.account.userId.value == owner }
+        val requestedAccountId = ownedAccounts.firstOrNull { it.account.id.value == args.cuenta_id }
+            ?.account?.linkedAccountId?.value ?: args.cuenta_id
         val accountRows = ownedAccounts.filter {
-            !it.account.isArchived &&
+            it.account.linkedAccountId == null && !it.account.isArchived &&
                 it.balance.matches() && validAgentId(it.account.id.value) && !args.solo_tarjetas &&
-                (args.cuenta_id == null || it.account.id.value == args.cuenta_id)
+                (requestedAccountId == null || it.account.id.value == requestedAccountId)
         }
         val accounts = accountRows.take(20).map {
             val account = it.account
@@ -245,7 +247,9 @@ class AssistantToolExecutor @Inject constructor(
             }
             AccountBalance(account.id.value, safeAgentLabel(account.alias, "Cuenta"),
                 it.balance.currency.name, it.balance.minor(), type,
-                debit?.issuer ?: account.preset?.defaultName, account.preset?.name)
+                debit?.issuer ?: account.preset?.defaultName, account.preset?.name,
+                ownedAccounts.filter { !it.account.isArchived && it.account.linkedAccountId == account.id }
+                    .map { safeAgentLabel(it.account.preset?.defaultName ?: it.account.alias, "Billetera") })
         }
         val cardRows = current.creditCards.filter {
             it.card.userId.value == owner && !it.card.isArchived && it.debt.matches() && validAgentId(it.card.id.value) &&
