@@ -71,6 +71,7 @@ internal data class ToolArguments(
     val solo_tarjetas: Boolean = false,
     val finalizados: Boolean = false,
     val orden: String? = null,
+    val subcategorias: Boolean = false,
 )
 
 @Serializable

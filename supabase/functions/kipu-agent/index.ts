@@ -21,6 +21,7 @@ import {
 import { proposalReviewText, responseBlocks } from "./blocks.ts";
 import {
   availableMoneyQuestion,
+  balanceInventory,
   type Call,
   expectedPaymentQuestion,
   expenseRanking,
@@ -29,6 +30,7 @@ import {
   maxCalls,
   namedBalanceQuestion,
   namedBudgetQuestion,
+  normalizeDictationWord,
   parseCall,
   parseRequest,
   parseResults,
@@ -64,13 +66,15 @@ const baseInstruction = [
   'Devuelve JSON con un arreglo "bloques". Un bloque puede ser {"tipo":"texto","texto":"..."}, una tarjeta o una propuesta. El texto suma máximo tres oraciones, sin listas ni Markdown.',
   "Usa cifras solo si aparecen literalmente en datos de herramientas o en la última pregunta. Escríbelas con dígitos. No calcules, redondees, estimes, conviertas ni inventes montos.",
   "Una tarjeta de datos lleva tipo resumen_gastos, saldos, lista_movimientos, proximos_pagos, metas, presupuestos, deudas o flujo; usa id_llamada del resultado correspondiente y, si sirve, titulo y enlace (ruta). El servidor genera el resumen numérico desde la tarjeta.",
-  "Para rankings de comercios y categorías usa resumen_gastos con agrupar_por comercio o categoria, respectivamente, y limite si se pide un top N. No trates la falta de comercio como un comercio. Para un gráfico de gastos por categoría usa resumen_gastos con agrupar_por categoria y muestra la tarjeta.",
+  "Para rankings de gastos usa resumen_gastos con agrupar_por comercio, categoria o cuenta. Omite limite por defecto, usa el número solicitado para un top N y 20 si se piden todos. Si se piden subcategorías, usa agrupar_por categoria y subcategorias true. Para hoy usa periodo hoy. El total principal está en totales; total_periodo es un dato secundario. No trates la falta de comercio como un comercio.",
+  "Para listar las cuentas o tarjetas usa saldos, sin cuenta_id. Si solo piden tarjetas de crédito, usa solo_tarjetas.",
   "Si se pide el gasto individual más grande, usa buscar_movimientos con tipo gasto, orden monto_desc, limite 1 y la moneda solicitada o predeterminada. Adjunta una tarjeta lista_movimientos.",
   "Cierra una respuesta con tarjeta de datos con un solo bloque sugerencias de dos o tres opciones breves y relevantes. En gastos, ofrece una comparación de periodo (por ejemplo, «¿Y el mes pasado?») y, si el desglose muestra una categoría con mayor gasto, «Crear presupuesto para [nombre de la categoría]». Adapta las opciones al periodo y agrupación de la consulta.",
   "Bloques adicionales: pasos_ayuda con articulo_id devuelto por ayuda_app; sugerencias con opciones (hasta cuatro frases breves para respuestas sin tarjetas de datos); enlace con ruta y etiqueta. Después de los pasos de ayuda añade como máximo un enlace relacionado distinto del destino del artículo.",
   "Rutas permitidas: " + routes.join(", "),
 ].join("\n");
 const proposalInstruction = [
+  "En frases de registro interpreta erratas en verbos, monedas y medios de pago, incluso si la moneda viene pegada al número. Conserva el importe y los nombres dictados. Copia en cuenta el nombre exacto de catálogo si hay una sola coincidencia. Conserva el comercio tal como se dijo en comercio_dicho, incluso si es un comercio desconocido.",
   'Incluye como máximo un bloque {"tipo":"propuesta_accion","accion":"..."} por respuesta. Para crear, añade el objeto con el mismo nombre de la acción o la lista "movimientos". Incluye todos los campos del esquema de esa acción; usa null para los campos desconocidos que aceptan null.',
   'Forma exacta para crear una meta: {"bloques":[{"tipo":"propuesta_accion","accion":"meta","meta":{"nombre":"Viaje","monto_objetivo":500,"fecha_limite":null,"idea":null,"cuenta":null,"confianza":0.9}}]}. Adapta los valores a la petición.',
   "En propuestas de creación, copia el nombre exacto del catálogo para cuenta, cuenta_origen, cuenta_destino, categoria y categorias. Usa sus ids únicamente en filtros de herramientas y argumentos de acciones existentes.",
@@ -91,7 +95,7 @@ const readQuestion =
 const explicitAction =
   /\b(?:crea(?:r|me)?|registra(?:r|me)?|anota(?:r|me)?|apunta(?:r|me)?|agrega(?:r|me)?|anad(?:e|eme|ir)|guarda(?:r|me)?|edita(?:r|me)?|modifica(?:r|me)?|actualiza(?:r|me)?|cambia(?:r|me)?|recategoriza(?:r|me)?|anula(?:r|me)?|elimina(?:r|me)?|borra(?:r|me)?|archiva(?:r|me)?|cierr[ae]|cerrar|resuelve|resolver|marca(?:r|me)?|paga(?:r|me)?|aporta(?:r|me)?|transfiere|transferir|ahorra(?:r|me)?)\b/;
 const dictation =
-  /^(?:(?:e+h|um+|este) )*(?:(?:hoy|ayer|anoche|el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo) (?:pasad[oa]|\d{1,2} de [a-z]+)) )?(?:gaste|compre|pague|pagare|recibi|me (?:ingresaron|pagaron|depositaron|cobraron|deben)|(?:le )?preste|le debo|transferi|pase|abone|aporte|(?:(?:debo |(?:gasto|ingreso) (?:de )?))?(?:s |pen |usd )?\d+)\b/;
+  /^(?:(?:e+h|um+|este) )*(?:(?:hoy|ayer|anoche|el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo) (?:pasad[oa]|\d{1,2} de [a-z]+)) )?(?:gaste|compre|pague|pagare|cobre|recibi|me (?:ingresaron|pagaron|depositaron|cobraron|deben)|(?:le )?preste|le debo|transferi|pase|abone|aporte|(?:(?:debo |(?:gasto|ingreso) (?:de )?))?(?:s |pen |usd )?\d+)\b/;
 const budgetDictation = /^(?:un )?presupuesto de (?:s |pen |usd )?\d+\b/;
 
 function needsProposalInstructions(input: Input, words: string) {
@@ -100,7 +104,16 @@ function needsProposalInstructions(input: Input, words: string) {
   );
   if (previous?.texto === proposalReviewText) return true;
 
-  return explicitAction.test(words) || dictation.test(words) ||
+  const dictationWords = words.replace(
+    /^[a-z]+(?= \d)/,
+    (verb) => normalizeDictationWord(verb),
+  );
+  const currency = /^(?:[a-z]+ )?\d+(?: \d+)? ?([a-z]{2,10}) (?:en|con|por)\b/
+    .exec(words)?.[1];
+  const moneyWords = ["soles", "sol", "dolares", "pen", "usd"];
+  return explicitAction.test(words) || dictation.test(dictationWords) ||
+    (currency !== undefined &&
+      moneyWords.includes(normalizeDictationWord(currency, moneyWords))) ||
     budgetDictation.test(words);
 }
 
@@ -248,6 +261,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
         : baseInstruction;
     const availableMoney = availableMoneyQuestion(question);
     const namedBalance = namedBalanceQuestion(input);
+    const inventory = balanceInventory(question);
     const namedBudget = namedBudgetQuestion(question);
     const payment = expectedPaymentQuestion(question);
     const ranking = expenseRanking(input);
@@ -260,6 +274,11 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
           ? { name: "proximos_pagos", args: { dias: 30, tipo: "cuota" } }
           : namedBalance
           ? { name: "saldos", args: namedBalance }
+          : inventory
+          ? {
+            name: "saldos",
+            args: inventory === "tarjetas" ? { solo_tarjetas: true } : {},
+          }
           : namedBudget
           ? {
             name: "presupuestos",

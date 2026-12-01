@@ -18,12 +18,13 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             questionWord.containsMatchIn(normalized) || negatedSpend.containsMatchIn(normalized) ||
             LocalActionExtractor.hasOtherCurrency(normalized)
         ) return emptyList()
+        val corrected = MovementSpelling.normalize(input, context, spellingNumberWords)
         val text = resolveSharedExpense(
             resolveDiscountAmount(
                 resolveTaxAmount(
                     combineTipAmount(
                         resolveCurrencyConversion(
-                            resolveSelfCorrections(joinSpokenNumbers(collapseWordStutters(input))),
+                            resolveSelfCorrections(joinSpokenNumbers(collapseWordStutters(corrected))),
                         ),
                     ),
                 ),
@@ -192,7 +193,8 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
         } + last
     }
 
-    internal fun explicitCurrency(text: String): Currency? = currencyIn(normalize(text))
+    internal fun explicitCurrency(text: String, context: MovementDraftContext? = null): Currency? =
+        currencyIn(normalize(if (context == null) text else MovementSpelling.normalize(text, context, spellingNumberWords)))
 
     internal fun explicitDate(text: String, today: LocalDate): LocalDate? = dateIn(normalize(text), today)
 
@@ -337,7 +339,7 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             }
 
     override fun correct(input: String, draft: MovementDraft, context: MovementDraftContext): MovementDraft {
-        val text = joinSpokenNumbers(input)
+        val text = joinSpokenNumbers(MovementSpelling.normalize(input, context, spellingNumberWords))
         explicitNote.find(text.trim())?.let { return draft.copy(note = it.groupValues[1].trim()) }
         if (LocalIntentClassifier.isTransfer(normalize(text))) return draft
         val value = extract(text, context, draft.type)
@@ -660,6 +662,8 @@ class LocalRuleParser @Inject constructor() : MovementDraftParser {
             "treinta" to 30L, "cuarenta" to 40L, "cincuenta" to 50L, "sesenta" to 60L,
             "setenta" to 70L, "ochenta" to 80L, "noventa" to 90L, "cien" to 100L, "mil" to 1000L,
         )
+
+        private val spellingNumberWords = spoken.keys + hundreds.keys
 
         private fun normalize(text: String) = MerchantAliasRules.normalize(text)
         private fun word(text: String, literal: Boolean = true): Regex =

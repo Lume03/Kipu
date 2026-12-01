@@ -2,6 +2,7 @@ import { accountTypes, type ActionInput } from "../_shared/action-ai.ts";
 import {
   cleanLabel,
   date,
+  editDistance,
   labelWords,
   money,
   record,
@@ -20,6 +21,7 @@ const debtDirections = ["debo", "me_deben"] as const;
 const movementTypes = ["gasto", "ingreso", "transferencia"] as const;
 const groups = ["categoria", "comercio", "cuenta"] as const;
 const keywords = [
+  "hoy",
   "este_mes",
   "mes_pasado",
   "esta_semana",
@@ -116,6 +118,15 @@ export function namedBalanceQuestion(input: Input) {
   return null;
 }
 
+export function balanceInventory(
+  question: string,
+): "cuentas" | "tarjetas" | null {
+  const match =
+    /^(?:que |cuales son |cuantas |(?:muestrame|ver|lista) )(?:mis )?(cuentas|tarjetas)(?: (?:bancarias|de credito))?(?: tengo)?$/
+      .exec(labelWords(question));
+  return match ? match[1] as "cuentas" | "tarjetas" : null;
+}
+
 export function namedBudgetQuestion(question: string) {
   const words = labelWords(question);
   const explicit =
@@ -144,19 +155,51 @@ export function expectedPaymentQuestion(question: string) {
     : null;
 }
 
+const registrationVerbs = [
+  "gaste",
+  "pague",
+  "compre",
+  "cobre",
+  "recibi",
+] as const;
+
+export function normalizeDictationWord(
+  word: string,
+  vocabulary: readonly string[] = registrationVerbs,
+): string {
+  if (word.length < 4 || vocabulary.includes(word)) return word;
+  const limit = word.length < 6 ? 1 : 2;
+  const matches = vocabulary
+    .filter((candidate) => Math.abs(candidate.length - word.length) <= limit)
+    .map((candidate) => ({
+      candidate,
+      distance: editDistance(word, candidate),
+    }))
+    .filter(({ distance }) => distance <= limit)
+    .sort((a, b) => a.distance - b.distance);
+  return matches[0] && matches[0].distance !== matches[1]?.distance
+    ? matches[0].candidate
+    : word;
+}
+
 export function expenseRanking(input: Input) {
-  const words = labelWords(input.conversacion.at(-1)!.texto)
-    .replace(/ en (?:soles|dolares|pen|usd)$/, "");
+  const question = labelWords(input.conversacion.at(-1)!.texto).replace(
+    /\b((?:mas|que|donde) )([a-z]+)(?= mas\b| (?:hoy|este|del|el|mes|esta|en)\b|$)/g,
+    (_, prefix, verb) =>
+      prefix + normalizeDictationWord(verb, ["gaste", "gasto"]),
+  );
+  const coin = / en (soles|dolares|pen|usd)$/.exec(question);
+  const words = coin ? question.slice(0, coin.index) : question;
   const range =
-    "(este mes|del mes|el mes pasado|mes pasado|esta semana|este ano|en los ultimos 30 dias)";
+    "(hoy|este mes|del mes|el mes pasado|mes pasado|esta semana|este ano|en los ultimos 30 dias)";
   const top = words.match(
     new RegExp(
-      `^(?:dame el |muestrame el )?top(?: (20|1[0-9]|[1-9]))? (comercios|categorias)(?: ${range})?$`,
+      `^(?:(?:dame el |muestrame el )?top(?: (20|1[0-9]|[1-9]))? |(?:quiero|dame|muestrame) (?:los|las) (20|1[0-9]|[1-9]) )(comercios|categorias|cuentas)(?: (?:donde mas gaste|en las que mas gaste|con mas gasto))?(?: ${range})?$`,
     ),
   );
   const group = words.match(
     new RegExp(
-      `^(?:en que (comercio|categoria) gasto mas|cual (?:es|fue) (?:el comercio|la categoria) (?:donde|en (?:el|la) que) (?:gasto|gaste) mas)(?: ${range})?$`,
+      `^(?:en que (comercio|categoria) (?:gasto|gaste) mas|cual (?:es|fue) (?:el comercio|la categoria) (?:donde|en (?:el|la) que) (?:gasto|gaste) mas)(?: ${range})?$`,
     ),
   );
   const movement = words.match(
@@ -165,8 +208,10 @@ export function expenseRanking(input: Input) {
     ),
   );
   if (!top && !group && !movement) return null;
-  const when = top?.[3] ?? group?.[2] ?? movement?.[1];
-  const periodo = when?.includes("pasado")
+  const when = top?.[4] ?? group?.[2] ?? movement?.[1];
+  const periodo = when === "hoy"
+    ? "hoy"
+    : when?.includes("pasado")
     ? "mes_pasado"
     : when === "esta semana"
     ? "esta_semana"
@@ -175,7 +220,9 @@ export function expenseRanking(input: Input) {
     : when?.includes("30 dias")
     ? "ultimos_30_dias"
     : "este_mes";
-  const moneda = input.catalogos.moneda;
+  const moneda = coin
+    ? (coin[1] === "dolares" || coin[1] === "usd" ? "USD" : "PEN")
+    : input.catalogos.moneda;
   if (movement) {
     return {
       name: "buscar_movimientos" as const,
@@ -184,17 +231,20 @@ export function expenseRanking(input: Input) {
       route: "movements/history",
     };
   }
-  const agrupar_por = top?.[2] === "categorias" || group?.[1] === "categoria" ||
+  const agrupar_por = top?.[3] === "categorias" || group?.[1] === "categoria" ||
       words.startsWith("cual") && words.includes("la categoria")
     ? "categoria"
+    : top?.[3] === "cuentas"
+    ? "cuenta"
     : "comercio";
+  const limit = top?.[1] ?? top?.[2];
   return {
     name: "resumen_gastos" as const,
     args: {
       periodo,
       moneda,
       agrupar_por,
-      ...(top?.[1] && { limite: Number(top[1]) }),
+      ...(limit && { limite: Number(limit) }),
     },
     card: "resumen_gastos",
     route: "analysis",
@@ -374,6 +424,7 @@ const tools = {
       agrupar_por: enumeration(groups),
       ...filters,
       limite: int(20),
+      subcategorias: { type: "BOOLEAN" },
     },
     required: ["periodo", "agrupar_por"],
   },
@@ -480,6 +531,8 @@ export function resolvePeriod(value: unknown, today: string) {
   const iso = (m: number, d: number) =>
     new Date(Date.UTC(year, m, d)).toISOString().slice(0, 10);
   switch (value) {
+    case "hoy":
+      return { desde: today, hasta: today };
     case "este_mes":
       return { desde: iso(month, 1), hasta: iso(month + 1, 0) };
     case "mes_pasado":
@@ -513,6 +566,7 @@ export function parseCall(
   ) return null;
 
   const catalogs = input.catalogos;
+  const question = labelWords(input.conversacion.at(-1)!.texto);
   const period = Object.hasOwn(args, "periodo")
     ? resolvePeriod(args.periodo, input.fecha_local)
     : undefined;
@@ -534,6 +588,9 @@ export function parseCall(
       args.orden === "monto_desc" && args.tipo === "gasto" &&
       includes(catalogs.monedas, args.moneda),
     limite: () => integer(args.limite, 1, 20),
+    subcategorias: () =>
+      typeof args.subcategorias === "boolean" &&
+      args.agrupar_por === "categoria",
     dias: () => integer(args.dias, 1, 90),
     solo_tarjetas: () => typeof args.solo_tarjetas === "boolean",
     finalizados: () => typeof args.finalizados === "boolean",
@@ -544,10 +601,59 @@ export function parseCall(
   if (!Object.keys(args).every((key) => valid[key as keyof typeof valid]())) {
     return null;
   }
+  const expenseArgs = { ...args };
+  if (herramienta === "resumen_gastos") {
+    const count =
+      /\b(?:top |los |las )([a-z0-9]+) (?:comercios|categorias|cuentas)\b/
+        .exec(question)?.[1];
+    const number = count && (/^\d+$/.test(count) ? Number(count) : [
+      "un",
+      "dos",
+      "tres",
+      "cuatro",
+      "cinco",
+      "seis",
+      "siete",
+      "ocho",
+      "nueve",
+      "diez",
+      "once",
+      "doce",
+      "trece",
+      "catorce",
+      "quince",
+      "dieciseis",
+      "diecisiete",
+      "dieciocho",
+      "diecinueve",
+      "veinte",
+    ].indexOf(count === "una" || count === "uno" ? "un" : count) + 1);
+    const all =
+      /\b(?:todos|todas|todo)\b(?! (?:el|la) (?:mes|semana|ano|dia)\b)/
+        .test(question);
+    if (number && number > 0) {
+      expenseArgs.limite = Math.min(20, number);
+    } else if (all) expenseArgs.limite = 20;
+    else if (!/^y\b/.test(question)) delete expenseArgs.limite;
+    if (/\bsubcategorias?\b/.test(question)) {
+      expenseArgs.agrupar_por = "categoria";
+      expenseArgs.subcategorias = true;
+    }
+  }
+  const onlyToday = herramienta === "resumen_gastos" &&
+    /\bhoy\b/.test(question) &&
+    !/\b(?:ayer|anteayer|semana|mes|ano|compara\w*|versus|contra)\b/.test(
+      question,
+    );
   return {
     id_llamada: crypto.randomUUID(),
     herramienta,
-    argumentos: { ...args, ...(period && { periodo: period }) },
+    argumentos: {
+      ...expenseArgs,
+      ...(period && {
+        periodo: onlyToday ? resolvePeriod("hoy", input.fecha_local) : period,
+      }),
+    },
   };
 }
 
@@ -564,6 +670,7 @@ const balance = { id, nombre: label, moneda: currency };
 const shapes = {
   resumen_gastos: {
     totales: { moneda: currency, total: nonnegative },
+    total_periodo: { moneda: currency, total: nonnegative },
     filas: { id, nombre: label, color, moneda: currency, monto: nonnegative },
   },
   buscar_movimientos: {
@@ -665,9 +772,12 @@ export function parseResults(
     } else {
       for (const [key, shape] of Object.entries(shapes[call.herramienta])) {
         const rows = received.datos[key];
-        if (key === "disponible" && rows === undefined) continue;
+        if (
+          (key === "disponible" || key === "total_periodo") &&
+          rows === undefined
+        ) continue;
         const limit = key === "totales" || key === "patrimonio" ||
-            key === "disponible"
+            key === "disponible" || key === "total_periodo"
           ? 2
           : call.herramienta === "buscar_movimientos"
           ? Number(call.argumentos.limite)
@@ -675,6 +785,24 @@ export function parseResults(
         if (!Array.isArray(rows) || rows.length > limit) return null;
         const projected = rows.map((row) => projectRow(row, shape));
         if (projected.some((row) => row === null)) return null;
+        if (key === "filas" && call.argumentos.subcategorias === true) {
+          for (const [index, row] of rows.entries()) {
+            if (row.subcategorias === undefined) continue;
+            if (
+              !Array.isArray(row.subcategorias) ||
+              row.subcategorias.length > 100
+            ) return null;
+            const children = row.subcategorias.map((child: unknown) =>
+              projectRow(child, shape)
+            );
+            if (
+              children.some((child: Record<string, unknown> | null) =>
+                child === null || child.moneda !== row.moneda
+              )
+            ) return null;
+            projected[index]!.subcategorias = children;
+          }
+        }
         if (
           key === "disponible" &&
           (new Set(projected.map((row) => row?.moneda)).size !==
@@ -683,6 +811,23 @@ export function parseResults(
               projected.some((row) => row?.moneda !== call.argumentos.moneda)))
         ) return null;
         datos[key] = projected;
+      }
+      if (call.herramienta === "resumen_gastos") {
+        datos.agrupacion = call.argumentos.agrupar_por;
+        if (call.argumentos.limite !== undefined) {
+          datos.limite = call.argumentos.limite;
+        }
+      }
+      if (call.herramienta === "saldos") {
+        for (const key of ["cuentas", "tarjetas"]) {
+          const count = received.datos[`total_${key}`];
+          if (count === undefined || count === null) continue;
+          const length = (datos[key] as unknown[]).length;
+          if (!integer(count, length, length === 20 ? 10_000 : length)) {
+            return null;
+          }
+          datos[`total_${key}`] = count;
+        }
       }
       if (
         call.herramienta === "buscar_movimientos" &&

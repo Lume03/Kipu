@@ -38,6 +38,8 @@ sealed interface AssistantToolData {
         val agrupacion: String? = null,
         val sin_comercio: List<ExpenseTotal> = emptyList(),
         val rankingLimit: Int? = null,
+        val total_periodo: List<ExpenseTotal> = emptyList(),
+        val otros: List<ExpenseTotal> = emptyList(),
     ) : AssistantToolData
 
     @Serializable
@@ -49,6 +51,8 @@ sealed interface AssistantToolData {
         val tarjetas: List<CardBalance>,
         val patrimonio: List<CurrencyAmount>,
         val disponible: List<CurrencyAmount> = emptyList(),
+        val total_cuentas: Int? = null,
+        val total_tarjetas: Int? = null,
     ) : AssistantToolData
 
     @Serializable
@@ -99,6 +103,7 @@ data class Expense(
     val monto: AssistantMoney,
     val icon: String? = null,
     val avatar: AssistantAvatar? = null,
+    val subcategorias: List<Expense> = emptyList(),
 )
 
 @Serializable
@@ -118,6 +123,9 @@ data class AccountBalance(
     val nombre: String,
     val moneda: String,
     val saldo: AssistantMoney,
+    val tipo: String? = null,
+    val banco: String? = null,
+    val preset: String? = null,
 )
 
 @Serializable
@@ -127,6 +135,9 @@ data class CardBalance(
     val moneda: String,
     val disponible: AssistantMoney?,
     val deuda: AssistantMoney,
+    val tipo: String? = null,
+    val banco: String? = null,
+    val preset: String? = null,
 )
 
 @Serializable
@@ -194,8 +205,16 @@ internal data class ToolSnapshot(val id: String, val tool: String, val data: Ass
         val encoded = wireJson.encodeToJsonElement<AssistantToolData>(data) as JsonObject
         val fields = encoded - "type"
         val wire = when (data) {
-            is AssistantToolData.Expenses -> fields - "agrupacion" - "sin_comercio" - "rankingLimit" +
-                ("filas" to encoded.rowsWithoutDisplayFields("filas", "icon", "avatar"))
+            is AssistantToolData.Expenses -> fields - "agrupacion" - "sin_comercio" - "rankingLimit" - "otros" +
+                ("filas" to JsonArray((encoded.getValue("filas") as JsonArray).map { row ->
+                    val parent = row as JsonObject
+                    val children = parent.rowsWithoutDisplayFields("subcategorias", "icon", "avatar", "subcategorias")
+                    JsonObject((parent - "icon" - "avatar" - "subcategorias") +
+                        if (children.isEmpty()) emptyMap() else mapOf("subcategorias" to children))
+                }))
+            is AssistantToolData.Balances -> fields +
+                ("cuentas" to encoded.rowsWithoutDisplayFields("cuentas", "tipo", "banco", "preset")) +
+                ("tarjetas" to encoded.rowsWithoutDisplayFields("tarjetas", "tipo", "banco", "preset"))
             is AssistantToolData.Movements -> (if (data.orden == null) fields - "orden" else fields) +
                 ("movimientos" to encoded.rowsWithoutDisplayFields("movimientos", "avatar"))
             is AssistantToolData.Payments -> (if (data.solo_cuotas) fields else fields - "solo_cuotas") +

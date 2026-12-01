@@ -591,7 +591,7 @@ export function phoneticallyPlausible(spoken: string, canonical: string) {
 }
 
 // Optimal string alignment distance: counts one adjacent swap as one edit.
-function editDistance(a: string, b: string) {
+export function editDistance(a: string, b: string) {
   const d = Array.from(
     { length: a.length + 1 },
     (_, i) =>

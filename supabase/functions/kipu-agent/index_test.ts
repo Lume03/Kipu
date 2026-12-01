@@ -147,7 +147,7 @@ const round = (
   };
 };
 
-Deno.test("expense rankings use the requested grouping and summarize the first real entry", async () => {
+Deno.test("expense rankings use the requested grouping and summarize the selected entries", async () => {
   for (
     const [phrase, group, limit, summary] of [
       [
@@ -160,7 +160,7 @@ Deno.test("expense rankings use the requested grouping and summarize the first r
         "Top 3 comercios del mes",
         "comercio",
         3,
-        "Donde más gastas este mes es Tambo: S/ 45.20.",
+        "Tus 2 comercios con más gasto suman S/ 57.50.",
       ],
       [
         "¿En qué categoría gasto más este mes?",

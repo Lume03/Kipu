@@ -358,11 +358,15 @@ private fun ExpensesContent(data: AssistantToolData.Expenses) {
     val tones = rememberPastelTones()
     val masked = LocalBalanceMasked.current
     val category = data.agrupacion == "categoria" && data.rankingLimit == null
-    if (data.totales.isEmpty()) return EmptyRows()
-    data.totales.forEach { total ->
+    val totals = data.totales.filter { total -> data.filas.any { it.moneda == total.moneda } }
+    if (totals.isEmpty()) return EmptyRows()
+    totals.forEach { total ->
         val ranking = data.filas.filter { it.moneda == total.moneda }
-        val first = if (category) ranking.take(5) else ranking
-        val others = if (category) (total.total.minorUnits - first.sumOf { it.monto.minorUnits }).coerceAtLeast(0) else 0
+        val first = if (category && data.total_periodo.isEmpty()) ranking.take(5) else ranking
+        val others = data.otros.firstOrNull { it.moneda == total.moneda }?.total?.minorUnits
+            ?: if (category && data.total_periodo.isEmpty()) {
+                (total.total.minorUnits - first.sumOf { it.monto.minorUnits }).coerceAtLeast(0)
+            } else 0L
         val rows = first.mapIndexed { index, row ->
             row to (row.color?.let(::parseHexColor) ?: tones.at(index).fill)
         }
@@ -401,7 +405,6 @@ private fun ExpensesContent(data: AssistantToolData.Expenses) {
         if (others > 0) ExpenseLine(
             stringResource(R.string.assistant_card_other_categories), others, total.moneda, null, otherColor, totalMinor,
         )
-        if (rows.isEmpty() && others == 0L) EmptyRows()
         data.sin_comercio.firstOrNull { it.moneda == total.moneda }?.let {
             Muted(stringResource(R.string.assistant_card_unidentified_merchant, plainAmount(it.total.minorUnits, it.moneda)))
         }

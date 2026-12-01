@@ -723,9 +723,9 @@ class QuickMovementViewModel @Inject constructor(
                     selectedCategoryId = it.categoryId,
                     selectedMerchantId = it.merchantId,
                     merchantProvisionalText = it.merchantProvisionalText,
-                    merchantName = it.merchantProvisionalText.orEmpty(),
+                    merchantName = (movement.merchantName ?: it.merchantProvisionalText).orEmpty(),
                     note = it.note,
-                    isMoreDetailsExpanded = it.note.isNotBlank() || it.merchantProvisionalText != null,
+                    isMoreDetailsExpanded = it.note.isNotBlank() || it.merchantId != null || it.merchantProvisionalText != null,
                 )
             }
         }

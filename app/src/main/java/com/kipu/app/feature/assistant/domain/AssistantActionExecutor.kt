@@ -36,6 +36,7 @@ import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.domain.LocalActionExtractor
 import com.kipu.app.feature.movements.domain.LocalIntent
 import com.kipu.app.feature.movements.domain.LocalIntentClassifier
+import com.kipu.app.feature.movements.domain.MovementDraft
 import com.kipu.app.feature.movements.domain.MovementDraftContext
 import com.kipu.app.feature.movements.domain.DraftCategory
 import com.kipu.app.feature.movements.domain.DraftField
@@ -135,6 +136,9 @@ class AssistantActionExecutor @Inject constructor(
                         suggestion.copy(
                             categoria = context.categories.firstOrNull { it.id == movement.categoryId }?.name,
                             cuenta = context.accounts.firstOrNull { it.id == movement.accountId }?.name,
+                            comercio = context.merchantCatalog.firstOrNull { it.id.value == movement.merchantId }?.name
+                                ?: movement.merchantProvisionalText,
+                            comercio_sugerido = movement.merchantSuggestion?.name,
                             nota = movement.note.ifBlank { null }, fecha = movement.date.toString(),
                         )
                     }), draft.drafts.map { it.categoryId },
@@ -360,7 +364,8 @@ class AssistantActionExecutor @Inject constructor(
                     else {
                         val context = drafts.loadContext(owner)
                         val isCard = context.accounts.any { it.id == draft.accountId && it.isCredit }
-                        draftRoute(owner, PrefilledMovementDraft(draft, isCard), expense = true)
+                        val merchantName = context.merchantCatalog.firstOrNull { it.id.value == draft.merchantId }?.name
+                        draftRoute(owner, PrefilledMovementDraft(draft, isCard, merchantName), expense = true)
                     }
                 }
                 else -> reject(AssistantActionError.INCOMPLETE)
@@ -398,13 +403,29 @@ class AssistantActionExecutor @Inject constructor(
         preparedContext: MovementDraftContext? = null,
     ): ActionProposal? {
         val context = preparedContext ?: creationContext(owner, action.kind)
-        val currency = parser.explicitCurrency(phrase) ?: Currency.PEN
+        val currency = parser.explicitCurrency(phrase, context.takeIf { action.kind == CreationKind.MOVEMENTS }) ?: Currency.PEN
         val accounts = context.accounts.filter { it.currency == currency }
         if (action.kind == CreationKind.MOVEMENTS) {
             val suggestions = action.payload.movimientos.orEmpty()
+            val local = if (suggestions.size == 1) {
+                val type = if (suggestions.single().tipo == "ingreso") MovementType.INCOME else MovementType.EXPENSE
+                parser.parse(phrase, context.copy(accounts = accounts.filter { it.accepts(type) }))
+                    .singleOrNull()?.let {
+                        MovementDraft(
+                            type = type,
+                            date = it.date,
+                            accountId = it.accountId,
+                            accountAlternatives = it.accountAlternatives,
+                            merchantId = it.merchantId.takeIf { type == MovementType.EXPENSE },
+                            merchantProvisionalText = it.merchantProvisionalText.takeIf { type == MovementType.EXPENSE },
+                            typeIdentified = false,
+                            currency = currency,
+                        )
+                    }
+            } else null
             val inferred = interpretation.mergeMovementSuggestions(
                 phrase, parser.joinSpokenNumbers(phrase), context, accounts, currency,
-                emptyList(), suggestions, keepIncomplete = true,
+                listOfNotNull(local), suggestions, keepIncomplete = true,
             )
             val pinned = action.preview?.movementCategoryIds
             if (pinned != null && pinned.size != inferred.size) changed()

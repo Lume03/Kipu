@@ -2,14 +2,16 @@ package com.kipu.app.feature.assistant.domain
 
 import com.kipu.app.core.finance.domain.CreditCalculations
 import com.kipu.app.core.finance.domain.model.Money
+import com.kipu.app.core.finance.domain.model.UserId
+import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.feature.accounts.domain.usecase.ObserveFinancialDashboard
 import com.kipu.app.feature.accounts.domain.usecase.availableMoneyByCurrency
 import com.kipu.app.feature.analytics.data.AnalyticsRepository
 import com.kipu.app.feature.analytics.domain.AnalyticsCalculator
+import com.kipu.app.feature.analytics.domain.AnalyticsFilterOptions
 import com.kipu.app.feature.analytics.domain.AnalyticsFilters
 import com.kipu.app.feature.analytics.domain.AnalyticsPeriod
-import com.kipu.app.feature.analytics.domain.AnalyticsFilterOptions
 import com.kipu.app.feature.analytics.domain.MerchantVisual
 import com.kipu.app.feature.analytics.domain.OperatingExpenseClassification
 import com.kipu.app.feature.assistant.data.*
@@ -21,6 +23,7 @@ import com.kipu.app.feature.capture.domain.ExpectedPaymentStatus
 import com.kipu.app.feature.capture.domain.ExpectedPaymentStore
 import com.kipu.app.feature.categories.domain.CategoriesRepository
 import com.kipu.app.feature.categories.domain.MerchantAliasRules
+import com.kipu.app.feature.categories.domain.model.InitialCategoryCatalog
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.domain.model.DueOrigin
@@ -45,6 +48,8 @@ import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+
+private val systemCategories = InitialCategoryCatalog.allEntries.associateBy { it.id }
 
 class AssistantToolExecutor @Inject constructor(
     private val analytics: AnalyticsRepository,
@@ -97,18 +102,37 @@ class AssistantToolExecutor @Inject constructor(
             "comercio" -> options.merchants
             else -> options.accounts + options.cards
         }.associateBy { it.id }
+        val parents = if (args.agrupar_por == "categoria" && args.subcategorias) {
+            catalog.observeCategories(UserId(owner)).first().mapNotNull {
+                it.parentId?.let { parent -> it.id.value to parent.value }
+            }.toMap()
+        } else emptyMap()
         val rows = analytics.observe(owner, period).first().filter {
             (args.moneda == null || it.currency == args.moneda) &&
-                (args.categoria_id == null || it.categoryId == args.categoria_id) &&
+                (args.categoria_id == null || it.categoryId == args.categoria_id ||
+                    parents[it.categoryId] == args.categoria_id) &&
                 (args.comercio_id == null || it.merchantId == args.comercio_id) &&
                 (args.cuenta_id == null || args.cuenta_id == (it.cardId ?: it.accountId))
         }
-        val totals = rows.groupBy { it.currency }.map { (currency, items) ->
-            ExpenseTotal(currency, items.sumOf { netExpense(it.amountMinor, it.refundedMinor) }.minor())
+        fun expense(id: String?, currency: String, amount: Long): Expense {
+            val option = labels[id]
+            val system = if (args.agrupar_por == "categoria") systemCategories[id] else null
+            return Expense(
+                id?.takeIf(::validAgentId) ?: "sin_asignar",
+                safeAgentLabel(option?.name ?: system?.name, "Sin asignar"),
+                option?.color?.takeIf { it.matches(Regex("#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?")) } ?: system?.color,
+                currency, amount.minor(), option?.icon?.takeIf(String::isNotBlank) ?: system?.iconKey,
+                option?.merchant?.avatar(),
+            )
+        }
+        val order = compareByDescending<Expense> { it.monto.minorUnits }.thenBy { it.nombre }.thenBy { it.id }
+        val totals = rows.groupBy { it.currency }.mapNotNull { (currency, items) ->
+            val amount = items.sumOf { netExpense(it.amountMinor, it.refundedMinor) }
+            if (amount > 0) ExpenseTotal(currency, amount.minor()) else null
         }
         val grouped = rows.groupBy {
             val id = when (args.agrupar_por) {
-                "categoria" -> it.categoryId
+                "categoria" -> parents[it.categoryId] ?: it.categoryId
                 "comercio" -> it.merchantId
                 else -> it.cardId ?: it.accountId
             }
@@ -117,24 +141,31 @@ class AssistantToolExecutor @Inject constructor(
             val (currency, id) = key
             val amount = items.sumOf { netExpense(it.amountMinor, it.refundedMinor) }
             if (amount == 0L) return@mapNotNull null
-            val option = labels[id]
-            Expense(
-                id?.takeIf(::validAgentId) ?: "sin_asignar",
-                safeAgentLabel(option?.name, "Sin asignar"),
-                option?.color?.takeIf { it.matches(Regex("#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?")) },
-                currency, amount.minor(), option?.icon,
-                option?.merchant?.avatar(),
-            )
-        }.sortedWith(compareByDescending<Expense> { it.monto.minorUnits }.thenBy { it.nombre }.thenBy { it.id })
+            val children = items.filter { parents.containsKey(it.categoryId) }
+                .groupBy { it.categoryId }.mapNotNull { (childId, entries) ->
+                    val childAmount = entries.sumOf { netExpense(it.amountMinor, it.refundedMinor) }
+                    if (childAmount > 0) expense(childId, currency, childAmount) else null
+                }.sortedWith(order)
+            expense(id, currency, amount).copy(subcategorias = children)
+        }.sortedWith(order)
         val missingMerchants = if (args.agrupar_por == "comercio") grouped.filter { it.avatar == null }
             .groupBy { it.moneda }.map { (currency, entries) ->
                 ExpenseTotal(currency, entries.sumOf { it.monto.minorUnits }.minor())
             } else emptyList()
         val ranked = if (args.agrupar_por == "comercio") grouped.filter { it.avatar != null } else grouped
-        val rowsForCard = if (args.agrupar_por == "categoria" && args.limite == null && totals.size > 1) {
-            ranked.groupBy { it.moneda }.values.flatMap { it.take(20 / totals.size) }
-        } else ranked.take(args.limite ?: 20)
-        return AssistantToolData.Expenses(totals, rowsForCard, args.agrupar_por, missingMerchants, args.limite)
+        val rowsForCard = ranked.take(args.limite ?: 6)
+        val othersByCurrency = if (args.limite == null) ranked.drop(rowsForCard.size).groupBy { it.moneda }
+            else emptyMap()
+        val others = othersByCurrency.map { (currency, entries) ->
+            ExpenseTotal(currency, entries.sumOf { it.monto.minorUnits }.minor())
+        }
+        val displayed = rowsForCard.groupBy { it.moneda }.map { (currency, entries) ->
+            ExpenseTotal(currency, (entries.sumOf { it.monto.minorUnits } +
+                (others.firstOrNull { it.moneda == currency }?.total?.minorUnits ?: 0L)).minor())
+        }
+        return AssistantToolData.Expenses(
+            displayed, rowsForCard, args.agrupar_por, missingMerchants, args.limite, totals, others,
+        )
     }
 
     private suspend fun search(owner: String, args: ToolArguments, zone: ZoneId): AssistantToolData.Movements {
@@ -171,22 +202,36 @@ class AssistantToolExecutor @Inject constructor(
         fun Money.matches() = currency == null || this.currency.name == currency
         val current = dashboard().first()
         val ownedAccounts = current.liquidAccounts.filter { it.account.userId.value == owner }
-        val accounts = ownedAccounts.filter {
-            !it.account.isArchived && it.account.linkedAccountId == null &&
+        val accountRows = ownedAccounts.filter {
+            !it.account.isArchived &&
                 it.balance.matches() && validAgentId(it.account.id.value) && !args.solo_tarjetas &&
                 (args.cuenta_id == null || it.account.id.value == args.cuenta_id)
-        }.take(20).map {
-            AccountBalance(it.account.id.value, safeAgentLabel(it.account.alias, "Cuenta"), it.balance.currency.name, it.balance.minor())
         }
-        val cards = current.creditCards.filter {
+        val accounts = accountRows.take(20).map {
+            val account = it.account
+            val debit = it.linkedDebitCards.firstOrNull { card -> !card.isArchived }
+            val type = when (account.type) {
+                AccountType.CASH -> "efectivo"
+                AccountType.BANK -> "banco"
+                AccountType.SAVINGS -> "ahorro"
+                AccountType.DIGITAL_WALLET -> "billetera"
+                AccountType.CREDIT_LIABILITY -> "tarjeta_credito"
+                AccountType.TRANSPORT_CARD -> "transporte"
+            }
+            AccountBalance(account.id.value, safeAgentLabel(account.alias, "Cuenta"),
+                it.balance.currency.name, it.balance.minor(), type,
+                debit?.issuer ?: account.preset?.defaultName, account.preset?.name)
+        }
+        val cardRows = current.creditCards.filter {
             it.card.userId.value == owner && !it.card.isArchived && it.debt.matches() && validAgentId(it.card.id.value) &&
                 (args.cuenta_id == null || it.card.id.value == args.cuenta_id)
-        }.take(20).map {
+        }
+        val cards = cardRows.take(20).map {
             CardBalance(it.card.id.value, safeAgentLabel(it.card.label(), "Tarjeta"), it.debt.currency.name,
-                it.availableCredit.minor(), it.debt.minor())
+                it.availableCredit.minor(), it.debt.minor(), "tarjeta_credito", it.card.issuer, it.card.preset?.name)
         }
         if (args.cuenta_id != null || args.solo_tarjetas) {
-            return AssistantToolData.Balances(accounts, cards, emptyList())
+            return AssistantToolData.Balances(accounts, cards, emptyList(), total_tarjetas = cardRows.size)
         }
         val summary = worth(owner).first() as? NetWorthSummary.Available
         val netWorth = summary?.byCurrency.orEmpty().filter { it.netWorth.matches() }
@@ -194,7 +239,7 @@ class AssistantToolExecutor @Inject constructor(
         val available = availableMoneyByCurrency(ownedAccounts)
             .filterKeys { currency == null || it.name == currency }
             .map { (unit, amount) -> CurrencyAmount(unit.name, amount.minor()) }
-        return AssistantToolData.Balances(accounts, cards, netWorth, available)
+        return AssistantToolData.Balances(accounts, cards, netWorth, available, accountRows.size, cardRows.size)
     }
 
     private suspend fun payments(owner: String, today: LocalDate, args: ToolArguments): AssistantToolData.Payments {

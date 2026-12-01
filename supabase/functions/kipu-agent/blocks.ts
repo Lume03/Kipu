@@ -8,6 +8,7 @@ import {
 import {
   actionInput,
   availableMoneyQuestion,
+  balanceInventory,
   expectedPaymentQuestion,
   expenseRanking,
   id,
@@ -346,7 +347,45 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
   const ranking = expenseRanking(input);
   if (
     result.herramienta === "resumen_gastos" &&
-    ranking?.name === "resumen_gastos"
+    typeof result.datos.limite === "number"
+  ) {
+    const group = result.datos.agrupacion;
+    const labels = group === "categoria"
+      ? ["categoría", "categorías"]
+      : group === "cuenta"
+      ? ["cuenta", "cuentas"]
+      : ["comercio", "comercios"];
+    const rows = withRows(result, "filas").filter((row) =>
+      Number(row.monto) > 0 &&
+      (group !== "comercio" || row.id !== "sin_asignar")
+    );
+    if (!rows.length) {
+      return `No encontré gastos por ${labels[0]} en el periodo consultado.`;
+    }
+    const totals = new Map<
+      string,
+      { moneda: string; total: number; count: number }
+    >();
+    for (const row of rows.slice(0, result.datos.limite)) {
+      const moneda = String(row.moneda);
+      const total = totals.get(moneda) ?? { moneda, total: 0, count: 0 };
+      total.total += Math.round(Number(row.monto) * 100);
+      total.count++;
+      totals.set(moneda, total);
+    }
+    const femenino = group !== "comercio";
+    return [...totals.values()].map(({ moneda, total, count }) => {
+      const [figure] = amounts([{ moneda, total: total / 100 }], "total");
+      if (count === 1) return `Tu ${labels[0]} con más gasto suma ${figure}.`;
+      return `Tus ${count} ${labels[1]} con más gasto suman ${figure}.`;
+    }).join(" ");
+  }
+  if (
+    result.herramienta === "resumen_gastos" &&
+    ranking?.name === "resumen_gastos" &&
+    !/^\b(?:(?:dame|muestrame) el )?top\b/.test(
+      labelWords(input.conversacion.at(-1)!.texto),
+    )
   ) {
     const merchant = ranking.args.agrupar_por === "comercio";
     const [first] = withRows(result, "filas")
@@ -365,6 +404,7 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
       esta_semana: "esta semana",
       este_anio: "este año",
       ultimos_30_dias: "en los últimos 30 días",
+      hoy: "hoy",
     })[ranking.args.periodo];
     const amount = amounts([first], "monto")[0];
     return merchant
@@ -383,6 +423,26 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
       : "No encontré gastos en el periodo consultado.";
   }
   if (result.herramienta === "saldos") {
+    const inventory = balanceInventory(input.conversacion.at(-1)!.texto);
+    if (inventory) {
+      const count = result.datos[`total_${inventory}`] ??
+        withRows(result, inventory).length;
+      const singular = inventory === "cuentas"
+        ? "cuenta"
+        : "tarjeta de crédito";
+      const plural = inventory === "cuentas"
+        ? "cuentas"
+        : "tarjetas de crédito";
+      const label = count === 1 ? singular : plural;
+      const totals = inventory === "cuentas"
+        ? amounts(withRows(result, "disponible"), "monto")
+        : [];
+      return `Tienes ${count} ${label}.${
+        totals.length
+          ? ` Tu dinero disponible es de ${currencyList.format(totals)}.`
+          : ""
+      }`;
+    }
     const filter = namedBalanceQuestion(input);
     if (filter?.cuenta_id) {
       const card = withRows(result, "tarjetas").find((row) =>
@@ -463,12 +523,6 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
       ? currencyList.format(values)
       : values[0];
     return `${prefix} ${figure}.`;
-  }
-  if (result.herramienta === "saldos") {
-    const [balance] = amounts(withRows(result, "cuentas"), "saldo");
-    if (balance) return `El saldo de la primera cuenta es de ${balance}.`;
-    const [debt] = amounts(withRows(result, "tarjetas"), "deuda");
-    if (debt) return `La deuda de la primera tarjeta es de ${debt}.`;
   }
   return "La consulta no devolvió cifras para mostrar.";
 }
@@ -677,7 +731,15 @@ export function responseBlocks(
   const primary = cashResult ?? cardResults.values().next().value;
   if (primary) {
     const texto = summary(primary, Boolean(cashResult), input);
-    const blocks = output.filter(({ tipo }) => tipo !== "texto");
+    const blocks = output.filter((block) => {
+      if (block.tipo === "texto") return false;
+      if (block.tipo !== "resumen_gastos") return true;
+      const result = results.find(({ id_llamada }) =>
+        id_llamada === block.id_llamada
+      );
+      return !result || !Array.isArray(result.datos.total_periodo) ||
+        withRows(result, "filas").length > 0;
+    });
     if (!cardResults.size) return [{ tipo: "texto", texto }, ...blocks];
 
     const options = blocks.flatMap(({ tipo, opciones }) =>

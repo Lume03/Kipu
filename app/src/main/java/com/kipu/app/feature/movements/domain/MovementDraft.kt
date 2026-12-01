@@ -100,7 +100,11 @@ data class MovementDraft(
             .firstOrNull { status(it) != DraftStatus.OK }
 }
 
-internal data class PrefilledMovementDraft(val draft: MovementDraft, val isCard: Boolean) :
+internal data class PrefilledMovementDraft(
+    val draft: MovementDraft,
+    val isCard: Boolean,
+    val merchantName: String? = null,
+) :
     com.kipu.app.core.navigation.ActionDraft
 
 data class MovementDraftContext(
@@ -108,6 +112,7 @@ data class MovementDraftContext(
     val categories: List<DraftCategory>,
     val accounts: List<DraftAccount>,
     val merchantCatalog: List<MerchantCatalogEntry> = emptyList(),
+    val merchantAliases: List<String> = emptyList(),
     val resolveMerchant: (String, MovementType) -> DraftMerchant? = { _, _ -> null },
 )
 
