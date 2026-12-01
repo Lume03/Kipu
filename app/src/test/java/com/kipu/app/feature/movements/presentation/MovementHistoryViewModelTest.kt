@@ -321,10 +321,12 @@ class MovementHistoryViewModelTest {
         assertEquals("farmacia", viewModel.uiState.value.searchQuery)
         assertEquals(setOf("acc-test-1"), viewModel.uiState.value.selectedAccountIds)
         assertEquals(setOf("cat-test-2"), viewModel.uiState.value.selectedCategoryIds)
+        assertEquals("PEN", viewModel.uiState.value.appliedFilters.currency)
         assertTrue(viewModel.uiState.value.hasActiveAdvancedFilters)
         assertEquals(fromInclusive, repository.queries.last().fromInclusive)
         assertEquals(toExclusive, repository.queries.last().toExclusive)
-        assertEquals("PEN", repository.queries.last().advancedCriteria?.currency)
+        // Sin entitlement, el fixture es Free: el estado recibe PEN, pero el fallback Premium la omite.
+        assertEquals(null, repository.queries.last().advancedCriteria?.currency)
     }
 
     @Test
