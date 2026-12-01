@@ -194,6 +194,7 @@ dependencies {
 
     // Platform Services
     // Bundled Latin model: receipt OCR works offline, including the first import.
+    implementation(libs.mlkit.barcode.scanning)
     implementation(libs.mlkit.text.recognition)
     implementation(libs.androidx.exifinterface)
     // L-12: com.tom-roush:pdfbox-android:2.0.27.0 (ultima version disponible en Maven Central)

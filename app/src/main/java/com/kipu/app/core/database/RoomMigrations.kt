@@ -1679,6 +1679,21 @@ val MIGRATION_45_46 = object : Migration(45, 46) {
     }
 }
 
+val MIGRATION_47_48 = object : Migration(47, 48) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS movement_receipt_keys (
+                owner_id TEXT NOT NULL,
+                transaction_id TEXT NOT NULL,
+                receipt_key TEXT NOT NULL,
+                PRIMARY KEY (owner_id, transaction_id),
+                FOREIGN KEY (owner_id, transaction_id) REFERENCES transactions(user_id, id) ON DELETE CASCADE
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_movement_receipt_keys_owner_id_receipt_key ON movement_receipt_keys (owner_id, receipt_key)")
+    }
+}
+
 val MIGRATION_46_47 = object : Migration(46, 47) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE assistant_message ADD COLUMN registeredMovementId TEXT")

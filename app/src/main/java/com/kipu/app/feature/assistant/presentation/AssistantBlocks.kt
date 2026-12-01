@@ -281,6 +281,7 @@ internal fun AssistantBlockView(
     onSuggestion: (String) -> Unit,
     onConfirm: () -> Unit,
     onEdit: () -> Unit,
+    onSplit: () -> Unit = {},
     canAnswer: Boolean = false,
     onProposalAnswer: (String) -> Unit = {},
     budgetActions: @Composable (AssistantInsightBudget) -> Unit,
@@ -290,7 +291,7 @@ internal fun AssistantBlockView(
         is AssistantBlock.Card -> DataCard(block, enabled, onOpenRoute, budgetActions)
         is AssistantBlock.Proposal -> ProposalCard(
             block, proposalState ?: AssistantProposalState.Idle, phrase, enabled, onConfirm, onEdit,
-            onOpenRoute, canAnswer, onProposalAnswer,
+            onOpenRoute, canAnswer, onProposalAnswer, onSplit,
         )
         is AssistantBlock.Help -> HelpCard(block, enabled, onOpenRoute)
         is AssistantBlock.Suggestions -> SuggestionChips(block.options.map { it to it }, enabled, onSuggestion)
@@ -349,6 +350,7 @@ internal fun RowName(text: String, modifier: Modifier = Modifier) {
 
 @StringRes
 private fun CardKind.defaultTitle(): Int = when (this) {
+    CardKind.PRODUCTS -> R.string.assistant_card_products
     CardKind.EXPENSES -> R.string.assistant_card_expenses
     CardKind.BALANCES -> R.string.assistant_card_balances
     CardKind.MOVEMENTS -> R.string.assistant_card_movements
@@ -374,6 +376,7 @@ private fun DataCard(
     BlockSurface {
         Overline(card.title ?: stringResource(card.kind.defaultTitle()))
         when (val data = card.data) {
+            is AssistantToolData.Products -> ProductsContent(data)
             is AssistantToolData.Expenses -> ExpensesContent(data)
             is AssistantToolData.Balances -> BalancesContent(data)
             is AssistantToolData.Movements -> MovementsContent(data)
@@ -393,6 +396,36 @@ private fun DataCard(
             }
             HorizontalDivider(color = rememberCalmEmeraldColors().borderSubtle)
             RouteLink(label, enabled, { onOpenRoute(route) }, Modifier.align(Alignment.CenterHorizontally))
+        }
+    }
+}
+
+@Composable
+private fun ProductsContent(data: AssistantToolData.Products) {
+    if (data.totales.isEmpty()) return
+    val colors = rememberCalmEmeraldColors()
+    data.totales.forEach { total ->
+        Amount(total.total.minorUnits, total.moneda, style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold)
+        for ((title, rows) in listOf(R.string.assistant_card_products to data.productos,
+            R.string.assistant_product_merchants to data.comercios)) {
+            Overline(stringResource(title))
+            rows.filter { it.moneda == total.moneda }.forEachIndexed { index, row ->
+                val tone = categoryTone(null, index)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    ChatAvatar(row.avatar, Icons.AutoMirrored.Rounded.ReceiptLong, tone.tile, tone.ink)
+                    Column(Modifier.weight(1f)) {
+                        Text(row.nombre, style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
+                            fontWeight = FontWeight.SemiBold)
+                        Muted(stringResource(R.string.assistant_product_prices,
+                            row.cantidad.toBigDecimal().stripTrailingZeros().toPlainString(),
+                            plainAmount(row.promedio.minorUnits, row.moneda),
+                            plainAmount(row.minimo.minorUnits, row.moneda)))
+                    }
+                    Amount(row.total.minorUnits, row.moneda)
+                }
+            }
         }
     }
 }
@@ -1262,6 +1295,7 @@ private fun ProposalCard(
     onOpenRoute: (String) -> Unit,
     canAnswer: Boolean,
     onAnswer: (String) -> Unit,
+    onSplit: () -> Unit,
 ) {
     val creation = proposal.action as? AssistantAction.Creation
     val question = creation?.preview?.guidance?.question
@@ -1323,10 +1357,19 @@ private fun ProposalCard(
             }
         }
         val receipt = creation?.receipt
+        if (creation?.preview?.duplicateReceipt == true) {
+            Muted(stringResource(R.string.assistant_receipt_duplicate))
+        }
         if (receipt != null && receipt.items.isNotEmpty()) {
             MovementLineItemsTable(receipt.items, receipt.moneda.name, initiallyExpanded = true)
         } else if (view.receiptLines.isNotEmpty()) {
             ReceiptItems(view.receiptLines, view.currency)
+        }
+        if (creation?.preview?.canSplitReceipt == true &&
+            (state == AssistantProposalState.Idle || state is AssistantProposalState.Failed)) {
+            TextButton(onClick = onSplit, enabled = enabled) {
+                Text(stringResource(R.string.assistant_receipt_split))
+            }
         }
         when (state) {
             is AssistantProposalState.Registered -> RouteLink(

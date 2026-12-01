@@ -1,4 +1,9 @@
-import { parseRequest, parseResults, resolvePeriod } from "./contract.ts";
+import {
+  parseCall,
+  parseRequest,
+  parseResults,
+  resolvePeriod,
+} from "./contract.ts";
 import { appHelpArticles, helpArticles, loadHelp } from "./help.ts";
 import { createKipuAgentHandler } from "./index.ts";
 import { allowedRoute } from "./routes.ts";
@@ -279,6 +284,98 @@ const receiptImage = {
   mime: "image/jpeg",
   base64: btoa("\xff\xd8\xff" + "0".repeat(9)),
 };
+
+Deno.test("product questions route before Gemini and reject invalid arguments", async () => {
+  for (
+    const [phrase, modo, producto] of [
+      ["¿Cuatno gatsó en gaseosas?", "gasto", "gaseosas"],
+      ["¿Dónde compor más barat la leche?", "precio", "leche"],
+      ["¿Qué compro más en Tambo?", "comercio", "tambo"],
+    ]
+  ) {
+    const agent = mock([]);
+    const { status, body } = await agent.post(phrase);
+    equals(status, 200);
+    const requested = body.llamadas[0];
+    equals(requested.herramienta, "productos");
+    equals(requested.argumentos, { texto: producto, modo });
+    equals(agent.requests.length, 0);
+    const input = parseRequest({
+      ...base,
+      conversacion: [{ rol: "usuario", texto: phrase }],
+    });
+    assert(input);
+    equals(
+      parseCall(
+        "productos",
+        { texto: producto, modo: "incorrecto" },
+        input.input,
+      ),
+      null,
+    );
+  }
+});
+
+Deno.test("SUNAT QR establishes amount, date, PEN and receipt key despite OCR disagreement", async () => {
+  const qr = {
+    ruc: "20131312955",
+    tipo: "03",
+    serie: "B001",
+    numero: "123",
+    igv: "3.82",
+    total: "25.00",
+    fecha: "2026-11-29",
+  };
+  const agent = mock([[{
+    text: JSON.stringify({
+      legible: true,
+      comercio: "Plaza Vea",
+      fecha: "2030-01-01",
+      moneda: "USD",
+      total: 99,
+      items: [{
+        descripcion: "Leche",
+        cantidad: 1,
+        importe: 24,
+        categoria: "Comida",
+      }],
+      medio_pago: "efectivo",
+      categoria: "Comida",
+    }),
+  }]]);
+  for (
+    const invalid of [
+      { ...qr, total: "2.00" },
+      { ...qr, ruc: "20131312956" },
+      { ...qr, fecha: "2026-02-30" },
+      { ...qr, tipo: "01" },
+      { ...qr, comprador: "22222222" },
+    ]
+  ) {
+    const result = await agent.post("Boleta adjunta", {
+      imagen: { ...receiptImage, qr: invalid },
+    });
+    equals(result.status, 400);
+  }
+  equals(agent.requests.length, 0);
+  const { status, body } = await agent.post("Boleta adjunta", {
+    imagen: { ...receiptImage, qr },
+  });
+  equals(status, 200);
+  const draft = body.bloques.find((block: Part) =>
+    block.tipo === "propuesta_accion"
+  );
+  equals(draft.movimientos[0].monto, 25);
+  equals(draft.movimientos[0].fecha, qr.fecha);
+  equals(draft.boleta.moneda, "PEN");
+  equals(draft.boleta.comprobante, "20131312955/B001-123");
+  equals(draft.boleta.categorias_items, ["comida"]);
+  assert(
+    body.bloques.some((block: Part) =>
+      String(block.texto).includes("total del QR")
+    ),
+  );
+});
 
 Deno.test("a mismatched receipt uses its printed total and charges one monthly unit", async () => {
   const agent = mock([[{

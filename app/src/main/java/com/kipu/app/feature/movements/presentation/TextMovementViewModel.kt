@@ -59,6 +59,7 @@ enum class TextMovementError { UNRECOGNIZED, LOAD_FAILED, SAVE_FAILED }
 
 internal data class TextMovementState(
     val assistantProposalId: String? = null,
+    val receiptSplit: Boolean = false,
     val phrase: String = "",
     val captureSource: MovementSource = MovementSource.TEXT,
     val drafts: List<MovementDraft> = emptyList(),
@@ -272,7 +273,8 @@ class TextMovementViewModel @Inject constructor(
         interpreting?.cancel()
         discovering?.cancel()
         reviewOwner = user
-        _state.value = TextMovementState(phrase = batch.phrase, drafts = batch.drafts, assistantProposalId = batch.proposalId)
+        _state.value = TextMovementState(phrase = batch.phrase, drafts = batch.drafts,
+            assistantProposalId = batch.proposalId, receiptSplit = batch.receiptSplit)
         interpreting = viewModelScope.launch {
             try {
                 val context = store.loadContext(user)
@@ -708,6 +710,15 @@ class TextMovementViewModel @Inject constructor(
 
     fun selectAccount(index: Int, accountId: String) {
         val account = _state.value.context?.accounts?.firstOrNull { it.id == accountId } ?: return
+        if (_state.value.receiptSplit) {
+            _state.update { current ->
+                if (current.busy || current.drafts.any { it.currency != account.currency }) current
+                else current.copy(drafts = current.drafts.map {
+                    it.copy(accountId = account.id, accountAlternatives = emptyList())
+                }, possibleDuplicate = false, error = null)
+            }
+            return
+        }
         updateDraft(index) { draft ->
             if (account.isCredit && draft.type != MovementType.EXPENSE) return@updateDraft draft
             draft.copy(accountId = account.id, currency = account.currency, accountAlternatives = emptyList())

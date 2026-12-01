@@ -234,7 +234,7 @@ class TextMovementStore @Inject constructor(
         }
         if (assistantProposalId != null || drafts.any { it.lineItems.isNotEmpty() }) {
             val store = checkNotNull(lineItems)
-            return store.register(owner, assistantProposalId, emptyList(), register) { ids ->
+            return store.register(owner, assistantProposalId, emptyList(), register, drafts.map { it.receiptKey }) { ids ->
                 ids.zip(drafts) { id, draft -> id to draft.lineItems }
             }
         }

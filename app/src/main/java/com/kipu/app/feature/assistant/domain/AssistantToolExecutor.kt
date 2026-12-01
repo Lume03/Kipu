@@ -64,6 +64,7 @@ class AssistantToolExecutor @Inject constructor(
     private val budgets: BudgetRepository,
     private val consumption: GetBudgetConsumption,
     private val catalog: CategoriesRepository,
+    private val database: com.kipu.app.core.database.KipuDatabase,
 ) {
     private val insights = AssistantInsightQueries(analytics, catalog, budgets, recurrences)
 
@@ -73,6 +74,7 @@ class AssistantToolExecutor @Inject constructor(
             withTimeoutOrNull(5_000) {
                 when (call.herramienta) {
                     "resumen_gastos" -> expenses(owner, arguments, zone)
+                    "productos" -> products(owner, arguments)
                     "buscar_movimientos" -> search(owner, arguments, zone)
                     "saldos" -> balances(owner, arguments)
                     "proximos_pagos" -> payments(owner, today, arguments)
@@ -174,6 +176,20 @@ class AssistantToolExecutor @Inject constructor(
         return AssistantToolData.Expenses(
             displayed, rowsForCard, args.agrupar_por, missingMerchants, args.limite, totals, others,
         )
+    }
+
+    private suspend fun products(owner: String, args: ToolArguments): AssistantToolData.Products {
+        val transactions = movements.observeTransactions(owner).first().filter { item ->
+            val tx = item.transaction
+            OperatingExpenseClassification.includes(tx.type.name, tx.status.name, tx.syncStatus.name, tx.operationKind, tx.legacyKind)
+        }.associateBy { it.transaction.id }
+        val rows = database.movementLineItemDao().listOwnerItems(owner).mapNotNull { row ->
+            val parent = transactions[row.transactionId] ?: return@mapNotNull null
+            if (row.amountMinor <= 0) return@mapNotNull null
+            val merchant = parent.merchantName ?: parent.transaction.merchantProvisionalText ?: "Sin comercio identificado"
+            ProductPurchase(row.description, merchant, row.currency, row.quantity, row.amountMinor, parent.avatar())
+        }
+        return productReport(rows, requireNotNull(args.texto), requireNotNull(args.modo))
     }
 
     private suspend fun search(owner: String, args: ToolArguments, zone: ZoneId): AssistantToolData.Movements {

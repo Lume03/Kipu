@@ -323,7 +323,10 @@ internal fun TextMovementScreen(
                                 modifier = Modifier.padding(top = 8.dp, start = 4.dp).semantics { heading() },
                             )
                         }
-                        TextMovementDraftCard(index, draft, requireNotNull(state.context), state.busy, state.drafts.size > 1, viewModel)
+                        TextMovementDraftCard(index, draft, requireNotNull(state.context), state.busy,
+                            state.drafts.size > 1, viewModel, state.receiptSplit,
+                            if (state.receiptSplit) state.drafts.filterIndexed { other, _ -> other != index }
+                                .mapNotNull { it.categoryId }.toSet() else emptySet())
                     }
                     if (state.error == TextMovementError.SAVE_FAILED) {
                         Text(stringResource(R.string.text_movement_save_error), color = MaterialTheme.colorScheme.error)

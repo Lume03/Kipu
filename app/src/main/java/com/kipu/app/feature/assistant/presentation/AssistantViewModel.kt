@@ -339,6 +339,7 @@ class AssistantViewModel @Inject constructor(
 
     fun confirmAction(id: AssistantProposalId) = act(id, confirm = true)
     fun editAction(id: AssistantProposalId) = act(id, confirm = false)
+    fun splitReceipt(id: AssistantProposalId) = act(id, confirm = false, split = true)
 
     internal fun proposeInsightBudget(source: AssistantProposalId, selected: AssistantInsightBudget) {
         val user = owner ?: return
@@ -387,7 +388,7 @@ class AssistantViewModel @Inject constructor(
         }
     }
 
-    private fun act(id: AssistantProposalId, confirm: Boolean) {
+    private fun act(id: AssistantProposalId, confirm: Boolean, split: Boolean = false) {
         val user = owner ?: return
         val current = _state.value
         if (current.sending || actionJob?.isActive == true) return
@@ -417,7 +418,7 @@ class AssistantViewModel @Inject constructor(
                     }
                 }
                 val outcome = if (confirm) actions.confirm(user, proposal.action, phrase, id.messageId, proposal.review)
-                    else actions.editRoute(user, proposal.action, phrase, id.messageId)
+                    else actions.editRoute(user, proposal.action, phrase, id.messageId, split)
                 when (outcome) {
                     is AssistantActionResult.Registered ->
                         proposalStatus(id, AssistantProposalState.Registered(outcome.movementId))

@@ -57,6 +57,7 @@ class MovementApi @Inject constructor(
 
     suspend fun replaceLineItems(
         owner: String, transactionId: String, requestId: String, items: List<RemoteMovementLineItem>,
+        receiptKey: String? = null,
     ): MovementApiResponse<ReplaceMovementLineItemsResponse> = lineItemsRequest(owner) { auth ->
         httpClient.post("rest/v1/rpc/replace_movement_line_items") {
             contentType(ContentType.Application.Json)
@@ -65,9 +66,22 @@ class MovementApi @Inject constructor(
                 put("p_movement_id", transactionId)
                 put("p_request_id", requestId)
                 put("p_items", commandJson.encodeToJsonElement(items))
+                if (receiptKey != null) put("p_receipt_key", receiptKey)
             })
         }
     }
+
+    internal suspend fun hasReceipt(owner: String, key: String): MovementApiResponse<List<kotlinx.serialization.json.JsonObject>> =
+        lineItemsRequest(owner) { auth ->
+            httpClient.get("rest/v1/movement_receipt_keys") {
+                header(HttpHeaders.Authorization, auth)
+                parameter("select", "transaction_id,transactions!inner()")
+                parameter("owner_id", "eq.$owner")
+                parameter("receipt_key", "eq.$key")
+                parameter("transactions.status", "not.in.(VOIDED,FAILED)")
+                parameter("limit", 1)
+            }
+        }
 
     suspend fun fetchLineItems(owner: String, transactionId: String): MovementApiResponse<List<RemoteMovementLineItem>> =
         lineItemsRequest(owner) { auth ->

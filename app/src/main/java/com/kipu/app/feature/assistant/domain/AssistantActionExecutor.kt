@@ -137,6 +137,7 @@ class AssistantActionExecutor @Inject constructor(
     private val budgetCategories: BudgetCategoryOptionsSource,
     private val createBudget: CreateBudget,
     private val history: AssistantHistory,
+    private val lineItems: com.kipu.app.feature.movements.data.MovementLineItemStore,
 ) {
     internal suspend fun prepareCreation(
         owner: String, action: AssistantAction.Creation, phrase: String,
@@ -168,6 +169,13 @@ class AssistantActionExecutor @Inject constructor(
                     guidance = guidance.copy(question = nextProposalQuestion(
                         draft.drafts, context.accounts, action.receipt?.moneda ?: Currency.PEN, guidance,
                     )),
+                    duplicateReceipt = action.receipt?.comprobante?.let { lineItems.hasReceipt(owner, it) } == true,
+                    canSplitReceipt = action.receipt?.let { receipt ->
+                        draft.drafts.singleOrNull()?.let { movement ->
+                            splitReceipt(movement, receipt, context.expenseCategoryIds()).isNotEmpty() &&
+                                !movement.needsMerchant() && movement.merchantSuggestion == null
+                        }
+                    } == true,
                 )
                 is ActionProposal.Budget -> CreationPreview(payload.copy(presupuesto = payload.presupuesto?.copy(
                     nombre = draft.name, categorias = draft.categoryIds.mapNotNull { id -> context.categories.firstOrNull { it.id == id }?.name },
@@ -378,7 +386,9 @@ class AssistantActionExecutor @Inject constructor(
         }
 
     /** Navigate normally to the returned route. Draft arguments are one-shot, owner-bound handoffs. */
-    suspend fun editRoute(owner: String, action: AssistantAction, phrase: String, proposalId: String): AssistantActionResult = guarded(owner) {
+    suspend fun editRoute(
+        owner: String, action: AssistantAction, phrase: String, proposalId: String, split: Boolean = false,
+    ): AssistantActionResult = guarded(owner) {
         val route = when (action) {
             is AssistantAction.Creation -> when (val proposal = creation(owner, action, phrase)) {
                 is ActionProposal.Draft -> if (proposal is ActionProposal.Budget && action.preview?.insightBudget != null) {
@@ -389,8 +399,14 @@ class AssistantActionExecutor @Inject constructor(
                 }
                 is ActionProposal.Movements -> {
                     val draft = proposal.drafts.singleOrNull()
-                    if (draft == null) {
-                        val id = handoff.put(AssistantMovementBatch(proposal.drafts, proposalId, phrase), owner) ?: changed()
+                    if (draft == null || split) {
+                        val batch = if (split) {
+                            val source = draft ?: changed()
+                            if (source.needsMerchant() || source.merchantSuggestion != null) changed()
+                            val receipt = action.receipt ?: changed()
+                            splitReceipt(source, receipt, drafts.loadContext(owner).expenseCategoryIds()).ifEmpty { changed() }
+                        } else proposal.drafts
+                        val id = handoff.put(AssistantMovementBatch(batch, proposalId, phrase, split), owner) ?: changed()
                         "movements/write?draft=${Uri.encode(id)}"
                     }
                     else {
@@ -524,6 +540,7 @@ class AssistantActionExecutor @Inject constructor(
                         else merchantAnswer.value.takeIf { merchant?.id == null },
                     merchantSuggestion = movement.merchantSuggestion.takeIf { merchantAnswer == null },
                     lineItems = receipt?.items.orEmpty().takeIf { inferred.size == 1 }.orEmpty(),
+                    receiptKey = receipt?.comprobante,
                 )
             }
             return ActionProposal.Movements(movements)
@@ -639,6 +656,9 @@ class AssistantActionExecutor @Inject constructor(
     private fun reject(error: AssistantActionError = AssistantActionError.REJECTED): Nothing = throw ActionRejected(error)
     private class ActionRejected(val error: AssistantActionError) : Exception()
 }
+
+private fun MovementDraftContext.expenseCategoryIds(): Set<String> =
+    categories.filter { it.type == null || it.type == MovementType.EXPENSE }.map { it.id }.toSet()
 
 private fun MovementDraftContext.avatar(merchantId: String?, provisional: String?, categoryId: String?): AssistantAvatar {
     val merchant = merchantCatalog.firstOrNull { it.id.value == merchantId }

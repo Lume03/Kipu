@@ -7,6 +7,7 @@ import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.core.sync.OutboxPolicy
 import com.kipu.app.feature.movements.data.local.MovementLineItemCommand
 import com.kipu.app.feature.movements.data.local.MovementLineItemEntity
+import com.kipu.app.feature.movements.data.local.MovementReceiptKey
 import com.kipu.app.feature.movements.data.remote.MovementApi
 import com.kipu.app.feature.movements.data.remote.MovementApiResponse
 import com.kipu.app.feature.movements.data.remote.RemoteMovementLineItem
@@ -37,6 +38,11 @@ class MovementLineItemStore @Inject constructor(
         rows.map { it.toItem() }
     }
 
+    internal suspend fun hasReceipt(owner: String, key: String): Boolean =
+        dao.hasReceipt(owner, key) || (ownerRequest(session, owner) {
+            api.hasReceipt(owner, key)
+        } as? MovementApiResponse.Success)?.data?.isNotEmpty() == true
+
     internal suspend fun cachedSnapshot(owner: String, id: String): List<MovementLineItem>? =
         db.withTransaction {
             val items = dao.list(owner, id).map { it.toItem() }
@@ -49,6 +55,7 @@ class MovementLineItemStore @Inject constructor(
         proposalId: String?,
         unavailable: T,
         save: suspend () -> T,
+        receiptKeys: List<String?> = emptyList(),
         savedItems: suspend (T) -> List<Pair<String, List<MovementLineItem>>>,
     ): T {
         var committedMovement = false
@@ -60,8 +67,11 @@ class MovementLineItemStore @Inject constructor(
             val saved = savedItems(registration)
             if (saved.isNotEmpty()) {
                 if (proposalId != null) check(history.registerAction(owner, proposalId, saved.first().first) == 1)
-                for ((id, items) in saved) if (items.isNotEmpty()) {
-                    replaceLocal(owner, id, items)
+                for ((index, entry) in saved.withIndex()) {
+                    val (id, items) = entry
+                    val key = receiptKeys.getOrNull(index)
+                    if (key != null) dao.insertReceiptKey(MovementReceiptKey(owner, id, key))
+                    if (items.isNotEmpty() || key != null) replaceLocal(owner, id, items)
                 }
                 check((session.localAccess.value as? LocalAccess.Available)?.userId == owner)
                 committedMovement = true
@@ -123,14 +133,15 @@ class MovementLineItemStore @Inject constructor(
     internal suspend fun push(owner: String): Boolean = network.withLock {
         var retry = false
         for (command in dao.ready(owner)) {
-            val rows = ownerTransaction(db, session, owner) {
-                if (dao.command(owner, command.transactionId) != command) null else dao.list(owner, command.transactionId)
+            val (rows, receiptKey) = ownerTransaction(db, session, owner) {
+                if (dao.command(owner, command.transactionId) != command) null
+                else dao.list(owner, command.transactionId) to dao.receiptKey(owner, command.transactionId)
             } ?: continue
             val payload = rows.map {
                 RemoteMovementLineItem(it.position, it.description, it.quantity, it.amountMinor, it.currency)
             }
             val response = ownerRequest(session, owner) {
-                api.replaceLineItems(owner, command.transactionId, command.requestId, payload)
+                api.replaceLineItems(owner, command.transactionId, command.requestId, payload, receiptKey)
             }
             when {
                 response is MovementApiResponse.Success && response.data.status in setOf("APPLIED", "DUPLICATE") ->
@@ -148,8 +159,9 @@ class MovementLineItemStore @Inject constructor(
 
     internal suspend fun registerCredit(
         owner: String, proposalId: String?, operationId: String, items: List<MovementLineItem>,
+        receiptKey: String? = null,
         save: suspend () -> Result<Unit>,
-    ): Result<Unit> = register(owner, proposalId, Result.failure(IllegalStateException("Proposal unavailable")), save) { result ->
+    ): Result<Unit> = register(owner, proposalId, Result.failure(IllegalStateException("Proposal unavailable")), save, listOf(receiptKey)) { result ->
         if (result.isFailure) emptyList()
         else listOf(checkNotNull(db.movementDao().getReceipt(owner, operationId)?.transactionId) to items)
     }

@@ -1,4 +1,10 @@
 <resources>
+    <string name="assistant_card_products">Productos</string>
+    <string name="assistant_product_merchants">Por comercio</string>
+    <string name="assistant_product_prices">%1$s un. · Prom. %2$s · Mín. %3$s</string>
+    <string name="assistant_receipt_duplicate">Posible duplicado. Ya registraste un gasto con este número de comprobante.</string>
+    <string name="assistant_receipt_split">Separar por categoría</string>
+    <string name="assistant_receipt_split_adjustment">Los montos de los grupos se ajustaron para conservar el total del comprobante.</string>
     <string name="app_name">Kipu</string>
     <string name="settings_access_content_description">Ajustes</string>
     <string name="optional_date_iso_placeholder">AAAA-MM-DD</string>

@@ -95,7 +95,8 @@ class AssistantActionExecutorTest {
     private val createBudget = mockk<CreateBudget>()
     private val history = mockk<AssistantHistory>()
     private val executor = AssistantActionExecutor(session, drafts, interpretation, parser, handoff, movements, maintenance,
-        void, revise, goals, pay, expected, resolve, budgets, finish, dashboard, budgetCategories, createBudget, history)
+        void, revise, goals, pay, expected, resolve, budgets, finish, dashboard, budgetCategories, createBudget, history,
+        mockk<com.kipu.app.feature.movements.data.MovementLineItemStore>())
 
     @Test fun verifiesMovementHeadAndPassesRevisionAndOperationToVoid() = runTest {
         coEvery { movements.getTransactionById(owner, "movement") } returns mockk {

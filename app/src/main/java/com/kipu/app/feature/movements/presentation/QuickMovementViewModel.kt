@@ -172,6 +172,7 @@ data class QuickMovementUiState(
     val creditReferenceLoading: Boolean = false,
     val hasAssistantReceipt: Boolean = false,
     val assistantProposalId: String? = null,
+    val assistantReceiptKey: String? = null,
     val lineItems: List<MovementLineItemInput> = emptyList(),
     val lineItemsError: Boolean = false,
 )
@@ -676,6 +677,7 @@ class QuickMovementViewModel @Inject constructor(
             isDateManuallySelected = occurredAt != null,
             isFromActionDraft = true,
             assistantProposalId = assistantDraft?.proposalId ?: movement?.assistantProposalId,
+            assistantReceiptKey = movement?.draft?.receiptKey,
             hasAssistantReceipt = movement?.hasReceipt == true,
             lineItems = movement?.draft?.lineItems.orEmpty().map(MovementLineItemInput::from),
         )
@@ -773,6 +775,7 @@ class QuickMovementViewModel @Inject constructor(
             note = savedStateHandle["movement.note"] ?: "",
             hasAssistantReceipt = savedStateHandle["movement.hasAssistantReceipt"] ?: false,
             assistantProposalId = savedStateHandle["movement.assistantProposalId"],
+            assistantReceiptKey = savedStateHandle["movement.assistantReceiptKey"],
             lineItems = savedStateHandle.get<String>("movement.lineItems")?.let {
                 runCatching { Json.decodeFromString<List<MovementLineItemInput>>(it) }.getOrNull()
             }.orEmpty(),
@@ -813,6 +816,7 @@ class QuickMovementViewModel @Inject constructor(
         savedStateHandle["movement.note"] = state.note
         savedStateHandle["movement.hasAssistantReceipt"] = state.hasAssistantReceipt
         savedStateHandle["movement.assistantProposalId"] = state.assistantProposalId
+        savedStateHandle["movement.assistantReceiptKey"] = state.assistantReceiptKey
         savedStateHandle["movement.lineItems"] = state.lineItems.takeIf { it.isNotEmpty() }?.let { Json.encodeToString(it) }
         savedStateHandle["movement.moreDetails"] = state.isMoreDetailsExpanded
         savedStateHandle["movement.requiresCreditCard"] = state.requiresCreditCard
@@ -1450,7 +1454,8 @@ class QuickMovementViewModel @Inject constructor(
     ): Result<Unit> {
         if (state.assistantProposalId == null && state.lineItems.isEmpty()) return save()
         return checkNotNull(movementLineItems).registerCredit(
-            owner, state.assistantProposalId, operationId, state.lineItems.map { requireNotNull(it.toItem()) }, save,
+            owner, state.assistantProposalId, operationId, state.lineItems.map { requireNotNull(it.toItem()) },
+            state.assistantReceiptKey, save,
         )
     }
 
@@ -1482,6 +1487,7 @@ class QuickMovementViewModel @Inject constructor(
                         proposalId = state.assistantProposalId,
                         unavailable = RegisterTransactionResult.Conflict("Esta propuesta ya no está disponible."),
                         save = { registerTransactionUseCase(command) },
+                        receiptKeys = listOf(state.assistantReceiptKey),
                     ) { registration ->
                         if (registration is RegisterTransactionResult.Success) {
                             listOf(registration.transaction.id to state.lineItems.map { requireNotNull(it.toItem()) })

@@ -32,6 +32,9 @@ object AssistantMoneySerializer : KSerializer<AssistantMoney> {
 @Serializable
 sealed interface AssistantToolData {
     @Serializable
+    data class Products(val totales: List<ExpenseTotal>, val productos: List<ProductRow>, val comercios: List<ProductRow>) : AssistantToolData
+
+    @Serializable
     data class Expenses(
         val totales: List<ExpenseTotal>,
         val filas: List<Expense>,
@@ -87,6 +90,10 @@ data class AssistantAvatar(
     val categoryIcon: String? = null,
     val paymentChannel: String? = null,
 )
+
+@Serializable
+data class ProductRow(val nombre: String, val moneda: String, val total: AssistantMoney, val cantidad: Double,
+    val promedio: AssistantMoney, val minimo: AssistantMoney, val avatar: AssistantAvatar? = null)
 
 @Serializable
 data class ExpenseTotal(
@@ -205,6 +212,9 @@ internal data class ToolSnapshot(val id: String, val tool: String, val data: Ass
         val encoded = wireJson.encodeToJsonElement<AssistantToolData>(data) as JsonObject
         val fields = encoded - "type"
         val wire = when (data) {
+            is AssistantToolData.Products -> fields +
+                ("productos" to encoded.rowsWithoutDisplayFields("productos", "avatar")) +
+                ("comercios" to encoded.rowsWithoutDisplayFields("comercios", "avatar"))
             is AssistantToolData.Expenses -> fields - "agrupacion" - "sin_comercio" - "rankingLimit" - "otros" +
                 ("filas" to JsonArray((encoded.getValue("filas") as JsonArray).map { row ->
                     val parent = row as JsonObject

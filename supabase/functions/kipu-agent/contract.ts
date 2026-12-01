@@ -9,8 +9,8 @@ import {
 } from "../_shared/movement-ai.ts";
 import {
   insightQuestion,
-  insightTools,
   type InsightTool,
+  insightTools,
   isInsightTool,
   parseInsightResult,
   requestsExpenseTrend,
@@ -93,18 +93,71 @@ export type AgentRequest = {
 };
 
 const receiptMimeTypes = ["image/jpeg", "image/png", "image/webp"] as const;
-type ReceiptImage = { mime: typeof receiptMimeTypes[number]; base64: string };
+type SunatQr = {
+  ruc: string;
+  tipo: string;
+  serie: string;
+  numero: string;
+  igv: string;
+  total: string;
+  fecha: string;
+};
+
+function validQr(qr: unknown, today: string): qr is SunatQr {
+  if (
+    !record(qr) ||
+    !allowedKeys(qr, [
+      "ruc",
+      "tipo",
+      "serie",
+      "numero",
+      "igv",
+      "total",
+      "fecha",
+    ])
+  ) return false;
+  const { ruc, tipo, serie, numero, igv, total, fecha } = qr;
+  if (
+    typeof ruc !== "string" || !/^\d{11}$/.test(ruc) ||
+    typeof serie !== "string" ||
+    !(tipo === "03" && /^B[A-Z0-9]{3}$/.test(serie) ||
+      tipo === "01" && /^F[A-Z0-9]{3}$/.test(serie)) ||
+    typeof numero !== "string" || !/^[1-9]\d{0,7}$/.test(numero) ||
+    !date(fecha) || fecha < "1900-01-01" || fecha > today
+  ) return false;
+  const sum = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2].reduce(
+    (sum, weight, i) => sum + Number(ruc[i]) * weight,
+    0,
+  );
+  const amount = /^\d{1,9}(?:\.\d{1,2})?$/;
+  return (11 - sum % 11) % 10 === Number(ruc[10]) &&
+    typeof total === "string" && amount.test(total) &&
+    positive(Number(total)) && typeof igv === "string" && amount.test(igv) &&
+    Number(igv) <= Number(total);
+}
+
+type ReceiptImage = {
+  mime: typeof receiptMimeTypes[number];
+  base64: string;
+  qr?: SunatQr;
+};
 export const maxReceiptBase64 = 4 * Math.ceil(2 * 1024 * 1024 / 3);
 
-function receiptImage(value: unknown): ReceiptImage | null {
+function receiptImage(value: unknown, today: string): ReceiptImage | null {
   if (
-    !record(value) || !allowedKeys(value, ["mime", "base64"]) ||
-    !includes(receiptMimeTypes, value.mime) || typeof value.base64 !== "string" ||
+    !record(value) || !allowedKeys(value, ["mime", "base64", "qr"]) ||
+    (value.qr !== undefined && !validQr(value.qr, today)) ||
+    !includes(receiptMimeTypes, value.mime) ||
+    typeof value.base64 !== "string" ||
     value.base64.length < 16 || value.base64.length > maxReceiptBase64 ||
     value.base64.length % 4 !== 0 ||
     !/^[A-Za-z0-9+/]+={0,2}$(?!\s)/.test(value.base64)
   ) return null;
-  const padding = value.base64.endsWith("==") ? 2 : value.base64.endsWith("=") ? 1 : 0;
+  const padding = value.base64.endsWith("==")
+    ? 2
+    : value.base64.endsWith("=")
+    ? 1
+    : 0;
   if (value.base64.length / 4 * 3 - padding > 2 * 1024 * 1024) return null;
   const header = atob(value.base64.slice(0, 16));
   const matchesMime = value.mime === "image/jpeg"
@@ -112,7 +165,13 @@ function receiptImage(value: unknown): ReceiptImage | null {
     : value.mime === "image/png"
     ? header.startsWith("\x89PNG\r\n\x1a\n")
     : header.startsWith("RIFF") && header.slice(8) === "WEBP";
-  return matchesMime ? { mime: value.mime, base64: value.base64 } : null;
+  return matchesMime
+    ? {
+      mime: value.mime,
+      base64: value.base64,
+      ...(value.qr && { qr: value.qr }),
+    }
+    : null;
 }
 
 export function availableMoneyQuestion(
@@ -124,6 +183,52 @@ export function availableMoneyQuestion(
   if (!match) return null;
   if (!match[1]) return {};
   return { moneda: /soles|pen/.test(match[1]) ? "PEN" : "USD" };
+}
+
+export function productQuestion(input: Input) {
+  const raw = labelWords(input.conversacion.at(-1)!.texto);
+  const vocabulary = ["cuanto", "gasto", "donde", "compro", "barato"];
+  const words = raw.split(" ");
+  // Correct only the question prefix. Preserve the actual product or merchant name.
+  const prefix = words.slice(0, 5).map((word) => {
+    if (vocabulary.includes(word) || word === "barata" || word === "compre") {
+      return word;
+    }
+    const transposed = vocabulary.find((candidate) => {
+      if (word.length !== candidate.length) return false;
+      const first = [...word].findIndex((letter, index) =>
+        letter !== candidate[index]
+      );
+      return first >= 0 && first + 1 < word.length &&
+        word.slice(0, first) + word[first + 1] + word[first] +
+              word.slice(first + 2) === candidate;
+    });
+    return transposed ?? normalizeDictationWord(word, vocabulary);
+  });
+  const phrase = prefix.concat(words.slice(5)).join(" ");
+  const patterns = [
+    ["gasto", /^cuanto gasto en (.+)$/],
+    ["precio", /^donde (?:compro|compre) mas barat[oa] (.+)$/],
+    ["comercio", /^que compro mas en (.+)$/],
+  ] as const;
+  for (const [modo, pattern] of patterns) {
+    const match = pattern.exec(phrase);
+    if (!match) continue;
+    const length = match[1].split(" ").length;
+    const texto = words.slice(-length).join(" ").replace(
+      /^(?:el|las?|los) /,
+      "",
+    );
+    if (!text(texto, 100)) return null;
+    if (
+      modo === "gasto" &&
+      (input.catalogos.categorias.concat(input.catalogos.comercios)
+        .some((item) => labelWords(item.nombre) === texto) ||
+        /\b(?:mes|semana|ano|hoy|ayer|categoria|cuenta)\b/.test(texto))
+    ) return null;
+    return { name: "productos" as const, args: { texto, modo } };
+  }
+  return null;
 }
 
 export function namedBalanceQuestion(input: Input) {
@@ -404,8 +509,12 @@ export function parseRequest(value: unknown): AgentRequest | null {
   if (!includes(monedas, moneda)) return null;
 
   const round = value.ronda;
-  const imagen = value.imagen === undefined ? null : receiptImage(value.imagen);
-  if (value.imagen !== undefined && (!imagen || round !== undefined)) return null;
+  const imagen = value.imagen === undefined
+    ? null
+    : receiptImage(value.imagen, value.fecha_local);
+  if (value.imagen !== undefined && (!imagen || round !== undefined)) {
+    return null;
+  }
   if (
     round !== undefined &&
     (!record(round) || !allowedKeys(round, ["turn_token", "resultados"]) ||
@@ -471,6 +580,15 @@ const coin = { moneda: enumeration(currencies) };
 
 const tools = {
   ...insightTools,
+  productos: {
+    description:
+      "Consulta productos de boletas por nombre o comercio. Compara precios unitarios. Solo cita cifras devueltas.",
+    properties: {
+      texto: string,
+      modo: enumeration(["gasto", "precio", "comercio"]),
+    },
+    required: ["texto", "modo"],
+  },
   resumen_gastos: {
     description: "Resume gastos y agrupaciones del usuario en un periodo.",
     properties: {
@@ -632,6 +750,7 @@ export function parseCall(
     ? resolvePeriod(args.periodo, input.fecha_local)
     : undefined;
   const valid = {
+    modo: () => includes(["gasto", "precio", "comercio"], args.modo),
     periodo: () => period !== null,
     moneda: () => includes(catalogs.monedas, args.moneda),
     agrupar_por: () => includes(groups, args.agrupar_por),
@@ -728,7 +847,22 @@ const color: Validator = nullable((value) =>
 const paymentTypes = ["pago_esperado", "cuota", "tarjeta", "deuda"] as const;
 
 const balance = { id, nombre: label, moneda: currency };
+const productRow = {
+  nombre: label,
+  moneda: currency,
+  total: nonnegative,
+  promedio: nonnegative,
+  minimo: nonnegative,
+  cantidad: (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) && value > 0 &&
+    value <= Number.MAX_SAFE_INTEGER,
+};
 const shapes = {
+  productos: {
+    totales: { moneda: currency, total: nonnegative },
+    productos: productRow,
+    comercios: productRow,
+  },
   resumen_gastos: {
     totales: { moneda: currency, total: nonnegative },
     total_periodo: { moneda: currency, total: nonnegative },
@@ -831,7 +965,11 @@ export function parseResults(
     ) {
       datos.error = received.datos.error;
     } else if (isInsightTool(call.herramienta)) {
-      const insight = parseInsightResult(call.herramienta, received.datos, call.argumentos);
+      const insight = parseInsightResult(
+        call.herramienta,
+        received.datos,
+        call.argumentos,
+      );
       if (!insight) return null;
       Object.assign(datos, insight);
     } else {

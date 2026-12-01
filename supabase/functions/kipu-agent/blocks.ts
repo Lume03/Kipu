@@ -32,6 +32,7 @@ import { allowedRoute } from "./routes.ts";
 
 export const dataBlocks = {
   ...insightBlocks,
+  productos: "productos",
   resumen_gastos: "resumen_gastos",
   saldos: "saldos",
   lista_movimientos: "buscar_movimientos",
@@ -270,7 +271,9 @@ function grounding(
     if (currency) numeric.add(currency + " " + amount);
   };
   for (const { amount, currency } of mentionedAmounts(latest)) {
-    if (!insight && currency !== "?") add(amount, currency ?? input.catalogos.moneda);
+    if (!insight && currency !== "?") {
+      add(amount, currency ?? input.catalogos.moneda);
+    }
   }
   for (const result of results) {
     if (result.herramienta === "ayuda_app") continue;
@@ -279,9 +282,14 @@ function grounding(
       for (const row of withRows(result, key)) {
         for (const [field, value] of Object.entries(row)) {
           if (typeof value === "number") {
-            const unitless = insight && ["meses", "cantidad", "participacion_pct"].includes(field);
-            if (insight && !unitless) numeric.add(String(row.moneda) + " " + String(value));
-            else add(String(value), unitless ? undefined : String(row.moneda));
+            const unitless = insight &&
+              ["meses", "cantidad", "participacion_pct"].includes(field);
+            if (insight && !unitless) {
+              numeric.add(String(row.moneda) + " " + String(value));
+            } else {add(
+                String(value),
+                unitless ? undefined : String(row.moneda),
+              );}
           }
         }
       }
@@ -321,6 +329,10 @@ const dataSummaries = {
   flujo: ["totales", "ahorro_neto", "El ahorro neto fue de"],
 } satisfies Partial<Record<PhoneTool, [string, string, string]>>;
 const dataSuggestions = {
+  productos: [
+    "¿Dónde compro más barato la leche?",
+    "¿Qué compro más en Tambo?",
+  ],
   resumen_gastos: ["¿Y el mes pasado?", "¿Y por categoría?"],
   saldos: ["¿Cuánto debo en mis tarjetas?", "Ver mis próximos pagos"],
   buscar_movimientos: ["¿Y el mes pasado?", "Ver el resumen de mis gastos"],
@@ -350,6 +362,11 @@ function amounts(rows: Record<string, unknown>[], field: string) {
 }
 
 function summary(result: ToolResult, availableMoney: boolean, input: Input) {
+  if (result.herramienta === "productos" && !result.datos.error) {
+    return withRows(result, "productos").length
+      ? "Estos son los productos y precios que encontré en tus boletas."
+      : "Aún no encuentro esos productos en tus boletas. Adjunta una foto del comprobante para empezar.";
+  }
   if (availableMoney) {
     const totals = amounts(withRows(result, "disponible"), "monto");
     return totals.length
@@ -527,7 +544,8 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
       ? `La próxima cuota pendiente es de ${amount}.`
       : "No encontré cuotas pendientes en el periodo consultado.";
   }
-  const [key, field, prefix] = dataSummaries[result.herramienta as keyof typeof dataSummaries];
+  const [key, field, prefix] =
+    dataSummaries[result.herramienta as keyof typeof dataSummaries];
   const values = amounts(withRows(result, key), field);
   if (values.length) {
     const figure = key === "totales" || key === "patrimonio"
@@ -570,9 +588,13 @@ export function responseBlocks(
       ? value.bloques.slice(0, 12).flatMap((block) => {
         if (!record(block) || block.tipo !== "texto") return [];
         const normalized = plainText(block.texto);
-        return typeof normalized === "string" && [...normalized].length <= 500 && grounded(normalized, 500)
-          ? [...segmenter.segment(normalized)].map(({ segment }) => segment.trim()).filter((sentence) =>
-            !claimsWrite.test(sentence) && !unsafeInsightAdvice(sentence) && !sentence.includes("?")
+        return typeof normalized === "string" &&
+            [...normalized].length <= 500 && grounded(normalized, 500)
+          ? [...segmenter.segment(normalized)].map(({ segment }) =>
+            segment.trim()
+          ).filter((sentence) =>
+            !claimsWrite.test(sentence) && !unsafeInsightAdvice(sentence) &&
+            !sentence.includes("?")
           )
           : [];
       }).slice(0, 3)
@@ -773,7 +795,8 @@ export function responseBlocks(
     const options = blocks.flatMap(({ tipo, opciones }) =>
       tipo === "sugerencias" ? opciones as string[] : []
     );
-    const defaults = dataSuggestions[primary.herramienta as keyof typeof dataSuggestions];
+    const defaults =
+      dataSuggestions[primary.herramienta as keyof typeof dataSuggestions];
     const [topRow] = withRows(primary, "filas");
     const budgetCategory = primary.herramienta === "resumen_gastos" &&
       input.catalogos.categorias.find(({ id }) => id === topRow?.id);

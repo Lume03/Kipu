@@ -32,7 +32,12 @@ const schema = object({
   total: { ...number, nullable: true },
   items: {
     type: "ARRAY",
-    items: object({ descripcion: string, cantidad: number, importe: number }),
+    items: object({
+      descripcion: string,
+      cantidad: number,
+      importe: number,
+      categoria: nullableString,
+    }),
   },
   medio_pago: nullableString,
   categoria: nullableString,
@@ -44,7 +49,7 @@ const instruction = [
   "Extrae la marca del logo cuando se lea y si no, el nombre impreso (hasta 60 caracteres). Si no se lee el comercio usa null y continúa con el resto. Extrae la fecha ISO YYYY-MM-DD, moneda PEN o USD y total final impreso. No calcules cifras ni supongas datos faltantes.",
   "Lista productos y servicios en orden (hasta 100 filas). Usa el importe impreso de toda la línea, no el precio unitario. Si la cantidad no está indicada para una línea individual usa 1. Omite filas ilegibles, subtotales, impuestos globales, vuelto y datos personales. Incluye descuentos impresos con importe negativo.",
   "Medio de pago solo si aparece: efectivo, billetera, red, tipo de tarjeta o banco impreso. Omite números de tarjeta e identificadores.",
-  "Sugiere una categoría copiando exactamente un nombre de la lista, según el comercio y los productos, o usa null.",
+  "Para cada producto y para el comprobante sugiere una categoría copiando exactamente un nombre de la lista, según el comercio y los productos, o usa null.",
 ].join("\n");
 
 const unreadable = [{
@@ -70,7 +75,14 @@ export async function receiptBlocks(
   let parts;
   try {
     parts = await geminiParts(deps, {
-      systemInstruction: { parts: [{ text: instruction }] },
+      systemInstruction: {
+        parts: [{
+          text: instruction +
+            (image.qr
+              ? "\nEl QR válido proporciona total, moneda y fecha. Marca legible si es un solo comprobante aunque estos campos impresos sean ilegibles. Extrae los productos, comercio, medio y categorías visibles."
+              : ""),
+        }],
+      },
       contents: [{
         role: "user",
         parts: [{
@@ -91,7 +103,12 @@ export async function receiptBlocks(
     if (failure instanceof InvalidModelOutput) return unreadable;
     throw failure;
   }
-  const receipt = receiptOutput(parts);
+  const ocr = receiptOutput(parts);
+  const qr = image.qr;
+  const receipt = qr && record(ocr)
+    ? { ...ocr, total: Number(qr.total), moneda: "PEN", fecha: qr.fecha }
+    : ocr;
+  const categories: (string | null)[] = [];
   if (
     !record(receipt) || receipt.legible !== true ||
     (receipt.comercio !== null && !text(receipt.comercio, 60)) ||
@@ -122,6 +139,10 @@ export async function receiptBlocks(
     ) return unreadable;
     const amountMinor = Math.round(item.importe * 100);
     itemCents += amountMinor;
+    categories.push(
+      input.catalogos.categorias.find(({ nombre }) => nombre === item.categoria)
+        ?.id ?? null,
+    );
     lines.push({
       description: item.descripcion.trim(),
       quantity: item.cantidad,
@@ -174,8 +195,9 @@ export async function receiptBlocks(
     ...(lines.length > 0 && itemCents !== Math.round(receipt.total * 100)
       ? [{
         tipo: "texto",
-        texto:
-          "La suma de los ítems leídos no coincide con el total impreso. Usé el total impreso.",
+        texto: qr
+          ? "Los productos no suman el total del QR. Usé el importe del QR."
+          : "La suma de los ítems leídos no coincide con el total impreso. Usé el total impreso.",
       }]
       : []),
     {
@@ -184,6 +206,8 @@ export async function receiptBlocks(
         moneda: receipt.moneda,
         medio_pago: receipt.medio_pago,
         items: lines,
+        ...(categories.some(Boolean) && { categorias_items: categories }),
+        ...(qr && { comprobante: qr.ruc + "/" + qr.serie + "-" + qr.numero }),
       },
     },
   ];

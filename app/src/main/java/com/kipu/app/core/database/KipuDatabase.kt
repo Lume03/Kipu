@@ -169,8 +169,9 @@ import com.kipu.app.feature.settings.data.local.UserProfileCacheEntity
         com.kipu.app.feature.assistant.data.AssistantMessageEntity::class,
         com.kipu.app.feature.movements.data.local.MovementLineItemEntity::class,
         com.kipu.app.feature.movements.data.local.MovementLineItemCommand::class,
+        com.kipu.app.feature.movements.data.local.MovementReceiptKey::class,
     ],
-    version = 47,
+    version = 48,
     exportSchema = true,
 )
 @TypeConverters(DatabaseConverters::class)

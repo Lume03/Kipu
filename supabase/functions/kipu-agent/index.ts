@@ -26,8 +26,8 @@ import {
   expectedPaymentQuestion,
   expenseRanking,
   functionDeclarations,
-  insightRoute,
   type Input,
+  insightRoute,
   maxCalls,
   maxReceiptBase64,
   namedBalanceQuestion,
@@ -36,6 +36,7 @@ import {
   parseCall,
   parseRequest,
   parseResults,
+  productQuestion,
   type ToolName,
   type ToolResult,
 } from "./contract.ts";
@@ -228,9 +229,16 @@ function askGemini(
       }],
     },
     contents: [
-      { role: "user", parts: [{ text: JSON.stringify(directResult
-        ? { ...input, resultado_herramienta: directResult }
-        : input) }] },
+      {
+        role: "user",
+        parts: [{
+          text: JSON.stringify(
+            directResult
+              ? { ...input, resultado_herramienta: directResult }
+              : input,
+          ),
+        }],
+      },
       ...modelHistory(history),
     ],
     tools: [{ functionDeclarations }],
@@ -257,16 +265,22 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
       return quota instanceof Response ? quota : json({ quota });
     }
 
-    const payload = parseRequest(await readJson(request, 512 * 1024 + maxReceiptBase64));
+    const payload = parseRequest(
+      await readJson(request, 512 * 1024 + maxReceiptBase64),
+    );
     if (!payload) return error("INVALID_REQUEST", 400);
     const { input, ronda, imagen } = payload;
     const question = input.conversacion.at(-1)!.texto;
     const words = labelWords(question);
     const ranking = expenseRanking(input);
     const insight = !imagen ? insightRoute(question) : null;
+    const product = productQuestion(input);
     const inventory = balanceInventory(question);
-    const help = insight || ranking || inventory ? null : appHelpArticles(deps.articles, question);
-    const allowProposals = help === null && !insight && !inventory && !ranking && !readQuestion.test(words);
+    const help = product || insight || ranking || inventory
+      ? null
+      : appHelpArticles(deps.articles, question);
+    const allowProposals = help === null && !product && !insight &&
+      !inventory && !ranking && !readQuestion.test(words);
     const instruction =
       allowProposals && needsProposalInstructions(input, words)
         ? baseInstruction + "\n" + proposalInstruction
@@ -279,7 +293,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
       /^(?:como (?:van|estan) mis cuotas|que cuotas tengo pendientes|(?:muestrame|ver) mis cuotas(?: pendientes)?)$/
         .test(words);
     const direct = !imagen && help === null &&
-      (insight ?? ranking ??
+      (product ?? insight ?? ranking ??
         (installments
           ? { name: "proximos_pagos", args: { dias: 30, tipo: "cuota" } }
           : namedBalance
@@ -375,14 +389,27 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
         if (!result.datos.error) {
           try {
             const parts = await askGemini(
-              deps, baseInstruction, input, [], true, undefined, AbortSignal.timeout(8_000), result,
+              deps,
+              baseInstruction,
+              input,
+              [],
+              true,
+              undefined,
+              AbortSignal.timeout(8_000),
+              result,
             );
             output = modelOutput(parts) ?? {};
           } catch {
             // The local figures and an actionable fallback remain available when the provider fails.
           }
         }
-        const blocks = responseBlocks({ bloques: output.bloques }, input, results, [], false);
+        const blocks = responseBlocks(
+          { bloques: output.bloques },
+          input,
+          results,
+          [],
+          false,
+        );
         return json({ tipo: "respuesta", bloques: blocks, cuota: quota });
       }
       const candidates = result && !result.datos.error
@@ -438,7 +465,12 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
       try {
         if (imagen) {
           const blocks = await receiptBlocks(deps, input, imagen, signal);
-          deps.reportProvider?.({ outcome: "ok", attempt, calls: 0, blocks: blocks.length });
+          deps.reportProvider?.({
+            outcome: "ok",
+            attempt,
+            calls: 0,
+            blocks: blocks.length,
+          });
           return json({ tipo: "respuesta", bloques: blocks, cuota: quota });
         }
         const articles = matchedArticles(history, deps.articles);

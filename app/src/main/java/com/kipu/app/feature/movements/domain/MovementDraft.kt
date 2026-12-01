@@ -77,6 +77,7 @@ data class MovementDraft(
     val merchantSuggestedDomain: String? = null,
     val amountAlternativeMinor: Long? = null,
     val lineItems: List<MovementLineItem> = emptyList(),
+    val receiptKey: String? = null,
 ) {
     fun status(field: DraftField): DraftStatus = when (field) {
         DraftField.TYPE -> if (typeIdentified) DraftStatus.OK else DraftStatus.MISSING
@@ -114,7 +115,9 @@ internal data class PrefilledMovementDraft(
 
 internal data class AssistantFinancialDraft(val draft: ActionProposal.Draft, val proposalId: String) : ActionDraft
 
-internal data class AssistantMovementBatch(val drafts: List<MovementDraft>, val proposalId: String, val phrase: String) : ActionDraft
+internal data class AssistantMovementBatch(
+    val drafts: List<MovementDraft>, val proposalId: String, val phrase: String, val receiptSplit: Boolean = false,
+) : ActionDraft
 
 data class MovementDraftContext(
     val today: LocalDate,

@@ -31,7 +31,7 @@ internal data class AgentRequest(
 )
 
 @Serializable
-internal data class AgentReceiptImage(val mime: String, val base64: String)
+internal data class AgentReceiptImage(val mime: String, val base64: String, val qr: SunatQr? = null)
 
 @Serializable
 internal data class AgentMessage(
@@ -78,6 +78,7 @@ internal data class ToolArguments(
     val solo_tarjetas: Boolean = false,
     val finalizados: Boolean = false,
     val orden: String? = null,
+    val modo: String? = null,
     val subcategorias: Boolean = false,
 )
 
@@ -135,7 +136,7 @@ data class ProposalReview(
 )
 
 enum class CardKind(val wireName: String, val tool: String = wireName) {
-    EXPENSES("resumen_gastos"), BALANCES("saldos"), MOVEMENTS("lista_movimientos", "buscar_movimientos"),
+    PRODUCTS("productos"), EXPENSES("resumen_gastos"), BALANCES("saldos"), MOVEMENTS("lista_movimientos", "buscar_movimientos"),
     PAYMENTS("proximos_pagos"), GOALS("metas"), BUDGETS("presupuestos"), DEBTS("deudas"), CASH_FLOW("flujo"),
     MONTH_COMPARISON("comparacion_mensual", SPENDING_INSIGHT), SAVINGS_OPPORTUNITIES(SAVINGS_INSIGHT),
     BUDGET_SUGGESTIONS(BUDGET_INSIGHT), MONTH_PACE(PACE_INSIGHT), MONTH_TREND("tendencia_mensual", TREND_INSIGHT),
@@ -200,6 +201,8 @@ internal data class CreationPreview(
     val avatar: AssistantAvatar? = null,
     val guidance: ProposalGuidance? = null,
     val insightBudget: AssistantInsightBudget? = null,
+    val duplicateReceipt: Boolean = false,
+    val canSplitReceipt: Boolean = false,
 )
 
 enum class CreationKind(val wireName: String) {
@@ -243,9 +246,13 @@ internal data class ReceiptDetails(
     val moneda: Currency,
     val medio_pago: String? = null,
     val items: List<MovementLineItem> = emptyList(),
+    val categorias_items: List<String?> = emptyList(),
+    val comprobante: String? = null,
 ) {
     init {
         require(items.size <= MovementLineItem.MAX_ITEMS && items.all { it.isValid })
+        require(categorias_items.isEmpty() || categorias_items.size == items.size)
+        require(comprobante == null || comprobante.matches(Regex("[0-9]{11}/[BF][A-Z0-9]{3}-[1-9][0-9]{0,7}")))
     }
 }
 

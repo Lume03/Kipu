@@ -72,7 +72,7 @@ class AssistantToolExecutorTest {
         ))
         val analytics = AnalyticsRepository(dao)
         val executor = AssistantToolExecutor(analytics, mockk(), mockk(), mockk(), mockk(), mockk(), mockk(),
-            mockk(), mockk(), mockk(), mockk())
+            mockk(), mockk(), mockk(), mockk(), mockk())
         val screen = AnalyticsCalculator.calculate(period, today, AnalyticsFilters(),
             analytics.observe("owner", period).first(), analytics.observeIncomes("owner", period).first())
         val dateRange = AgentPeriod(period.start.toString(), today.toString())
@@ -110,7 +110,7 @@ class AssistantToolExecutorTest {
         val worth = mockk<ObserveNetWorthSummary>()
         every { worth(userId.value) } returns flowOf(NetWorthSummary.NoData)
         val executor = AssistantToolExecutor(mockk(), mockk(), dashboard, worth, mockk(), mockk(), mockk(),
-            mockk(), mockk(), mockk(), mockk())
+            mockk(), mockk(), mockk(), mockk(), mockk())
         val result = executor.execute(userId.value, AgentCall("call", "saldos", ToolArguments()), today, zone)
             .data as AssistantToolData.Balances
         assertEquals(AccountBalance(bank.id.value, bank.alias, "PEN", AssistantMoney(64521), tipo = "ahorro"), result.cuentas.first())
@@ -137,7 +137,7 @@ class AssistantToolExecutorTest {
         coEvery { reader.consumedMinor("owner", periodScope, "USD", dateRange, zone) } returns 2200
         val consumption = GetBudgetConsumption(repo, reader)
         val executor = AssistantToolExecutor(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(),
-            mockk(), repo, consumption, mockk())
+            mockk(), repo, consumption, mockk(), mockk())
         val result = executor.execute("owner", AgentCall("call", "presupuestos", ToolArguments(texto = "qa ia comida")), today, zone)
             .data as AssistantToolData.Budgets
         val screen = consumption.current("owner", budget.id, today, zone) as BudgetOutcome.Success
@@ -168,7 +168,7 @@ class AssistantToolExecutorTest {
             AnalyticsMerchantRow("tambo", "Tambo", "tambo", null, null, null),
         ))
         val executor = AssistantToolExecutor(AnalyticsRepository(dao), mockk(), mockk(), mockk(), mockk(), mockk(),
-            mockk(), mockk(), mockk(), mockk(), mockk())
+            mockk(), mockk(), mockk(), mockk(), mockk(), mockk())
         val snapshot = executor.execute("owner", AgentCall("call", "resumen_gastos", ToolArguments(
             periodo = AgentPeriod(period.start.toString(), today.toString()), agrupar_por = "comercio", limite = 2,
         )), today, zone)
@@ -198,7 +198,7 @@ class AssistantToolExecutorTest {
             AnalyticsMerchantRow(it, it, null, null, null, null)
         })
         val executor = AssistantToolExecutor(AnalyticsRepository(dao), mockk(), mockk(), mockk(), mockk(), mockk(),
-            mockk(), mockk(), mockk(), mockk(), mockk())
+            mockk(), mockk(), mockk(), mockk(), mockk(), mockk())
         val args = ToolArguments(periodo = AgentPeriod(today.toString(), today.toString()), agrupar_por = "comercio")
         for ((limit, expectedRows) in listOf(null to 6, 20 to 8, 3 to 3)) {
             val result = executor.execute("owner", AgentCall("call", "resumen_gastos", args.copy(limite = limit)),
@@ -220,7 +220,7 @@ class AssistantToolExecutorTest {
             TransactionItem(older, merchantName = "Tambo", merchantLogoKey = "tambo"),
         ))
         val executor = AssistantToolExecutor(mockk(), movements, mockk(), mockk(), mockk(), mockk(), mockk(),
-            mockk(), mockk(), mockk(), mockk())
+            mockk(), mockk(), mockk(), mockk(), mockk())
         val snapshot = executor.execute("owner", AgentCall("call", "buscar_movimientos", ToolArguments(
             tipo = "gasto", moneda = "PEN", limite = 1, orden = "monto_desc",
         )), today, zone)

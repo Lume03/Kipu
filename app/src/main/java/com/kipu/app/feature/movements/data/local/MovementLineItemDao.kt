@@ -11,6 +11,23 @@ import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
 @Entity(
+    tableName = "movement_receipt_keys",
+    primaryKeys = ["owner_id", "transaction_id"],
+    foreignKeys = [ForeignKey(
+        entity = TransactionEntity::class,
+        parentColumns = ["user_id", "id"],
+        childColumns = ["owner_id", "transaction_id"],
+        onDelete = ForeignKey.CASCADE,
+    )],
+    indices = [Index(value = ["owner_id", "receipt_key"])],
+)
+data class MovementReceiptKey(
+    @ColumnInfo(name = "owner_id") val ownerId: String,
+    @ColumnInfo(name = "transaction_id") val transactionId: String,
+    @ColumnInfo(name = "receipt_key") val key: String,
+)
+
+@Entity(
     tableName = "movement_line_items",
     primaryKeys = ["owner_id", "transaction_id", "position"],
     foreignKeys = [ForeignKey(
@@ -50,6 +67,24 @@ data class MovementLineItemCommand(
 
 @Dao
 interface MovementLineItemDao {
+    @Insert
+    suspend fun insertReceiptKey(receipt: MovementReceiptKey)
+
+    @Query("SELECT receipt_key FROM movement_receipt_keys WHERE owner_id = :owner AND transaction_id = :id")
+    suspend fun receiptKey(owner: String, id: String): String?
+
+    @Query("""
+        SELECT EXISTS(
+            SELECT 1 FROM movement_receipt_keys k JOIN transactions t
+            ON k.owner_id = t.user_id AND k.transaction_id = t.id
+            WHERE k.owner_id = :owner AND k.receipt_key = :key AND t.status NOT IN ('VOIDED', 'FAILED')
+        )
+    """)
+    suspend fun hasReceipt(owner: String, key: String): Boolean
+
+    @Query("SELECT * FROM movement_line_items WHERE owner_id = :owner ORDER BY transaction_id, position")
+    suspend fun listOwnerItems(owner: String): List<MovementLineItemEntity>
+
     @Query("SELECT * FROM movement_line_items WHERE owner_id = :owner AND transaction_id = :id ORDER BY position")
     fun observe(owner: String, id: String): Flow<List<MovementLineItemEntity>>
 

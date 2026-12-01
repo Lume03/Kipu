@@ -71,6 +71,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.R
 import com.kipu.app.core.finance.domain.MoneyInputParser
 import com.kipu.app.feature.categories.domain.model.CategoryType
+import com.kipu.app.feature.categories.presentation.resolveCategoryIcon
 import com.kipu.app.feature.categories.presentation.components.MerchantAvatar
 import com.kipu.app.feature.categories.presentation.components.MerchantLogoDrawables
 import com.kipu.app.feature.categories.presentation.components.MerchantPickerBottomSheet
@@ -112,6 +113,7 @@ private enum class DraftPicker { CATEGORY, MERCHANT, ACCOUNT, DATE }
 internal fun TextMovementDraftCard(
     index: Int, draft: MovementDraft, context: MovementDraftContext, busy: Boolean,
     multiple: Boolean, viewModel: TextMovementViewModel,
+    receiptSplit: Boolean = false, usedCategoryIds: Set<String> = emptySet(),
 ) {
     var picker by rememberSaveable(index) { mutableStateOf<DraftPicker?>(null) }
     val colors = rememberCalmEmeraldColors()
@@ -151,10 +153,16 @@ internal fun TextMovementDraftCard(
             label = { if (it == MovementType.EXPENSE) expenseLabel else incomeLabel },
             icon = { if (it == MovementType.EXPENSE) Icons.AutoMirrored.Rounded.TrendingDown else Icons.AutoMirrored.Rounded.TrendingUp },
             selectedColors = { if (it == MovementType.EXPENSE) colors.expenseBg to colors.expenseText else colors.incomeBg to colors.incomeText },
-            enabled = !busy,
+            enabled = !busy && !receiptSplit,
         )
 
-        InlineAmount(draft, busy || draft.amountAlternativeMinor != null, expense) { minor -> edit { it.copy(amountMinor = minor) } }
+        InlineAmount(draft, busy || receiptSplit || draft.amountAlternativeMinor != null, expense) { minor -> edit { it.copy(amountMinor = minor) } }
+        if (receiptSplit) {
+            MovementLineItemsTable(draft.lineItems, draft.currency?.name ?: "PEN", initiallyExpanded = true)
+            if (draft.amountMinor != draft.lineItems.sumOf { it.amountMinor }) {
+                Text(stringResource(R.string.assistant_receipt_split_adjustment), style = MaterialTheme.typography.bodySmall)
+            }
+        }
         val original = draft.amountMinor
         val alternative = draft.amountAlternativeMinor
         if (original != null && alternative != null) {
@@ -173,7 +181,8 @@ internal fun TextMovementDraftCard(
 
         KipuFieldGroup {
             KipuFieldRow(
-                icon = Icons.Rounded.Category, iconBg = colors.warningBg, iconTint = colors.warningText,
+                icon = category?.icon?.takeIf(String::isNotBlank)?.let(::resolveCategoryIcon)
+                    ?: Icons.Rounded.Category, iconBg = colors.warningBg, iconTint = colors.warningText,
                 label = stringResource(R.string.text_movement_category),
                 value = category?.name ?: stringResource(R.string.text_movement_pick),
                 valueMuted = category == null,
@@ -194,7 +203,7 @@ internal fun TextMovementDraftCard(
                 onClick = {
                     merchantPicker.onQueryChanged(merchantLabel.orEmpty())
                     picker = DraftPicker.MERCHANT
-                }, enabled = !busy,
+                }, enabled = !busy && !receiptSplit,
                 tag = "text_movement_merchant_$index",
                 leading = merchantLabel?.let { name ->
                     {
@@ -275,24 +284,24 @@ internal fun TextMovementDraftCard(
                 icon = Icons.Rounded.CalendarToday, iconBg = colors.incomeBg, iconTint = colors.primaryDeep,
                 label = stringResource(R.string.text_movement_date),
                 value = draft.date.format(dateFormat),
-                onClick = { picker = DraftPicker.DATE }, enabled = !busy,
+                onClick = { picker = DraftPicker.DATE }, enabled = !busy && !receiptSplit,
                 tag = "text_movement_date_$index",
             )
             KipuFieldRowDivider()
             InlineNote(draft.note, busy) { note -> edit { it.copy(note = note) } }
         }
-        if (multiple) {
+        if (multiple && !receiptSplit) {
             TextButton(onClick = { viewModel.removeDraft(index) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.text_movement_remove), color = colors.expenseText)
             }
         }
     }
 
-    CorrectionBar(index, busy, viewModel)
+    if (!receiptSplit) CorrectionBar(index, busy, viewModel)
 
     when (picker) {
         DraftPicker.CATEGORY -> PastelCategoryPickerBottomSheet(
-            categories = categories.map {
+            categories = categories.filter { it.id !in usedCategoryIds }.map {
                 CategoryOption(
                     id = it.id, name = it.name, icon = it.icon,
                     categoryType = when (it.type) {
@@ -345,7 +354,10 @@ internal fun TextMovementDraftCard(
                 ),
             )
         }
-        DraftPicker.ACCOUNT -> AccountPicker(draft, context, close = { picker = null }) { option ->
+        DraftPicker.ACCOUNT -> AccountPicker(
+            draft, if (receiptSplit) context.copy(accounts = context.accounts.filter { it.currency == draft.currency }) else context,
+            close = { picker = null },
+        ) { option ->
             viewModel.selectAccount(index, option.id)
             picker = null
         }
