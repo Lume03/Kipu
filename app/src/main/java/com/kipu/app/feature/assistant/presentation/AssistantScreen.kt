@@ -325,7 +325,6 @@ private fun AssistantScreen(
     }
     var nearBottom by remember { mutableStateOf(true) }
     var previousSending by remember { mutableStateOf(false) }
-    var requestedBudgetDraft by remember(state.conversationId) { mutableStateOf<String?>(null) }
     LaunchedEffect(listState) {
         snapshotFlow {
             val layout = listState.layoutInfo
@@ -338,9 +337,7 @@ private fun AssistantScreen(
     LaunchedEffect(state.conversationId, lastKey, expectedItems) {
         val sent = state.sending && !previousSending
         previousSending = state.sending
-        val draftedBudget = lastKey != null && lastKey == requestedBudgetDraft
-        if (draftedBudget) requestedBudgetDraft = null
-        if (lastKey != null && (sent || nearBottom || draftedBudget)) {
+        if (lastKey != null && (sent || nearBottom)) {
             withFrameNanos {}
             snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it == expectedItems }
             val lastIndex = expectedItems - 1
@@ -446,11 +443,7 @@ private fun AssistantScreen(
                             onEdit = onEdit,
                             activeFollowUp = state.activeFollowUp?.first,
                             onProposalAnswer = onProposalAnswer,
-                            hasBudgetProposal = { id -> id in phrases },
-                            onBudgetSuggestion = { source, entry ->
-                                requestedBudgetDraft = entry.proposalId(source.messageId)
-                                onBudgetSuggestion(source, entry)
-                            },
+                            onBudgetSuggestion = onBudgetSuggestion,
                         )
                     }
                 }
@@ -674,7 +667,6 @@ private fun AssistantMessageView(
     onEdit: (AssistantProposalId) -> Unit,
     activeFollowUp: AssistantProposalId?,
     onProposalAnswer: (AssistantProposalId, String) -> Unit,
-    hasBudgetProposal: (String) -> Boolean,
     onBudgetSuggestion: (AssistantProposalId, AssistantInsightBudget) -> Unit,
 ) {
     // Saved per item, so a reply scrolled away and back does not animate twice.
@@ -707,8 +699,17 @@ private fun AssistantMessageView(
                     onEdit = { onEdit(id) },
                     canAnswer = enabled && activeFollowUp == id,
                     onProposalAnswer = { onProposalAnswer(id, it) },
-                    hasBudgetProposal = { hasBudgetProposal(it.proposalId(message.id)) },
-                    onBudgetSuggestion = { onBudgetSuggestion(id, it) },
+                    budgetActions = { entry ->
+                        val draftId = AssistantProposalId(entry.proposalId(message.id), 0)
+                        InlineBudgetActions(
+                            state = proposals[draftId],
+                            enabled = enabled,
+                            onPropose = { onBudgetSuggestion(id, entry) },
+                            onEdit = { onEdit(draftId) },
+                            onConfirm = { onConfirm(draftId) },
+                            onView = { onOpenRoute("budgets/${draftId.messageId}") },
+                        )
+                    },
                 )
             }
         }

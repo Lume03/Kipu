@@ -339,7 +339,8 @@ internal fun CategoriesSection(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         merchants.forEach { (merchantId, amount) ->
                             val visual = options.merchants.firstOrNull { it.id == merchantId }?.merchant
-                            val merchantName = visual?.name ?: stringResource(R.string.analytics_cats_no_merchant)
+                            val merchantName = visual?.name ?: result.freeMerchantNames[merchantId]
+                                ?: stringResource(R.string.analytics_cats_no_merchant)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (visual != null) {
                                     MerchantAvatar(

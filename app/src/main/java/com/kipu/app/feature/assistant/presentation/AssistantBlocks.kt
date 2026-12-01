@@ -60,6 +60,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Autorenew
@@ -194,7 +195,7 @@ internal fun Amount(
 }
 
 @Composable
-private fun plainAmount(minor: Long, currency: String?): String =
+internal fun plainAmount(minor: Long, currency: String?): String =
     formatMoneyTextDisplay(formatMinorUnits(minor), currencyOf(currency).symbol(), LocalBalanceMasked.current)
         .replace(' ', '\u00A0')
 
@@ -216,7 +217,7 @@ private fun IconTile(icon: ImageVector, background: Color, tint: Color, size: In
 }
 
 @Composable
-private fun ChatAvatar(avatar: AssistantAvatar?, icon: ImageVector, background: Color, tint: Color, size: Int = 36) {
+internal fun ChatAvatar(avatar: AssistantAvatar?, icon: ImageVector, background: Color, tint: Color, size: Int = 36) {
     MovementRowAvatar(
         merchantId = avatar?.merchantId, merchantName = avatar?.merchantName,
         logoKey = avatar?.logoKey, logoUrl = avatar?.logoUrl, logoDarkUrl = avatar?.logoDarkUrl,
@@ -259,7 +260,7 @@ internal fun routeLabel(route: String): String? = when (route.substringBefore('?
 }
 
 @Composable
-private fun RouteLink(label: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun RouteLink(label: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = rememberCalmEmeraldColors()
     TextButton(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 48.dp)) {
         Text(assistantDisplayText(label), color = colors.primaryDeep, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
@@ -282,12 +283,11 @@ internal fun AssistantBlockView(
     onEdit: () -> Unit,
     canAnswer: Boolean = false,
     onProposalAnswer: (String) -> Unit = {},
-    hasBudgetProposal: (AssistantInsightBudget) -> Boolean,
-    onBudgetSuggestion: (AssistantInsightBudget) -> Unit,
+    budgetActions: @Composable (AssistantInsightBudget) -> Unit,
 ) {
     when (block) {
         is AssistantBlock.Text -> CopyableAnswer(assistantDisplayText(block.text))
-        is AssistantBlock.Card -> DataCard(block, enabled, onOpenRoute, hasBudgetProposal, onBudgetSuggestion)
+        is AssistantBlock.Card -> DataCard(block, enabled, onOpenRoute, budgetActions)
         is AssistantBlock.Proposal -> ProposalCard(
             block, proposalState ?: AssistantProposalState.Idle, phrase, enabled, onConfirm, onEdit,
             onOpenRoute, canAnswer, onProposalAnswer,
@@ -323,7 +323,7 @@ private fun Overline(text: String) {
 }
 
 @Composable
-private fun SubHeader(text: String) {
+internal fun SubHeader(text: String) {
     Text(
         assistantDisplayText(text), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
         color = rememberCalmEmeraldColors().primaryText, modifier = Modifier.semantics { heading() },
@@ -336,7 +336,7 @@ internal fun Muted(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun RowName(text: String, modifier: Modifier = Modifier) {
+internal fun RowName(text: String, modifier: Modifier = Modifier) {
     Text(
         assistantDisplayText(text), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
         color = rememberCalmEmeraldColors().primaryText,
@@ -360,6 +360,7 @@ private fun CardKind.defaultTitle(): Int = when (this) {
     CardKind.MONTH_COMPARISON -> R.string.assistant_insight_comparison
     CardKind.SAVINGS_OPPORTUNITIES -> R.string.assistant_insight_savings
     CardKind.BUDGET_SUGGESTIONS -> R.string.assistant_insight_budget_suggestions
+    CardKind.MONTH_PACE -> R.string.assistant_insight_pace
     CardKind.MONTH_TREND -> R.string.assistant_insight_trend
 }
 
@@ -368,8 +369,7 @@ private fun DataCard(
     card: AssistantBlock.Card,
     enabled: Boolean,
     onOpenRoute: (String) -> Unit,
-    hasBudgetProposal: (AssistantInsightBudget) -> Boolean,
-    onBudgetSuggestion: (AssistantInsightBudget) -> Unit,
+    budgetActions: @Composable (AssistantInsightBudget) -> Unit,
 ) {
     BlockSurface {
         Overline(card.title ?: stringResource(card.kind.defaultTitle()))
@@ -382,7 +382,7 @@ private fun DataCard(
             is AssistantToolData.Budgets -> BudgetsContent(data)
             is AssistantToolData.Debts -> DebtsContent(data)
             is AssistantToolData.CashFlow -> CashFlowContent(data)
-            is AssistantInsightData -> AssistantInsightContent(data, enabled, hasBudgetProposal, onBudgetSuggestion)
+            is AssistantInsightData -> AssistantInsightContent(data, card.kind, budgetActions)
             is AssistantToolData.Unavailable -> Muted(stringResource(R.string.assistant_card_empty))
         }
         card.route?.let { route ->
@@ -476,9 +476,13 @@ private fun ExpensesContent(data: AssistantToolData.Expenses) {
                 }
             }
         }
+        val merchant = data.agrupacion == "comercio"
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             rows.forEach { (row, tone) ->
-                ExpenseLine(row.nombre, row.monto.minorUnits, row.moneda, row, tone.takeIf { grouping }, totalMinor)
+                ExpenseLine(
+                    row.nombre, row.monto.minorUnits, row.moneda, row, tone.takeIf { grouping }, totalMinor,
+                    merchantTone = tone.takeIf { merchant && row.avatar == null },
+                )
             }
             if (others > 0) ExpenseLine(
                 stringResource(R.string.assistant_card_other_categories), others, total.moneda, null,
@@ -494,6 +498,7 @@ private fun ExpensesContent(data: AssistantToolData.Expenses) {
 @Composable
 private fun ExpenseLine(
     name: String, minor: Long, currency: String, row: Expense?, tone: CategoryTone?, total: Long,
+    merchantTone: CategoryTone? = null,
 ) {
     val colors = rememberCalmEmeraldColors()
     val masked = LocalBalanceMasked.current
@@ -515,6 +520,10 @@ private fun ExpenseLine(
                     tone != null -> IconTile(
                         row?.icon?.takeIf(String::isNotBlank)?.let(::resolveCategoryIcon) ?: Icons.Rounded.MoreHoriz,
                         tone.tile, tone.ink, size = 36,
+                    )
+                    merchantTone != null -> IconTile(
+                        Icons.Outlined.Storefront,
+                        merchantTone.tile, merchantTone.ink, size = 36,
                     )
                     else -> row?.icon?.takeIf(String::isNotBlank)?.let {
                         Icon(resolveCategoryIcon(it), contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.size(18.dp))
@@ -1450,7 +1459,7 @@ private fun ReceiptItems(lines: List<ReceiptLine>, currency: String?) {
 }
 
 @Composable
-private fun ProposalButtons(
+internal fun ProposalButtons(
     @StringRes secondary: Int?,
     @StringRes primary: Int,
     destructive: Boolean,

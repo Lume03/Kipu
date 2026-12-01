@@ -26,7 +26,10 @@ export const insightTools = {
     "Presupuestos mensuales sugeridos desde tres meses cerrados, excluyendo categorías cubiertas.",
   ),
   ritmo_mes: tool(
-    "Gasto del mes al día, comparación al mismo día del mes anterior y proyección. Incluye tendencia de seis meses.",
+    "Gasto del mes al día, comparación al mismo día del mes anterior y proyección disponible desde el día 7.",
+  ),
+  tendencia_gastos: tool(
+    "Totales de gasto de los últimos seis meses. Úsala solo si se pide la tendencia o los últimos meses.",
   ),
 };
 
@@ -41,14 +44,16 @@ export const insightBlocks = {
   comparacion_mensual: "distribucion_gastos",
   oportunidades_ahorro: "oportunidades_ahorro",
   presupuestos_sugeridos: "presupuestos_sugeridos",
-  tendencia_mensual: "ritmo_mes",
+  ritmo_mes: "ritmo_mes",
+  tendencia_mensual: "tendencia_gastos",
 } as const satisfies Record<string, InsightTool>;
 
 const blockFor: Record<InsightTool, keyof typeof insightBlocks> = {
   distribucion_gastos: "comparacion_mensual",
   oportunidades_ahorro: "oportunidades_ahorro",
   presupuestos_sugeridos: "presupuestos_sugeridos",
-  ritmo_mes: "tendencia_mensual",
+  ritmo_mes: "ritmo_mes",
+  tendencia_gastos: "tendencia_mensual",
 };
 
 const questions: Record<InsightTool, RegExp> = {
@@ -60,6 +65,8 @@ const questions: Record<InsightTool, RegExp> = {
     /^(?:que presupuestos? me recomiendas|(?:recomiendame|sugiereme) (?:un |unos |mis )?presupuestos?|(?:ver |dame )?presupuestos? sugeridos?)$/,
   ritmo_mes:
     /^(?:como (?:voy|va mi gasto|van mis gastos) este mes|(?:ver |dame )?(?:el )?ritmo (?:del|de este) mes|cuanto llevo gastado este mes)$/,
+  tendencia_gastos:
+    /^(?:(?:ver |dame |muestrame )?(?:la |mi )?tendencia(?: (?:mensual|de (?:mis )?gastos))?(?: de los ultimos (?:seis |6 )?meses)?|(?:(?:mis )?gastos? (?:en|de) (?:los )?|como (?:voy|me fue) en los |cuanto (?:gaste|he gastado) en los )?ultimos (?:seis |6 )?meses)$/,
 };
 const vocabulary = [
   "como",
@@ -79,7 +86,12 @@ const vocabulary = [
   "sugiereme",
   "sugeridos",
   "ritmo",
+  "tendencia",
+  "ultimos",
 ];
+
+export const requestsExpenseTrend = (question: string) =>
+  /\b(?:tendencia|ultimos (?:\w+ )?meses)\b/.test(labelWords(question));
 
 export function insightQuestion(
   question: string,
@@ -103,10 +115,10 @@ export function insightQuestion(
 }
 
 export const insightInstruction = [
-  "Para consejo de gastos y presupuesto, consulta la herramienta adecuada: en qué se va mi dinero → distribucion_gastos, cómo ahorrar más → oportunidades_ahorro, qué presupuestos recomiendas → presupuestos_sugeridos, cómo voy este mes → ritmo_mes. Omite moneda salvo que el usuario pida una.",
-  "Cuando recibas una de esas herramientas, redacta 2 o 3 acciones concretas y cálidas en español de Perú como oraciones dentro de un único bloque texto. Si faltan datos, sugiere pasos acordes con lo disponible.",
+  "Para consejo de gastos y presupuesto, consulta la herramienta adecuada: en qué se va mi dinero → distribucion_gastos, cómo ahorrar más → oportunidades_ahorro, qué presupuestos recomiendas → presupuestos_sugeridos, cómo voy este mes → ritmo_mes, tendencia o últimos meses → tendencia_gastos. Omite moneda salvo que el usuario pida una.",
+  "Redacta dos oraciones breves en español de Perú que complementen la tarjeta. Para ritmo_mes usa solo el mes actual al corte y el mes anterior al mismo corte si anterior está presente. Si proyeccion es null y el corte es anterior al día 7, la tarjeta indica cuándo estará disponible. Para tendencia_gastos, aclara que el mes actual está al día. Para distribucion_gastos, compara solo los cortes y comenta las filas Por categoría y Por comercio según los datos disponibles.",
   "Si mencionas una cifra, cópiala literalmente de esos resultados con su moneda cuando corresponda. Conserva sol y dólar separados. Las estimaciones son orientativas, se pueden superponer y nunca se suman. Expresa los porcentajes solo en la tarjeta. No recomiendes inversiones, créditos, cuentas de terceros ni productos externos.",
-  "Las tarjetas son comparacion_mensual, oportunidades_ahorro, presupuestos_sugeridos y tendencia_mensual respectivamente. Usa el id_llamada real. El teléfono muestra los montos, gráficos y el botón para revisar un borrador de presupuesto. Para las recomendaciones no añadas propuestas ni enlaces.",
+  "Las tarjetas son comparacion_mensual, oportunidades_ahorro, presupuestos_sugeridos, ritmo_mes y tendencia_mensual respectivamente. Usa el id_llamada real. El teléfono muestra los montos y permite proponer un presupuesto dentro de la sugerencia. Para las recomendaciones no añadas propuestas ni enlaces.",
 ].join("\n");
 
 type Validator = (value: unknown) => boolean;
@@ -147,6 +159,11 @@ const comparison = {
   participacion_pct: nullable(integer(0, 100)),
 };
 const opportunityTypes = ["recurrente", "aumento_categoria", "gastos_hormiga"];
+const trendMonths: [number, Shape] = [12, {
+  moneda: currency,
+  mes: month,
+  monto: nullable(unsigned),
+}];
 const shapes: Record<InsightTool, Record<string, [number, Shape]>> = {
   distribucion_gastos: {
     cortes: [2, pace],
@@ -176,7 +193,11 @@ const shapes: Record<InsightTool, Record<string, [number, Shape]>> = {
   },
   ritmo_mes: {
     cortes: [2, pace],
-    meses: [12, { moneda: currency, mes: month, monto: nullable(unsigned) }],
+    meses: trendMonths,
+  },
+  tendencia_gastos: {
+    cortes: [0, pace],
+    meses: trendMonths,
   },
 };
 
@@ -237,6 +258,24 @@ export function parseInsightResult(
       )
     )
   ) return null;
+  // T10 phones also send their monthly series with ritmo_mes. Only the time
+  // window that was requested reaches the model.
+  if (name === "ritmo_mes") clean.meses = [];
+  if (name === "ritmo_mes" || name === "distribucion_gastos") {
+    clean.cortes = clean.cortes.filter((cut) =>
+      Number(cut.actual) > 0 || Number(cut.anterior) > 0
+    );
+  }
+  if (name === "distribucion_gastos") {
+    const displayedCurrencies = new Set(clean.cortes.map((cut) => cut.moneda));
+    for (const cut of clean.cortes) cut.proyeccion = null;
+    clean.categorias = clean.categorias.filter((row) =>
+      displayedCurrencies.has(row.moneda)
+    );
+    clean.comercios = clean.comercios.filter((row) =>
+      displayedCurrencies.has(row.moneda)
+    );
+  }
   return clean;
 }
 
@@ -248,6 +287,7 @@ const suggestions: Record<InsightTool, string[]> = {
   ],
   presupuestos_sugeridos: ["¿Cómo ahorro más?", "¿Cómo voy este mes?"],
   ritmo_mes: ["¿En qué se va mi dinero?", "¿Cómo ahorro más?"],
+  tendencia_gastos: ["¿Cómo voy este mes?", "¿En qué se va mi dinero?"],
 };
 
 export function insightResponseBlocks(
@@ -267,10 +307,12 @@ export function insightResponseBlocks(
         ? advice.join(" ")
         : insightFallback(primary),
     },
-    ...[...results.values()].map(({ herramienta, id_llamada }) => ({
-      tipo: blockFor[herramienta],
+    ...[...results.values()].map((
+      { herramienta, id_llamada, legacyPaceCard },
+    ) => ({
+      tipo: legacyPaceCard ? "tendencia_mensual" : blockFor[herramienta],
       id_llamada,
-      ...((herramienta === "ritmo_mes" ||
+      ...((herramienta === "ritmo_mes" || herramienta === "tendencia_gastos" ||
         herramienta === "distribucion_gastos") &&
         { enlace: "analysis" }),
     })),
@@ -285,7 +327,7 @@ function insightFallback(result: InsightResult): string {
   switch (result.herramienta) {
     case "distribucion_gastos":
       return hasRows(result, "categorias")
-        ? "Empieza por la categoría donde más gastaste y revisa en qué comercios puedes espaciar tus compras. Mira qué categoría subió y elige un gasto que puedas ajustar esta semana."
+        ? "Revisa las categorías y comercios con más gasto. Elige una compra que puedas espaciar esta semana."
         : "Registra tus próximos gastos y elige una categoría para cada uno. Añade el comercio cuando lo recuerdes para comparar dónde compras más.";
     case "oportunidades_ahorro": {
       const rows = Array.isArray(result.datos.oportunidades)
@@ -317,10 +359,21 @@ function insightFallback(result: InsightResult): string {
       return hasRows(result, "sugerencias")
         ? "Empieza por una categoría que te interese ordenar y revisa el límite sugerido. Ajusta el borrador según los gastos que esperas este mes."
         : "Revisa los límites que ya tengas activos. Sigue registrando tus gastos por categoría para que Kipu pueda sugerirte límites con tu historial.";
-    default:
-      return hasRows(result, "cortes")
-        ? "Revisa lo que llevas gastado y anota los pagos que aún faltan este mes. Elige una categoría donde puedas ajustar las próximas compras."
-        : "Registra el próximo gasto para seguir tu ritmo del mes. Anota también los pagos pendientes para anticipar lo que te queda por gastar.";
+    case "ritmo_mes": {
+      const cut = Array.isArray(result.datos.cortes)
+        ? result.datos.cortes[0]
+        : null;
+      if (!cut) {
+        return "Registra el próximo gasto para seguir tu ritmo del mes.";
+      }
+      return Number(String(cut.hasta).slice(-2)) < 7
+        ? "Ya puedes revisar cuánto llevas gastado. La proyección estará disponible desde el día 7."
+        : "Revisa lo que llevas gastado y anota los pagos que aún faltan este mes.";
+    }
+    case "tendencia_gastos":
+      return hasRows(result, "meses")
+        ? "Revisa cómo cambió tu gasto entre meses. El mes actual muestra lo que llevas gastado hasta hoy."
+        : "Registra tus próximos gastos para consultar su evolución mensual.";
   }
 }
 

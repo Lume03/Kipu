@@ -2,6 +2,8 @@ package com.kipu.app.feature.assistant.domain
 
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.analytics.domain.ExpenseRow
+import com.kipu.app.feature.analytics.domain.freeMerchantNames
+import com.kipu.app.feature.assistant.data.AssistantAvatar
 import com.kipu.app.feature.assistant.data.AssistantInsightBudget
 import com.kipu.app.feature.assistant.data.AssistantInsightComparison
 import com.kipu.app.feature.assistant.data.AssistantInsightData
@@ -25,6 +27,7 @@ internal data class AssistantInsightCategory(
     val color: String?,
     val parentId: String? = null,
     val budgetable: Boolean = false,
+    val icon: String? = null,
 )
 
 internal data class AssistantInsightRecurring(
@@ -43,6 +46,7 @@ internal class AssistantInsightCalculator(
     private val categories: Map<String, AssistantInsightCategory> = emptyMap(),
     private val merchants: Map<String, String> = emptyMap(),
     currency: String? = null,
+    private val merchantLogos: Map<String, AssistantAvatar> = emptyMap(),
 ) {
     private val month = YearMonth.from(today)
     private val previousMonth = month.minusMonths(1)
@@ -55,20 +59,30 @@ internal class AssistantInsightCalculator(
         val date = Instant.ofEpochMilli(row.occurredAtMillis).atZone(zone).toLocalDate()
         val net = (row.amountMinor - row.refundedMinor.coerceAtMost(row.amountMinor)).coerceAtLeast(0)
         if (date !in start..today || net == 0L) null else Expense(
-            coin, date, net, row.amountMinor, row.categoryId, row.merchantId,
+            coin, date, net, row.amountMinor, row.categoryId, row.merchantGroupId(merchants.keys),
         )
     }.groupBy { it.currency }.toSortedMap()
-    private val visuals = categories.filterValues { it.color != null }.mapValues { AssistantInsightVisual(it.value.color) }
+    private val visuals = categories.filterValues { it.color != null || it.icon != null }
+        .mapValues { AssistantInsightVisual(it.value.color, it.value.icon) }
+    private val freeMerchants = freeMerchantNames(rows, merchants.keys)
 
-    fun distribution(): AssistantInsightData.Distribution = AssistantInsightData.Distribution(
-        cuts(),
-        distribution({ it.categoryId }) { categories[it]?.name ?: "Sin categoría" },
-        distribution({ it.merchantId }) { merchants[it] ?: "Sin comercio identificado" },
-        visuals,
-    )
+    fun distribution(): AssistantInsightData.Distribution {
+        val cuts = cuts()
+        val displayedCurrencies = cuts.map { it.moneda }.toSet()
+        val categoryRows = distribution(displayedCurrencies, { it.categoryId }) { categories[it]?.name ?: "Sin categoría" }
+        val merchantRows = distribution(displayedCurrencies, { it.merchantId }) {
+            merchants[it] ?: freeMerchants[it] ?: "Sin comercio"
+        }
+        return AssistantInsightData.Distribution(
+            cuts.map { it.copy(proyeccion = null) }, categoryRows, merchantRows, visuals,
+            merchantLogos.filterKeys { id -> merchantRows.any { it.id == id } },
+        )
+    }
 
-    fun pace(): AssistantInsightData.Pace = AssistantInsightData.Pace(
-        cuts(),
+    fun pace(): AssistantInsightData.Pace = AssistantInsightData.Pace(cuts(), emptyList())
+
+    fun trend(): AssistantInsightData.Pace = AssistantInsightData.Pace(
+        emptyList(),
         expenses.flatMap { (coin, rows) ->
             val expensesByMonth = rows.groupBy { YearMonth.from(it.day) }
             val firstMonth = expensesByMonth.keys.min()
@@ -80,12 +94,13 @@ internal class AssistantInsightCalculator(
         },
     )
 
-    private fun cuts() = expenses.map { (coin, rows) ->
+    private fun cuts() = expenses.mapNotNull { (coin, rows) ->
         val current = rows.filter { it.day >= month.atDay(1) }.sumOf(Expense::net)
         val previous = rows.filter { it.day in previousMonth.atDay(1)..previousDay }.sumOf(Expense::net)
-            .takeIf { rows.any { it.day < month.atDay(1) } }
+            .takeIf { rows.any { YearMonth.from(it.day) == previousMonth } }
+        if (current == 0L && (previous ?: 0L) == 0L) return@mapNotNull null
         // Linear daily run rate after a week of history this month, rounded to the cent.
-        val projection = if (today.dayOfMonth >= 7 && current > 0L) {
+        val projection = if (today.dayOfMonth >= 7) {
             ratio(current, month.lengthOfMonth().toLong(), today.dayOfMonth.toLong())
         } else null
         AssistantInsightPace(
@@ -95,10 +110,12 @@ internal class AssistantInsightCalculator(
     }
 
     private fun distribution(
+        displayedCurrencies: Set<String>,
         group: (Expense) -> String?,
         label: (String?) -> String,
     ): List<AssistantInsightComparison> = expenses.flatMap { (coin, rows) ->
-        val hasPrevious = rows.any { it.day < month.atDay(1) }
+        if (coin.name !in displayedCurrencies) return@flatMap emptyList()
+        val hasPrevious = rows.any { YearMonth.from(it.day) == previousMonth }
         val current = rows.filter { it.day >= month.atDay(1) }.groupBy(group)
             .mapValues { (_, entries) -> entries.sumOf(Expense::net) }
         val previous = rows.filter { it.day in previousMonth.atDay(1)..previousDay }.groupBy(group)
@@ -153,7 +170,7 @@ internal class AssistantInsightCalculator(
     fun savings(recurring: List<AssistantInsightRecurring>): AssistantInsightData.Savings {
         val recurringRows = recurring.filter { requested == null || requested == it.currency.name }.map {
             AssistantInsightOpportunity(
-                "recurrente", safeAgentLabel(it.name, "Gasto recurrente"), it.currency.name, it.monthlyMinor.money(),
+                "recurrente", safeAgentLabel(recurringInsightName(it.name), "Gasto recurrente"), it.currency.name, it.monthlyMinor.money(),
                 if (it.fixed) ratio(it.monthlyMinor, 1, 4).money() else null,
                 null, it.categoryId?.takeIf(::validAgentId),
             )
@@ -214,3 +231,15 @@ internal fun ratio(amount: Long, numerator: Long, denominator: Long): Long =
         .divide(BigDecimal.valueOf(denominator), 0, RoundingMode.HALF_UP).longValueExact()
 
 private fun Long.money() = AssistantMoney(this)
+
+private val recurrenceCommand = Regex(
+    "^\\s*(?:registra(?:r)?|crea(?:r)?|agrega(?:r)?|anota(?:r)?)\\s+(?:una?\\s+)?(?:pago\\s+recurrente|recurrencia)\\b[\\s:,-]*(?:para\\s+|de\\s+|por\\s+)?",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun recurringInsightName(name: String): String {
+    val trimmed = name.trim()
+    val prefix = recurrenceCommand.find(trimmed) ?: return trimmed
+    return trimmed.substring(prefix.range.last + 1).trim()
+        .replaceFirstChar { it.titlecase(java.util.Locale.forLanguageTag("es-PE")) }
+}

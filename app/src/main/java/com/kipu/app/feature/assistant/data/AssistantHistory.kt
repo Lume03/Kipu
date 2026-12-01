@@ -11,9 +11,14 @@ import androidx.room.withTransaction
 import com.kipu.app.core.database.KipuDatabase
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.SessionCoordinator
+import com.kipu.app.feature.budgets.domain.Budget
+import com.kipu.app.feature.budgets.domain.BudgetError
+import com.kipu.app.feature.budgets.domain.BudgetOutcome
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
+
+internal const val SUGGESTED_BUDGET_ROLE = "presupuesto_sugerido"
 
 @Entity(tableName = "assistant_conversation", indices = [Index("ownerId", "updatedAt")])
 data class AssistantConversation(
@@ -64,6 +69,7 @@ interface AssistantHistoryDao {
     @Query("""
         SELECT m.* FROM assistant_message m JOIN assistant_conversation c ON m.conversationId = c.id
         WHERE c.ownerId = :owner AND c.id = :id AND m.id != :excludedId
+        AND m.role IN ('usuario', 'asistente')
         AND m.status IN ('ready', 'action_claimed', 'action_done', 'action_followed')
         AND (trim(m.text) != '' OR m.blocksJson != '[]')
         ORDER BY m.createdAt DESC, m.rowid DESC LIMIT 11
@@ -106,6 +112,12 @@ interface AssistantHistoryDao {
         AND conversationId IN (SELECT id FROM assistant_conversation WHERE ownerId = :owner)
     """)
     suspend fun registerAction(owner: String, id: String, movementId: String): Int
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM assistant_message m JOIN assistant_conversation c ON m.conversationId = c.id
+        WHERE c.ownerId = :owner AND m.id = :id AND m.role IN ('presupuesto_sugerido', 'asistente') AND m.status = 'ready')
+    """)
+    suspend fun isBudgetProposalReady(owner: String, id: String): Boolean
 
     @Query("""
         UPDATE assistant_message SET status = 'action_followed' WHERE id = :id AND role = 'asistente'
@@ -159,6 +171,23 @@ class AssistantHistory @Inject constructor(
     internal suspend fun claimAction(owner: String, id: String): Boolean = database.withTransaction {
         checkOwner(owner)
         dao.claimAction(owner, id) == 1
+    }
+
+    /** Keep consumption and the local budget write in the same transaction, including saves from Edit. */
+    internal suspend fun createSuggestedBudget(
+        owner: String, proposalId: String, save: suspend () -> BudgetOutcome<Budget>,
+    ): BudgetOutcome<Budget> = database.withTransaction {
+        checkOwner(owner)
+        if (!dao.isBudgetProposalReady(owner, proposalId)) {
+            return@withTransaction BudgetOutcome.Rejected(BudgetError.AlreadyExists)
+        }
+        save().also { result ->
+            if (result is BudgetOutcome.Success) {
+                check(result.value.id == proposalId && result.value.ownerId == owner)
+                checkOwner(owner)
+                dao.status(owner, proposalId, "action_done")
+            }
+        }
     }
 
     internal suspend fun finishTurn(owner: String, userMessageId: String, reply: AssistantMessageEntity) =

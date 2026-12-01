@@ -35,6 +35,7 @@ class BudgetFormViewModelTest {
         SavedStateHandle(if (budgetId == null) emptyMap() else mapOf(BudgetFormViewModel.ARG_BUDGET_ID to budgetId)),
         fakeSession(), kit.repository, kit.create, kit.edit, FakeCategoryOptions(), TEST_ZONE,
         actionDraftHandoff = mockk(),
+        assistantHistory = mockk(),
     ).also {
         it.todayProvider = { TEST_TODAY }
         it.idGenerator = { "new-id" }

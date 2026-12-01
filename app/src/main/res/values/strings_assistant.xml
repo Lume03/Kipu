@@ -144,7 +144,7 @@
     <string name="assistant_card_flow">Ingresos y gastos</string>
     <string name="assistant_card_empty">No hay datos para mostrar.</string>
     <string name="assistant_card_other_categories">Otros</string>
-    <string name="assistant_card_unidentified_merchant">Sin comercio identificado: %1$s</string>
+    <string name="assistant_card_unidentified_merchant">Sin comercio: %1$s</string>
     <string name="assistant_payment_installment_position">Cuota %1$d de %2$d</string>
     <string name="assistant_card_accounts">Cuentas</string>
     <string name="assistant_card_cards">Tarjetas de crédito</string>
@@ -257,16 +257,15 @@
     <string name="assistant_insight_comparison">En qué se va tu dinero</string>
     <string name="assistant_insight_savings">Oportunidades de ahorro</string>
     <string name="assistant_insight_budget_suggestions">Presupuestos sugeridos</string>
-    <string name="assistant_insight_trend">Ritmo y tendencia mensual</string>
-    <string name="assistant_insight_categories">Principales categorías</string>
-    <string name="assistant_insight_merchants">Principales comercios</string>
-    <string name="assistant_insight_share">%1$s · %2$d%% del gasto</string>
+    <string name="assistant_insight_pace">Ritmo de este mes</string>
+    <string name="assistant_insight_trend">Tendencia de 6 meses</string>
+    <string name="assistant_insight_categories">Por categoría</string>
+    <string name="assistant_insight_merchants">Por comercio</string>
+    <string name="assistant_insight_share">%1$d%% del total</string>
     <string name="assistant_insight_spent_to">Gastado hasta el %1$s</string>
-    <string name="assistant_insight_current_month">Este mes al día</string>
-    <string name="assistant_insight_previous_month">Mes anterior al mismo corte</string>
-    <string name="assistant_insight_difference">Variación</string>
     <string name="assistant_insight_projection">Proyección al cierre</string>
     <string name="assistant_insight_projection_note">Estimación si mantienes el ritmo de gasto.</string>
+    <string name="assistant_insight_projection_pending">Disponible desde el día 7</string>
     <string name="assistant_insight_month_partial">%1$s al día</string>
     <string name="assistant_insight_no_figure">Sin datos</string>
     <string name="assistant_insight_small_expense">Gastos hormiga</string>
@@ -276,6 +275,10 @@
     <string name="assistant_insight_cost_monthly">Costo mensual estimado</string>
     <string name="assistant_insight_cost">Total del último mes cerrado</string>
     <string name="assistant_insight_potential">Posible ahorro mensual</string>
+    <string name="assistant_insight_recurring_method">Si lo cancelas o cambias a un plan más barato (estimado: 25 %% de %1$s).</string>
+    <string name="assistant_insight_recurring_variable">El costo es variable. Revisa tus últimos cobros para estimar cuánto ahorrarías al cambiar de plan.</string>
+    <string name="assistant_insight_small_expense_method">Si reduces 1 de cada 4 de estas compras pequeñas (hasta %1$s c/u).</string>
+    <string name="assistant_insight_growth_method">Si vuelves a tu gasto habitual (mitad del aumento).</string>
     <string name="assistant_insight_savings_note">Las estimaciones pueden incluir los mismos gastos. Revisa cada oportunidad por separado.</string>
     <plurals name="assistant_insight_purchases">
         <item quantity="one">%d compra pequeña</item>
@@ -287,6 +290,5 @@
     <string name="assistant_insight_budget_average">Promedio mensual</string>
     <string name="assistant_insight_budget_limit">Límite mensual sugerido</string>
     <string name="assistant_insight_budget_create">Proponer presupuesto</string>
-    <string name="assistant_insight_budget_in_chat">Borrador en el chat</string>
-    <string name="assistant_insight_budget_draft">Revisa tu borrador. Puedes guardarlo desde el formulario de presupuesto.</string>
+    <string name="assistant_insight_budget_created">Creado · Ver presupuesto</string>
 </resources>

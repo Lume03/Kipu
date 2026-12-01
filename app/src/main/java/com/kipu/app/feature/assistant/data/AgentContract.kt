@@ -138,7 +138,7 @@ enum class CardKind(val wireName: String, val tool: String = wireName) {
     EXPENSES("resumen_gastos"), BALANCES("saldos"), MOVEMENTS("lista_movimientos", "buscar_movimientos"),
     PAYMENTS("proximos_pagos"), GOALS("metas"), BUDGETS("presupuestos"), DEBTS("deudas"), CASH_FLOW("flujo"),
     MONTH_COMPARISON("comparacion_mensual", SPENDING_INSIGHT), SAVINGS_OPPORTUNITIES(SAVINGS_INSIGHT),
-    BUDGET_SUGGESTIONS(BUDGET_INSIGHT), MONTH_TREND("tendencia_mensual", PACE_INSIGHT),
+    BUDGET_SUGGESTIONS(BUDGET_INSIGHT), MONTH_PACE(PACE_INSIGHT), MONTH_TREND("tendencia_mensual", TREND_INSIGHT),
 }
 
 @Serializable
@@ -226,8 +226,13 @@ internal fun JsonObject.toBlock(results: Map<String, ToolSnapshot>): AssistantBl
         }
         else -> CardKind.entries.firstOrNull { it.wireName == type }?.let { kind ->
             val reference = decode<CardReference>()
-            results[reference.callId]?.takeIf { it.tool == kind.tool && it.data !is AssistantToolData.Unavailable }?.let {
-                AssistantBlock.Card(kind, reference.title, reference.route, it.data)
+            results[reference.callId]?.takeIf {
+                (it.tool == kind.tool || (kind == CardKind.MONTH_TREND && it.tool == PACE_INSIGHT)) &&
+                    it.data !is AssistantToolData.Unavailable
+            }?.let {
+                // T10 used the trend reference for every pace answer.
+                val displayKind = if (kind == CardKind.MONTH_TREND && it.tool == PACE_INSIGHT) CardKind.MONTH_PACE else kind
+                AssistantBlock.Card(displayKind, reference.title, reference.route, it.data)
             }
         }
     }

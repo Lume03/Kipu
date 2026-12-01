@@ -16,8 +16,14 @@ import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.accounts.domain.usecase.PayCreditCard
 import com.kipu.app.feature.accounts.domain.usecase.ObserveFinancialDashboard
 import com.kipu.app.feature.assistant.data.*
+import com.kipu.app.feature.budgets.domain.BudgetError
 import com.kipu.app.feature.budgets.domain.BudgetOutcome
+import com.kipu.app.feature.budgets.domain.BudgetPeriodType
 import com.kipu.app.feature.budgets.domain.BudgetRepository
+import com.kipu.app.feature.budgets.domain.BudgetSchedule
+import com.kipu.app.feature.budgets.domain.BudgetScope
+import com.kipu.app.feature.budgets.domain.CreateBudget
+import com.kipu.app.feature.budgets.domain.CreateBudgetCommand
 import com.kipu.app.feature.budgets.domain.FinishBudget
 import com.kipu.app.feature.budgets.presentation.BudgetCategoryOptionsSource
 import com.kipu.app.feature.capture.domain.ExpectedPaymentStatus
@@ -129,6 +135,8 @@ class AssistantActionExecutor @Inject constructor(
     private val finishBudget: FinishBudget,
     private val dashboard: ObserveFinancialDashboard,
     private val budgetCategories: BudgetCategoryOptionsSource,
+    private val createBudget: CreateBudget,
+    private val history: AssistantHistory,
 ) {
     internal suspend fun prepareCreation(
         owner: String, action: AssistantAction.Creation, phrase: String,
@@ -274,7 +282,11 @@ class AssistantActionExecutor @Inject constructor(
                         val ids = drafts.save(owner, proposal.drafts, allowDuplicate = false, MovementSource.TEXT, operationId)
                         AssistantActionResult.Registered(ids.firstOrNull() ?: changed())
                     }
-                    is ActionProposal.Draft -> AssistantActionResult.Navigate(creationRoute(owner, proposal, operationId))
+                    is ActionProposal.Draft -> if (proposal is ActionProposal.Budget && action.preview?.insightBudget != null) {
+                        saveSuggestedBudget(owner, operationId, proposal)
+                    } else {
+                        AssistantActionResult.Navigate(creationRoute(owner, proposal, operationId))
+                    }
                     else -> reject(AssistantActionError.INCOMPLETE)
                 }
                 is AssistantAction.VoidMovement -> {
@@ -369,7 +381,12 @@ class AssistantActionExecutor @Inject constructor(
     suspend fun editRoute(owner: String, action: AssistantAction, phrase: String, proposalId: String): AssistantActionResult = guarded(owner) {
         val route = when (action) {
             is AssistantAction.Creation -> when (val proposal = creation(owner, action, phrase)) {
-                is ActionProposal.Draft -> creationRoute(owner, proposal, proposalId)
+                is ActionProposal.Draft -> if (proposal is ActionProposal.Budget && action.preview?.insightBudget != null) {
+                    val draftId = handoff.put(AssistantFinancialDraft(proposal, proposalId), owner) ?: changed()
+                    budgetCreateDraftRoute(draftId)
+                } else {
+                    creationRoute(owner, proposal, proposalId)
+                }
                 is ActionProposal.Movements -> {
                     val draft = proposal.drafts.singleOrNull()
                     if (draft == null) {
@@ -400,6 +417,28 @@ class AssistantActionExecutor @Inject constructor(
         }
         requireOwner(owner)
         AssistantActionResult.Navigate(route)
+    }
+
+    private suspend fun saveSuggestedBudget(owner: String, id: String, draft: ActionProposal.Budget): AssistantActionResult {
+        val today = LocalDate.now(LIMA_BUSINESS_ZONE)
+        val command = CreateBudgetCommand(
+            id = id,
+            ownerId = owner,
+            name = requireNotNull(draft.name),
+            scope = BudgetScope.Category(draft.categoryIds.single()),
+            limitMinor = requireNotNull(draft.amountMinor),
+            currency = draft.currency.name,
+            schedule = BudgetSchedule.Recurring(BudgetPeriodType.MONTHLY),
+            today = today,
+        )
+        return when (val result = history.createSuggestedBudget(owner, id) { createBudget(command) }) {
+            is BudgetOutcome.Success -> AssistantActionResult.Done
+            is BudgetOutcome.Rejected -> when {
+                result.errors.any { it is BudgetError.FreeQuotaExceeded } -> reject(AssistantActionError.PLAN_LIMIT)
+                BudgetError.AlreadyExists in result.errors -> changed()
+                else -> reject()
+            }
+        }
     }
 
     private suspend fun creationContext(owner: String, kind: CreationKind): MovementDraftContext {

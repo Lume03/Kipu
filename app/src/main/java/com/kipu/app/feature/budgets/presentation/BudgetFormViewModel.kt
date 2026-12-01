@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kipu.app.core.navigation.ActionDraftHandoff
 import com.kipu.app.core.session.SessionCoordinator
+import com.kipu.app.feature.assistant.data.AssistantHistory
 import com.kipu.app.feature.budgets.domain.Budget
 import com.kipu.app.feature.budgets.domain.BudgetError
 import com.kipu.app.feature.budgets.domain.BudgetOutcome
@@ -16,6 +17,7 @@ import com.kipu.app.feature.budgets.domain.CreateBudgetCommand
 import com.kipu.app.feature.budgets.domain.EditBudget
 import com.kipu.app.feature.budgets.domain.EditBudgetCommand
 import com.kipu.app.feature.movements.domain.ActionProposal
+import com.kipu.app.feature.movements.domain.AssistantFinancialDraft
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -76,6 +78,7 @@ class BudgetFormViewModel @Inject constructor(
     private val categories: BudgetCategoryOptionsSource,
     private val zone: ZoneId,
     private val actionDraftHandoff: ActionDraftHandoff,
+    private val assistantHistory: AssistantHistory,
     private val appearance: BudgetAppearanceStore? = null,
 ) : ViewModel() {
     /** null = alta; con id = edicion. */
@@ -165,13 +168,14 @@ class BudgetFormViewModel @Inject constructor(
                     return@launch
                 }
                 if (editingId == null) {
-                    createBudget(
-                        CreateBudgetCommand(
-                            id = idGenerator(), ownerId = owner, name = parsed.name, scope = parsed.scope,
-                            limitMinor = parsed.limitMinor, currency = parsed.currency, schedule = parsed.schedule,
-                            thresholdsBps = parsed.thresholdsBps, today = todayProvider(),
-                        ),
+                    val proposalId = savedStateHandle.get<String>(SUGGESTED_BUDGET_PROPOSAL)
+                    val command = CreateBudgetCommand(
+                        id = proposalId ?: idGenerator(), ownerId = owner, name = parsed.name, scope = parsed.scope,
+                        limitMinor = parsed.limitMinor, currency = parsed.currency, schedule = parsed.schedule,
+                        thresholdsBps = parsed.thresholdsBps, today = todayProvider(),
                     )
+                    if (proposalId == null) createBudget(command)
+                    else assistantHistory.createSuggestedBudget(owner, proposalId) { createBudget(command) }
                 } else {
                     editBudget(buildEdit(owner, editingId, form, parsed))
                 }
@@ -202,7 +206,15 @@ class BudgetFormViewModel @Inject constructor(
             return savedStateHandle.get<Bundle>(DRAFT_FORM)?.let(::restoreDraftForm) ?: initial
         }
         savedStateHandle[DRAFT_OWNER] = owner
-        val draft = actionDraftHandoff.take(id, owner) as? ActionProposal.Budget ?: return initial
+        val draft = when (val handedOff = actionDraftHandoff.take(id, owner)) {
+            is AssistantFinancialDraft -> {
+                val budget = handedOff.draft as? ActionProposal.Budget ?: return initial
+                savedStateHandle[SUGGESTED_BUDGET_PROPOSAL] = handedOff.proposalId
+                budget
+            }
+            is ActionProposal.Budget -> handedOff
+            else -> return initial
+        }
         val categoryId = draft.categoryIds.singleOrNull()?.takeIf { category -> options.any { it.id == category } }
         return BudgetFormInput(
             name = draft.name.orEmpty(),
@@ -291,5 +303,6 @@ class BudgetFormViewModel @Inject constructor(
         internal const val ARG_IDEA = "idea"
         private const val DRAFT_OWNER = "budget.actionDraftOwner"
         private const val DRAFT_FORM = "budget.actionDraftForm"
+        private const val SUGGESTED_BUDGET_PROPOSAL = "budget.suggestedBudgetProposal"
     }
 }

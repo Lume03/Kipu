@@ -13,6 +13,8 @@ import com.kipu.app.feature.accounts.domain.usecase.PayCreditCard
 import com.kipu.app.feature.accounts.domain.usecase.ObserveFinancialDashboard
 import com.kipu.app.feature.accounts.domain.model.CreditCardWithSummary
 import com.kipu.app.feature.assistant.data.AssistantAction
+import com.kipu.app.feature.assistant.data.AssistantHistory
+import com.kipu.app.feature.assistant.data.AssistantInsightBudget
 import com.kipu.app.feature.assistant.data.AssistantMoney
 import com.kipu.app.feature.assistant.data.AssistantToolData
 import com.kipu.app.feature.assistant.data.Movement
@@ -90,8 +92,10 @@ class AssistantActionExecutorTest {
     private val budgetCategories = mockk<BudgetCategoryOptionsSource> {
         every { observe(owner) } returns flowOf(listOf(BudgetCategoryOption("food", "Alimentación", null, null, "category", null)))
     }
+    private val createBudget = mockk<CreateBudget>()
+    private val history = mockk<AssistantHistory>()
     private val executor = AssistantActionExecutor(session, drafts, interpretation, parser, handoff, movements, maintenance,
-        void, revise, goals, pay, expected, resolve, budgets, finish, dashboard, budgetCategories)
+        void, revise, goals, pay, expected, resolve, budgets, finish, dashboard, budgetCategories, createBudget, history)
 
     @Test fun verifiesMovementHeadAndPassesRevisionAndOperationToVoid() = runTest {
         coEvery { movements.getTransactionById(owner, "movement") } returns mockk {
@@ -368,6 +372,47 @@ class AssistantActionExecutorTest {
             assertEquals("QA IA Audífonos", purchaseDraft.note)
             assertEquals("shopping", purchaseDraft.categoryId)
             assertEquals("visa", purchaseDraft.cardId)
+        } finally {
+            unmockkStatic(Uri::class)
+        }
+    }
+
+    @Test fun suggestedBudgetConfirmsDirectlyHandlesQuotaAndDuplicateAndHandsOffProposalOnEdit() = runTest {
+        val suggestion = AssistantInsightBudget("food", "Alimentación", "PEN", AssistantMoney(14_000), AssistantMoney(14_500))
+        val action = (suggestion.proposalBlock("Alimentación").toBlock(emptyMap()) as AssistantBlock.Proposal).action
+        coEvery { drafts.loadContext(owner) } returns MovementDraftContext(LocalDate.of(2026, 12, 1), emptyList(), emptyList())
+        coEvery { budgets.listBudgets(owner) } returns emptyList()
+        val created = mockk<Budget>()
+        val commands = mutableListOf<CreateBudgetCommand>()
+        coEvery { history.createSuggestedBudget(owner, operation, any()) } coAnswers {
+            thirdArg<suspend () -> BudgetOutcome<Budget>>()()
+        }
+        coEvery { createBudget(capture(commands)) } returnsMany listOf(
+            BudgetOutcome.Success(created),
+            BudgetOutcome.Rejected(BudgetError.FreeQuotaExceeded(2)),
+            BudgetOutcome.Rejected(BudgetError.AlreadyExists),
+        )
+
+        assertEquals(AssistantActionResult.Done, confirm(action, review = null, phrase = ""))
+        assertEquals(operation, commands.single().id)
+        assertEquals(BudgetScope.Category("food"), commands.single().scope)
+        assertEquals(14_500L, commands.single().limitMinor)
+        assertEquals("PEN", commands.single().currency)
+        assertEquals(AssistantActionResult.Failed(AssistantActionError.PLAN_LIMIT), confirm(action, review = null, phrase = ""))
+        assertEquals(AssistantActionResult.Failed(AssistantActionError.CHANGED), confirm(action, review = null, phrase = ""))
+
+        mockkStatic(Uri::class)
+        try {
+            every { Uri.encode(any()) } answers { firstArg() }
+            val forwarded = slot<com.kipu.app.core.navigation.ActionDraft>()
+            every { handoff.put(capture(forwarded), owner) } returns "draft-1"
+            val editResult = executor.editRoute(owner, action, "", operation)
+            assertEquals(AssistantActionResult.Navigate("budgets/new?draft=draft-1"), editResult)
+            val handedOff = forwarded.captured as com.kipu.app.feature.movements.domain.AssistantFinancialDraft
+            assertEquals(operation, handedOff.proposalId)
+            val draft = handedOff.draft as ActionProposal.Budget
+            assertEquals(listOf("food"), draft.categoryIds)
+            assertEquals(14_500L, draft.amountMinor)
         } finally {
             unmockkStatic(Uri::class)
         }

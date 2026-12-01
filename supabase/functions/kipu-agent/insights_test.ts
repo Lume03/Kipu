@@ -48,8 +48,8 @@ const cut = {
   proyeccion: 132.61,
 };
 
-Deno.test("all four insight tools return reference cards and routable suggestions even without history", () => {
-  const context = input("Quiero revisar mis gastos");
+Deno.test("all five insight tools return reference cards and routable suggestions even without history", () => {
+  const context = input("Quiero revisar mis gastos y la tendencia");
   for (
     const [tool, type, data] of [
       ["distribucion_gastos", "comparacion_mensual", {
@@ -62,7 +62,8 @@ Deno.test("all four insight tools return reference cards and routable suggestion
         sugerencias: [],
         meses_con_datos: [],
       }],
-      ["ritmo_mes", "tendencia_mensual", { cortes: [], meses: [] }],
+      ["ritmo_mes", "ritmo_mes", { cortes: [], meses: [] }],
+      ["tendencia_gastos", "tendencia_mensual", { cortes: [], meses: [] }],
     ] as const
   ) {
     const call = parseCall(tool, {}, context);
@@ -93,6 +94,9 @@ Deno.test("deterministic insight routes recognize follow-ups, typos and an optio
       ["¿Qué presupuestso me recomendas?", "presupuestos_sugeridos"],
       ["Recomiéndame presupuestos", "presupuestos_sugeridos"],
       ["¿Cómo voy este mez?", "ritmo_mes"],
+      ["Tendencia", "tendencia_gastos"],
+      ["¿Cuánto gasté en los últimos meses?", "tendencia_gastos"],
+      ["Últimos seis meses", "tendencia_gastos"],
     ]
   ) {
     equals(insightRoute(question), { name, args: {} });
@@ -104,6 +108,11 @@ Deno.test("deterministic insight routes recognize follow-ups, typos and an optio
     name: "ritmo_mes",
     args: { moneda: "USD" },
   });
+  equals(insightRoute("Tendencia en soles"), {
+    name: "tendencia_gastos",
+    args: { moneda: "PEN" },
+  });
+  equals(parseCall("tendencia_gastos", {}, input("¿Cómo voy este mes?")), null);
   for (
     const question of [
       "¿Cómo creo un presupuesto para comida?",
@@ -132,6 +141,7 @@ Deno.test("insight tool validates arguments, row shape, dates, duplicate months 
   });
   assert(valid);
   assert(!("ignored" in (valid[0].datos.cortes as typeof cut[])[0]));
+  equals(valid[0].datos.meses, []);
   equals(result({ cortes: [cut], meses: [{ ...month, moneda: "USD" }] }), null);
   equals(result({ cortes: [cut], meses: [month, month] }), null);
   equals(
@@ -152,6 +162,16 @@ Deno.test("insight tool validates arguments, row shape, dates, duplicate months 
   equals(result({ cortes: [cut], meses: [{ ...month, monto: -0.01 }] }), null);
   assert(result({ cortes: [], meses: [] }));
   assert(result({ error: "no_disponible" }));
+  const trend = parseCall("tendencia_gastos", {}, input("Últimos meses"));
+  assert(trend);
+  equals(
+    parseResults([{
+      id_llamada: trend.id_llamada,
+      herramienta: trend.herramienta,
+      datos: { cortes: [], meses: [month] },
+    }], [trend])?.[0].datos.meses,
+    [month],
+  );
 });
 
 Deno.test("savings and budget validation reject invented shapes and require three months for a suggestion", () => {
@@ -214,6 +234,37 @@ Deno.test("savings and budget validation reject invented shapes and require thre
   );
 });
 
+Deno.test("pace hides empty currencies and keeps the T10 reference usable without passing its trend to the model", () => {
+  const context = input("¿Cómo voy este mes?");
+  const call = parseCall("ritmo_mes", {}, context);
+  assert(call);
+  const actual = {
+    ...cut,
+    hasta: "2026-12-03",
+    hasta_anterior: "2026-11-03",
+    proyeccion: null,
+  };
+  const parsed = parseResults([{
+    id_llamada: call.id_llamada,
+    herramienta: call.herramienta,
+    datos: {
+      cortes: [actual, {
+        ...actual,
+        moneda: "USD",
+        actual: 0,
+        anterior: null,
+        variacion: null,
+      }],
+      meses: [{ mes: "2026-09", moneda: "USD", monto: 999 }],
+    },
+  }], [call]);
+  assert(parsed);
+  equals(parsed[0].datos, { cortes: [actual], meses: [] });
+  const blocks = responseBlocks({}, context, parsed, [], false);
+  assert(String(blocks[0].texto).includes("disponible desde el día 7"));
+  equals(blocks[1].tipo, "tendencia_mensual");
+});
+
 Deno.test("insight blocks use phone references and accept only grounded advice with the matching currency", () => {
   const context = input("¿Cómo voy este mes si planeaba gastar 999?");
   const call = parseCall("ritmo_mes", {}, context);
@@ -242,7 +293,7 @@ Deno.test("insight blocks use phone references and accept only grounded advice w
   const valid = produce(advice);
   equals(valid[0].texto, advice);
   equals(valid[1], {
-    tipo: "tendencia_mensual",
+    tipo: "ritmo_mes",
     id_llamada: call.id_llamada,
     enlace: "analysis",
   });

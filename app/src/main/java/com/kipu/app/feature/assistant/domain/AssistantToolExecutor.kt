@@ -13,6 +13,7 @@ import com.kipu.app.feature.analytics.domain.AnalyticsFilterOptions
 import com.kipu.app.feature.analytics.domain.AnalyticsFilters
 import com.kipu.app.feature.analytics.domain.AnalyticsPeriod
 import com.kipu.app.feature.analytics.domain.MerchantVisual
+import com.kipu.app.feature.analytics.domain.freeMerchantNames
 import com.kipu.app.feature.analytics.domain.OperatingExpenseClassification
 import com.kipu.app.feature.assistant.data.*
 import com.kipu.app.feature.budgets.domain.BudgetOutcome
@@ -79,7 +80,7 @@ class AssistantToolExecutor @Inject constructor(
                     "presupuestos" -> budgets(owner, arguments, today, zone)
                     "deudas" -> debts(owner, arguments.direccion, arguments.texto)
                     "flujo" -> cashFlow(owner, requireNotNull(arguments.periodo).inZone(zone), today)
-                    SPENDING_INSIGHT, SAVINGS_INSIGHT, BUDGET_INSIGHT, PACE_INSIGHT ->
+                    SPENDING_INSIGHT, SAVINGS_INSIGHT, BUDGET_INSIGHT, PACE_INSIGHT, TREND_INSIGHT ->
                         insights.execute(owner, call.herramienta, arguments.moneda, today, zone)
                     else -> AssistantToolData.Unavailable()
                 }
@@ -118,12 +119,15 @@ class AssistantToolExecutor @Inject constructor(
                 (args.comercio_id == null || it.merchantId == args.comercio_id) &&
                 (args.cuenta_id == null || args.cuenta_id == (it.cardId ?: it.accountId))
         }
+        val byMerchant = args.agrupar_por == "comercio"
+        val freeMerchants = if (byMerchant) freeMerchantNames(rows, labels.keys) else emptyMap()
         fun expense(id: String?, currency: String, amount: Long): Expense {
             val option = labels[id]
             val system = if (args.agrupar_por == "categoria") systemCategories[id] else null
             return Expense(
                 id?.takeIf(::validAgentId) ?: "sin_asignar",
-                safeAgentLabel(option?.name ?: system?.name, "Sin asignar"),
+                safeAgentLabel(option?.name ?: system?.name ?: freeMerchants[id],
+                    if (!byMerchant) "Sin asignar" else if (id == null) "Sin comercio" else "Comercio"),
                 option?.color?.takeIf { it.matches(Regex("#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?")) } ?: system?.color,
                 currency, amount.minor(), option?.icon?.takeIf(String::isNotBlank) ?: system?.iconKey,
                 option?.merchant?.avatar(),
@@ -137,7 +141,7 @@ class AssistantToolExecutor @Inject constructor(
         val grouped = rows.groupBy {
             val id = when (args.agrupar_por) {
                 "categoria" -> parents[it.categoryId] ?: it.categoryId
-                "comercio" -> it.merchantId
+                "comercio" -> it.merchantGroupId(labels.keys)
                 else -> it.cardId ?: it.accountId
             }
             it.currency to id
@@ -152,11 +156,11 @@ class AssistantToolExecutor @Inject constructor(
                 }.sortedWith(order)
             expense(id, currency, amount).copy(subcategorias = children)
         }.sortedWith(order)
-        val missingMerchants = if (args.agrupar_por == "comercio") grouped.filter { it.avatar == null }
+        val missingMerchants = if (byMerchant) grouped.filter { it.id == "sin_asignar" }
             .groupBy { it.moneda }.map { (currency, entries) ->
                 ExpenseTotal(currency, entries.sumOf { it.monto.minorUnits }.minor())
             } else emptyList()
-        val ranked = if (args.agrupar_por == "comercio") grouped.filter { it.avatar != null } else grouped
+        val ranked = if (byMerchant) grouped.filter { it.id != "sin_asignar" } else grouped
         val rowsForCard = ranked.take(args.limite ?: 6)
         val othersByCurrency = if (args.limite == null) ranked.drop(rowsForCard.size).groupBy { it.moneda }
             else emptyMap()
@@ -357,7 +361,7 @@ class AssistantToolExecutor @Inject constructor(
     }
 }
 
-private fun MerchantVisual.avatar() = AssistantAvatar(
+internal fun MerchantVisual.avatar() = AssistantAvatar(
     merchantId = id, merchantName = name, logoKey = logoKey, logoUrl = logoUrl,
     logoDarkUrl = logoDarkUrl, brandColor = brandColor,
 )
