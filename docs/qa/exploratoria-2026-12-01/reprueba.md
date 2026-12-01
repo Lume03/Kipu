@@ -1,0 +1,29 @@
+# Kipu y Camayoc AI · Re-prueba de QA exploratoria
+
+**1 de diciembre de 2026 · Galaxy A16 SM-A165M (`RFGL70J9E2T`) por USB.** Sesión QA existente, Plan Desarrollador, sin TalkBack. Se repitieron los casos del [informe exploratorio](informe.md) sobre `main` en `eae7c67b`, que incluye `f72f4831`, `47223bcf` y `969fbaca`.
+
+## Despliegue e instalación
+
+- Supabase `tnvapmertsncbslafoug`: `kipu-agent` **v25 activa**, desplegada con `--use-api`. El POST sin sesión devolvió HTTP **401** con código `UNAUTHENTICATED`.
+- La compilación `:app:assembleRelease` completó R8. El init script asignó la firma debug a release en `androidComponents.finalizeDsl`. `apksigner` verificó el mismo certificado Android Debug de la instalación previa, con huella SHA-256 `cb755d522a2dd5ce4fae360b33534f3594788fd01c10967917788b7a738395b8`.
+- `adb install -r` y la compilación `speed-profile` devolvieron `Success`. La APK quedó en `app/build/outputs/apk/release/app-release.apk`, con SHA-256 `eda87c3b9be581f40ff029a4229d62d267ee5a9cb4a29ba5c9eade26d6be4101`.
+
+## Resultados en el A16
+
+| Caso | Resultado | Capturas | Nota |
+| --- | --- | --- | --- |
+| EXP-01 | Aprobado | [Propuesta](reprueba/exp01-propuesta.png) · [Revisión](reprueba/exp01-revision.png) | Se adjuntó `T12-QA-02-contradice.png`. «Posible duplicado» permaneció junto a «Guardar 2» al separar por categoría. Se salió de la revisión sin guardar y el teclado permaneció oculto. |
+| EXP-02 | Aprobado | [Guardado](reprueba/exp02-guardado.png) · [Chat](reprueba/exp02-chat.png) · [Historial](reprueba/exp02-historial.png) | Se guardó «QA IA Tambo Reprueba» por S/ 211.00 con un nombre propio para distinguirlo del presupuesto anterior. La tarjeta pasó a «Creado · Ver presupuesto». Tocar la posición anterior de «Confirmar» no reabrió el formulario. El estado persistió al reabrir desde Historial. |
+| EXP-03 | Aprobado | [Chip](reprueba/exp03-chip.png) · [Propuesta](reprueba/exp03-propuesta.png) · [Alcance](reprueba/exp03-alcance.png) | Tambo mostró S/ 120.40. El chip nombró «Tiendas de conveniencia», la propuesta aclaró que el tope cubre todos los gastos de la categoría en cualquier comercio y el formulario seleccionó «Alimentación › Tiendas de conveniencia». El presupuesto mostró S/ 95.40 consumidos. |
+| EXP-04 | Aprobado | [Análisis original](reprueba/exp04-analisis.png) · [Movimientos original](reprueba/exp04-movimientos.png) · [Filtros PRO](reprueba/exp04-filtros.png) · [Análisis USD](reprueba/exp04-analisis-usd.png) · [Movimientos USD](reprueba/exp04-movimientos-usd.png) · [Movimientos PEN con ambas monedas](reprueba/exp04-movimientos-pen-mixto.png) | En diciembre de 2026, periodo parcial al día 1, «Ver movimientos» conservó Tiendas de conveniencia y el 1 dic. En PEN, las cuatro filas originales sumaron S/ 95.40. Para aislar la moneda se registró un gasto de control de Tambo por US$ 1.00 en la misma categoría y fecha. El acceso desde USD mostró solo esa fila. Desde PEN mostró cinco filas por S/ 123.40, incluida la boleta nueva de S/ 28.00 de EXP-09 y excluido el gasto USD. |
+| EXP-05 | Aprobado | [Compositor sin red](reprueba/exp05-sin-red.png) · [Intento de envío](reprueba/exp05-envio-bloqueado.png) · [Historial](reprueba/exp05-historial.png) · [Respuesta en línea](reprueba/exp08-meta.png) | Con Wi-Fi y datos móviles apagados, apareció el aviso antes de escribir y siguió visible tras seis segundos. Ni la flecha del compositor ni «Enviar» del teclado despacharon el borrador. El historial abrió sin red. Con la conexión restablecida, se envió el borrador y Camayoc respondió. |
+| EXP-06 | Aprobado | [Mi dinero](reprueba/exp06-mi-dinero.png) · [Widget 4×1](reprueba/exp06-widget.png) | El widget mostró «Libre para gastar» con S/ 933.31. Mi dinero mostró S/ 1,130.32 de dinero real disponible. |
+| EXP-07 | Aprobado | [Afiliación en Mi dinero](reprueba/exp06-mi-dinero.png) · [Cuentas en Camayoc](reprueba/exp07-camayoc.png) | «Yape afiliado» salió dentro de BCP QA Ajuste. Las filas en soles concilian: S/ 1,134.32 + S/ 266.56 + S/ 346.69 − S/ 617.25 = S/ 1,130.32. La única fila USD concilia con US$ 24.01. Los dos totales coinciden con Mi dinero. |
+| EXP-08 | Aprobado | [Comercios](reprueba/exp08-ranking.png) · [Ahorro](reprueba/exp08-comercios-ahorro.png) · [Meta](reprueba/exp08-meta.png) | En la conversación larga, la pregunta compuesta devolvió ambas tarjetas, con Plaza Vea, Tambo y Chifa a la cabeza y oportunidades de ahorro. La consulta de «Viaje Cusco» identificó «QA IA Viaje Cusco» y devolvió S/ 2,893.00 pendientes de S/ 3,000.00, con S/ 107.00 acumulados. |
+| EXP-09 | Persiste en el registro original. Alta nueva aprobada. | [Boleta original](reprueba/exp09-historico-productos.png) · [Registro nuevo](reprueba/exp09-registro-nuevo.png) · [Detalle nuevo](reprueba/exp09-nuevo-productos.png) | Se abrió desde Movimientos el Tambo de S/ 27.00 del 1 dic. a las 15:57 y se desplegaron los tres productos. Conserva «Método de registro: Texto». Se adjuntó y confirmó una nueva boleta QA con QR de Tambo por S/ 28.00 (`B001-71485230`). Su movimiento sincronizado indica «Foto de comprobante» y los tres productos suman S/ 28.00. |
+| EXP-10 | Aprobado | [Planificación](reprueba/exp10-planificacion.png) · [Análisis](reprueba/exp10-analisis.png) | Con tema oscuro, fuente 150 %, orientación horizontal y navegación de tres botones a la derecha, el engranaje de Planificación, los importes visibles y el botón de ocultar importes de Análisis quedaron dentro del área de Kipu. |
+| EXP-11 | Aprobado | [Selector de Análisis](reprueba/exp11-periodo.png) | En las mismas condiciones se leyó «Dic 2026» completo en la cabecera. |
+
+## Cierre
+
+El A16 quedó en **Mi dinero**, con tema claro, orientación vertical y escala de fuente previa (0.9). Wi-Fi y datos móviles quedaron activos, y las tres escalas de animación en 1.0. Se conservaron el presupuesto de prueba y los dos movimientos de control. [Estado final](reprueba/cierre-mi-dinero.png)
