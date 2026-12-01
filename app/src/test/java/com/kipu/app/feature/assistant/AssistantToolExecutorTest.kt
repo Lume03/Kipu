@@ -149,7 +149,7 @@ class AssistantToolExecutorTest {
         assertEquals(listOf("budget"), activeOnly.presupuestos.map { it.id })
     }
 
-    @Test fun merchantRankingUsesIdentifiedExpensesAndKeepsUnidentifiedAmountsOutOfRanking() = runTest {
+    @Test fun merchantRankingIncludesProvisionalNamesAndKeepsOnlyUnnamedAmountsOutOfRanking() = runTest {
         val period = AnalyticsPeriod(today.withDayOfMonth(1), today, zone)
         val expense = AnalyticsExpenseEntity("EXPENSE", "ACTIVE", "SYNCED", "STANDARD", null,
             4500, 0, "PEN", "food", "cash", null, "tambo", period.fromMillis)
@@ -157,6 +157,8 @@ class AssistantToolExecutorTest {
         every { dao.observeExpenses("owner", period.fromMillis, period.toExclusiveMillis) } returns flowOf(listOf(
             expense, expense.copy(amountMinor = 9900, merchantId = null),
             expense.copy(amountMinor = 1200, merchantId = "starbucks"),
+            expense.copy(amountMinor = 1650, merchantId = null, merchantProvisionalText = "Chífa Central"),
+            expense.copy(amountMinor = 1950, merchantId = null, merchantProvisionalText = "CHIFA  CENTRAL"),
         ))
         every { dao.observeCategoryOptions("owner") } returns flowOf(emptyList())
         every { dao.observeAccountOptions("owner") } returns flowOf(emptyList())
@@ -168,14 +170,14 @@ class AssistantToolExecutorTest {
         val executor = AssistantToolExecutor(AnalyticsRepository(dao), mockk(), mockk(), mockk(), mockk(), mockk(),
             mockk(), mockk(), mockk(), mockk(), mockk())
         val snapshot = executor.execute("owner", AgentCall("call", "resumen_gastos", ToolArguments(
-            periodo = AgentPeriod(period.start.toString(), today.toString()), agrupar_por = "comercio", limite = 1,
+            periodo = AgentPeriod(period.start.toString(), today.toString()), agrupar_por = "comercio", limite = 2,
         )), today, zone)
         val ranking = snapshot.data as AssistantToolData.Expenses
-        assertEquals("Tambo", ranking.filas.single().nombre)
-        assertEquals("tambo", ranking.filas.single().avatar?.logoKey)
+        assertEquals(listOf("Tambo", "CHIFA CENTRAL"), ranking.filas.map { it.nombre })
+        assertEquals("tambo", ranking.filas.first().avatar?.logoKey)
         assertEquals(9900L, ranking.sin_comercio.single().total.minorUnits)
-        assertEquals(4500L, ranking.totales.single().total.minorUnits)
-        assertEquals(15600L, ranking.total_periodo.single().total.minorUnits)
+        assertEquals(8100L, ranking.totales.single().total.minorUnits)
+        assertEquals(19200L, ranking.total_periodo.single().total.minorUnits)
         assertEquals(false, "avatar" in snapshot.wireResult().datos.toString())
     }
 

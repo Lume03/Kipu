@@ -65,6 +65,21 @@ class AnalyticsOverviewTest {
         assertTrue(result.hasMovements)
     }
 
+    @Test fun categoryBreakdownSeparatesProvisionalMerchantNamesAndKeepsUnnamedPurchases() {
+        val chifa = ExpenseRow(2_000, 400, "PEN", "food", null, null, null, millis(2), " Chífa  Central ")
+        val expenses = listOf(
+            chifa,
+            chifa.copy(amountMinor = 1_000, refundedMinor = 0, occurredAtMillis = millis(3), merchantProvisionalText = "CHIFA CENTRAL"),
+            chifa.copy(amountMinor = 600, refundedMinor = 0, merchantProvisionalText = "Bodega"),
+            chifa.copy(amountMinor = 900, refundedMinor = 0, merchantProvisionalText = "\u00a0"),
+        )
+        val result = AnalyticsCalculator.calculate(november, today, AnalyticsFilters(), expenses)
+        val breakdown = result.byMerchant.getValue(Currency.PEN).getValue("food")
+            .mapKeys { (id) -> result.freeMerchantNames[id] }
+        assertEquals(mapOf("CHIFA CENTRAL" to pen(2_600), "Bodega" to pen(600), null to pen(900)), breakdown)
+        assertEquals(pen(4_100), result.totals.getValue(Currency.PEN))
+    }
+
     @Test fun filtersHideIncomeThatCannotMatchThem() {
         val incomes = listOf(IncomeRow(5_000, "PEN", "acc-1", millis(2)))
         val byCategory = AnalyticsCalculator.calculate(november, today, AnalyticsFilters(categoryIds = setOf("food")), emptyList(), incomes)

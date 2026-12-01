@@ -3,8 +3,14 @@ package com.kipu.app.feature.budgets.presentation
 import androidx.lifecycle.SavedStateHandle
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.navigation.ActionDraftHandoff
+import com.kipu.app.feature.assistant.data.AssistantHistory
+import com.kipu.app.feature.budgets.domain.Budget
+import com.kipu.app.feature.budgets.domain.BudgetOutcome
 import com.kipu.app.feature.budgets.domain.BudgetPeriodType
 import com.kipu.app.feature.movements.domain.ActionProposal
+import com.kipu.app.feature.movements.domain.AssistantFinancialDraft
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -31,6 +37,7 @@ import org.robolectric.annotation.Config
 class BudgetActionHandoffTest {
     private val dispatcher = StandardTestDispatcher()
     private val handoff = mockk<ActionDraftHandoff>()
+    private val assistantHistory = mockk<AssistantHistory>()
     private val kit = BudgetTestKit()
 
     @Before fun setUp() = Dispatchers.setMain(dispatcher)
@@ -38,7 +45,7 @@ class BudgetActionHandoffTest {
     @After fun tearDown() = Dispatchers.resetMain()
 
     private fun viewModel(state: SavedStateHandle, owner: String = TEST_OWNER) = BudgetFormViewModel(
-        state, fakeSession(owner), kit.repository, kit.create, kit.edit, FakeCategoryOptions(), TEST_ZONE, handoff,
+        state, fakeSession(owner), kit.repository, kit.create, kit.edit, FakeCategoryOptions(), TEST_ZONE, handoff, assistantHistory,
     )
 
     private fun BudgetFormViewModel.input() = (state.value as BudgetFormUiState.Content).form.input
@@ -77,5 +84,28 @@ class BudgetActionHandoffTest {
             assertEquals("", vm.input().limitText)
             assertNull(vm.input().categoryId)
         }
+    }
+
+    @Test fun `edited suggestion saves with its persistent proposal id after form restoration`() = runTest(dispatcher) {
+        val state = SavedStateHandle(mapOf("draft" to "budget"))
+        every { handoff.take("budget", TEST_OWNER) } returns AssistantFinancialDraft(
+            ActionProposal.Budget(Currency.USD, 60_000, "Comida", listOf("cat-food"), BudgetPeriodType.MONTHLY),
+            "suggestion-id",
+        )
+        coEvery { assistantHistory.createSuggestedBudget(TEST_OWNER, "suggestion-id", any()) } coAnswers {
+            thirdArg<suspend () -> BudgetOutcome<Budget>>()()
+        }
+        val vm = viewModel(state)
+        advanceUntilIdle()
+        vm.update { it.copy(name = "Mercado", limitText = "750") }
+        val restored = viewModel(SavedStateHandle(state.keys().associateWith { state.get<Any?>(it) }))
+        advanceUntilIdle()
+        restored.save()
+        advanceUntilIdle()
+
+        val saved = kit.repository.getBudget(TEST_OWNER, "suggestion-id")
+        assertEquals("Mercado", saved?.name)
+        assertEquals(75_000L, saved?.limitMinor)
+        coVerify(exactly = 1) { assistantHistory.createSuggestedBudget(TEST_OWNER, "suggestion-id", any()) }
     }
 }

@@ -2,12 +2,14 @@ package com.kipu.app.feature.analytics.domain
 
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
+import com.kipu.app.feature.categories.domain.MerchantAliasRules
 import com.kipu.app.feature.movements.domain.model.MovementType
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.YearMonth
+import java.util.UUID
 
 /** Dates are inclusive and use the same device business zone as movement history. */
 data class AnalyticsPeriod(val start: LocalDate, val endInclusive: LocalDate, val zone: ZoneId) {
@@ -54,7 +56,19 @@ data class ExpenseRow(
     val amountMinor: Long, val refundedMinor: Long, val currency: String,
     val categoryId: String?, val accountId: String?, val cardId: String?, val merchantId: String?,
     val occurredAtMillis: Long = 0L,
-)
+    val merchantProvisionalText: String? = null,
+) {
+    internal val freeMerchantName: String?
+        get() = merchantProvisionalText?.replace(merchantWhitespace, " ")?.trim()?.takeIf(String::isNotEmpty)
+
+    internal fun merchantGroupId(catalogIds: Set<String>? = null): String? =
+        merchantId?.takeIf { catalogIds == null || it in catalogIds } ?: freeMerchantName
+            ?.let(MerchantAliasRules::normalize)?.takeIf(String::isNotEmpty)?.let {
+                "libre:${UUID.nameUUIDFromBytes(it.toByteArray(Charsets.UTF_8))}"
+            }
+}
+
+private val merchantWhitespace = Regex("[\\s\\p{Z}]+")
 
 /** Operating income only: transfers, refunds, openings and adjustments never reach this list. */
 data class IncomeRow(val amountMinor: Long, val currency: String, val accountId: String?, val occurredAtMillis: Long)
@@ -76,6 +90,7 @@ data class PeriodResult(
     val byAccount: Map<Currency, Map<String, AccountFlow>> = emptyMap(),
     /** Expense per currency, category id and merchant id (null = sin comercio). */
     val byMerchant: Map<Currency, Map<String?, Map<String?, Money>>> = emptyMap(),
+    val freeMerchantNames: Map<String, String> = emptyMap(),
 ) {
     val hasIncome: Boolean get() = incomeTotals.values.any { it.minorUnits > 0L }
     val hasMovements: Boolean get() = hasRecords || hasIncome
@@ -151,11 +166,12 @@ object AnalyticsCalculator {
         }
         val byMerchant = byCurrency.mapValues { (currency, entries) ->
             entries.groupBy { it.categoryId }.mapValues { (_, inCategory) ->
-                inCategory.groupBy { it.merchantId }.mapValues { (_, rows) -> rows.fold(Money.zero(currency)) { total, row -> total + net(row, currency) } }
+                inCategory.groupBy { it.merchantGroupId() }.mapValues { (_, rows) -> rows.fold(Money.zero(currency)) { total, row -> total + net(row, currency) } }
                     .filterValues { it.minorUnits > 0L }
             }
         }
-        return PeriodResult(period, period.isPartial(today), withSelectedCurrency, matched.isNotEmpty(), byCategory, incomeTotals, weeks, byAccount, byMerchant)
+        return PeriodResult(period, period.isPartial(today), withSelectedCurrency, matched.isNotEmpty(), byCategory, incomeTotals, weeks, byAccount, byMerchant,
+            freeMerchantNames(matched))
     }
 
     /** Consecutive seven-day blocks counted from the first day; the last block ends with the period. */
@@ -185,6 +201,13 @@ object AnalyticsCalculator {
             compareTotals(previous.incomeTotals, current.incomeTotals))
     }
 }
+
+internal fun freeMerchantNames(rows: List<ExpenseRow>, catalogIds: Set<String>? = null): Map<String, String> =
+    rows.sortedBy { it.occurredAtMillis }.mapNotNull { row ->
+        val name = row.freeMerchantName ?: return@mapNotNull null
+        val id = row.merchantGroupId(catalogIds)?.takeIf { it != row.merchantId } ?: return@mapNotNull null
+        id to name
+    }.toMap()
 
 /** [icon] and [color] only come from categories, and [merchant] only from merchants; both stay presentation data. */
 data class AnalyticsFilterOption(

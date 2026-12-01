@@ -7,7 +7,14 @@ import {
   money,
   record,
 } from "../_shared/movement-ai.ts";
-import { insightQuestion, insightTools, type InsightTool, isInsightTool, parseInsightResult } from "./insights.ts";
+import {
+  insightQuestion,
+  insightTools,
+  type InsightTool,
+  isInsightTool,
+  parseInsightResult,
+  requestsExpenseTrend,
+} from "./insights.ts";
 
 const screens = [
   "dinero",
@@ -551,6 +558,7 @@ export type ToolResult = {
   id_llamada: string;
   herramienta: ToolName;
   datos: Record<string, unknown>;
+  legacyPaceCard?: true;
 };
 export const maxCalls = 4;
 export const functionDeclarations = Object.entries(tools).map((
@@ -615,6 +623,11 @@ export function parseCall(
 
   const catalogs = input.catalogos;
   const question = labelWords(input.conversacion.at(-1)!.texto);
+  if (
+    herramienta === "tendencia_gastos" &&
+    !requestsExpenseTrend(question) &&
+    insightRoute(question)?.name !== herramienta
+  ) return null;
   const period = Object.hasOwn(args, "periodo")
     ? resolvePeriod(args.periodo, input.fecha_local)
     : undefined;
@@ -903,10 +916,13 @@ export function parseResults(
         datos.solo_cuotas = true;
       }
     }
+    const legacyPace = call.herramienta === "ritmo_mes" &&
+      Array.isArray(received.datos.meses) && received.datos.meses.length > 0;
     results.push({
       id_llamada: call.id_llamada,
       herramienta: call.herramienta,
       datos,
+      ...(legacyPace && { legacyPaceCard: true as const }),
     });
   }
   return results;

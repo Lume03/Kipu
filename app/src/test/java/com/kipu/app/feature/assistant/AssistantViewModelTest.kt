@@ -22,6 +22,68 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AssistantViewModelTest {
+    @Test fun budgetSuggestionBecomesAnInlineActionAndStaysConsumedAfterHistoryReopens() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val owner = "owner"
+            val chat = AssistantConversation("chat", owner, "Presupuesto", 1, System.currentTimeMillis(), "planificacion")
+            val session = mockk<SessionCoordinator> {
+                every { localAccess } returns MutableStateFlow(LocalAccess.Available(owner, RemoteSession.Absent))
+            }
+            val suggestion = AssistantInsightBudget("food", "Comida", "PEN", AssistantMoney(14_000), AssistantMoney(14_500))
+            val snapshot = ToolSnapshot("budgets", BUDGET_INSIGHT, AssistantInsightData.Budgets(
+                listOf(suggestion), listOf(AssistantInsightHistory("PEN", 3)), emptyMap(),
+            ))
+            val source = AssistantMessageEntity(
+                "suggestions", chat.id, "asistente", "", """[{"tipo":"presupuestos_sugeridos","id_llamada":"budgets"}]""",
+                agentJson.encodeToString(listOf(snapshot)), 1, "ready",
+            )
+            val records = MutableStateFlow(listOf(source))
+            val history = mockk<AssistantHistory> {
+                every { list(owner) } returns flowOf(listOf(chat))
+                every { open(owner, chat.id) } returns records
+                coEvery { get(owner, chat.id) } returns chat
+                coEvery { append(owner, any()) } coAnswers { records.value += secondArg<AssistantMessageEntity>() }
+            }
+            val agent = mockk<KipuAgentSession> {
+                every { observeConsent(owner) } returns flowOf(true)
+                coEvery { quota(owner) } returns QuotaCheck(AssistantQuota(0, 20))
+            }
+            val id = AssistantProposalId(suggestion.proposalId(source.id), 0)
+            val actions = mockk<AssistantActionExecutor> {
+                coEvery { editRoute(owner, any(), "", id.messageId) } returns AssistantActionResult.Navigate("budgets/new?draft=test")
+                coEvery { confirm(owner, any(), "", id.messageId, null) } coAnswers {
+                    records.value = records.value.map { if (it.id == id.messageId) it.copy(status = "action_done") else it }
+                    AssistantActionResult.Done
+                }
+            }
+            val vm = AssistantViewModel(SavedStateHandle(), mockk(), session, agent, history, actions)
+            runCurrent()
+            repeat(2) { vm.proposeInsightBudget(AssistantProposalId(source.id, 0), suggestion) }
+            runCurrent()
+            assertEquals(listOf(source.id), vm.state.value.messages.map { it.id })
+            assertEquals(AssistantProposalState.Idle, vm.state.value.proposals[id])
+            coVerify(exactly = 1) { history.append(owner, match { it.role == SUGGESTED_BUDGET_ROLE }) }
+            vm.editAction(id)
+            runCurrent()
+            assertEquals(AssistantEvent.Navigate("budgets/new?draft=test"), vm.events.first())
+            assertEquals(AssistantProposalState.Idle, vm.state.value.proposals[id])
+
+            repeat(2) { vm.confirmAction(id) }
+            runCurrent()
+            vm.openConversation(chat.id)
+            runCurrent()
+            assertEquals(listOf(source.id), vm.state.value.messages.map { it.id })
+            assertEquals(AssistantProposalState.Done, vm.state.value.proposals[id])
+            vm.confirmAction(id)
+            runCurrent()
+            coVerify(exactly = 1) { actions.confirm(owner, any(), "", id.messageId, null) }
+            coVerify(exactly = 0) { agent.turn(any(), any(), any(), any(), any(), any()) }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
     @Test fun guidedReceiptContinuesLocallyAcrossHistoryReopen() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {

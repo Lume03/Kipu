@@ -406,7 +406,7 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
       .sort((a, b) => Number(b.monto) - Number(a.monto));
     if (!first) {
       return merchant
-        ? "No encontré gastos con comercio identificado en el periodo consultado."
+        ? "No encontré gastos con nombre de comercio en el periodo consultado."
         : "No encontré gastos por categoría en el periodo consultado.";
     }
     const period = ({

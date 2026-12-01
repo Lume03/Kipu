@@ -7,6 +7,7 @@ internal const val SPENDING_INSIGHT = "distribucion_gastos"
 internal const val SAVINGS_INSIGHT = "oportunidades_ahorro"
 internal const val BUDGET_INSIGHT = "presupuestos_sugeridos"
 internal const val PACE_INSIGHT = "ritmo_mes"
+internal const val TREND_INSIGHT = "tendencia_gastos"
 
 @Serializable
 sealed interface AssistantInsightData : AssistantToolData {
@@ -17,6 +18,7 @@ sealed interface AssistantInsightData : AssistantToolData {
         val categorias: List<AssistantInsightComparison>,
         val comercios: List<AssistantInsightComparison>,
         val visuales: Map<String, AssistantInsightVisual>,
+        val logos: Map<String, AssistantAvatar> = emptyMap(),
     ) : AssistantInsightData
 
     @Serializable
@@ -43,7 +45,7 @@ sealed interface AssistantInsightData : AssistantToolData {
 }
 
 @Serializable
-data class AssistantInsightVisual(val color: String?)
+data class AssistantInsightVisual(val color: String?, val icon: String? = null)
 
 @Serializable
 data class AssistantInsightPace(

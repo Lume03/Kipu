@@ -10,6 +10,7 @@ import com.kipu.app.feature.assistant.data.BUDGET_INSIGHT
 import com.kipu.app.feature.assistant.data.PACE_INSIGHT
 import com.kipu.app.feature.assistant.data.SAVINGS_INSIGHT
 import com.kipu.app.feature.assistant.data.SPENDING_INSIGHT
+import com.kipu.app.feature.assistant.data.TREND_INSIGHT
 import com.kipu.app.feature.budgets.domain.Budget
 import com.kipu.app.feature.budgets.domain.BudgetRepository
 import com.kipu.app.feature.budgets.domain.BudgetScope
@@ -34,9 +35,11 @@ internal class AssistantInsightQueries(
     private val recurrences: RecurrenceRepository,
 ) {
     suspend fun execute(owner: String, tool: String, currency: String?, today: LocalDate, zone: ZoneId): AssistantToolData {
-        val period = AnalyticsPeriod(today.withDayOfMonth(1).minusMonths(5), today, zone)
+        val monthsBack = if (tool == PACE_INSIGHT || tool == SPENDING_INSIGHT) 1L else 5L
+        val period = AnalyticsPeriod(today.withDayOfMonth(1).minusMonths(monthsBack), today, zone)
         val rows = analytics.observe(owner, period).first()
-        val options = if (tool == PACE_INSIGHT) AnalyticsFilterOptions() else analytics.observeFilterOptions(owner).first()
+        val options = if (tool == PACE_INSIGHT || tool == TREND_INSIGHT) AnalyticsFilterOptions()
+            else analytics.observeFilterOptions(owner).first()
         val available = if (tool == BUDGET_INSIGHT) categories.observeCategories(UserId(owner)).first().associateBy { it.id.value }
             else emptyMap()
         val labels = options.categories.associateBy { it.id }
@@ -47,6 +50,7 @@ internal class AssistantInsightQueries(
             AssistantInsightCategory(
                 name = entry?.name ?: system?.name ?: "Categoría",
                 color = entry?.color ?: system?.color,
+                icon = entry?.icon?.takeIf(String::isNotBlank) ?: system?.iconKey,
                 parentId = budgetCategory?.parentId?.value,
                 budgetable = budgetCategory?.let { category ->
                     category.isActive && category.categoryType != CategoryType.INCOME &&
@@ -54,13 +58,16 @@ internal class AssistantInsightQueries(
                 } == true,
             )
         }
-        val calculator = AssistantInsightCalculator(today, zone, rows, categoryInfo,
-            options.merchants.associate { it.id to it.name }, currency)
+        val calculator = AssistantInsightCalculator(
+            today, zone, rows, categoryInfo, options.merchants.associate { it.id to it.name }, currency,
+            options.merchants.mapNotNull { option -> option.merchant?.let { option.id to it.avatar() } }.toMap(),
+        )
         return when (tool) {
             SPENDING_INSIGHT -> calculator.distribution()
             SAVINGS_INSIGHT -> calculator.savings(recurrences.observeAll(owner).first().mapNotNull { it.insight(today) })
             BUDGET_INSIGHT -> calculator.budgets(budgets.listBudgets(owner).flatMap { it.insightScopes(today) }.toSet())
             PACE_INSIGHT -> calculator.pace()
+            TREND_INSIGHT -> calculator.trend()
             else -> AssistantToolData.Unavailable()
         }
     }

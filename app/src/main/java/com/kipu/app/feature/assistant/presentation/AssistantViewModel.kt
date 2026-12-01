@@ -72,6 +72,7 @@ data class AssistantUiState(
     val history: List<AssistantConversation> = emptyList(),
     /** True when retry can use the current turn instead of reserving another monthly unit. */
     val canResumeTurn: Boolean = false,
+    val suggestedBudgetDrafts: Map<String, AssistantBlock.Proposal> = emptyMap(),
 ) {
     val sending get() = progress != AssistantProgress.IDLE
 
@@ -349,14 +350,12 @@ class AssistantViewModel @Inject constructor(
         val suggestions = (card.data as? AssistantInsightData.Budgets)?.sugerencias ?: return
         val entry = suggestions.firstOrNull { it == selected } ?: return
         val id = entry.proposalId(source.messageId)
-        if (current.messages.any { it.id == id }) return
+        if (id in current.suggestedBudgetDrafts) return
 
         actionJob = viewModelScope.launch {
             try {
-                val summary = context.getString(R.string.assistant_insight_budget_draft)
-                val block = entry.proposalBlock(summary)
-                // Each draft has its own message and can use the existing action claim independently.
-                history.append(user, message(id, conversationId, ASSISTANT, summary, READY).copy(
+                val block = entry.proposalBlock(entry.nombre)
+                history.append(user, message(id, conversationId, SUGGESTED_BUDGET_ROLE, "", READY).copy(
                     blocksJson = agentJson.encodeToString(listOf(block)),
                 ))
             } catch (error: CancellationException) {
@@ -393,13 +392,16 @@ class AssistantViewModel @Inject constructor(
         val current = _state.value
         if (current.sending || actionJob?.isActive == true) return
         val messageIndex = current.messages.indexOfFirst { it.id == id.messageId }
-        val proposal = current.messages.getOrNull(messageIndex)?.blocks?.getOrNull(id.blockIndex) as? AssistantBlock.Proposal ?: return
+        val budgetDraft = current.suggestedBudgetDrafts[id.messageId]?.takeIf { id.blockIndex == 0 }
+        val proposal = budgetDraft
+            ?: current.messages.getOrNull(messageIndex)?.blocks?.getOrNull(id.blockIndex) as? AssistantBlock.Proposal
+            ?: return
         val status = current.proposals[id]
         if (status == AssistantProposalState.Done || status == AssistantProposalState.Confirming ||
             status == AssistantProposalState.Followed || status is AssistantProposalState.Registered) return
         if (confirm && status == AssistantProposalState.Failed(AssistantActionError.INTERRUPTED)) return
         val creation = proposal.action as? AssistantAction.Creation
-        val phrase = creation?.preview?.guidance?.originalPhrase
+        val phrase = if (budgetDraft != null) "" else creation?.preview?.guidance?.originalPhrase
             ?: current.messages.take(messageIndex).lastOrNull { it.role == AssistantRole.USER }?.text.orEmpty()
         if (confirm && proposal.confirmBlocker(phrase) != null) return
         proposalStatus(id, AssistantProposalState.Confirming)
@@ -407,7 +409,7 @@ class AssistantViewModel @Inject constructor(
             var claimed = false
             try {
                 // Movement creation claims and consumes the proposal in the same Room transaction as the save.
-                if (confirm && creation?.kind != CreationKind.MOVEMENTS) {
+                if (confirm && budgetDraft == null && creation?.kind != CreationKind.MOVEMENTS) {
                     claimed = history.claimAction(user, id.messageId)
                     if (!claimed) {
                         proposalStatus(id, AssistantProposalState.Failed(AssistantActionError.CHANGED))
@@ -420,7 +422,7 @@ class AssistantViewModel @Inject constructor(
                     is AssistantActionResult.Registered ->
                         proposalStatus(id, AssistantProposalState.Registered(outcome.movementId))
                     AssistantActionResult.Done -> {
-                        history.status(user, id.messageId, ACTION_DONE)
+                        if (budgetDraft == null) history.status(user, id.messageId, ACTION_DONE)
                         proposalStatus(id, AssistantProposalState.Done)
                     }
                     is AssistantActionResult.Navigate -> {
@@ -445,7 +447,9 @@ class AssistantViewModel @Inject constructor(
 
     private fun proposalStatus(id: AssistantProposalId, status: AssistantProposalState) =
         _state.update { state ->
-            if (state.messages.any { it.id == id.messageId }) state.copy(proposals = state.proposals + (id to status))
+            if (state.messages.any { it.id == id.messageId } || id.messageId in state.suggestedBudgetDrafts) {
+                state.copy(proposals = state.proposals + (id to status))
+            }
             else state
         }
 
@@ -456,6 +460,7 @@ class AssistantViewModel @Inject constructor(
         _state.update { it.copy(
             origin = initialOrigin, conversationId = null, messages = emptyList(), progress = AssistantProgress.IDLE,
             error = null, suggestions = AssistantSuggestions.forOrigin(initialOrigin), proposals = emptyMap(), canResumeTurn = false,
+            suggestedBudgetDrafts = emptyMap(),
         ) }
     }
 
@@ -493,10 +498,14 @@ class AssistantViewModel @Inject constructor(
         messagesJob?.cancel()
         savedStateHandle[ACTIVE_CONVERSATION] = id
         _state.update { it.copy(origin = origin, conversationId = id, messages = emptyList(),
-            suggestions = AssistantSuggestions.forOrigin(origin), proposals = emptyMap()) }
+            suggestions = AssistantSuggestions.forOrigin(origin), proposals = emptyMap(), suggestedBudgetDrafts = emptyMap()) }
         messagesJob = viewModelScope.launch {
             history.open(owner, id).collect { rows ->
                 val messages = rows.map(::toUiMessage)
+                val budgetDrafts = messages.mapNotNull { message -> message.suggestedBudgetDraft()?.let { message.id to it } }.toMap()
+                val visibleMessages = rows.zip(messages).mapNotNull { (row, message) ->
+                    message.takeUnless { row.role == SUGGESTED_BUDGET_ROLE || it.id in budgetDrafts }
+                }
                 val stored = rows.zip(messages).flatMap { (row, message) ->
                     message.blocks.mapIndexedNotNull { index, block ->
                         if (block !is AssistantBlock.Proposal) null else AssistantProposalId(row.id, index) to
@@ -507,7 +516,11 @@ class AssistantViewModel @Inject constructor(
                     val statuses = stored.mapValues { (key, status) ->
                         if (status == AssistantProposalState.Idle) current.proposals[key] ?: status else status
                     }
-                    current.copy(messages = messages, proposals = statuses)
+                    current.copy(
+                        messages = visibleMessages,
+                        proposals = statuses,
+                        suggestedBudgetDrafts = budgetDrafts,
+                    )
                 }
             }
         }
@@ -539,6 +552,7 @@ class AssistantViewModel @Inject constructor(
 
     private fun toAgentMessage(row: AssistantMessageEntity): AgentMessage? {
         val message = toUiMessage(row)
+        if (message.suggestedBudgetDraft() != null) return null
         val summaries = message.blocks.mapNotNull { block ->
             when (block) {
                 is AssistantBlock.Card -> block.title ?: block.kind.wireName.replace('_', ' ')
@@ -571,6 +585,11 @@ class AssistantViewModel @Inject constructor(
         private const val ACTION_DONE = "action_done"
     }
 }
+
+private fun AssistantMessage.suggestedBudgetDraft(): AssistantBlock.Proposal? =
+    (blocks.singleOrNull() as? AssistantBlock.Proposal)?.takeIf {
+        (it.action as? AssistantAction.Creation)?.preview?.insightBudget != null
+    }
 
 internal fun AssistantMessageEntity.proposalState(actionRunning: Boolean): AssistantProposalState = when (status) {
     "action_done" -> registeredMovementId?.let(AssistantProposalState::Registered) ?: AssistantProposalState.Done

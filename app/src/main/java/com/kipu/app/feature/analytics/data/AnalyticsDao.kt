@@ -19,6 +19,7 @@ data class AnalyticsExpenseEntity(
     @ColumnInfo(name = "card_id") val cardId: String?,
     @ColumnInfo(name = "merchant_id") val merchantId: String?,
     @ColumnInfo(name = "occurred_at") val occurredAt: Long = 0L,
+    @ColumnInfo(name = "merchant_provisional_text") val merchantProvisionalText: String? = null,
 )
 
 /** Operating income projection: same exclusions as the movement history, minus refunds and loan flows. */
@@ -83,7 +84,7 @@ interface AnalyticsDao {
     fun observeMerchantOptions(owner: String): Flow<List<AnalyticsMerchantRow>>
 
     @Query("""
-        SELECT t.type, t.status, t.sync_status, t.operation_kind, t.legacy_kind, t.amount_minor, t.currency_code, t.category_id, t.source_account_id, t.card_id, t.merchant_id, t.occurred_at,
+        SELECT t.type, t.status, t.sync_status, t.operation_kind, t.legacy_kind, t.amount_minor, t.currency_code, t.category_id, t.source_account_id, t.card_id, t.merchant_id, t.occurred_at, t.merchant_provisional_text,
           COALESCE((SELECT SUM(r.amount_minor) FROM transaction_links l
             JOIN transactions r ON r.user_id = l.user_id AND r.id = l.target_transaction_id
             WHERE l.user_id = t.user_id AND l.source_transaction_id = t.id AND l.link_type = 'REFUND'
