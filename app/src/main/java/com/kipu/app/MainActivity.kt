@@ -122,6 +122,7 @@ import com.kipu.app.navigation.navigateToGoal
 import com.kipu.app.navigation.navigateToPlanning
 import com.kipu.app.navigation.navigateToUpcomingDues
 import com.kipu.app.navigation.ReceiptShareIntent
+import com.kipu.app.navigation.openCamayocWidgetTarget
 import com.kipu.app.navigation.navigateToReceiptImport
 import com.kipu.app.navigation.navigateToCamayocNotice
 import com.kipu.app.feature.assistant.notices.CamayocNoticeTap
@@ -229,7 +230,8 @@ class MainActivity : FragmentActivity() {
         lifecycle.addObserver(localLockCoordinator)
         enableEdgeToEdge()
 
-        pendingWidgetTarget = widgetTarget(intent)
+        pendingWidgetTarget = if (savedInstanceState == null) widgetTarget(intent)
+            else savedInstanceState.getString("pending_widget_target")
         pendingCamayocNotice = CamayocNoticeTap.consume(intent)
             ?: CamayocNoticeTap.restore(savedInstanceState)
         pendingDeepLink = intent?.data?.takeUnless { widgetTarget(intent) != null }?.let { authDeepLinkHandler.handleDeepLink(it) }
@@ -440,11 +442,12 @@ class MainActivity : FragmentActivity() {
                             }
 
                             // A widget tap lands on its screen once the session is open and unlocked.
-                            LaunchedEffect(pendingWidgetTarget, currentRoute, accessState, lockState) {
+                            val entryCurtain by sessionEntryCurtain.state.collectAsStateWithLifecycle()
+                            LaunchedEffect(pendingWidgetTarget, currentRoute, accessState, lockState, entryCurtain) {
                                 val target = pendingWidgetTarget
                                 val route = currentRoute
                                 if (target != null && route != null && accessState is LocalAccess.Available &&
-                                    lockState != LocalLockState.LOCKED && sessionEntryCurtain.state.value == null &&
+                                    (lockState == LocalLockState.UNLOCKED || lockState == LocalLockState.DISABLED) && entryCurtain == null &&
                                     !route.startsWith("auth") && !route.startsWith("setup") && !route.startsWith("onboarding")
                                 ) {
                                     navController.openWidgetTarget(target)
@@ -812,6 +815,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("pending_widget_target", pendingWidgetTarget)
         outState.putString("pending_receipt_uri", pendingReceiptUri)
         pendingCamayocNotice?.save(outState)
         super.onSaveInstanceState(outState)
@@ -847,6 +851,7 @@ private fun widgetTarget(intent: Intent?): String? {
 }
 
 private fun NavController.openWidgetTarget(target: String) {
+    if (openCamayocWidgetTarget(target)) return
     val parts = target.split("/")
     val id = parts.getOrNull(1)?.takeIf { runCatching { UUID.fromString(it) }.isSuccess }
     when (parts.first()) {

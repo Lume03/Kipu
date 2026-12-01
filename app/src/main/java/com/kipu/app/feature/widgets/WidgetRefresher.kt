@@ -16,6 +16,7 @@ import com.kipu.app.feature.goals.domain.GoalRepository
 import com.kipu.app.feature.settings.data.local.ProfilePreferencesDao
 import com.kipu.app.feature.widgets.data.WidgetSessionStore
 import com.kipu.app.feature.widgets.ui.BudgetsWidget
+import com.kipu.app.feature.widgets.ui.CamayocWidget
 import com.kipu.app.feature.widgets.ui.CapturesWidget
 import com.kipu.app.feature.widgets.ui.ClimateWidget
 import com.kipu.app.feature.widgets.ui.DebtsWidget
@@ -103,6 +104,7 @@ class WidgetRefresher @Inject constructor(
     ) { _, _, _, _, _ -> Unit }
 
     suspend fun updateAll() {
+        CamayocWidget.refreshAll(context)
         FreeToSpendWidget().updateAll(context)
         BudgetsWidget().updateAll(context)
         PaymentsWidget().updateAll(context)

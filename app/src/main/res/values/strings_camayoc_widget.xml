@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="drawable" name="camayoc_widget_logo">@drawable/ic_camayoc</item>
+    <string name="camayoc_widget_label">Camayoc</string>
+    <string name="camayoc_widget_description">Pregunta a Camayoc, registra un gasto o escanea una boleta.</string>
+    <string name="camayoc_widget_ask">Preguntar a Camayoc</string>
+    <string name="camayoc_widget_expense">Registrar gasto</string>
+    <string name="camayoc_widget_scan">Escanear boleta</string>
+    <string name="camayoc_widget_ask_short">Chat</string>
+    <string name="camayoc_widget_expense_short">Gasto</string>
+    <string name="camayoc_widget_scan_short">Boleta</string>
+    <string name="camayoc_widget_available">Disponible</string>
+    <string name="camayoc_widget_locked">Kipu bloqueado</string>
+</resources>
