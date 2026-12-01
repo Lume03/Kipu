@@ -1277,6 +1277,40 @@ for (const [kind, utterance, draft] of creationCases) {
 }
 
 const item = { id: "target", nombre: "Prueba", moneda: "PEN" };
+
+Deno.test("a read-only turn keeps its goal card without offering a write", async () => {
+  const question = "¿Cómo van mis metas?";
+  const replies = [[call("metas")]];
+  const agent = mock(replies);
+  const conversacion = [
+    { rol: "usuario", texto: "Archiva mi meta Prueba" },
+    {
+      rol: "asistente",
+      texto: "Revisa la propuesta en Kipu antes de continuar.",
+    },
+    { rol: "usuario", texto: question },
+  ];
+  const first = (await agent.post(question, { conversacion })).body;
+  replies.push(say(
+    { tipo: "metas", id_llamada: first.llamadas[0].id_llamada },
+    proposal("archivar_meta", { meta_id: item.id }),
+  ));
+  const { body } = await agent.post(question, {
+    conversacion,
+    ...round(
+      first,
+      result(first, {
+        metas: [{ ...item, estado: "activa", ahorrado: 5, objetivo: 100 }],
+      }),
+    ),
+  });
+  equals(body.bloques.map(({ tipo }: { tipo: string }) => tipo), [
+    "texto",
+    "metas",
+    "sugerencias",
+  ]);
+});
+
 const existingCases: [string, string, object, object, object][] = [
   ["anular_movimiento", "buscar_movimientos", { limite: 1 }, {
     movimientos: [{ ...item, fecha: "2026-11-30", tipo: "gasto", monto: 2 }],

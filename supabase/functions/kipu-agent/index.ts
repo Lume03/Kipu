@@ -87,23 +87,21 @@ const proposalInstruction = [
 ].join("\n");
 
 const readQuestion =
-  /^(?:cuant[oa]s?|cual(?:es)?|donde|cuando|que|por que|como|(?:quiero |puedes )?ver|muestrame|(?:puedes )?mostra(?:r|rme))\b/;
+  /^(?:cuant[oa]s?|cual(?:es)?|donde|cuando|que|por que|como|(?:quiero |puedes )?ver|muestrame|(?:puedes )?mostra(?:r|rme)|busca(?:r|me)?|consulta(?:r|me)?|lista(?:r|me)?)\b/;
 const explicitAction =
   /\b(?:crea(?:r|me)?|registra(?:r|me)?|anota(?:r|me)?|apunta(?:r|me)?|agrega(?:r|me)?|anad(?:e|eme|ir)|guarda(?:r|me)?|edita(?:r|me)?|modifica(?:r|me)?|actualiza(?:r|me)?|cambia(?:r|me)?|recategoriza(?:r|me)?|anula(?:r|me)?|elimina(?:r|me)?|borra(?:r|me)?|archiva(?:r|me)?|cierr[ae]|cerrar|resuelve|resolver|marca(?:r|me)?|paga(?:r|me)?|aporta(?:r|me)?|transfiere|transferir|ahorra(?:r|me)?)\b/;
 const dictation =
   /^(?:(?:e+h|um+|este) )*(?:(?:hoy|ayer|anoche|el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo) (?:pasad[oa]|\d{1,2} de [a-z]+)) )?(?:gaste|compre|pague|pagare|recibi|me (?:ingresaron|pagaron|depositaron|cobraron|deben)|(?:le )?preste|le debo|transferi|pase|abone|aporte|(?:(?:debo |(?:gasto|ingreso) (?:de )?))?(?:s |pen |usd )?\d+)\b/;
 const budgetDictation = /^(?:un )?presupuesto de (?:s |pen |usd )?\d+\b/;
 
-function mayPropose(input: Input, question: string) {
+function needsProposalInstructions(input: Input, words: string) {
   const previous = input.conversacion.findLast(({ rol }) =>
     rol === "asistente"
   );
   if (previous?.texto === proposalReviewText) return true;
 
-  const words = labelWords(question);
-  return !readQuestion.test(words) &&
-    (explicitAction.test(words) || dictation.test(words) ||
-      budgetDictation.test(words));
+  return explicitAction.test(words) || dictation.test(words) ||
+    budgetDictation.test(words);
 }
 
 function existingActionTool(question: string): ToolName | undefined {
@@ -241,15 +239,17 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     if (!payload) return error("INVALID_REQUEST", 400);
     const { input, ronda } = payload;
     const question = input.conversacion.at(-1)!.texto;
+    const words = labelWords(question);
     const help = appHelpArticles(deps.articles, question);
-    const instruction = help === null && mayPropose(input, question)
-      ? baseInstruction + "\n" + proposalInstruction
-      : baseInstruction;
+    const allowProposals = help === null && !readQuestion.test(words);
+    const instruction =
+      allowProposals && needsProposalInstructions(input, words)
+        ? baseInstruction + "\n" + proposalInstruction
+        : baseInstruction;
     const availableMoney = availableMoneyQuestion(question);
     const namedBalance = namedBalanceQuestion(input);
     const namedBudget = namedBudgetQuestion(question);
     const payment = expectedPaymentQuestion(question);
-    const words = labelWords(question);
     const ranking = expenseRanking(input);
     const installments =
       /^(?:como (?:van|estan) mis cuotas|que cuotas tengo pendientes|(?:muestrame|ver) mis cuotas(?: pendientes)?)$/
@@ -382,6 +382,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
         input,
         results,
         [],
+        allowProposals,
       );
       return json({ tipo: "respuesta", bloques: blocks, cuota: quota });
     }
@@ -420,6 +421,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
             input,
             previousResults,
             articles,
+            allowProposals,
           );
           deps.reportProvider?.({
             outcome: "ok",
@@ -466,6 +468,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
             input,
             previousResults,
             articles,
+            allowProposals,
           );
           deps.reportProvider?.({
             outcome: "ok",

@@ -478,6 +478,7 @@ export function responseBlocks(
   input: Input,
   results: ToolResult[],
   articles: Article[],
+  allowProposals: boolean,
 ) {
   if (value.fuera_de_alcance === true) {
     return [
@@ -497,7 +498,7 @@ export function responseBlocks(
     ];
   }
   const question = input.conversacion.at(-1)!.texto;
-  const payment = expectedPaymentQuestion(question);
+  const payment = allowProposals ? expectedPaymentQuestion(question) : null;
   if (payment && /^marca/.test(labelWords(question))) {
     const result = results.find(({ herramienta }) =>
       herramienta === "proximos_pagos"
@@ -540,6 +541,7 @@ export function responseBlocks(
   if (Array.isArray(value.bloques)) {
     for (const block of value.bloques.slice(0, 12)) {
       if (!record(block) || typeof block.tipo !== "string") continue;
+      if (!allowProposals && block.tipo === "propuesta_accion") continue;
       candidates.push({ ...block, tipo: block.tipo });
     }
   }
