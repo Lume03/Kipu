@@ -2,14 +2,14 @@
 <resources>
     <string name="assistant_quota_exhausted">Alcanzaste el límite mensual de IA.</string>
     <string name="assistant_daily_limit">Se alcanzó el límite de IA de hoy. Inténtalo mañana.</string>
-    <string name="assistant_offline">Sin conexión. Conéctate a Internet para usar Kipu IA.</string>
+    <string name="assistant_offline">Sin conexión. Conéctate a Internet para usar Camayoc AI.</string>
     <string name="assistant_disabled">La IA aún no está disponible para esta cuenta.</string>
-    <string name="assistant_timeout">Kipu IA tardó demasiado en responder. Inténtalo de nuevo.</string>
+    <string name="assistant_timeout">Camayoc AI tardó demasiado en responder. Inténtalo de nuevo.</string>
     <string name="assistant_token_expired">La consulta venció. Envíala de nuevo para iniciar otro turno.</string>
     <string name="assistant_turn_already_used">La consulta anterior ya se procesó. Puedes enviarla de nuevo.</string>
-    <string name="assistant_sign_in">Inicia sesión para usar Kipu IA.</string>
+    <string name="assistant_sign_in">Inicia sesión para usar Camayoc AI.</string>
     <string name="assistant_invalid_message">Escribe un mensaje de hasta 1200 caracteres y evita incluir datos personales como correos o números de cuenta.</string>
-    <string name="assistant_unavailable">Kipu IA no pudo completar la consulta. Inténtalo de nuevo.</string>
+    <string name="assistant_unavailable">Camayoc AI no pudo completar la consulta. Inténtalo de nuevo.</string>
     <string name="assistant_action_changed">Los datos cambiaron. Consulta de nuevo antes de confirmar.</string>
     <string name="assistant_action_incomplete">Completa los datos en el formulario para continuar.</string>
     <string name="assistant_missing_movement_type">¿Es un gasto o un ingreso?</string>
@@ -56,15 +56,15 @@
     <string name="assistant_analisis_4_subtitle">Consulta el resumen del mes anterior.</string>
 
     <!-- Chat UI -->
-    <string name="assistant_name">Kipu IA</string>
-    <string name="assistant_role">Asistente financiero</string>
+    <string name="assistant_name">Camayoc AI</string>
+    <string name="assistant_role">Tu asistente financiero</string>
     <string name="assistant_back">Volver</string>
     <string name="assistant_history">Historial de conversaciones</string>
     <string name="assistant_new_conversation">Nueva conversación</string>
-    <string name="assistant_empty_title">¿En qué te puedo ayudar?</string>
-    <string name="assistant_empty_subtitle">Consulta tus movimientos, organiza tus gastos y planifica tus finanzas.</string>
-    <string name="assistant_input_hint">Pregúntale a Kipu…</string>
-    <string name="assistant_input_label">Mensaje para Kipu IA</string>
+    <string name="assistant_empty_title">Hola, soy Camayoc</string>
+    <string name="assistant_empty_subtitle">Llevo la cuenta de tu dinero como un quipu. Pregúntame por tus gastos, saldos o metas, o envíame una boleta.</string>
+    <string name="assistant_input_hint">Pregúntale a Camayoc…</string>
+    <string name="assistant_input_label">Mensaje para Camayoc AI</string>
     <string name="assistant_send">Enviar</string>
     <string name="assistant_receipt_attach">Adjuntar boleta</string>
     <string name="assistant_receipt_remove">Quitar boleta adjunta</string>
@@ -74,6 +74,7 @@
     <string name="assistant_receipt_preparing">Preparando la foto…</string>
     <string name="assistant_receipt_error">No pude abrir esa imagen. Prueba con otra foto.</string>
     <string name="assistant_receipt_reattach">Vuelve a adjuntar la boleta para intentarlo de nuevo.</string>
+    <string name="assistant_receipt_ready_hint">Envíala y preparo el gasto para que lo revises.</string>
     <string name="assistant_dictate">Dictar mensaje</string>
     <string name="assistant_disclaimer">La IA puede cometer errores. Revisa tus datos.</string>
     <string name="assistant_char_count">%1$d/1200</string>
@@ -81,6 +82,25 @@
     <string name="assistant_progress_thinking">Pensando…</string>
     <string name="assistant_progress_querying">Consultando tus datos…</string>
     <string name="assistant_progress_continuing">Preparando la respuesta…</string>
+    <string-array name="assistant_progress_thinking">
+        <item>Pensando…</item>
+        <item>Revisando tus movimientos…</item>
+        <item>Ordenando las cifras…</item>
+    </string-array>
+    <string-array name="assistant_progress_querying">
+        <item>Revisando tus movimientos…</item>
+        <item>Sumando tus gastos…</item>
+        <item>Contando cada sol…</item>
+    </string-array>
+    <string-array name="assistant_progress_continuing">
+        <item>Preparando la respuesta…</item>
+        <item>Ya casi está…</item>
+    </string-array>
+    <string-array name="assistant_progress_receipt">
+        <item>Leyendo tu boleta…</item>
+        <item>Buscando el comercio…</item>
+        <item>Sumando los productos…</item>
+    </string-array>
     <string name="assistant_not_sent">No se envió</string>
     <string name="assistant_retry">Reintentar</string>
     <string name="assistant_resume_turn">Reanudar consulta</string>
@@ -94,18 +114,18 @@
         <item quantity="other">Te quedan %1$d consultas de IA este mes.</item>
     </plurals>
     <string name="assistant_read_only">Puedes leer tus conversaciones, pero no enviar mensajes por ahora.</string>
-    <string name="assistant_entry_title">Pregúntale a Kipu IA</string>
+    <string name="assistant_entry_title">Pregúntale a Camayoc AI</string>
     <string name="assistant_entry_hint">Consulta tus gastos, saldos y metas, o registra un movimiento.</string>
 
     <!-- History -->
     <string name="assistant_history_title">Conversaciones</string>
-    <string name="assistant_history_empty">Aún no tienes conversaciones. Pregúntale algo a Kipu IA para empezar.</string>
+    <string name="assistant_history_empty">Aún no tienes conversaciones. Pregúntale algo a Camayoc AI para empezar.</string>
     <string name="assistant_history_delete">Eliminar conversación %1$s</string>
     <string name="assistant_history_delete_title">¿Eliminar esta conversación?</string>
     <string name="assistant_history_delete_body">Se borrará de este dispositivo. Tus movimientos y demás datos financieros no cambian.</string>
     <string name="assistant_history_delete_all">Borrar todo</string>
     <string name="assistant_history_delete_all_title">¿Borrar todas las conversaciones?</string>
-    <string name="assistant_history_delete_all_body">Se borrará todo el historial de Kipu IA de este dispositivo. Tus datos financieros no cambian.</string>
+    <string name="assistant_history_delete_all_body">Se borrará todo el historial de Camayoc AI de este dispositivo. Tus datos financieros no cambian.</string>
     <string name="assistant_delete">Eliminar</string>
     <string name="assistant_cancel">Cancelar</string>
     <string name="assistant_history_current">Conversación actual</string>
@@ -131,6 +151,15 @@
     <string name="assistant_copy_answer">Copiar respuesta</string>
     <string name="assistant_answer_copied">Respuesta copiada</string>
     <string name="assistant_card_worth">Patrimonio neto</string>
+    <string name="assistant_card_worth_value">Patrimonio neto: %1$s</string>
+    <string name="assistant_card_available_label">Disponible para usar</string>
+    <string name="assistant_card_cards_debt">Deuda total de tus tarjetas</string>
+    <string name="assistant_card_cards_available">Línea disponible %1$s</string>
+    <string name="assistant_card_period_total">Total del periodo: %1$s</string>
+    <string name="assistant_card_share_of">%1$s de %2$s</string>
+    <string name="assistant_subcategories_toggle">mostrar u ocultar subcategorías</string>
+    <string name="assistant_subcategories_shown">Subcategorías visibles</string>
+    <string name="assistant_subcategories_hidden">Subcategorías ocultas</string>
     <string name="assistant_card_available">Disponible %1$s</string>
     <string name="assistant_card_income">Ingresos</string>
     <string name="assistant_card_expense">Gastos</string>
@@ -178,6 +207,17 @@
     <string name="assistant_proposal_archive_goal">Archivar meta</string>
     <string name="assistant_proposal_delete_goal">Eliminar meta</string>
     <string name="assistant_proposal_close_budget">Cerrar presupuesto</string>
+    <string name="assistant_proposal_receipt">Gasto de tu boleta</string>
+    <string name="assistant_field_merchant">Comercio</string>
+    <plurals name="assistant_receipt_items">
+        <item quantity="one">%1$d producto en la boleta</item>
+        <item quantity="other">%1$d productos en la boleta</item>
+    </plurals>
+    <plurals name="assistant_receipt_items_more">
+        <item quantity="one">Ver %1$d producto más</item>
+        <item quantity="other">Ver %1$d productos más</item>
+    </plurals>
+    <string name="assistant_receipt_items_less">Ver menos</string>
     <string name="assistant_field_description">Descripción</string>
     <string name="assistant_field_account">Cuenta</string>
     <string name="assistant_field_category">Categoría</string>

@@ -1,4 +1,4 @@
-# Artículos de ayuda de Kipu IA
+# Artículos de ayuda de Camayoc AI
 
 Guarda un archivo UTF-8 por tarea. El servidor carga los archivos `.md` al
 iniciar según el listado en [help.ts](../help.ts). Añade el nombre de cada

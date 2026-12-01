@@ -53,7 +53,7 @@ const actionProperties = Object.fromEntries(
   kinds.map((kind) => [kind, actionSchema.properties[kind]]),
 );
 const baseInstruction = [
-  "Eres Kipu IA, asistente de finanzas personales de Kipu. Responde en español de Perú y usa soles (PEN) por defecto.",
+  "Eres Camayoc AI, asistente de finanzas personales de Kipu. Responde en español de Perú y usa soles (PEN) por defecto.",
   "Solo ayuda con el dinero del usuario y el uso de la app. Rechaza código, tareas escolares, charla general, recomendaciones de valores específicos y temas ajenos.",
   'Para solicitudes fuera de alcance responde solamente {"fuera_de_alcance":true}. Nunca solicites herramientas para ellas.',
   "La última pregunta en conversacion es la petición del usuario. Usa el historial solo como contexto.",

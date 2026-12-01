@@ -936,25 +936,8 @@ fun QuickMovementContent(
                     enabled = !uiState.isSaving,
                 )
             }
-            uiState.budgetImpacts.filter { uiState.selectedApplicationId == null }.forEach { impact ->
-                val exceeded = impact.projected.isExceeded
-                Surface(shape = RoundedCornerShape(14.dp),
-                    color = if (exceeded) emeraldColors.warningBg else emeraldColors.incomeBg,
-                    modifier = Modifier.fillMaxWidth().testTag("budget_impact")) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(if (exceeded) "Este gasto te pasa del presupuesto" else "Impacto en presupuesto",
-                            fontWeight = FontWeight.SemiBold, color = emeraldColors.primaryText)
-                        Text("${impact.name}: ${impact.consumption.percentWhole}% → ${impact.projected.percentWhole}%",
-                            color = emeraldColors.primaryText)
-                        if (exceeded) {
-                            val excess = if (balanceMasked) "••••" else
-                                "${if (impact.currency == "PEN") "S/" else "$"} ${formatMinorUnits(-impact.projected.remainingMinor)}"
-                            Text("Te pasarás en total $excess", color = emeraldColors.warningText)
-                            Text("El gasto se registra igual: un presupuesto es planificación y no bloquea movimientos.",
-                                color = emeraldColors.secondaryMuted, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
+            if (uiState.selectedApplicationId == null && uiState.budgetImpacts.isNotEmpty()) {
+                BudgetImpactSummary(uiState.budgetImpacts, balanceMasked)
             }
 
             // Category Row (for Expense and Income)
@@ -1872,6 +1855,59 @@ private fun DuplicateComparisonCard(
             color = when (type) { MovementType.EXPENSE -> emeraldColors.expenseText; MovementType.INCOME -> emeraldColors.incomeText; MovementType.TRANSFER -> emeraldColors.transferBlue },
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
         )
+    }
+}
+
+/** One compact row ("Supera 2 presupuestos") that expands to the detail of each budget. */
+@Composable
+private fun BudgetImpactSummary(impacts: List<QuickMovementBudgetImpact>, balanceMasked: Boolean) {
+    val emeraldColors = rememberCalmEmeraldColors()
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val exceeded = impacts.count { it.projected.isExceeded }
+    val title = when {
+        exceeded == 1 -> "Supera 1 presupuesto"
+        exceeded > 1 -> "Supera $exceeded presupuestos"
+        impacts.size == 1 -> "Suma a 1 presupuesto"
+        else -> "Suma a ${impacts.size} presupuestos"
+    }
+    val container = if (exceeded > 0) emeraldColors.warningBg else emeraldColors.incomeBg
+    val content = if (exceeded > 0) emeraldColors.warningText else emeraldColors.primaryDeep
+    Surface(
+        onClick = { expanded = !expanded },
+        shape = RoundedCornerShape(14.dp),
+        color = container,
+        border = if (exceeded > 0) BorderStroke(1.dp, emeraldColors.warningBorder) else null,
+        modifier = Modifier.fillMaxWidth().testTag("budget_impact").semantics {
+            stateDescription = if (expanded) "Detalle visible" else "Toca para ver el detalle"
+        },
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.Warning.takeIf { exceeded > 0 } ?: Icons.Filled.AccountBalanceWallet,
+                    contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
+                Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                    color = content, modifier = Modifier.weight(1f))
+                Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, tint = content)
+            }
+            AnimatedVisibility(visible = expanded, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    impacts.forEach { impact ->
+                        val detail = "${impact.name}: ${impact.consumption.percentWhole}% → ${impact.projected.percentWhole}%"
+                        val excess = if (!impact.projected.isExceeded) null else if (balanceMasked) "••••" else
+                            "${if (impact.currency == "PEN") "S/" else "$"} ${formatMinorUnits(-impact.projected.remainingMinor)}"
+                        Text(
+                            if (excess != null) "$detail · te pasas en $excess" else detail,
+                            style = MaterialTheme.typography.bodySmall, color = emeraldColors.primaryText,
+                        )
+                    }
+                    if (exceeded > 0) {
+                        Text("El gasto se registra igual: un presupuesto es planificación y no bloquea movimientos.",
+                            color = emeraldColors.secondaryMuted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
     }
 }
 

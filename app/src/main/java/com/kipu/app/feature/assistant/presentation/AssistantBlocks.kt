@@ -7,6 +7,30 @@ import android.os.Build
 import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.sp
+import com.kipu.app.ui.component.BrandLogo
+import com.kipu.app.ui.component.KipuBrand
+import com.kipu.app.ui.theme.LocalKipuDarkTheme
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -352,39 +376,68 @@ private fun DataCard(card: AssistantBlock.Card, enabled: Boolean, onOpenRoute: (
 @Composable
 private fun EmptyRows() = Muted(stringResource(R.string.assistant_card_empty))
 
+/** Fill, tile and ink derived from a category color: lighter and softer, readable on both themes. */
+private data class CategoryTone(val fill: Color, val tile: Color, val ink: Color)
+
+@Composable
+private fun categoryTone(base: Color?, index: Int): CategoryTone {
+    val tones = rememberPastelTones()
+    val dark = LocalKipuDarkTheme.current
+    val surface = rememberCalmEmeraldColors().surfaceCard
+    if (base == null) tones.at(index).let { return CategoryTone(it.fill, it.tile, it.ink) }
+    return if (dark) {
+        CategoryTone(
+            fill = lerp(lerp(base, Color.White, 0.18f), surface, 0.18f),
+            tile = lerp(base, surface, 0.78f),
+            ink = lerp(base, Color.White, 0.55f),
+        )
+    } else {
+        CategoryTone(
+            fill = lerp(base, Color.White, 0.38f),
+            tile = lerp(base, Color.White, 0.85f),
+            ink = lerp(base, Color.Black, 0.45f),
+        )
+    }
+}
+
 @Composable
 private fun ExpensesContent(data: AssistantToolData.Expenses) {
     val colors = rememberCalmEmeraldColors()
-    val tones = rememberPastelTones()
     val masked = LocalBalanceMasked.current
-    val category = data.agrupacion == "categoria" && data.rankingLimit == null
+    val grouping = data.agrupacion == "categoria"
+    val category = grouping && data.rankingLimit == null
     val totals = data.totales.filter { total -> data.filas.any { it.moneda == total.moneda } }
     if (totals.isEmpty()) return EmptyRows()
-    totals.forEach { total ->
+    totals.forEachIndexed { currencyIndex, total ->
+        if (currencyIndex > 0) HorizontalDivider(color = colors.borderSubtle)
         val ranking = data.filas.filter { it.moneda == total.moneda }
         val first = if (category && data.total_periodo.isEmpty()) ranking.take(5) else ranking
         val others = data.otros.firstOrNull { it.moneda == total.moneda }?.total?.minorUnits
             ?: if (category && data.total_periodo.isEmpty()) {
                 (total.total.minorUnits - first.sumOf { it.monto.minorUnits }).coerceAtLeast(0)
             } else 0L
-        val rows = first.mapIndexed { index, row ->
-            row to (row.color?.let(::parseHexColor) ?: tones.at(index).fill)
+        val rows = first.mapIndexed { index, row -> row to categoryTone(row.color?.let(::parseHexColor), index) }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Amount(
+                total.total.minorUnits, total.moneda,
+                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+            )
+            // The headline is the sum of the rows shown; the whole period stays as quiet context.
+            data.total_periodo.firstOrNull { it.moneda == total.moneda }
+                ?.takeIf { it.total.minorUnits != total.total.minorUnits }
+                ?.let { Muted(stringResource(R.string.assistant_card_period_total, plainAmount(it.total.minorUnits, it.moneda))) }
         }
-        Amount(
-            total.total.minorUnits, total.moneda,
-            style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
-        )
         val totalMinor = total.total.minorUnits.coerceAtLeast(1)
-        val otherColor = colors.secondaryMuted
-        if (category && !masked && rows.isNotEmpty()) {
-            Canvas(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp))) {
+        val otherTone = CategoryTone(colors.pillTrack, colors.pillTrack, colors.secondaryMuted)
+        if (grouping && !masked && rows.isNotEmpty()) {
+            Canvas(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp))) {
                 var left = 0f
-                rows.forEach { (row, color) ->
+                rows.forEach { (row, tone) ->
                     val width = size.width * (row.monto.minorUnits.toFloat() / totalMinor)
-                    drawRect(color, topLeft = Offset(left, 0f), size = Size(width, size.height))
+                    drawRect(tone.fill, topLeft = Offset(left, 0f), size = Size(width, size.height))
                     left += width
                 }
-                if (others > 0) drawRect(otherColor, topLeft = Offset(left, 0f), size = Size((size.width - left).coerceAtLeast(0f), size.height))
+                if (others > 0) drawRect(otherTone.fill, topLeft = Offset(left, 0f), size = Size((size.width - left).coerceAtLeast(0f), size.height))
                 var boundary = 0f
                 rows.forEach { (row, _) ->
                     boundary += size.width * (row.monto.minorUnits.toFloat() / totalMinor)
@@ -393,18 +446,21 @@ private fun ExpensesContent(data: AssistantToolData.Expenses) {
                             color = colors.surfaceCard,
                             start = Offset(boundary, 0f),
                             end = Offset(boundary, size.height),
-                            strokeWidth = 1.dp.toPx(),
+                            strokeWidth = 2.dp.toPx(),
                         )
                     }
                 }
             }
         }
-        rows.forEach { (row, color) ->
-            ExpenseLine(row.nombre, row.monto.minorUnits, row.moneda, row, color.takeIf { category }, totalMinor)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            rows.forEach { (row, tone) ->
+                ExpenseLine(row.nombre, row.monto.minorUnits, row.moneda, row, tone.takeIf { grouping }, totalMinor)
+            }
+            if (others > 0) ExpenseLine(
+                stringResource(R.string.assistant_card_other_categories), others, total.moneda, null,
+                otherTone.takeIf { grouping }, totalMinor,
+            )
         }
-        if (others > 0) ExpenseLine(
-            stringResource(R.string.assistant_card_other_categories), others, total.moneda, null, otherColor, totalMinor,
-        )
         data.sin_comercio.firstOrNull { it.moneda == total.moneda }?.let {
             Muted(stringResource(R.string.assistant_card_unidentified_merchant, plainAmount(it.total.minorUnits, it.moneda)))
         }
@@ -413,39 +469,116 @@ private fun ExpensesContent(data: AssistantToolData.Expenses) {
 
 @Composable
 private fun ExpenseLine(
-    name: String, minor: Long, currency: String, row: Expense?, legendColor: Color?, total: Long,
+    name: String, minor: Long, currency: String, row: Expense?, tone: CategoryTone?, total: Long,
 ) {
     val colors = rememberCalmEmeraldColors()
     val masked = LocalBalanceMasked.current
     val largeFont = LocalDensity.current.fontScale >= 1.3f
-    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (legendColor != null) {
-                Box(Modifier.size(10.dp).background(legendColor, CircleShape))
+    val children = row?.subcategorias.orEmpty().filter { it.monto.minorUnits > 0 }
+    var expanded by rememberSaveable(row?.id ?: name) { mutableStateOf(false) }
+    val shown = stringResource(R.string.assistant_subcategories_shown)
+    val hidden = stringResource(R.string.assistant_subcategories_hidden)
+    val expandable = if (children.isEmpty()) Modifier.semantics(mergeDescendants = true) {} else Modifier
+        .clip(RoundedCornerShape(12.dp))
+        .clickable(role = Role.Button, onClickLabel = stringResource(R.string.assistant_subcategories_toggle)) { expanded = !expanded }
+        .semantics(mergeDescendants = true) { stateDescription = if (expanded) shown else hidden }
+        .heightIn(min = 48.dp)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().then(expandable), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                when {
+                    row?.avatar != null -> ChatAvatar(row.avatar, Icons.Rounded.NorthEast, colors.expenseBg, colors.expenseText)
+                    tone != null -> IconTile(
+                        row?.icon?.takeIf(String::isNotBlank)?.let(::resolveCategoryIcon) ?: Icons.Rounded.MoreHoriz,
+                        tone.tile, tone.ink, size = 36,
+                    )
+                    else -> row?.icon?.takeIf(String::isNotBlank)?.let {
+                        Icon(resolveCategoryIcon(it), contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.size(18.dp))
+                    }
+                }
+                RowName(name, Modifier.weight(1f))
+                if (!largeFont) ExpenseFigure(minor, currency, total.takeIf { tone != null && !masked })
+                if (children.isNotEmpty()) {
+                    Icon(
+                        if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.size(20.dp),
+                    )
+                }
             }
-            if (row?.avatar != null) {
-                ChatAvatar(row.avatar, Icons.Rounded.NorthEast, colors.expenseBg, colors.expenseText)
-            } else row?.icon?.takeIf(String::isNotBlank)?.let {
-                Icon(resolveCategoryIcon(it), contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.size(18.dp))
+            if (largeFont) Box(Modifier.align(Alignment.End)) {
+                ExpenseFigure(minor, currency, total.takeIf { tone != null && !masked })
             }
-            RowName(name, Modifier.weight(1f))
-            if (!largeFont) ExpenseFigure(minor, currency, total.takeIf { legendColor != null && !masked })
         }
-        if (largeFont) Box(Modifier.align(Alignment.End)) {
-            ExpenseFigure(minor, currency, total.takeIf { legendColor != null && !masked })
+        if (children.isNotEmpty()) {
+            AnimatedVisibility(visible = expanded, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(start = 46.dp).background(tone?.tile?.copy(alpha = 0.5f) ?: colors.pillTrack, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    children.forEach { child ->
+                        Row(
+                            Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            child.icon?.takeIf(String::isNotBlank)?.let {
+                                Icon(resolveCategoryIcon(it), contentDescription = null, tint = tone?.ink ?: colors.secondaryMuted, modifier = Modifier.size(16.dp))
+                            }
+                            Text(
+                                assistantDisplayText(child.nombre), style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Column(horizontalAlignment = Alignment.End) {
+                                Amount(child.monto.minorUnits, child.moneda, fontWeight = FontWeight.Medium)
+                                if (!masked && minor > 0) Muted(stringResource(R.string.assistant_card_share_of, percentLabel(child.monto.minorUnits, minor), name))
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
+
+private fun percentLabel(part: Long, whole: Long): String =
+    java.text.NumberFormat.getPercentInstance(Locale.forLanguageTag("es-PE"))
+        .apply { maximumFractionDigits = 1 }.format(part.toDouble() / whole)
 
 @Composable
 private fun ExpenseFigure(minor: Long, currency: String, total: Long?) {
     Column(horizontalAlignment = Alignment.End) {
         Amount(minor, currency, fontWeight = FontWeight.SemiBold)
-        if (total != null) {
-            val percent = java.text.NumberFormat.getPercentInstance(Locale.forLanguageTag("es-PE"))
-                .apply { maximumFractionDigits = 1 }.format(minor.toDouble() / total)
-            Muted(percent)
-        }
+        if (total != null) Muted(percentLabel(minor, total))
+    }
+}
+
+private fun accountIcon(type: String?): ImageVector = when (type) {
+    "efectivo" -> Icons.Rounded.Payments
+    "ahorro" -> Icons.Rounded.Savings
+    "billetera" -> Icons.Rounded.AccountBalanceWallet
+    "transporte" -> Icons.Rounded.DirectionsBus
+    "tarjeta_credito" -> Icons.Rounded.CreditCard
+    else -> Icons.Rounded.AccountBalance
+}
+
+private fun accountToneIndex(type: String?): Int = when (type) {
+    "efectivo" -> 0
+    "ahorro" -> 5
+    "billetera" -> 3
+    "transporte" -> 2
+    "tarjeta_credito" -> 4
+    else -> 1
+}
+
+/** Bank logo when the issuer is a known brand, otherwise a soft tile with the icon of the account type. */
+@Composable
+private fun AccountMark(type: String?, bank: String?, preset: String?, name: String) {
+    val brand = KipuBrand.from(bank) ?: KipuBrand.from(preset)
+    if (brand != null) {
+        BrandLogo(brand, fallbackName = name, contentDescription = null, size = 36.dp)
+    } else {
+        val tone = rememberPastelTones().at(accountToneIndex(type))
+        IconTile(accountIcon(type), tone.tile, tone.ink, size = 36)
     }
 }
 
@@ -455,52 +588,70 @@ private fun BalancesContent(data: AssistantToolData.Balances) {
     if (data.cuentas.isEmpty() && data.tarjetas.isEmpty() && data.patrimonio.isEmpty() && data.disponible.isEmpty()) {
         return EmptyRows()
     }
-    data.disponible.forEach {
-        Text(
-            stringResource(R.string.assistant_card_available, plainAmount(it.monto.minorUnits, it.moneda)),
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = colors.primaryText,
-        )
-    }
-    if (data.patrimonio.isNotEmpty()) {
+    val cardsOnly = data.cuentas.isEmpty() && data.tarjetas.isNotEmpty()
+    if (!cardsOnly && data.disponible.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Muted(stringResource(R.string.assistant_card_worth))
-            data.patrimonio.forEach {
-                Amount(it.monto.minorUnits, it.moneda)
+            Muted(stringResource(R.string.assistant_card_available_label))
+            data.disponible.forEach {
+                Amount(it.monto.minorUnits, it.moneda, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             }
         }
     }
     if (data.cuentas.isNotEmpty()) {
         SubHeader(stringResource(R.string.assistant_card_accounts))
-        data.cuentas.forEach { account ->
-            Row(
-                Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                RowName(account.nombre, Modifier.weight(1f))
-                Amount(account.saldo.minorUnits, account.moneda,
-                    color = if (account.saldo.minorUnits < 0) colors.expenseText else colors.primaryText)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            data.cuentas.forEach { account ->
+                Row(
+                    Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AccountMark(account.tipo, account.banco, account.preset, account.nombre)
+                    RowName(account.nombre, Modifier.weight(1f))
+                    Amount(account.saldo.minorUnits, account.moneda, fontWeight = FontWeight.SemiBold,
+                        color = if (account.saldo.minorUnits < 0) colors.expenseText else colors.primaryText)
+                }
             }
         }
     }
     if (data.tarjetas.isNotEmpty()) {
+        if (data.cuentas.isNotEmpty()) HorizontalDivider(color = colors.borderSubtle)
         SubHeader(stringResource(R.string.assistant_card_cards))
-        data.tarjetas.forEach { card ->
-            Row(
-                Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    RowName(card.nombre)
-                    card.disponible?.let { Muted(stringResource(R.string.assistant_card_available, plainAmount(it.minorUnits, card.moneda))) }
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Amount(card.deuda.minorUnits, card.moneda, color = if (card.deuda.minorUnits > 0) colors.expenseText else colors.primaryText)
-                    Muted(stringResource(R.string.assistant_payment_debt))
+        if (cardsOnly) {
+            // Only cards were asked for: their own summary takes the headline.
+            data.tarjetas.groupBy { it.moneda }.forEach { (currency, cards) ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Muted(stringResource(R.string.assistant_card_cards_debt))
+                    Amount(cards.sumOf { it.deuda.minorUnits }, currency, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    cards.mapNotNull { it.disponible?.minorUnits }.takeIf { it.isNotEmpty() }?.let { lines ->
+                        Muted(stringResource(R.string.assistant_card_cards_available, plainAmount(lines.sum(), currency)))
+                    }
                 }
             }
         }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            data.tarjetas.forEach { card ->
+                Row(
+                    Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AccountMark(card.tipo ?: "tarjeta_credito", card.banco, card.preset, card.nombre)
+                    Column(Modifier.weight(1f)) {
+                        RowName(card.nombre)
+                        card.disponible?.let { Muted(stringResource(R.string.assistant_card_available, plainAmount(it.minorUnits, card.moneda))) }
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Amount(card.deuda.minorUnits, card.moneda, fontWeight = FontWeight.SemiBold,
+                            color = if (card.deuda.minorUnits > 0) colors.expenseText else colors.primaryText)
+                        Muted(stringResource(R.string.assistant_payment_debt))
+                    }
+                }
+            }
+        }
+    }
+    if (!cardsOnly && data.patrimonio.isNotEmpty()) {
+        HorizontalDivider(color = colors.borderSubtle)
+        val worth = data.patrimonio.map { plainAmount(it.monto.minorUnits, it.moneda) }.joinToString(" · ")
+        Muted(stringResource(R.string.assistant_card_worth_value, worth))
     }
 }
 
@@ -523,7 +674,7 @@ private fun CopyableAnswer(text: String) {
     }
     Text(
         text,
-        style = MaterialTheme.typography.bodyLarge,
+        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
         color = rememberCalmEmeraldColors().primaryText,
         modifier = Modifier.pointerInput(text, label) {
             detectTapGestures(onLongPress = { copy() })
@@ -839,6 +990,7 @@ private data class ProposalView(
     /** Null when Confirm only opens the T7 form; the card then offers a single review button. */
     @StringRes val confirmLabel: Int? = R.string.assistant_action_confirm,
     @StringRes val doneLabel: Int = R.string.assistant_done_generic,
+    val receiptLines: List<ReceiptLine> = emptyList(),
 )
 
 @Composable
@@ -859,7 +1011,25 @@ private fun proposalView(proposal: AssistantBlock.Proposal, phrase: String): Pro
                 CreationKind.MOVEMENTS -> {
                     val movements = payload.movimientos.orEmpty()
                     val single = movements.singleOrNull()
-                    if (single != null) {
+                    if (single != null && action.receipt != null) {
+                        val merchant = single.comercio_sugerido ?: single.comercio ?: single.comercio_dicho
+                        ProposalView(
+                            title = stringResource(R.string.assistant_proposal_receipt),
+                            subtitle = merchant,
+                            icon = single.categoria?.let(::resolveCategoryIcon)?.takeIf { it != fallbackIcon }
+                                ?: Icons.AutoMirrored.Rounded.ReceiptLong,
+                            tone = ProposalTone.EXPENSE,
+                            amount = single.monto?.toMinor(), currency = action.receipt.moneda.name,
+                            rows = rows(
+                                R.string.assistant_field_merchant to merchant,
+                                R.string.assistant_field_date to (relativeDate(single.fecha) ?: stringResource(R.string.assistant_today)),
+                                R.string.assistant_field_account to single.cuenta,
+                                R.string.assistant_field_category to single.categoria,
+                            ).labeled(),
+                            receiptLines = receiptLines(single.nota),
+                            doneLabel = R.string.assistant_done_registered,
+                        )
+                    } else if (single != null) {
                         val income = single.tipo == "ingreso"
                         val categoryIcon = single.categoria?.let(::resolveCategoryIcon)?.takeIf { it != fallbackIcon }
                         ProposalView(
@@ -1105,6 +1275,7 @@ private fun ProposalCard(
                 }
             }
         }
+        if (view.receiptLines.isNotEmpty()) ReceiptItems(view.receiptLines, view.currency)
         when (state) {
             AssistantProposalState.Done -> Row(
                 Modifier.fillMaxWidth().background(colors.incomeBg, RoundedCornerShape(12.dp)).padding(12.dp)
@@ -1150,6 +1321,68 @@ private fun ProposalCard(
                 } else {
                     ProposalButtons(R.string.assistant_action_edit, view.confirmLabel, destructive, confirming, enabled, onEdit, onConfirm)
                 }
+            }
+        }
+    }
+}
+
+/** One printed line of a receipt as the server writes it in the note: "2× Leche gloria PEN 5.40". */
+private data class ReceiptLine(val quantity: String, val description: String, val minor: Long?)
+
+private val receiptLinePattern = Regex("""^(\S+)× (.+?)(?: [A-Z]{3} (-?\d+(?:\.\d{1,2})?))?$""")
+
+private fun receiptLines(note: String?): List<ReceiptLine> =
+    note?.removeSuffix(" …")?.split("; ").orEmpty().mapNotNull { line ->
+        receiptLinePattern.matchEntire(line.trim())?.destructured?.let { (quantity, description, amount) ->
+            ReceiptLine(quantity, description, amount.toBigDecimalOrNull()?.movePointRight(2)?.setScale(0, RoundingMode.HALF_UP)?.toLong())
+        }
+    }
+
+private const val RECEIPT_PREVIEW_LINES = 4
+
+@Composable
+private fun ReceiptItems(lines: List<ReceiptLine>, currency: String?) {
+    val colors = rememberCalmEmeraldColors()
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val visible = if (expanded) lines else lines.take(RECEIPT_PREVIEW_LINES)
+    Column(
+        Modifier.fillMaxWidth().background(colors.pillTrack, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.size(16.dp))
+            Text(
+                pluralStringResource(R.plurals.assistant_receipt_items, lines.size, lines.size),
+                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.primaryText,
+                modifier = Modifier.semantics { heading() },
+            )
+        }
+        visible.forEach { line ->
+            Row(
+                Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "${line.quantity}×", style = MaterialTheme.typography.bodyMedium, color = colors.secondaryMuted,
+                    modifier = Modifier.widthIn(min = 28.dp),
+                )
+                Text(
+                    assistantDisplayText(line.description), style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
+                    modifier = Modifier.weight(1f),
+                )
+                line.minor?.let { Amount(it, currency, fontWeight = FontWeight.Medium) }
+            }
+        }
+        if (lines.size > RECEIPT_PREVIEW_LINES) {
+            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(
+                    if (expanded) stringResource(R.string.assistant_receipt_items_less)
+                    else pluralStringResource(R.plurals.assistant_receipt_items_more, lines.size - RECEIPT_PREVIEW_LINES, lines.size - RECEIPT_PREVIEW_LINES),
+                    color = colors.primaryDeep, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge,
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null,
+                    tint = colors.primaryDeep, modifier = Modifier.size(18.dp))
             }
         }
     }

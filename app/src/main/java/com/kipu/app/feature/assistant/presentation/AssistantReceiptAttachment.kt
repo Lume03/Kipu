@@ -7,8 +7,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -29,6 +31,7 @@ import androidx.core.content.FileProvider
 import com.kipu.app.R
 import com.kipu.app.feature.assistant.data.AgentReceiptImage
 import com.kipu.app.feature.assistant.data.encodeAssistantReceipt
+import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +47,7 @@ internal fun AssistantReceiptAttachment(
     onRemove: () -> Unit,
 ) {
     val context = LocalContext.current
+    val colors = rememberCalmEmeraldColors()
     val scope = rememberCoroutineScope()
     val directory = remember(context) { File(context.cacheDir, "assistant-receipts") }
     var captureName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -89,13 +93,15 @@ internal fun AssistantReceiptAttachment(
             modifier = Modifier.size(48.dp),
         ) {
             Icon(
-                if (attached) Icons.Rounded.Close else Icons.Rounded.AttachFile,
+                if (attached) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ReceiptLong,
                 stringResource(if (attached) R.string.assistant_receipt_remove else R.string.assistant_receipt_attach),
+                tint = if (attached) colors.secondaryMuted else colors.primaryDeep,
             )
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.assistant_receipt_camera)) },
+                leadingIcon = { Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = colors.primaryDeep) },
                 onClick = {
                     expanded = false
                     try {
@@ -113,6 +119,7 @@ internal fun AssistantReceiptAttachment(
             )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.assistant_receipt_gallery)) },
+                leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = colors.primaryDeep) },
                 onClick = {
                     expanded = false
                     try {

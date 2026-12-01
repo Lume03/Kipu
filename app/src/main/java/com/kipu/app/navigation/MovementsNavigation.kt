@@ -9,12 +9,17 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.navigation.NavBackStackEntry
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.dialog
 import androidx.navigation.navArgument
 import androidx.navigation.navDeepLink
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -44,14 +49,18 @@ internal fun NavGraphBuilder.manualMovementDestination(
     session: SessionCoordinator,
     onMessage: (String) -> Unit,
 ) {
-    composable(
+    // A dialog destination keeps the caller (chat, Mi dinero…) drawn under the sheet's own scrim; as a
+    // composable destination the sheet opened over an empty white screen.
+    dialog(
         route = MANUAL_MOVEMENT_PATTERN,
         arguments = listOf(navArgument("draft") {
             type = NavType.StringType
             nullable = true
             defaultValue = null
         }),
+        dialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) { entry ->
+        TransparentDialogWindow()
         val access by session.localAccess.collectAsStateWithLifecycle()
         val owner = (access as? LocalAccess.Available)?.userId
         var formOwner by rememberSaveable { mutableStateOf(owner) }
@@ -73,6 +82,18 @@ internal fun NavGraphBuilder.manualMovementDestination(
                 },
                 onNavigateToNewAccount = { navController.navigateToAccountForm() },
             )
+        }
+    }
+}
+
+/** The host dialog only carries the sheet; the sheet draws the scrim, so the host must not dim twice. */
+@Composable
+private fun TransparentDialogWindow() {
+    val view = LocalView.current
+    SideEffect {
+        (view.parent as? DialogWindowProvider)?.window?.apply {
+            setDimAmount(0f)
+            clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         }
     }
 }

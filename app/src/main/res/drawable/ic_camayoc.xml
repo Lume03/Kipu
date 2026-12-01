@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Camayoc AI: a small, friendly robot keeper of the quipu (head, knotted antenna and knotted cords). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path android:strokeColor="#FF0F766E" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M18,33V41M24,33V43.5M30,33V40"/>
+    <path android:fillColor="#FFF59E0B" android:pathData="M16.1,38.4a1.9,1.9 0 1,0 3.8,0a1.9,1.9 0 1,0 -3.8,0ZM22.1,40.4a1.9,1.9 0 1,0 3.8,0a1.9,1.9 0 1,0 -3.8,0ZM28.1,37.6a1.9,1.9 0 1,0 3.8,0a1.9,1.9 0 1,0 -3.8,0Z"/>
+    <path android:strokeColor="#FF0F766E" android:strokeWidth="2.4" android:strokeLineCap="round" android:pathData="M24,12V7.6"/>
+    <path android:fillColor="#FFF59E0B" android:pathData="M21.2,5.2a2.8,2.8 0 1,0 5.6,0a2.8,2.8 0 1,0 -5.6,0Z"/>
+    <path android:fillColor="#FF115E59" android:pathData="M7.75,18.5H7.75A2.25,2.25 0 0,1 10,20.75V24.25A2.25,2.25 0 0,1 7.75,26.5H7.75A2.25,2.25 0 0,1 5.5,24.25V20.75A2.25,2.25 0 0,1 7.75,18.5ZM40.25,18.5H40.25A2.25,2.25 0 0,1 42.5,20.75V24.25A2.25,2.25 0 0,1 40.25,26.5H40.25A2.25,2.25 0 0,1 38,24.25V20.75A2.25,2.25 0 0,1 40.25,18.5Z"/>
+    <path android:fillColor="#FF0F766E" android:pathData="M18,12H30A9,9 0 0,1 39,21V24A9,9 0 0,1 30,33H18A9,9 0 0,1 9,24V21A9,9 0 0,1 18,12Z"/>
+    <path android:fillColor="#FFCCFBF1" android:pathData="M19.5,16H28.5A6.5,6.5 0 0,1 35,22.5V22.5A6.5,6.5 0 0,1 28.5,29H19.5A6.5,6.5 0 0,1 13,22.5V22.5A6.5,6.5 0 0,1 19.5,16Z"/>
+    <path android:fillColor="#FF134E4A" android:pathData="M17.1,21.5a2.4,2.4 0 1,0 4.8,0a2.4,2.4 0 1,0 -4.8,0ZM26.1,21.5a2.4,2.4 0 1,0 4.8,0a2.4,2.4 0 1,0 -4.8,0Z"/>
+    <path android:strokeColor="#FF134E4A" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M20.5,25.2Q24,28.2 27.5,25.2"/>
+</vector>

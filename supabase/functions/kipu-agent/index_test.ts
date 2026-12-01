@@ -1119,7 +1119,7 @@ Deno.test("system instructions omit proposal examples and schemas for read and h
   equals(agent.requests.length, 3);
   for (const request of agent.requests) {
     const prompt = promptText(request);
-    assert(prompt.includes("Eres Kipu IA"));
+    assert(prompt.includes("Eres Camayoc AI"));
     assert(!prompt.includes("Forma exacta"));
     assert(!prompt.includes("Esquemas de creación"));
   }

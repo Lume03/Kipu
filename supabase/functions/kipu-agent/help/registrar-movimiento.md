@@ -10,4 +10,4 @@ palabras_clave: [registrar gasto, registrar ingreso, formulario, movimiento manu
 3. Ingresa el monto, elige la **Categoría** y selecciona la **Cuenta de cargo** (o **Cuenta de destino** si es ingreso).
 4. Opcionalmente agrega comercio, fecha, nota o activa **Repetir este gasto**.
 5. Toca **Guardar gasto** o **Guardar ingreso**.
-6. También puedes adjuntar una foto de la boleta desde el chat de Kipu IA, elegir **Cámara** o **Galería** y revisar la propuesta antes de confirmar.
+6. También puedes adjuntar una foto de la boleta desde el chat de Camayoc AI, elegir **Cámara** o **Galería** y revisar la propuesta antes de confirmar.

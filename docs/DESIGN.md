@@ -477,6 +477,7 @@ No hay un objeto global de espaciado dentro de `ui/theme/`. Se documentan medida
 - **Hero:** `DashboardHero` muestra dinero propio y subcuentas con fondo `heroGradientStart` sólido, texto blanco y subtarjetas con `Color.Black.copy(alpha = 0.18f)` en ambos temas. El token `heroSubcardBg` existe pero este componente no lo consume. `heroGradientEnd` existe, pero no convierte este hero en gradiente. Los colores locales `HeroLabel`, `HeroDot`, `HeroSubtitle` se inventarían de nuevo si se copiaran sin leer el componente.
 - **Campos y hojas:** se reutilizan `OutlinedTextField` y `ModalBottomSheet` de Material con los overrides de cada pantalla; no hay evidencia de un único wrapper global que fije alto, borde y radio para todos.
 - **Identidad:** `BrandLogo`, `CardNetworkLogo` y `CardArtThumbnail` reutilizan assets y fallback existentes. El color bancario no reemplaza el color semántico de ingreso/gasto.
+- **Camayoc AI (chat):** logo propio `ic_camayoc` / `ic_camayoc_dark` (bicolor, elegido con `LocalKipuDarkTheme`) sobre `incomeBg`, e `ic_camayoc_mono` teñido con `onPrimaryDeep` en el botón de las barras principales; colores tomados de este documento (primario, contenedor primario, ámbar `tertiary`/`warningAmber`). Los gráficos del chat derivan relleno, `tile` e `ink` del color real de cada categoría (mezcla hacia blanco en claro; hacia `surfaceCard` y blanco en oscuro) y usan `rememberPastelTones()` cuando la categoría no trae color. Animaciones del chat (entrada de respuesta, «pensando») respetan `rememberReducedMotionEnabled()`.
 
 ## Do's and Don'ts
 

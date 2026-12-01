@@ -3,6 +3,28 @@ package com.kipu.app.feature.assistant.presentation
 import android.content.res.Configuration
 import kotlinx.coroutines.flow.first
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringArrayResource
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -141,6 +163,8 @@ internal fun AssistantRoute(
     var input by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     val inputFocus = remember { FocusRequester() }
     val offline = rememberNetworkOffline()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -204,11 +228,18 @@ internal fun AssistantRoute(
                     input = TextFieldValue()
                     receipt = null
                     receiptError = false
+                    // Leave room for the answer: the list then scrolls to the reply in progress.
+                    keyboard?.hide()
+                    focusManager.clearFocus()
                 }
             }
         },
         onSuggestion = viewModel::useSuggestion,
-        onFollowUp = viewModel::sendText,
+        onFollowUp = {
+            keyboard?.hide()
+            focusManager.clearFocus()
+            viewModel.sendText(it)
+        },
         onRetry = viewModel::retry,
         onConfirm = viewModel::confirmAction,
         onEdit = viewModel::editAction,
@@ -271,6 +302,17 @@ private fun AssistantScreen(
         else -> last?.id
     }
     val expectedItems = state.messages.size + if (state.sending || showTurnError) 1 else 0
+    val receiptLabel = stringResource(R.string.assistant_receipt_attached)
+    val readingReceipt = state.sending && state.messages.lastOrNull { it.role == AssistantRole.USER }
+        ?.let { isReceiptMessage(it.text, receiptLabel) } == true
+    // Replies that arrive while the screen is open slide in; history opened later appears as is.
+    var settledIds by remember { mutableStateOf<Set<String>?>(null) }
+    LaunchedEffect(state.sending) {
+        if (state.sending) settledIds = state.messages.mapTo(mutableSetOf()) { it.id }
+    }
+    LaunchedEffect(state.conversationId) {
+        if (!state.sending) settledIds = null
+    }
     var nearBottom by remember { mutableStateOf(true) }
     var previousSending by remember { mutableStateOf(false) }
     LaunchedEffect(listState) {
@@ -322,17 +364,12 @@ private fun AssistantScreen(
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
-                    val receiptStatus = when {
-                        preparingReceipt -> R.string.assistant_receipt_preparing
-                        hasReceipt -> R.string.assistant_receipt_attached
-                        receiptError -> R.string.assistant_receipt_error
-                        else -> null
-                    }
-                    receiptStatus?.let {
-                        Text(
-                            stringResource(it),
+                    when {
+                        preparingReceipt || hasReceipt -> PendingReceiptChip(preparing = preparingReceipt)
+                        receiptError -> Text(
+                            stringResource(R.string.assistant_receipt_error),
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (receiptError) MaterialTheme.colorScheme.error else colors.secondaryMuted,
+                            color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
@@ -380,9 +417,10 @@ private fun AssistantScreen(
             ) {
                 items(state.messages, key = { it.id }, contentType = { it.role }) { message ->
                     if (message.role == AssistantRole.USER) {
-                        UserBubble(message)
+                        UserBubble(message, isReceiptMessage(message.text, receiptLabel))
                     } else {
                         AssistantMessageView(
+                            animateEntrance = !reducedMotion && settledIds?.contains(message.id) == false,
                             message = message,
                             proposals = state.proposals,
                             phrase = phrases[message.id].orEmpty(),
@@ -395,7 +433,7 @@ private fun AssistantScreen(
                         )
                     }
                 }
-                if (state.sending) item(key = "progress") { ProgressRow(state.progress) }
+                if (state.sending) item(key = "progress") { ProgressRow(state.progress, readingReceipt, reducedMotion) }
                 if (showTurnError) {
                     item(key = "turn_error") {
                         TurnError(
@@ -464,7 +502,7 @@ private fun AssistantHeader(canStartNew: Boolean, onBack: () -> Unit, onHistory:
                 IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.assistant_back), tint = colors.primaryText)
                 }
-                AssistantSparkleTile(size = 40.dp, iconSize = 22.dp)
+                AssistantLogoTile(size = 44.dp, logoSize = 34.dp)
                 Column(Modifier.weight(1f).padding(start = 8.dp)) {
                     Text(
                         stringResource(R.string.assistant_name), style = MaterialTheme.typography.titleLarge,
@@ -518,7 +556,7 @@ private fun EmptyConversation(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (!compact) AssistantSparkleTile(size = 72.dp, iconSize = 36.dp, corner = 22.dp)
+        if (!compact) AssistantLogoTile(size = 88.dp, logoSize = 68.dp, corner = 28.dp)
         Text(
             stringResource(R.string.assistant_empty_title),
             style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
@@ -562,10 +600,11 @@ private fun EmptyConversation(
 // ---------------------------------------------------------------- messages
 
 @Composable
-private fun UserBubble(message: AssistantMessage) {
+private fun UserBubble(message: AssistantMessage, receipt: Boolean) {
     val colors = rememberCalmEmeraldColors()
     val text = assistantDisplayText(message.text)
     val description = stringResource(R.string.assistant_you_said, text)
+    val receiptLabel = stringResource(R.string.assistant_receipt_attached)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
         Box(Modifier.fillMaxWidth(0.85f), contentAlignment = Alignment.TopEnd) {
             Surface(
@@ -574,10 +613,27 @@ private fun UserBubble(message: AssistantMessage) {
                 contentColor = colors.onPrimaryDeep,
                 modifier = Modifier.clearAndSetSemantics { contentDescription = description },
             ) {
-                Text(
-                    text, style = MaterialTheme.typography.bodyLarge, color = colors.onPrimaryDeep,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                )
+                if (receipt) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(
+                                Modifier.size(40.dp).background(colors.onPrimaryDeep.copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(22.dp))
+                            }
+                            Text(receiptLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        }
+                        text.removePrefix(receiptLabel).removePrefix(" · ").takeIf(String::isNotBlank)?.let {
+                            Text(it, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 4.dp))
+                        }
+                    }
+                } else {
+                    Text(
+                        text, style = MaterialTheme.typography.bodyLarge, color = colors.onPrimaryDeep,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
             }
         }
     }
@@ -585,6 +641,7 @@ private fun UserBubble(message: AssistantMessage) {
 
 @Composable
 private fun AssistantMessageView(
+    animateEntrance: Boolean,
     message: AssistantMessage,
     proposals: Map<AssistantProposalId, AssistantProposalState>,
     phrase: String,
@@ -595,9 +652,20 @@ private fun AssistantMessageView(
     onConfirm: (AssistantProposalId) -> Unit,
     onEdit: (AssistantProposalId) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        AssistantSparkleTile(size = 32.dp, iconSize = 18.dp, corner = 16.dp)
-        Column(Modifier.weight(1f).padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Saved per item, so a reply scrolled away and back does not animate twice.
+    var entered by rememberSaveable(message.id) { mutableStateOf(!animateEntrance) }
+    LaunchedEffect(Unit) { entered = true }
+    val progress by animateFloatAsState(if (entered) 1f else 0f, tween(320, easing = FastOutSlowInEasing), label = "reply")
+    val lift = with(LocalDensity.current) { 12.dp.toPx() }
+    Row(
+        Modifier.fillMaxWidth().graphicsLayer {
+            alpha = progress
+            translationY = (1f - progress) * lift
+        },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        AssistantLogoTile(size = 36.dp, logoSize = 28.dp, corner = 18.dp)
+        Column(Modifier.weight(1f).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             val blocks = message.blocks.ifEmpty {
                 listOf(AssistantBlock.Text(message.text.ifBlank { stringResource(R.string.assistant_empty_reply) }))
             }
@@ -619,23 +687,94 @@ private fun AssistantMessageView(
 }
 
 @Composable
-private fun ProgressRow(progress: AssistantProgress) {
+private fun ProgressRow(progress: AssistantProgress, receipt: Boolean, reducedMotion: Boolean) {
     val colors = rememberCalmEmeraldColors()
-    val label = stringResource(
-        when (progress) {
-            AssistantProgress.QUERYING -> R.string.assistant_progress_querying
-            AssistantProgress.CONTINUING -> R.string.assistant_progress_continuing
-            else -> R.string.assistant_progress_thinking
+    val phrases = stringArrayResource(
+        when {
+            receipt -> R.array.assistant_progress_receipt
+            progress == AssistantProgress.QUERYING -> R.array.assistant_progress_querying
+            progress == AssistantProgress.CONTINUING -> R.array.assistant_progress_continuing
+            else -> R.array.assistant_progress_thinking
         },
     )
+    var index by remember(phrases.first()) { mutableIntStateOf(0) }
+    LaunchedEffect(phrases.first()) {
+        while (phrases.size > 1) {
+            delay(2_200)
+            index = (index + 1) % phrases.size
+        }
+    }
+    // A slow nod of the robot; still when the system asks for fewer animations.
+    val bob = if (reducedMotion) 0f else {
+        val transition = rememberInfiniteTransition(label = "thinking")
+        val value by transition.animateFloat(
+            initialValue = -1f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "bob",
+        )
+        value
+    }
+    val lift = with(LocalDensity.current) { 2.dp.toPx() }
     Row(
         Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AssistantSparkleTile(size = 32.dp, iconSize = 18.dp, corner = 16.dp)
-        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.primaryDeep)
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.secondaryMuted)
+        AssistantLogoTile(
+            size = 36.dp, logoSize = 28.dp, corner = 18.dp,
+            modifier = Modifier.graphicsLayer { translationY = bob * lift },
+        )
+        Surface(shape = RoundedCornerShape(16.dp), color = colors.surfaceCard, border = BorderStroke(1.dp, colors.borderSubtle)) {
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.primaryDeep)
+                AnimatedContent(
+                    targetState = phrases[index % phrases.size],
+                    transitionSpec = {
+                        if (reducedMotion) EnterTransition.None togetherWith ExitTransition.None
+                        else (fadeIn(tween(220)) + slideInVertically { it / 3 }) togetherWith fadeOut(tween(160))
+                    },
+                    label = "thinking_text",
+                ) { phrase ->
+                    Text(phrase, style = MaterialTheme.typography.bodyMedium, color = colors.secondaryMuted)
+                }
+            }
+        }
+    }
+}
+
+/** Photo waiting in the composer, so the clip button's "remove" state has a visible subject. */
+@Composable
+private fun PendingReceiptChip(preparing: Boolean) {
+    val colors = rememberCalmEmeraldColors()
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.incomeBg,
+        modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Row(
+            Modifier.padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(Modifier.size(36.dp).background(colors.surfaceCard, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                if (preparing) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.primaryDeep)
+                else Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, tint = colors.primaryDeep, modifier = Modifier.size(20.dp))
+            }
+            Column {
+                Text(
+                    stringResource(if (preparing) R.string.assistant_receipt_preparing else R.string.assistant_receipt_attached),
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.primaryText,
+                )
+                if (!preparing) {
+                    Text(stringResource(R.string.assistant_receipt_ready_hint), style = MaterialTheme.typography.bodySmall,
+                        color = colors.secondaryMuted)
+                }
+            }
+        }
     }
 }
 

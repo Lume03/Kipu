@@ -9,7 +9,7 @@ import com.kipu.app.feature.assistant.domain.AssistantOrigin
 import com.kipu.app.feature.assistant.presentation.AssistantRoute
 import com.kipu.app.feature.assistant.presentation.AssistantViewModel
 
-/** Full-screen Kipu IA chat. It is not a root destination, so the bottom bar is hidden while it is open. */
+/** Full-screen Camayoc AI chat. It is not a root destination, so the bottom bar is hidden while it is open. */
 const val ASSISTANT_ROUTE = "assistant"
 private const val ASSISTANT_PATTERN = "$ASSISTANT_ROUTE?${AssistantViewModel.ARG_ORIGIN}={${AssistantViewModel.ARG_ORIGIN}}"
 private const val DATA_PRIVACY_ROUTE = "settings/data-privacy"
