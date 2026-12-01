@@ -122,6 +122,8 @@ import com.kipu.app.feature.assistant.data.AssistantAvatar
 import com.kipu.app.feature.assistant.data.Expense
 import com.kipu.app.feature.assistant.domain.confirmBlocker
 import com.kipu.app.feature.assistant.data.AssistantBlock
+import com.kipu.app.feature.assistant.data.AssistantInsightBudget
+import com.kipu.app.feature.assistant.data.AssistantInsightData
 import com.kipu.app.feature.assistant.data.AssistantToolData
 import com.kipu.app.feature.assistant.data.CardKind
 import com.kipu.app.feature.assistant.data.CreationKind
@@ -172,7 +174,7 @@ internal fun relativeDate(iso: String?): String? {
 
 /** Amount with the movement sign convention of the history (− expense, + income, none for transfers). */
 @Composable
-private fun Amount(
+internal fun Amount(
     minor: Long,
     currency: String?,
     modifier: Modifier = Modifier,
@@ -280,10 +282,12 @@ internal fun AssistantBlockView(
     onEdit: () -> Unit,
     canAnswer: Boolean = false,
     onProposalAnswer: (String) -> Unit = {},
+    hasBudgetProposal: (AssistantInsightBudget) -> Boolean,
+    onBudgetSuggestion: (AssistantInsightBudget) -> Unit,
 ) {
     when (block) {
         is AssistantBlock.Text -> CopyableAnswer(assistantDisplayText(block.text))
-        is AssistantBlock.Card -> DataCard(block, enabled, onOpenRoute)
+        is AssistantBlock.Card -> DataCard(block, enabled, onOpenRoute, hasBudgetProposal, onBudgetSuggestion)
         is AssistantBlock.Proposal -> ProposalCard(
             block, proposalState ?: AssistantProposalState.Idle, phrase, enabled, onConfirm, onEdit,
             onOpenRoute, canAnswer, onProposalAnswer,
@@ -327,7 +331,7 @@ private fun SubHeader(text: String) {
 }
 
 @Composable
-private fun Muted(text: String, modifier: Modifier = Modifier) {
+internal fun Muted(text: String, modifier: Modifier = Modifier) {
     Text(assistantDisplayText(text), style = MaterialTheme.typography.bodySmall, color = rememberCalmEmeraldColors().secondaryMuted, modifier = modifier)
 }
 
@@ -353,10 +357,20 @@ private fun CardKind.defaultTitle(): Int = when (this) {
     CardKind.BUDGETS -> R.string.assistant_card_budgets
     CardKind.DEBTS -> R.string.assistant_card_debts
     CardKind.CASH_FLOW -> R.string.assistant_card_flow
+    CardKind.MONTH_COMPARISON -> R.string.assistant_insight_comparison
+    CardKind.SAVINGS_OPPORTUNITIES -> R.string.assistant_insight_savings
+    CardKind.BUDGET_SUGGESTIONS -> R.string.assistant_insight_budget_suggestions
+    CardKind.MONTH_TREND -> R.string.assistant_insight_trend
 }
 
 @Composable
-private fun DataCard(card: AssistantBlock.Card, enabled: Boolean, onOpenRoute: (String) -> Unit) {
+private fun DataCard(
+    card: AssistantBlock.Card,
+    enabled: Boolean,
+    onOpenRoute: (String) -> Unit,
+    hasBudgetProposal: (AssistantInsightBudget) -> Boolean,
+    onBudgetSuggestion: (AssistantInsightBudget) -> Unit,
+) {
     BlockSurface {
         Overline(card.title ?: stringResource(card.kind.defaultTitle()))
         when (val data = card.data) {
@@ -368,6 +382,7 @@ private fun DataCard(card: AssistantBlock.Card, enabled: Boolean, onOpenRoute: (
             is AssistantToolData.Budgets -> BudgetsContent(data)
             is AssistantToolData.Debts -> DebtsContent(data)
             is AssistantToolData.CashFlow -> CashFlowContent(data)
+            is AssistantInsightData -> AssistantInsightContent(data, enabled, hasBudgetProposal, onBudgetSuggestion)
             is AssistantToolData.Unavailable -> Muted(stringResource(R.string.assistant_card_empty))
         }
         card.route?.let { route ->
@@ -383,13 +398,13 @@ private fun DataCard(card: AssistantBlock.Card, enabled: Boolean, onOpenRoute: (
 }
 
 @Composable
-private fun EmptyRows() = Muted(stringResource(R.string.assistant_card_empty))
+internal fun EmptyRows() = Muted(stringResource(R.string.assistant_card_empty))
 
 /** Fill, tile and ink derived from a category color: lighter and softer, readable on both themes. */
-private data class CategoryTone(val fill: Color, val tile: Color, val ink: Color)
+internal data class CategoryTone(val fill: Color, val tile: Color, val ink: Color)
 
 @Composable
-private fun categoryTone(base: Color?, index: Int): CategoryTone {
+internal fun categoryTone(base: Color?, index: Int): CategoryTone {
     val tones = rememberPastelTones()
     val dark = LocalKipuDarkTheme.current
     val surface = rememberCalmEmeraldColors().surfaceCard
@@ -1110,12 +1125,12 @@ private fun proposalView(proposal: AssistantBlock.Proposal, phrase: String): Pro
                     val budget = payload.presupuesto
                     ProposalView(
                         stringResource(R.string.assistant_proposal_budget), budget?.nombre, Icons.Rounded.PieChart, ProposalTone.NEUTRAL,
-                        budget?.limite?.toMinor(), phraseCurrency,
+                        budget?.limite?.toMinor(), action.preview?.insightBudget?.moneda ?: phraseCurrency,
                         rows(
                             R.string.assistant_field_categories to budget?.categorias?.joinToString(", "),
                             R.string.assistant_field_period to budget?.periodo?.replaceFirstChar { it.uppercase() },
                         ).labeled(),
-                        confirmLabel = null,
+                        confirmLabel = R.string.assistant_action_confirm.takeIf { action.preview?.insightBudget != null },
                     )
                 }
                 CreationKind.DEBT -> {

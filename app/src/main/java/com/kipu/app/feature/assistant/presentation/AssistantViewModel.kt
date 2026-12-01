@@ -339,6 +339,36 @@ class AssistantViewModel @Inject constructor(
     fun confirmAction(id: AssistantProposalId) = act(id, confirm = true)
     fun editAction(id: AssistantProposalId) = act(id, confirm = false)
 
+    internal fun proposeInsightBudget(source: AssistantProposalId, selected: AssistantInsightBudget) {
+        val user = owner ?: return
+        val current = _state.value
+        val conversationId = current.conversationId ?: return
+        if (current.sending || actionJob?.isActive == true) return
+        val sourceMessage = current.messages.firstOrNull { it.id == source.messageId } ?: return
+        val card = sourceMessage.blocks.getOrNull(source.blockIndex) as? AssistantBlock.Card ?: return
+        val suggestions = (card.data as? AssistantInsightData.Budgets)?.sugerencias ?: return
+        val entry = suggestions.firstOrNull { it == selected } ?: return
+        val id = entry.proposalId(source.messageId)
+        if (current.messages.any { it.id == id }) return
+
+        actionJob = viewModelScope.launch {
+            try {
+                val summary = context.getString(R.string.assistant_insight_budget_draft)
+                val block = entry.proposalBlock(summary)
+                // Each draft has its own message and can use the existing action claim independently.
+                history.append(user, message(id, conversationId, ASSISTANT, summary, READY).copy(
+                    blocksJson = agentJson.encodeToString(listOf(block)),
+                ))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (owner == user && _state.value.conversationId == conversationId) {
+                    _state.update { it.copy(error = AssistantError.UNAVAILABLE) }
+                }
+            }
+        }
+    }
+
     fun openDestination(route: String) {
         val user = owner ?: return
         val conversationId = _state.value.conversationId

@@ -132,10 +132,12 @@ import com.kipu.app.R
 import com.kipu.app.feature.assistant.data.AgentReceiptImage
 import com.kipu.app.feature.assistant.data.AssistantBlock
 import com.kipu.app.feature.assistant.data.AssistantConversation
+import com.kipu.app.feature.assistant.data.AssistantInsightBudget
 import com.kipu.app.feature.assistant.data.AssistantQuota
 import com.kipu.app.feature.assistant.domain.AssistantError
 import com.kipu.app.feature.assistant.domain.AssistantProgress
 import com.kipu.app.feature.assistant.domain.AssistantSuggestion
+import com.kipu.app.feature.assistant.domain.proposalId
 import com.kipu.app.feature.movements.presentation.VoiceMovementSheet
 import com.kipu.app.feature.notifications.presentation.relativeReceivedLabel
 import com.kipu.app.ui.component.KipuBottomSheet
@@ -247,6 +249,7 @@ internal fun AssistantRoute(
         onConfirm = viewModel::confirmAction,
         onEdit = viewModel::editAction,
         onProposalAnswer = viewModel::answerProposal,
+        onBudgetSuggestion = viewModel::proposeInsightBudget,
         onNewConversation = {
             viewModel.newConversation()
             input = TextFieldValue()
@@ -280,6 +283,7 @@ private fun AssistantScreen(
     onConfirm: (AssistantProposalId) -> Unit,
     onEdit: (AssistantProposalId) -> Unit,
     onProposalAnswer: (AssistantProposalId, String) -> Unit,
+    onBudgetSuggestion: (AssistantProposalId, AssistantInsightBudget) -> Unit,
     onNewConversation: () -> Unit,
     onOpenConversation: (String) -> Unit,
     onDeleteConversation: (String) -> Unit,
@@ -321,6 +325,7 @@ private fun AssistantScreen(
     }
     var nearBottom by remember { mutableStateOf(true) }
     var previousSending by remember { mutableStateOf(false) }
+    var requestedBudgetDraft by remember(state.conversationId) { mutableStateOf<String?>(null) }
     LaunchedEffect(listState) {
         snapshotFlow {
             val layout = listState.layoutInfo
@@ -333,7 +338,9 @@ private fun AssistantScreen(
     LaunchedEffect(state.conversationId, lastKey, expectedItems) {
         val sent = state.sending && !previousSending
         previousSending = state.sending
-        if (lastKey != null && (sent || nearBottom)) {
+        val draftedBudget = lastKey != null && lastKey == requestedBudgetDraft
+        if (draftedBudget) requestedBudgetDraft = null
+        if (lastKey != null && (sent || nearBottom || draftedBudget)) {
             withFrameNanos {}
             snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it == expectedItems }
             val lastIndex = expectedItems - 1
@@ -439,6 +446,11 @@ private fun AssistantScreen(
                             onEdit = onEdit,
                             activeFollowUp = state.activeFollowUp?.first,
                             onProposalAnswer = onProposalAnswer,
+                            hasBudgetProposal = { id -> id in phrases },
+                            onBudgetSuggestion = { source, entry ->
+                                requestedBudgetDraft = entry.proposalId(source.messageId)
+                                onBudgetSuggestion(source, entry)
+                            },
                         )
                     }
                 }
@@ -662,6 +674,8 @@ private fun AssistantMessageView(
     onEdit: (AssistantProposalId) -> Unit,
     activeFollowUp: AssistantProposalId?,
     onProposalAnswer: (AssistantProposalId, String) -> Unit,
+    hasBudgetProposal: (String) -> Boolean,
+    onBudgetSuggestion: (AssistantProposalId, AssistantInsightBudget) -> Unit,
 ) {
     // Saved per item, so a reply scrolled away and back does not animate twice.
     var entered by rememberSaveable(message.id) { mutableStateOf(!animateEntrance) }
@@ -693,6 +707,8 @@ private fun AssistantMessageView(
                     onEdit = { onEdit(id) },
                     canAnswer = enabled && activeFollowUp == id,
                     onProposalAnswer = { onProposalAnswer(id, it) },
+                    hasBudgetProposal = { hasBudgetProposal(it.proposalId(message.id)) },
+                    onBudgetSuggestion = { onBudgetSuggestion(id, it) },
                 )
             }
         }

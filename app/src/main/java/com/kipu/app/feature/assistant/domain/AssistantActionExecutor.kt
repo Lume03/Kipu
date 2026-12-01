@@ -419,6 +419,10 @@ class AssistantActionExecutor @Inject constructor(
         guidance: ProposalGuidance? = action.preview?.guidance,
     ): ActionProposal? {
         val context = preparedContext ?: creationContext(owner, action.kind)
+        action.preview?.insightBudget?.let { suggestion ->
+            val covered = budgets.listBudgets(owner).flatMap { it.insightScopes(context.today) }.toSet()
+            return suggestion.toDraft(context.categories, covered) ?: changed()
+        }
         val receipt = action.receipt
         val currency = receipt?.moneda
             ?: parser.explicitCurrency(phrase, context.takeIf { action.kind == CreationKind.MOVEMENTS }) ?: Currency.PEN

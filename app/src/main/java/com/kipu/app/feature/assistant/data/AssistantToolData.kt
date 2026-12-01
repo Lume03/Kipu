@@ -219,6 +219,7 @@ internal data class ToolSnapshot(val id: String, val tool: String, val data: Ass
                 ("movimientos" to encoded.rowsWithoutDisplayFields("movimientos", "avatar"))
             is AssistantToolData.Payments -> (if (data.solo_cuotas) fields else fields - "solo_cuotas") +
                 ("pagos" to encoded.rowsWithoutDisplayFields("pagos", "avatar", "numero_cuota", "total_cuotas"))
+            is AssistantInsightData -> fields - "visuales"
             else -> fields
         }
         return AgentToolResult(id, tool, JsonObject(wire))

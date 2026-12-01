@@ -22,9 +22,16 @@ import {
   type ToolResult,
 } from "./contract.ts";
 import { type Article } from "./help.ts";
+import {
+  insightBlocks,
+  insightResponseBlocks,
+  isInsightResult,
+  unsafeInsightAdvice,
+} from "./insights.ts";
 import { allowedRoute } from "./routes.ts";
 
 export const dataBlocks = {
+  ...insightBlocks,
   resumen_gastos: "resumen_gastos",
   saldos: "saldos",
   lista_movimientos: "buscar_movimientos",
@@ -254,23 +261,28 @@ function mentionedAmounts(value: string) {
 function grounding(
   input: Input,
   results: ToolResult[],
+  insight = false,
 ) {
   const latest = input.conversacion.at(-1)!.texto;
   const numeric = new Set<string>();
-  const add = (amount: string, currency: string) => {
+  const add = (amount: string, currency?: string) => {
     numeric.add(amount);
-    numeric.add(currency + " " + amount);
+    if (currency) numeric.add(currency + " " + amount);
   };
   for (const { amount, currency } of mentionedAmounts(latest)) {
-    if (currency !== "?") add(amount, currency ?? input.catalogos.moneda);
+    if (!insight && currency !== "?") add(amount, currency ?? input.catalogos.moneda);
   }
   for (const result of results) {
     if (result.herramienta === "ayuda_app") continue;
     for (const key of Object.keys(result.datos)) {
       if (key === "error") continue;
       for (const row of withRows(result, key)) {
-        for (const value of Object.values(row)) {
-          if (typeof value === "number") add(String(value), String(row.moneda));
+        for (const [field, value] of Object.entries(row)) {
+          if (typeof value === "number") {
+            const unitless = insight && ["meses", "cantidad", "participacion_pct"].includes(field);
+            if (insight && !unitless) numeric.add(String(row.moneda) + " " + String(value));
+            else add(String(value), unitless ? undefined : String(row.moneda));
+          }
         }
       }
     }
@@ -307,7 +319,7 @@ const dataSummaries = {
   ],
   deudas: ["deudas", "saldo_pendiente", "El saldo de la primera deuda es de"],
   flujo: ["totales", "ahorro_neto", "El ahorro neto fue de"],
-} satisfies Record<PhoneTool, [string, string, string]>;
+} satisfies Partial<Record<PhoneTool, [string, string, string]>>;
 const dataSuggestions = {
   resumen_gastos: ["¿Y el mes pasado?", "¿Y por categoría?"],
   saldos: ["¿Cuánto debo en mis tarjetas?", "Ver mis próximos pagos"],
@@ -317,7 +329,7 @@ const dataSuggestions = {
   presupuestos: ["¿Y el mes pasado?", "Crear un presupuesto"],
   deudas: ["¿Qué me deben?", "Ver mis próximos pagos"],
   flujo: ["¿Y el mes pasado?", "Ver mis gastos por categoría"],
-} satisfies Record<PhoneTool, string[]>;
+} satisfies Partial<Record<PhoneTool, string[]>>;
 const moneyFormat = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
@@ -515,7 +527,7 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
       ? `La próxima cuota pendiente es de ${amount}.`
       : "No encontré cuotas pendientes en el periodo consultado.";
   }
-  const [key, field, prefix] = dataSummaries[result.herramienta as PhoneTool];
+  const [key, field, prefix] = dataSummaries[result.herramienta as keyof typeof dataSummaries];
   const values = amounts(withRows(result, key), field);
   if (values.length) {
     const figure = key === "totales" || key === "patrimonio"
@@ -532,7 +544,7 @@ export function responseBlocks(
   results: ToolResult[],
   articles: Article[],
   allowProposals: boolean,
-) {
+): Block[] {
   if (value.fuera_de_alcance === true) {
     return [
       {
@@ -549,6 +561,23 @@ export function responseBlocks(
         ],
       },
     ];
+  }
+  const insights = results.filter(isInsightResult);
+  const [primaryInsight, ...otherInsights] = insights;
+  if (primaryInsight) {
+    const grounded = grounding(input, insights, true);
+    const advice = Array.isArray(value.bloques)
+      ? value.bloques.slice(0, 12).flatMap((block) => {
+        if (!record(block) || block.tipo !== "texto") return [];
+        const normalized = plainText(block.texto);
+        return typeof normalized === "string" && [...normalized].length <= 500 && grounded(normalized, 500)
+          ? [...segmenter.segment(normalized)].map(({ segment }) => segment.trim()).filter((sentence) =>
+            !claimsWrite.test(sentence) && !unsafeInsightAdvice(sentence) && !sentence.includes("?")
+          )
+          : [];
+      }).slice(0, 3)
+      : [];
+    return insightResponseBlocks([primaryInsight, ...otherInsights], advice);
   }
   const question = input.conversacion.at(-1)!.texto;
   const payment = allowProposals ? expectedPaymentQuestion(question) : null;
@@ -744,7 +773,7 @@ export function responseBlocks(
     const options = blocks.flatMap(({ tipo, opciones }) =>
       tipo === "sugerencias" ? opciones as string[] : []
     );
-    const defaults = dataSuggestions[primary.herramienta as PhoneTool];
+    const defaults = dataSuggestions[primary.herramienta as keyof typeof dataSuggestions];
     const [topRow] = withRows(primary, "filas");
     const budgetCategory = primary.herramienta === "resumen_gastos" &&
       input.catalogos.categorias.find(({ id }) => id === topRow?.id);
