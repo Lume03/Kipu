@@ -123,6 +123,8 @@ import com.kipu.app.navigation.navigateToPlanning
 import com.kipu.app.navigation.navigateToUpcomingDues
 import com.kipu.app.navigation.ReceiptShareIntent
 import com.kipu.app.navigation.navigateToReceiptImport
+import com.kipu.app.navigation.navigateToCamayocNotice
+import com.kipu.app.feature.assistant.notices.CamayocNoticeTap
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.KipuEasingTokens
@@ -208,6 +210,7 @@ class MainActivity : FragmentActivity() {
     /** Where a home screen widget asked to go, e.g. `goal/<id>`; consumed once the session is available. */
     private var pendingWidgetTarget by mutableStateOf<String?>(null)
     private var pendingReceiptUri by mutableStateOf<String?>(null)
+    private var pendingCamayocNotice by mutableStateOf<CamayocNoticeTap?>(null)
     private var restorationJob: Job? = null
     private val authCallbackViewModel: AuthCallbackViewModel by viewModels()
     private val textMovementViewModel: TextMovementViewModel by viewModels()
@@ -227,6 +230,8 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
 
         pendingWidgetTarget = widgetTarget(intent)
+        pendingCamayocNotice = CamayocNoticeTap.consume(intent)
+            ?: CamayocNoticeTap.restore(savedInstanceState)
         pendingDeepLink = intent?.data?.takeUnless { widgetTarget(intent) != null }?.let { authDeepLinkHandler.handleDeepLink(it) }
         pendingReminderRoute = reminderRoute(intent)
         pendingReceiptUri = if (savedInstanceState != null) {
@@ -419,6 +424,19 @@ class MainActivity : FragmentActivity() {
                                     navController.navigateToReceiptImport(uri)
                                     pendingReceiptUri = null
                                 }
+                            }
+
+                            // Draft the notice's question only after unlocking the matching account.
+                            val noticeCurtain by sessionEntryCurtain.state.collectAsStateWithLifecycle()
+                            LaunchedEffect(pendingCamayocNotice, currentRoute, accessState, lockState, noticeCurtain) {
+                                val notice = pendingCamayocNotice ?: return@LaunchedEffect
+                                val access = accessState as? LocalAccess.Available ?: return@LaunchedEffect
+                                val route = currentRoute ?: return@LaunchedEffect
+                                if (lockState == LocalLockState.LOCKED || noticeCurtain != null ||
+                                    route.startsWith("auth") || route.startsWith("setup") || route.startsWith("onboarding")
+                                ) return@LaunchedEffect
+                                pendingCamayocNotice = null
+                                if (notice.owner == access.userId) navController.navigateToCamayocNotice(notice.question)
                             }
 
                             // A widget tap lands on its screen once the session is open and unlocked.
@@ -786,6 +804,7 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        CamayocNoticeTap.consume(intent)?.let { pendingCamayocNotice = it }
         widgetTarget(intent)?.let { pendingWidgetTarget = it }
         pendingDeepLink = intent.data?.takeUnless { widgetTarget(intent) != null }?.let { authDeepLinkHandler.handleDeepLink(it) }
         pendingReminderRoute = reminderRoute(intent)
@@ -794,6 +813,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("pending_receipt_uri", pendingReceiptUri)
+        pendingCamayocNotice?.save(outState)
         super.onSaveInstanceState(outState)
     }
 

@@ -1,5 +1,6 @@
 package com.kipu.app.feature.settings.presentation
 
+
 import androidx.compose.ui.res.stringResource
 import com.kipu.app.ui.theme.rememberKipuColors
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
@@ -95,6 +96,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import com.kipu.app.ui.theme.KipuTheme
 import com.kipu.app.ui.theme.KipuThemePreviews
 import com.kipu.app.BuildConfig
+import com.kipu.app.R
+import com.kipu.app.feature.assistant.notices.CamayocNoticeDelivery
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -119,6 +122,9 @@ fun ProfileSettingsScreen(
     val themeColors = rememberKipuColors()
     val semanticColors = rememberCalmEmeraldColors()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val noticeContext = LocalContext.current
+    val noticeDelivery = remember(noticeContext) { CamayocNoticeDelivery(noticeContext.applicationContext) }
+    var noticesEnabled by remember(noticeDelivery) { mutableStateOf(noticeDelivery.enabled) }
     val snackbarHostState = remember { SnackbarHostState() }
     var currencyDropdownExpanded by remember { mutableStateOf(false) }
     var showPlanSummary by remember { mutableStateOf(false) }
@@ -432,12 +438,28 @@ fun ProfileSettingsScreen(
                         Switch(
                             checked = state.hideBalances,
                             onCheckedChange = {
+                                if (it) noticeDelivery.cancel()
                                 viewModel.toggleHideBalances()
                             },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = themeColors.onPrimary,
                                 checkedTrackColor = MaterialTheme.colorScheme.primary,
                             ),
+                        )
+                    },
+                )
+
+                SettingsCard(
+                    icon = Icons.Default.Notifications,
+                    title = stringResource(R.string.camayoc_notices_title),
+                    subtitle = stringResource(R.string.camayoc_notices_description),
+                    trailing = {
+                        Switch(
+                            checked = noticesEnabled,
+                            onCheckedChange = {
+                                noticeDelivery.setEnabled(it)
+                                noticesEnabled = it
+                            },
                         )
                     },
                 )

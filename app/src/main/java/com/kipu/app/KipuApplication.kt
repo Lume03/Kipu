@@ -3,6 +3,7 @@ package com.kipu.app
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import com.kipu.app.feature.assistant.notices.scheduleCamayocNotices
 import com.kipu.app.feature.budgets.data.sync.BudgetMaintenanceScheduler
 import com.kipu.app.feature.capture.data.work.EvidencePurgeScheduler
 import com.kipu.app.feature.recurrences.data.sync.ExpectedPaymentScheduler
@@ -39,6 +40,7 @@ class KipuApplication : Application(), Configuration.Provider {
         budgetMaintenanceScheduler.ensurePeriodic()
         evidencePurgeScheduler.ensurePeriodic()
         expectedPaymentScheduler.ensurePeriodic()
+        scheduleCamayocNotices(this)
         widgetRefresher.start(applicationScope)
     }
 

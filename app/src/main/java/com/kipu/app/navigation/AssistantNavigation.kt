@@ -1,5 +1,6 @@
 package com.kipu.app.navigation
 
+import android.net.Uri
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
@@ -11,11 +12,16 @@ import com.kipu.app.feature.assistant.presentation.AssistantViewModel
 
 /** Full-screen Camayoc AI chat. It is not a root destination, so the bottom bar is hidden while it is open. */
 const val ASSISTANT_ROUTE = "assistant"
-private const val ASSISTANT_PATTERN = "$ASSISTANT_ROUTE?${AssistantViewModel.ARG_ORIGIN}={${AssistantViewModel.ARG_ORIGIN}}"
+private const val ASSISTANT_PATTERN = "$ASSISTANT_ROUTE?${AssistantViewModel.ARG_ORIGIN}={${AssistantViewModel.ARG_ORIGIN}}" +
+    "&${AssistantViewModel.ARG_NOTICE_QUESTION}={${AssistantViewModel.ARG_NOTICE_QUESTION}}"
 private const val DATA_PRIVACY_ROUTE = "settings/data-privacy"
 
 fun NavController.navigateToAssistant(origin: AssistantOrigin) {
     navigate("$ASSISTANT_ROUTE?${AssistantViewModel.ARG_ORIGIN}=${origin.wireName}") { launchSingleTop = true }
+}
+
+internal fun NavController.navigateToCamayocNotice(question: String) {
+    navigate("$ASSISTANT_ROUTE?${AssistantViewModel.ARG_NOTICE_QUESTION}=${Uri.encode(question)}")
 }
 
 /**
@@ -39,11 +45,13 @@ internal fun NavController.openAssistantDestination(route: String) {
 fun NavGraphBuilder.assistantDestinations(navController: NavController) {
     composable(
         route = ASSISTANT_PATTERN,
-        arguments = listOf(navArgument(AssistantViewModel.ARG_ORIGIN) {
-            type = NavType.StringType
-            nullable = true
-            defaultValue = null
-        }),
+        arguments = listOf(AssistantViewModel.ARG_ORIGIN, AssistantViewModel.ARG_NOTICE_QUESTION).map { key ->
+            navArgument(key) {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            }
+        },
     ) {
         AssistantRoute(
             onNavigateBack = { navController.popBackStack() },
