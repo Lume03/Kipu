@@ -75,28 +75,43 @@ class AndroidCaptureReviewSystemNotifier @Inject constructor(
     private val gate: CaptureAccessGate,
 ) : CaptureReviewSystemNotifier {
     override fun publish(candidate: CaptureCandidateRecord, notice: AppNotificationEntity) {
-        if (gate.currentOwnerId() != candidate.ownerId || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return
-        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        if (Build.VERSION.SDK_INT >= 26) {
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Capturas por revisar", NotificationManager.IMPORTANCE_DEFAULT))
-        }
-        val intent = Intent(context, MainActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            data = Uri.parse("kipu://capture/candidate/${candidate.id}")
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        val pending = PendingIntent.getActivity(context, notice.id.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val publicVersion = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(com.kipu.app.R.drawable.ic_stat_kipu).setColor(KIPU_NOTIFICATION_COLOR)
-            .setContentTitle("Kipu").setContentText("Tienes un aviso pendiente").build()
-        val notification = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(com.kipu.app.R.drawable.ic_stat_kipu).setColor(KIPU_NOTIFICATION_COLOR)
-            .setContentTitle(notice.title).setContentText(notice.body).setSubText("Capturas").setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setContentIntent(pending).setAutoCancel(true).setOnlyAlertOnce(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(publicVersion).build()
-        try { NotificationManagerCompat.from(context).notify(notice.id, 0, notification) } catch (_: SecurityException) { }
+        if (gate.currentOwnerId() != candidate.ownerId) return
+        publishCaptureNotification(context, CHANNEL, "Capturas por revisar", notice.id, notice.title, notice.body,
+            "kipu://capture/candidate/${candidate.id}", "Tienes un aviso pendiente")
     }
     override fun cancel(ownerId: String, candidateId: String) {
         NotificationManagerCompat.from(context).cancel(CaptureReviewNotifier.key(ownerId, candidateId), 0)
     }
     private companion object { const val CHANNEL = "capture-review" }
+}
+
+internal fun publishCaptureNotification(
+    context: Context,
+    channel: String,
+    channelName: String,
+    id: String,
+    title: String,
+    body: String,
+    uri: String,
+    publicBody: String,
+) {
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+    if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+    if (Build.VERSION.SDK_INT >= 26) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(NotificationChannel(channel, channelName, NotificationManager.IMPORTANCE_DEFAULT))
+    }
+    val intent = Intent(context, MainActivity::class.java).apply {
+        action = Intent.ACTION_VIEW
+        data = Uri.parse(uri)
+        flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+    }
+    val pending = PendingIntent.getActivity(context, id.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val publicVersion = NotificationCompat.Builder(context, channel).setSmallIcon(com.kipu.app.R.drawable.ic_stat_kipu).setColor(KIPU_NOTIFICATION_COLOR)
+        .setContentTitle("Kipu").setContentText(publicBody).build()
+    val notification = NotificationCompat.Builder(context, channel).setSmallIcon(com.kipu.app.R.drawable.ic_stat_kipu).setColor(KIPU_NOTIFICATION_COLOR)
+        .setContentTitle(title).setContentText(body).setSubText("Capturas").setCategory(NotificationCompat.CATEGORY_REMINDER)
+        .setContentIntent(pending).setAutoCancel(true).setOnlyAlertOnce(true)
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(publicVersion).build()
+    try { NotificationManagerCompat.from(context).notify(id, 0, notification) } catch (_: SecurityException) { }
 }

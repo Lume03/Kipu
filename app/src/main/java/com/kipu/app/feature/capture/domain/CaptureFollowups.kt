@@ -11,6 +11,7 @@ object CaptureFollowup {
     const val DISCARD_NOTICE = 8
     const val POST_PROCESS = 16
     const val PUBLISH_REVIEW = 32
+    const val SAVED_NOTICE = 64
     const val RESOLVED = LEARN or EXPECTED_PAYMENT or REVIEW_NOTICE
 }
 
@@ -37,7 +38,9 @@ class CaptureResolutionFollowups @Inject constructor(
                 if (!ownerAvailable()) return false
                 if (candidate.followupsPending and listener.followupFlag == 0) continue
                 try {
-                    listener.onResolved(candidate, transactionId)
+                    if (!candidate.isOwnTransfer || listener.followupFlag !in setOf(CaptureFollowup.LEARN, CaptureFollowup.EXPECTED_PAYMENT)) {
+                        listener.onResolved(candidate, transactionId)
+                    }
                     candidates.completeFollowup(ownerId, id, listener.followupFlag)
                 } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { complete = false }
             }

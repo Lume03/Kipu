@@ -88,7 +88,8 @@ internal class FakeCaptureCandidateStore(vararg initial: CaptureCandidateRecord)
         val current = row(ownerId, id)?.takeIf { it.status == CaptureCandidateStatus.PENDING } ?: return false
         put(current.copy(status = status, resolvedTransactionId = transactionId, resolutionKey = resolutionKey,
             userCorrectedFields = userCorrectedFields, evidenceSnippet = null, evidenceExpiresAt = null, resolvedAt = now, updatedAt = now,
-            followupsPending = CaptureFollowup.RESOLVED))
+            followupsPending = CaptureFollowup.RESOLVED or
+                (if (status == CaptureCandidateStatus.AUTO_REGISTERED) CaptureFollowup.SAVED_NOTICE else 0)))
         return true
     }
 

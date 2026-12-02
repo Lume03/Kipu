@@ -20,7 +20,9 @@ data class CaptureConfidenceAssessment(
  */
 class CaptureConfidenceScorer @Inject constructor() {
     fun score(candidate: CaptureCandidateRecord): CaptureConfidenceAssessment {
-        val reasons = mutableListOf<CaptureReason>()
+        val reasons = candidate.confidenceReasons.filter {
+            it == CaptureReason.OWN_TRANSFER || it == CaptureReason.OWN_TRANSFER_SAME_DIRECTION
+        }.toMutableList()
         if (candidate.amountMinor == null) reasons += CaptureReason.AMOUNT_MISSING
         if (candidate.currency == null) reasons += CaptureReason.CURRENCY_MISSING
         if (candidate.direction == null) reasons += CaptureReason.DIRECTION_MISSING

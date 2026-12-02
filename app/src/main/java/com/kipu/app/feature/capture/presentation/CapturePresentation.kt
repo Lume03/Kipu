@@ -19,6 +19,7 @@ private val CAPTURE_SHORT_DAY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPa
 private val CAPTURE_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale("es", "PE"))
 
 internal fun CaptureProvider.displayName(): String = when (this) {
+    CaptureProvider.LEMON -> "Lemon Cash"
     CaptureProvider.YAPE -> "Yape"
     CaptureProvider.PLIN -> "Plin"
     CaptureProvider.BCP -> "BCP"
@@ -81,6 +82,7 @@ internal enum class CaptureMissingField(val label: String) {
     CURRENCY("moneda"),
     DIRECTION("tipo"),
     CATEGORY("categoría"),
+    OTHER_TRANSFER_ACCOUNT("otra cuenta"),
     INSTRUMENT("cuenta"),
 }
 
@@ -88,8 +90,9 @@ internal fun CaptureCandidateRecord.missingFields(): List<CaptureMissingField> =
     if (amountMinor == null) add(CaptureMissingField.AMOUNT)
     if (currency == null) add(CaptureMissingField.CURRENCY)
     if (direction == null) add(CaptureMissingField.DIRECTION)
-    if (direction != CaptureDirection.INCOME && categoryId == null) add(CaptureMissingField.CATEGORY)
-    if (instrumentKind == null || instrumentAmbiguous) add(CaptureMissingField.INSTRUMENT)
+    if (isOwnTransfer) add(CaptureMissingField.OTHER_TRANSFER_ACCOUNT)
+    else if (direction != CaptureDirection.INCOME && categoryId == null) add(CaptureMissingField.CATEGORY)
+    if (instrumentKind == null || instrumentAmbiguous || (isOwnTransfer && accountId == null)) add(CaptureMissingField.INSTRUMENT)
 }
 
 /** "monto, cuenta y categoría". */

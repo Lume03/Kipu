@@ -5,6 +5,8 @@ import com.kipu.app.feature.categories.domain.CategoriesRepository
 import com.kipu.app.feature.categories.domain.model.*
 import com.kipu.app.feature.categories.domain.usecase.EvaluateMerchantAlias
 import com.kipu.app.feature.plans.domain.model.EffectiveEntitlement
+import com.kipu.app.feature.settings.data.local.ProfilePreferencesDao
+import com.kipu.app.feature.settings.data.local.UserProfileCacheEntity
 import io.mockk.*
 import java.time.Clock
 import java.time.Instant
@@ -57,12 +59,31 @@ class ExtractCaptureCandidateTest {
         every { observeCategories(UserId(owner)) } returns flowOf(emptyList())
     }
     private val catalog = CaptureSourceCatalog(true)
-    private fun pipeline(processors: Set<CaptureCandidatePostProcessor> = emptySet()) = ExtractCaptureCandidate(
+    private fun pipeline(
+        processors: Set<CaptureCandidatePostProcessor> = emptySet(),
+        profiles: ProfilePreferencesDao? = null,
+    ) = ExtractCaptureCandidate(
         catalog, gate, events, candidates, resolver, categories, EvaluateMerchantAlias(),
-        Clock.fixed(Instant.ofEpochMilli(now), ZoneOffset.UTC), processors, TestCaptureTransactions, CaptureResolutionFollowups(candidates, emptySet(), emptySet()),
+        Clock.fixed(Instant.ofEpochMilli(now), ZoneOffset.UTC), processors, TestCaptureTransactions, CaptureResolutionFollowups(candidates, emptySet(), emptySet()), profiles,
     )
     private fun signal(text: String = "Yapeaste S/ 25.50 a Juan P.", key: String = "key", source: String = CaptureSourceCatalog.DEBUG_SHELL) =
         CaptureSignal(CaptureProvider.YAPE, source, key, now - 1000, "Yape", text)
+
+    @Test fun `owner profile marks a Yape receipt as a transfer before post processing`() = runTest {
+        val profileId = UUID.fromString(owner)
+        val profiles = mockk<ProfilePreferencesDao> {
+            coEvery { findProfile(profileId) } returns UserProfileCacheEntity(profileId, "Ana María Pérez Díaz")
+        }
+        instrument = CaptureInstrumentResolution(CaptureInstrumentKind.WALLET, "yape")
+        val result = pipeline(profiles = profiles)(owner, signal("Yape! Ana Pér* te envió un pago por S/ 1.00"))
+            as CaptureExtractionResult.Created
+
+        assertTrue(result.candidate.isOwnTransfer)
+        assertEquals(CaptureDirection.INCOME, result.candidate.direction)
+        assertEquals("yape", result.candidate.accountId)
+        assertFalse(AutoRegisterCaptureCandidate.isEligible(result.candidate))
+        verify(exactly = 0) { categories.observeMerchantCatalog() }
+    }
 
     @Test fun yapeIncomeFixtureCreatesLocalPendingCandidateWithConfidenceAndIntegrity() = runTest {
         val source = signal("Jose Perez te yape\u00f3 S/ 50.00 el 03/11/2026 10:30\nOperaci\u00f3n: 00123456",

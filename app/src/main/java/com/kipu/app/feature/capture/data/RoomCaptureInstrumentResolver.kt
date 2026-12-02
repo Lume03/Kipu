@@ -1,6 +1,7 @@
 package com.kipu.app.feature.capture.data
 
 import com.kipu.app.feature.accounts.data.local.AccountDao
+import com.kipu.app.feature.accounts.data.local.AccountEntity
 import com.kipu.app.feature.accounts.data.local.CardDao
 import com.kipu.app.feature.accounts.domain.model.AccountPreset
 import com.kipu.app.feature.capture.domain.CaptureInstrumentKind
@@ -31,20 +32,30 @@ class RoomCaptureInstrumentResolver @Inject constructor(
             }
             return CaptureInstrumentResolution(kind, card.accountId, card.id)
         }
-        if (provider == CaptureProvider.YAPE || provider == CaptureProvider.PLIN) {
+        val preset = when (provider) {
+            CaptureProvider.YAPE -> AccountPreset.YAPE
+            CaptureProvider.PLIN -> AccountPreset.PLIN
+            CaptureProvider.LEMON -> AccountPreset.LEMON
+            else -> null
+        }
+        if (preset != null) {
             // accounts.preset_id stores the AccountPreset name (e.g. "YAPE"), not its color token.
-            val preset = if (provider == CaptureProvider.YAPE) AccountPreset.YAPE.name else AccountPreset.PLIN.name
             val wallets = activeAccounts.filter {
-                it.type == "DIGITAL_WALLET" && it.presetId == preset
+                if (provider == CaptureProvider.LEMON) it.isLemonCaptureAccount()
+                else it.type == "DIGITAL_WALLET" && it.presetId == preset.name
             }
             val wallet = wallets.singleOrNull()
                 ?.takeIf { parsed.currency == null || it.currency == parsed.currency }
             // A linked wallet draws on its actual bank account; standalone Yape uses its own balance.
             val accountId = wallet?.let { it.linkedAccountId ?: it.id }
-                ?.takeIf { id -> activeAccounts.any { it.id == id } }
+                ?.takeIf { id -> activeAccounts.any { it.id == id && (parsed.currency == null || it.currency == parsed.currency) } }
             return CaptureInstrumentResolution(CaptureInstrumentKind.WALLET, accountId, ambiguous = wallets.size > 1)
         }
         // Accounts do not store account-number suffixes. Never match an alias or invent a suffix.
         return CaptureInstrumentResolution(kind = parsed.instrumentKind)
     }
 }
+
+internal fun AccountEntity.isLemonCaptureAccount(): Boolean =
+    presetId == AccountPreset.LEMON.name ||
+        (type != "CREDIT_LIABILITY" && alias.trim().equals("Lemon Cash", ignoreCase = true))

@@ -33,6 +33,12 @@ class CaptureSourceCatalogTest {
         assertFalse(catalog.supportsPackage("com.google.android.apps.walletnfcrel.fake"))
     }
 
+    @Test fun `Lemon Cash stays its own provider when the title mentions Plin`() {
+        val catalog = CaptureSourceCatalog(false)
+        assertTrue(catalog.supportsPackage("com.applemoncash"))
+        assertEquals(CaptureProvider.LEMON, catalog.provider("com.applemoncash", "Pagaste 12 PEN en Plin", ""))
+    }
+
     @Test fun `debug shell uses explicit title and is unavailable in release`() {
         val debug = CaptureSourceCatalog(true)
         CaptureProvider.entries.forEach {
@@ -42,6 +48,6 @@ class CaptureSourceCatalogTest {
         val release = CaptureSourceCatalog(false)
         assertFalse(release.supportsPackage(CaptureSourceCatalog.DEBUG_SHELL))
         assertNull(release.provider(CaptureSourceCatalog.DEBUG_SHELL, "Yape", "Yapeaste S/ 10"))
-        assertEquals(2, CaptureSourceCatalog.CATALOG_VERSION)
+        assertEquals(3, CaptureSourceCatalog.CATALOG_VERSION)
     }
 }

@@ -37,6 +37,9 @@ interface CaptureCandidateDao {
     @Query("SELECT * FROM capture_candidates WHERE owner_id=:ownerId AND status='PENDING' ORDER BY created_at DESC")
     fun observePending(ownerId: String): Flow<List<CaptureCandidateEntity>>
 
+    @Query("SELECT * FROM capture_candidates WHERE owner_id=:ownerId AND status='PENDING' AND occurred_at BETWEEN :from AND :to")
+    suspend fun pendingInWindow(ownerId: String, from: Long, to: Long): List<CaptureCandidateEntity>
+
     @Query("SELECT * FROM capture_candidates WHERE owner_id=:ownerId AND expected_match_state='PENDING_CHOICE' AND status IN ('CONFIRMED','AUTO_REGISTERED') ORDER BY created_at DESC")
     fun observePendingExpectedMatches(ownerId: String): Flow<List<CaptureCandidateEntity>>
 
@@ -97,7 +100,7 @@ interface CaptureCandidateDao {
     @Query(
         """UPDATE capture_candidates SET status=:status, resolved_transaction_id=:transactionId,
         resolution_key=:resolutionKey, user_corrected_fields=:userCorrectedFields, evidence_snippet=NULL,
-        evidence_expires_at=NULL, resolved_at=:now, updated_at=:now, followups_pending=7
+        evidence_expires_at=NULL, resolved_at=:now, updated_at=:now, followups_pending=:followupsPending
         WHERE owner_id=:ownerId AND id=:id AND status='PENDING'""",
     )
     suspend fun markResolved(
@@ -108,6 +111,7 @@ interface CaptureCandidateDao {
         resolutionKey: String,
         userCorrectedFields: String,
         now: Long,
+        followupsPending: Int,
     ): Int
 
     @Query(

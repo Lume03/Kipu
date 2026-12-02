@@ -62,6 +62,7 @@ data class ConfirmCaptureCommand(
     val selectedAccountId: String? = null,
     val rememberMerchantAlias: Boolean = true,
     val rememberMerchantCategory: Boolean = true,
+    val otherTransferAccountId: String? = null,
 ) {
     companion object {
         /** Null when the candidate lacks a value the ledger requires (amount, currency, direction, instrument). */
@@ -90,7 +91,7 @@ data class ConfirmCaptureCommand(
 
 sealed interface CaptureConfirmationResult {
     /** [alreadyResolved] is true when a previous confirmation registered it (HU-51 esc. 3). */
-    data class Registered(val transactionId: String, val alreadyResolved: Boolean) : CaptureConfirmationResult
+    data class Registered(val transactionId: String, val alreadyResolved: Boolean, val pairedCandidateId: String? = null) : CaptureConfirmationResult
 
     /** Returned to the caller; the UI decides. The candidate stays PENDING. */
     data class SimilarTransactionWarning(val existingTransaction: Transaction) : CaptureConfirmationResult
@@ -158,7 +159,11 @@ class ConfirmCaptureCandidate @Inject constructor(
         }
         // Outside the ledger transaction. The persisted bits survive a failure or process death here.
         if (result is CaptureConfirmationResult.Registered) {
-            try { followups.process(command.ownerId, command.candidateId) { gate.currentOwnerId() == command.ownerId } }
+            try {
+                for (id in listOfNotNull(command.candidateId, result.pairedCandidateId)) {
+                    followups.process(command.ownerId, id) { gate.currentOwnerId() == command.ownerId }
+                }
+            }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Still durable, retried by the worker. */ }
         }
@@ -192,6 +197,10 @@ class ConfirmCaptureCandidate @Inject constructor(
                 rememberMerchantAlias = command.rememberMerchantAlias,
                 rememberMerchantCategory = command.rememberMerchantCategory), CaptureCandidateStatus.CONFIRMED, transaction.id, key, clock.millis()))
             return CaptureConfirmationResult.Registered(transaction.id, alreadyResolved = true)
+        }
+        if (candidate.isOwnTransfer) {
+            accessDenied(command.ownerId, mode)?.let { return it }
+            return confirmTransfer(candidate, command, key, mode)
         }
         if (mode == CaptureConfirmationMode.AUTOMATIC && !AutoRegisterCaptureCandidate.isEligible(candidate)) {
             return CaptureConfirmationResult.Rejected("instrument", "La captura necesita revisión")
@@ -231,6 +240,89 @@ class ConfirmCaptureCandidate @Inject constructor(
         // A failed resolution must roll back the financial command too.
         check(candidates.resolve(resolved, status, transactionId, key, now)) { "Capture resolution failed" }
         return CaptureConfirmationResult.Registered(transactionId, alreadyResolved = false)
+    }
+
+    private suspend fun confirmTransfer(
+        candidate: CaptureCandidateRecord,
+        command: ConfirmCaptureCommand,
+        key: String,
+        mode: CaptureConfirmationMode,
+    ): CaptureConfirmationResult {
+        val automatic = mode == CaptureConfirmationMode.AUTOMATIC
+        val time = candidate.occurredAt
+        val matches = if (time != null && candidate.accountId != null && candidate.amountMinor != null &&
+            candidate.currency != null && candidate.direction != null && !candidate.instrumentAmbiguous
+        ) {
+            candidates.pendingInWindow(candidate.ownerId, time - TRANSFER_WINDOW, time + TRANSFER_WINDOW)
+                .filter {
+                    it.isOwnTransfer && it.id != candidate.id && it.accountId != candidate.accountId &&
+                        it.accountId != null && it.amountMinor == candidate.amountMinor && it.currency == candidate.currency &&
+                        it.direction != null && !it.instrumentAmbiguous &&
+                        it.instrumentKind in TRANSFER_INSTRUMENTS
+                }
+        } else emptyList()
+        val sameDirection = matches.filter { it.direction == candidate.direction }
+        if (sameDirection.isNotEmpty()) {
+            for (record in sameDirection + candidate) {
+                val reason = CaptureReason.OWN_TRANSFER_SAME_DIRECTION
+                if (reason !in record.confidenceReasons) {
+                    candidates.updateConfidence(record.ownerId, record.id, record.confidence,
+                        record.confidenceReasons + reason, clock.millis())
+                }
+            }
+        }
+        val other = if (automatic) {
+            matches.singleOrNull()?.takeIf {
+                it.direction != candidate.direction && !candidate.occurredAtInferred && !it.occurredAtInferred &&
+                    candidate.instrumentKind in TRANSFER_INSTRUMENTS
+            } ?: return CaptureConfirmationResult.Rejected(null, CaptureReason.OWN_TRANSFER.label)
+        } else matches.singleOrNull()?.takeIf {
+            it.direction == candidate.direction ||
+                (it.accountId == command.otherTransferAccountId && candidate.accountId == command.accountId &&
+                    candidate.amountMinor == command.amountMinor && candidate.currency == command.currency)
+        }
+        val detected = command.accountId
+        val opposite = if (automatic) other?.accountId else command.otherTransferAccountId
+        if (detected == null || opposite == null || detected == opposite ||
+            command.instrumentKind !in TRANSFER_INSTRUMENTS
+        ) return CaptureConfirmationResult.Rejected("instrument", "Elige dos cuentas distintas para la transferencia")
+        if (command.amountMinor <= 0 || command.currency.isBlank()) {
+            return CaptureConfirmationResult.Rejected("amount", "Ingresa un monto y una moneda válidos")
+        }
+        val incoming = candidate.direction != CaptureDirection.EXPENSE
+        accessDenied(command.ownerId, mode)?.let { return it }
+        val result = registerTransaction(
+            RegisterTransactionCommand(
+                idempotencyKey = key,
+                userId = command.ownerId,
+                type = MovementType.TRANSFER,
+                amountMinor = command.amountMinor,
+                currency = command.currency,
+                sourceAccountId = if (incoming) opposite else detected,
+                destinationAccountId = if (incoming) detected else opposite,
+                occurredAt = command.occurredAt,
+                ignoreSimilarityWarning = command.acceptSimilar && !automatic,
+                captureSource = com.kipu.app.feature.movements.domain.model.MovementSource.NOTIFICATION,
+            ),
+        )
+        val transactionId = when (result) {
+            is RegisterTransactionResult.Success -> result.transaction.id
+            is RegisterTransactionResult.SimilarTransactionWarning -> return CaptureConfirmationResult.SimilarTransactionWarning(result.existingTransaction)
+            is RegisterTransactionResult.ValidationError -> return CaptureConfirmationResult.Rejected(result.field, result.message)
+            is RegisterTransactionResult.Conflict -> return CaptureConfirmationResult.Rejected(null, result.message)
+            is RegisterTransactionResult.Failure -> return CaptureConfirmationResult.Rejected(null, result.message)
+        }
+        val status = if (automatic) CaptureCandidateStatus.AUTO_REGISTERED else CaptureCandidateStatus.CONFIRMED
+        val finalCommand = command.copy(merchantId = null, categoryId = null,
+            rememberMerchantAlias = false, rememberMerchantCategory = false).normalized()
+        val now = clock.millis()
+        check(candidates.resolve(candidate.withFinalValues(finalCommand, correctedFields(candidate, finalCommand)),
+            status, transactionId, key, now))
+        if (other != null) {
+            check(candidates.markResolved(other.ownerId, other.id, status, transactionId,
+                CaptureResolutionKey.of(other.ownerId, other.id), other.userCorrectedFields, now))
+        }
+        return CaptureConfirmationResult.Registered(transactionId, alreadyResolved = false, pairedCandidateId = other?.id)
     }
 
     private fun settled(candidate: CaptureCandidateRecord): CaptureConfirmationResult? = when (candidate.status) {
@@ -351,6 +443,8 @@ class ConfirmCaptureCandidate @Inject constructor(
     }
 
     companion object {
+        private const val TRANSFER_WINDOW = 10 * 60_000L
+        private val TRANSFER_INSTRUMENTS = setOf(CaptureInstrumentKind.DEBIT_ACCOUNT, CaptureInstrumentKind.WALLET)
         val INSTALLMENT_RANGE = 2..36
         const val DEFAULT_CREDIT_MERCHANT = "Compra con tarjeta"
     }

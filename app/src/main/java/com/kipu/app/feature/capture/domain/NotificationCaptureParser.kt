@@ -20,6 +20,7 @@ data class ParsedCapture(
     val issues: Set<CaptureIssue>,
     val instrumentKind: CaptureInstrumentKind? = null,
     val operationReference: String? = null,
+    val counterparty: String? = merchantSourceText,
 )
 
 fun interface NotificationCaptureParser {
@@ -37,6 +38,7 @@ class GoogleWalletNotificationParser : NotificationCaptureParser by PeruNotifica
 
 object NotificationCaptureParsers {
     private val parsers = mapOf(
+        CaptureProvider.LEMON to PeruNotificationParser(),
         CaptureProvider.YAPE to YapeNotificationParser(),
         CaptureProvider.PLIN to PlinNotificationParser(),
         CaptureProvider.BCP to BcpNotificationParser(),
@@ -58,6 +60,7 @@ private class PeruNotificationParser : NotificationCaptureParser {
             null, null, null, null, null, null, false, setOf(CaptureIssue.DIRECTION_MISSING),
         )
         if (signal.provider == CaptureProvider.GOOGLE_WALLET) return parseWallet(signal)
+        if (signal.provider == CaptureProvider.LEMON) return parseLemon(signal)
         val income = Regex("\\b(recibiste|recibido|te yapeo|te envio|abono|deposito recibido)\\b").containsMatchIn(folded)
         val expense = Regex("\\b(yapeaste|enviaste|transferiste|consumo|compra|pagaste|pago realizado)\\b").containsMatchIn(folded)
         val direction = when {
@@ -86,7 +89,7 @@ private class PeruNotificationParser : NotificationCaptureParser {
                 ?: Regex("(?i)\\bde\\s+([^\\d]+?)(?=\\s+(?:por|S/|PEN|USD|US\\$)|$)").find(raw)?.groupValues?.get(1)
             "compra" in folded || "consumo" in folded ->
                 Regex("(?i)\\ben\\s+(.+?)(?=\\s+con\\b|\\s+el\\s+\\d{1,2}[/.-]|$)").find(raw)?.groupValues?.get(1)
-            expense -> Regex("(?i)\\ba\\s+(.+?)(?=\\s+el\\s+\\d{1,2}[/.-]|$)").find(raw)?.groupValues?.get(1)
+            expense -> Regex("(?i)\\ba\\s+(.+?)(?=\\s+(?:por\\s+(?:S/|PEN|USD|US\\$)|el\\s+\\d{1,2}[/.-])|$)").find(raw)?.groupValues?.get(1)
             else -> null
         }?.trim()?.replace(Regex("(?i)^yape!\\s*"), "")?.takeIf { it.isNotBlank() && !Regex("(?i)^(S/|PEN|USD|US\\$)").containsMatchIn(it) }
         return ParsedCapture(
@@ -94,6 +97,7 @@ private class PeruNotificationParser : NotificationCaptureParser {
             merchantSourceText = merchant, cardLast4 = last4, occurredAt = occurredAt,
             occurredAtReliable = occurredAt != null, instrumentKind = instrument,
             operationReference = operationReference(content),
+            counterparty = merchant.takeIf { income || PERSON_TRANSFER.containsMatchIn(folded) },
             issues = buildSet {
                 if (money == null) add(CaptureIssue.AMOUNT_MISSING)
                 if (distinct.size > 1) add(CaptureIssue.AMOUNT_AMBIGUOUS)
@@ -107,6 +111,35 @@ private class PeruNotificationParser : NotificationCaptureParser {
         Regex("""(?i)(?:\b(?:operaci[o\u00f3]n|referencia|c[o\u00f3]digo de operaci[o\u00f3]n|nro\.?|n[\u00b0\u00ba])(?=[\s:#])\s*[:#]?\s+|\b(?:operaci[o\u00f3]n|referencia|nro\.?|n[\u00b0\u00ba])\s*[:#]\s*|#\s*)([A-Z0-9][A-Z0-9-]*)(?![A-Z0-9-])""")
             .findAll(content).map { it.groupValues[1] }
             .firstOrNull { token -> token.count { it.isLetterOrDigit() } >= 6 && token.any { it.isDigit() } }
+
+    private fun parseLemon(signal: CaptureSignal): ParsedCapture {
+        val title = signal.title.trim()
+        val incoming = Regex("""(?i)^Recibiste\s+S/\s*(\d[\d.,]*)(?:\s+[^\p{L}\p{N}]+)?$""").matchEntire(title)
+        val purchase = Regex("""(?i)^Pagaste\s+(\d[\d.,]*)\s+PEN\s+en\s+(.+)$""").matchEntire(title)
+        val outgoing = Regex("""(?i)^(?:Enviaste|Transferiste)\s+S/\s*(\d[\d.,]*)\s+a\s+(.+)$""").matchEntire(title)
+        val matched = incoming ?: purchase ?: outgoing
+        val amount = matched?.groupValues?.get(1)?.let(::parseMinor)
+        val party = when {
+            incoming != null -> Regex("""(?i)^(.+?)\s+te\s+envi[oó]\s+dinero\b""")
+                .find(signal.text.trim())?.groupValues?.get(1)
+            outgoing != null -> outgoing.groupValues[2]
+            else -> null
+        }
+        return ParsedCapture(
+            amountMinor = amount, currency = "PEN".takeIf { matched != null },
+            direction = when {
+                matched == null -> null
+                incoming != null -> CaptureDirection.INCOME
+                else -> CaptureDirection.EXPENSE
+            },
+            merchantSourceText = party ?: purchase?.groupValues?.get(2),
+            cardLast4 = null, occurredAt = null, occurredAtReliable = false,
+            instrumentKind = CaptureInstrumentKind.WALLET, counterparty = party,
+            issues = if (matched == null) setOf(CaptureIssue.DIRECTION_MISSING)
+                else if (amount == null) setOf(CaptureIssue.AMOUNT_MISSING, CaptureIssue.DATE_INFERRED)
+                else setOf(CaptureIssue.DATE_INFERRED),
+        )
+    }
 
     private fun parseWallet(signal: CaptureSignal): ParsedCapture {
         // Only this complete payment format establishes an expense; bank verbs are not a fallback.
@@ -131,7 +164,7 @@ private class PeruNotificationParser : NotificationCaptureParser {
             amountMinor = amount, currency = currency, direction = CaptureDirection.EXPENSE,
             merchantSourceText = merchant, cardLast4 = payment.groupValues[4],
             occurredAt = null, occurredAtReliable = false, instrumentKind = instrument,
-            issues = setOf(CaptureIssue.DATE_INFERRED),
+            issues = setOf(CaptureIssue.DATE_INFERRED), counterparty = null,
         )
     }
 
@@ -179,6 +212,7 @@ private class PeruNotificationParser : NotificationCaptureParser {
             .replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT)
         private val MONEY = Regex("(?i)(S/\\.?|PEN\\b|USD\\b|US\\$)\\s*(-?\\d[\\d.,]*(?:[ \t]+\\d[\\d.,]*)*)")
         private val LAST4 = Regex("(?:terminad[ao](?:s)?\\s+en\\s*|[*x]{2,}\\s*)(\\d{4})(?!\\d)")
+        private val PERSON_TRANSFER = Regex("\\b(yapeaste|enviaste|transferiste)\\b")
         private val WALLET_PAYMENT = Regex("(?i)(PEN|S/\\.?|USD|US\\$)\\s*(\\d+(?:[.,]\\d+)*)\\s+con\\s+([^\\s•*][^•*\\r\\n]*?)\\s+(?:•{2,}|\\*{2,})\\s*(\\d{4})")
         private val WALLET_CITY_SUFFIX = Regex("[ \\t]{2,}\\S+$")
         private val DATE = Regex("\\b(\\d{1,2})[/.-](\\d{1,2})[/.-](\\d{4})\\b")

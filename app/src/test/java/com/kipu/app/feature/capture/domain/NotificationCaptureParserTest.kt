@@ -6,6 +6,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NotificationCaptureParserTest {
+    @Test fun `Lemon Cash parses receipts purchases and explicit outgoing transfers`() {
+        val parser = NotificationCaptureParsers.forProvider(CaptureProvider.LEMON)
+        fun parse(title: String, body: String) =
+            parser.parse(CaptureSignal(CaptureProvider.LEMON, "com.applemoncash", "key", 100, title, body))
+
+        val incoming = parse("Recibiste S/ 1 🙌", "ANA MARÍA PÉREZ te envió dinero. Ya lo puedes encontrar en tu cuenta.")
+        assertEquals(CaptureDirection.INCOME, incoming.direction)
+        assertEquals(100L, incoming.amountMinor)
+        assertEquals("PEN", incoming.currency)
+        assertEquals("ANA MARÍA PÉREZ", incoming.counterparty)
+
+        val purchase = parse("Pagaste 11,9 PEN en Dlc*spotify Pe", "¡Le sacaste jugo a tu Lemon Card!")
+        assertEquals(CaptureDirection.EXPENSE, purchase.direction)
+        assertEquals(1190L, purchase.amountMinor)
+        assertEquals("PEN", purchase.currency)
+        assertEquals("Dlc*spotify Pe", purchase.merchantSourceText)
+        assertNull(purchase.counterparty)
+
+        for (verb in listOf("Enviaste", "Transferiste")) {
+            val outgoing = parse("$verb S/ 1.00 a Ana Pér*", "")
+            assertEquals(CaptureDirection.EXPENSE, outgoing.direction)
+            assertEquals(100L, outgoing.amountMinor)
+            assertEquals("Ana Pér*", outgoing.counterparty)
+        }
+        assertNull(parse("Transferiste S/ 1", "Transferencia cancelada").direction)
+    }
+
     @Test fun `space grouped amounts are parsed without truncation`() {
         val parsed = parse(CaptureProvider.BCP, "Compra S/ 1 250.00 en TIENDA con tu tarjeta d?bito terminada en 1234 el 28/10/2026 10:35")
         assertEquals(125000L, parsed.amountMinor)

@@ -6,6 +6,7 @@ import com.kipu.app.feature.capture.domain.CaptureCandidateRecord
 import com.kipu.app.feature.capture.domain.CaptureCandidateStatus
 import com.kipu.app.feature.capture.domain.CaptureCandidateStore
 import com.kipu.app.feature.capture.domain.CaptureConfidenceLevel
+import com.kipu.app.feature.capture.domain.CaptureFollowup
 import com.kipu.app.feature.capture.domain.CaptureReason
 import com.kipu.app.feature.capture.domain.CaptureSourceEvent
 import com.kipu.app.feature.capture.domain.CaptureSourceEventStore
@@ -28,6 +29,9 @@ class RoomCaptureCandidateStore @Inject constructor(
     override suspend fun completeFollowup(ownerId: String, id: String, flag: Int) = dao.completeFollowup(ownerId, id, flag)
     override fun observePending(ownerId: String): Flow<List<CaptureCandidateRecord>> =
         dao.observePending(ownerId).map { rows -> rows.map { it.toDomain() } }
+
+    override suspend fun pendingInWindow(ownerId: String, from: Long, to: Long) =
+        dao.pendingInWindow(ownerId, from, to).map { it.toDomain() }
 
     override fun observePendingExpectedMatches(ownerId: String): Flow<List<CaptureCandidateRecord>> =
         dao.observePendingExpectedMatches(ownerId).map { rows -> rows.map { it.toDomain() } }
@@ -107,7 +111,10 @@ class RoomCaptureCandidateStore @Inject constructor(
             "A candidate is resolved only as CONFIRMED or AUTO_REGISTERED"
         }
         return database.withTransaction {
-            val changed = dao.markResolved(ownerId, id, status.name, transactionId, resolutionKey, userCorrectedFields.toJsonCodes(), now) > 0
+            val followups = CaptureFollowup.RESOLVED or
+                (if (status == CaptureCandidateStatus.AUTO_REGISTERED) CaptureFollowup.SAVED_NOTICE else 0)
+            val changed = dao.markResolved(ownerId, id, status.name, transactionId, resolutionKey,
+                userCorrectedFields.toJsonCodes(), now, followups) > 0
             if (changed) database.movementDao().setCaptureSource(ownerId, transactionId, "NOTIFICATION")
             changed
         }

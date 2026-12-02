@@ -17,6 +17,16 @@ class RoomCaptureWalletChannelResolver @Inject constructor(
         val selected = accounts.getById(ownerId, selectedId)?.takeIf {
             it.userId == ownerId && !it.isArchived && it.currency == currency
         } ?: return null
+        if (provider == CaptureProvider.LEMON) {
+            val activeAccounts = accounts.getActiveComputable(ownerId)
+            val wallet = activeAccounts.filter {
+                it.isLemonCaptureAccount() && it.currency == currency &&
+                    (it.id == selectedId || it.linkedAccountId == selectedId)
+            }.singleOrNull() ?: return null
+            val effectiveId = wallet.linkedAccountId ?: wallet.id
+            return activeAccounts.firstOrNull { it.id == effectiveId && it.currency == currency }
+                ?.let { CaptureWalletPayment(it.id, null) }
+        }
         if (selected.type == "DIGITAL_WALLET") {
             val parentId = selected.linkedAccountId ?: return CaptureWalletPayment(selected.id, null)
             val parent = accounts.getById(ownerId, parentId)?.takeIf {

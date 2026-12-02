@@ -2,7 +2,7 @@ package com.kipu.app.feature.capture.domain
 
 import java.time.LocalDate
 
-enum class CaptureProvider { YAPE, PLIN, BCP, INTERBANK, BBVA, SCOTIABANK, GOOGLE_WALLET }
+enum class CaptureProvider { YAPE, PLIN, BCP, INTERBANK, BBVA, SCOTIABANK, GOOGLE_WALLET, LEMON }
 
 enum class CaptureCandidateStatus { PENDING, CONFIRMED, AUTO_REGISTERED, DISCARDED }
 
@@ -29,6 +29,8 @@ enum class CaptureReason(val label: String) {
     MERCHANT_AMBIGUOUS("El comercio coincide con varios alias"),
     CREDIT_CARD_REQUIRES_REVIEW("Las compras con tarjeta de crédito siempre se revisan"),
     POSSIBLE_DUPLICATE("Parece un movimiento ya registrado"),
+    OWN_TRANSFER("Transferencia entre tus cuentas"),
+    OWN_TRANSFER_SAME_DIRECTION("Dos avisos indican la misma dirección. Verifica la cuenta de origen y la de destino."),
     AUTO_REGISTER_DENIED("La captura automática no estaba autorizada al guardar"),
     ;
 
@@ -76,7 +78,9 @@ data class CaptureCandidateRecord(
     val rememberMerchantAlias: Boolean = true,
     val rememberMerchantCategory: Boolean = true,
     val operationReference: String? = null,
-)
+) {
+    val isOwnTransfer: Boolean get() = CaptureReason.OWN_TRANSFER in confidenceReasons
+}
 
 data class CaptureSourceEvent(
     val ownerId: String,

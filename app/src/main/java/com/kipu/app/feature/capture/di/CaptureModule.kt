@@ -30,6 +30,9 @@ import com.kipu.app.feature.capture.domain.CaptureCandidateResolvedListener
 import com.kipu.app.feature.capture.domain.CaptureWalletChannelResolver
 import com.kipu.app.feature.capture.domain.ScoreAndAutoRegisterPostProcessor
 import com.kipu.app.feature.capture.data.CaptureReviewNotifier
+import com.kipu.app.feature.capture.data.CaptureSavedNotifier
+import com.kipu.app.feature.capture.data.CaptureSavedSystemNotifier
+import com.kipu.app.feature.capture.data.AndroidCaptureSavedSystemNotifier
 import com.kipu.app.feature.capture.data.CaptureReviewSystemNotifier
 import com.kipu.app.feature.capture.data.AndroidCaptureReviewSystemNotifier
 import com.kipu.app.feature.capture.domain.LearnFromCaptureCorrection
@@ -46,6 +49,8 @@ abstract class CaptureBindings {
     @Binds @IntoSet abstract fun scoreAndAutoRegister(value: ScoreAndAutoRegisterPostProcessor): CaptureCandidatePostProcessor
     @Binds @IntoSet abstract fun reviewPostProcessor(value: CaptureReviewNotifier): CaptureCandidatePostProcessor
     @Binds @IntoSet abstract fun reviewDiscarded(value: CaptureReviewNotifier): CaptureCandidateDiscardedListener
+    @Binds @IntoSet abstract fun savedResolved(value: CaptureSavedNotifier): CaptureCandidateResolvedListener
+    @Binds abstract fun savedSystem(value: AndroidCaptureSavedSystemNotifier): CaptureSavedSystemNotifier
     @Binds @IntoSet abstract fun reviewResolved(value: CaptureReviewNotifier): CaptureCandidateResolvedListener
     @Binds @IntoSet abstract fun learnResolved(value: LearnFromCaptureCorrection): CaptureCandidateResolvedListener
     @Binds abstract fun reviewSystem(value: AndroidCaptureReviewSystemNotifier): CaptureReviewSystemNotifier

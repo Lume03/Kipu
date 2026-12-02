@@ -16,6 +16,7 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.time.Clock
 import java.util.UUID
+import com.kipu.app.feature.settings.data.local.ProfilePreferencesDao
 import javax.inject.Inject
 import kotlinx.coroutines.flow.first
 
@@ -37,6 +38,7 @@ class ExtractCaptureCandidate @Inject constructor(
     private val postProcessors: Set<@JvmSuppressWildcards CaptureCandidatePostProcessor>,
     private val transactions: com.kipu.app.core.database.DatabaseTransactionRunner,
     private val followups: CaptureResolutionFollowups,
+    private val profiles: ProfilePreferencesDao? = null,
 ) {
     suspend operator fun invoke(ownerId: String, signal: CaptureSignal): CaptureExtractionResult {
         if (!catalog.supportsPackage(signal.sourcePackage) ||
@@ -62,6 +64,11 @@ class ExtractCaptureCandidate @Inject constructor(
         val dateReliable = parsed.occurredAtReliable || walletPush ||
             now - signal.postTimeMillis in 0..LIVE_NOTIFICATION_WINDOW_MILLIS
         val reasons = mutableListOf<CaptureReason>()
+        val ownTransfer = parsed.counterparty?.let { party ->
+            val profileId = runCatching { UUID.fromString(ownerId) }.getOrNull()
+            profileId != null && matchesCaptureOwner(profiles?.findProfile(profileId)?.displayName, party)
+        } == true
+        if (ownTransfer) reasons += CaptureReason.OWN_TRANSFER
         if (parsed.amountMinor == null) reasons += CaptureReason.AMOUNT_MISSING
         if (parsed.currency == null) reasons += CaptureReason.CURRENCY_MISSING
         if (!dateReliable) reasons += CaptureReason.DATE_INFERRED
@@ -77,7 +84,7 @@ class ExtractCaptureCandidate @Inject constructor(
         ).getOrNull() ?: return CaptureExtractionResult.AccessDenied
         var merchantId: String? = null
         var categoryId: String? = null
-        parsed.merchantSourceText?.let { source ->
+        parsed.merchantSourceText?.takeUnless { ownTransfer }?.let { source ->
             val merchants = categories.observeMerchantCatalog().first().filter { it.isActive }
             val alias = evaluateAlias(authorized, categories.observeMerchantAliasRules(userId).first(), merchants.map { it.id }.toSet())
             val merchant = when (alias) {

@@ -132,7 +132,7 @@ import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.time.Instant
 import java.time.ZoneOffset
 
-private enum class CapturePicker { CATEGORY, INSTRUMENT, MERCHANT, EVIDENCE, CONFIDENCE }
+private enum class CapturePicker { CATEGORY, INSTRUMENT, OTHER_TRANSFER_ACCOUNT, MERCHANT, EVIDENCE, CONFIDENCE }
 
 /** One of the five data a capture needs, as the progress bar shows it. */
 private enum class FieldStatus { READY, VERIFY, MISSING }
@@ -167,6 +167,7 @@ fun CaptureReviewScreen(
     onRememberMerchant: (Boolean) -> Unit = {},
     onRememberCategory: (Boolean) -> Unit = {},
     onInterest: (Boolean) -> Unit = {},
+    onOtherTransferInstrument: (CaptureInstrumentChoice) -> Unit = {},
 ) {
     val merchantPicker: MerchantPickerViewModel = hiltViewModel()
     val merchantPickerState by merchantPicker.uiState.collectAsStateWithLifecycle()
@@ -197,7 +198,8 @@ fun CaptureReviewScreen(
         onRememberMerchant = onRememberMerchant,
         onRememberCategory = onRememberCategory,
         merchantDiscovery = merchantDiscovery,
-        mergeSuggestion = { state.candidate?.let { CaptureMergeSuggestion(it.ownerId, "capture:${it.id}", onMerged = onBack) } },
+        onOtherTransferInstrument = onOtherTransferInstrument,
+        mergeSuggestion = { state.candidate?.takeUnless { it.isOwnTransfer }?.let { CaptureMergeSuggestion(it.ownerId, "capture:${it.id}", onMerged = onBack) } },
     )
 }
 
@@ -231,6 +233,7 @@ internal fun CaptureReviewContent(
     merchantDiscovery: MerchantDiscoveryUi? = null,
     mergeSuggestion: @Composable () -> Unit = {},
     onInterest: (Boolean) -> Unit = {},
+    onOtherTransferInstrument: (CaptureInstrumentChoice) -> Unit = {},
 ) {
     val palette = rememberCalmEmeraldColors()
     val merchantLabel = merchantPickerState.catalogEntries.firstOrNull { it.id.value == state.merchantId }?.name
@@ -293,6 +296,7 @@ internal fun CaptureReviewContent(
                     onPickMerchant = { picker = CapturePicker.MERCHANT },
                     onPickCategory = { picker = CapturePicker.CATEGORY },
                     onPickInstrument = { picker = CapturePicker.INSTRUMENT },
+                    onPickOtherTransferAccount = { picker = CapturePicker.OTHER_TRANSFER_ACCOUNT },
                     onInstrument = onInstrument,
                     onPickDate = { showDatePicker = true },
                     onShowEvidence = { picker = CapturePicker.EVIDENCE },
@@ -337,7 +341,9 @@ internal fun CaptureReviewContent(
             modifier = Modifier.testTag("capture_category_sheet"),
         )
         CapturePicker.INSTRUMENT -> InstrumentPickerSheet(
-            instruments = state.instruments.filter { state.direction == CaptureDirection.EXPENSE || it.kind != CaptureInstrumentKind.CREDIT_CARD },
+            instruments = state.instruments.filter {
+                it.kind != CaptureInstrumentKind.CREDIT_CARD || (!state.isTransfer && state.direction == CaptureDirection.EXPENSE)
+            },
             selected = state.selectedInstrument,
             onSelect = { onInstrument(it); picker = null },
             onDismiss = { picker = null },
@@ -345,6 +351,15 @@ internal fun CaptureReviewContent(
         CapturePicker.EVIDENCE -> state.candidate?.let { candidate ->
             EvidenceSheet(candidate.provider.displayName(), candidate.evidenceSnippet ?: candidate.merchantSourceText) { picker = null }
         }
+        CapturePicker.OTHER_TRANSFER_ACCOUNT -> InstrumentPickerSheet(
+            instruments = state.instruments.filter {
+                it.kind != CaptureInstrumentKind.CREDIT_CARD && (state.currency == null || it.currency == state.currency) &&
+                    (it.accountId ?: it.id) != state.selectedInstrument?.let { choice -> choice.accountId ?: choice.id }
+            },
+            selected = state.otherTransferInstrument,
+            onSelect = { onOtherTransferInstrument(it); picker = null },
+            onDismiss = { picker = null },
+        )
         CapturePicker.CONFIDENCE -> state.candidate?.let { candidate ->
             ConfidenceSheet(candidate.confidence, state.reasons) { picker = null }
         }
@@ -413,7 +428,11 @@ private fun CaptureReviewUiState.fieldStatuses(): List<Pair<String, FieldStatus>
         "tipo" to FieldStatus.READY,
         "monto" to if (parseCaptureAmountMinor(amountText) != null && currency != null) FieldStatus.READY else FieldStatus.MISSING,
         "fecha" to if (dateInferred) FieldStatus.VERIFY else FieldStatus.READY,
-        "categoría" to if (direction == CaptureDirection.INCOME || categoryId != null) FieldStatus.READY else FieldStatus.MISSING,
+        if (isTransfer) {
+            "otra cuenta" to if (otherTransferInstrument != null) FieldStatus.READY else FieldStatus.MISSING
+        } else {
+            "categoría" to if (direction == CaptureDirection.INCOME || categoryId != null) FieldStatus.READY else FieldStatus.MISSING
+        },
         "cuenta" to if (selectedInstrument != null) FieldStatus.READY else FieldStatus.MISSING,
     )
 }
@@ -442,6 +461,7 @@ private fun ReviewForm(
     onPickMerchant: () -> Unit,
     onPickCategory: () -> Unit,
     onPickInstrument: () -> Unit,
+    onPickOtherTransferAccount: () -> Unit,
     onInstrument: (CaptureInstrumentChoice) -> Unit,
     onPickDate: () -> Unit,
     onShowEvidence: () -> Unit,
@@ -499,7 +519,14 @@ private fun ReviewForm(
         }
 
         Column(Modifier.alpha(formAlpha), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            KipuSegmentedControl(
+            if (state.isTransfer) {
+                CaptureNotice(
+                    tone = CaptureNoticeTone.INFO,
+                    title = CaptureReason.OWN_TRANSFER.label,
+                    body = CaptureReason.OWN_TRANSFER_SAME_DIRECTION.takeIf { it in state.reasons }?.label
+                        ?: "Elige la otra cuenta para guardar la transferencia.",
+                )
+            } else KipuSegmentedControl(
                 options = listOf(CaptureDirection.EXPENSE, CaptureDirection.INCOME),
                 selected = state.direction,
                 onSelect = onDirection,
@@ -530,69 +557,85 @@ private fun ReviewForm(
                     description = "Fecha ${captureDateRowLabel(state.occurredAt)}${if (dateInferred) ", inferida" else ""}. Cambiar fecha",
                 )
                 KipuFieldRowDivider()
-                val merchantChanged = state.merchantId != candidate.merchantId
-                KipuFieldRow(
-                    icon = Icons.Outlined.Storefront,
-                    iconBg = MaterialTheme.colorScheme.tertiaryContainer,
-                    iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                    label = "Comercio",
-                    value = merchantLabel ?: if (state.merchantId != null) "Comercio elegido" else "Elegir comercio",
-                    valueMuted = state.merchantId == null,
-                    onClick = onPickMerchant,
-                    tag = "capture_merchant",
-                    enabled = editable,
-                    modified = merchantChanged,
-                    badge = when {
-                        merchantChanged -> null
-                        state.merchantId != null -> ({ KipuStatusChip("Reconocido", KipuChipTone.POSITIVE) })
-                        else -> ({ KipuStatusChip("Opcional", KipuChipTone.NEUTRAL) })
-                    },
-                    description = "Comercio: ${merchantLabel ?: "sin elegir"}. Cambiar comercio",
-                )
-                state.rememberMerchant?.let { option ->
-                    RememberToggleRow(
-                        label = option.label,
-                        checked = option.checked,
-                        onCheckedChange = onRememberMerchant,
+                if (!state.isTransfer) {
+                    val merchantChanged = state.merchantId != candidate.merchantId
+                    KipuFieldRow(
+                        icon = Icons.Outlined.Storefront,
+                        iconBg = MaterialTheme.colorScheme.tertiaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        label = "Comercio",
+                        value = merchantLabel ?: if (state.merchantId != null) "Comercio elegido" else "Elegir comercio",
+                        valueMuted = state.merchantId == null,
+                        onClick = onPickMerchant,
+                        tag = "capture_merchant",
                         enabled = editable,
-                        modifier = Modifier.padding(horizontal = 12.dp).testTag("capture_remember_merchant"),
+                        modified = merchantChanged,
+                        badge = when {
+                            merchantChanged -> null
+                            state.merchantId != null -> ({ KipuStatusChip("Reconocido", KipuChipTone.POSITIVE) })
+                            else -> ({ KipuStatusChip("Opcional", KipuChipTone.NEUTRAL) })
+                        },
+                        description = "Comercio: ${merchantLabel ?: "sin elegir"}. Cambiar comercio",
                     )
-                }
-                KipuFieldRowDivider()
-                val categoryLabel = state.categories.firstOrNull { it.id == state.categoryId }?.label?.replace(" > ", " › ")
-                val categoryChanged = state.categoryId != candidate.categoryId
-                val categoryMissing = state.categoryId == null && state.direction == CaptureDirection.EXPENSE
-                KipuFieldRow(
-                    icon = Icons.Outlined.Category,
-                    iconBg = palette.warningBg,
-                    iconTint = palette.warningText,
-                    label = "Categoría" + if (state.direction == CaptureDirection.EXPENSE) " *" else "",
-                    value = categoryLabel ?: "Elegir categoría",
-                    valueMuted = categoryLabel == null,
-                    onClick = onPickCategory,
-                    tag = "capture_category",
-                    enabled = editable,
-                    modified = categoryChanged && state.categoryId != null,
-                    badge = when {
-                        categoryChanged && state.categoryId != null -> null
-                        categoryMissing -> ({ KipuStatusChip("Falta", KipuChipTone.WARNING) })
-                        categoryLabel != null -> ({ KipuStatusChip("Sugerida", KipuChipTone.POSITIVE) })
-                        else -> null
-                    },
-                    error = state.categoryError,
-                    description = "Categoría: ${categoryLabel ?: "sin elegir"}. Cambiar categoría",
-                )
-                state.rememberCategory?.let { option ->
-                    RememberToggleRow(
-                        label = option.label,
-                        checked = option.checked,
-                        onCheckedChange = onRememberCategory,
+                    state.rememberMerchant?.let { option ->
+                        RememberToggleRow(
+                            label = option.label,
+                            checked = option.checked,
+                            onCheckedChange = onRememberMerchant,
+                            enabled = editable,
+                            modifier = Modifier.padding(horizontal = 12.dp).testTag("capture_remember_merchant"),
+                        )
+                    }
+                    KipuFieldRowDivider()
+                    val categoryLabel = state.categories.firstOrNull { it.id == state.categoryId }?.label?.replace(" > ", " › ")
+                    val categoryChanged = state.categoryId != candidate.categoryId
+                    val categoryMissing = state.categoryId == null && state.direction == CaptureDirection.EXPENSE
+                    KipuFieldRow(
+                        icon = Icons.Outlined.Category,
+                        iconBg = palette.warningBg,
+                        iconTint = palette.warningText,
+                        label = "Categoría" + if (state.direction == CaptureDirection.EXPENSE) " *" else "",
+                        value = categoryLabel ?: "Elegir categoría",
+                        valueMuted = categoryLabel == null,
+                        onClick = onPickCategory,
+                        tag = "capture_category",
                         enabled = editable,
-                        modifier = Modifier.padding(horizontal = 12.dp).testTag("capture_remember_category"),
+                        modified = categoryChanged && state.categoryId != null,
+                        badge = when {
+                            categoryChanged && state.categoryId != null -> null
+                            categoryMissing -> ({ KipuStatusChip("Falta", KipuChipTone.WARNING) })
+                            categoryLabel != null -> ({ KipuStatusChip("Sugerida", KipuChipTone.POSITIVE) })
+                            else -> null
+                        },
+                        error = state.categoryError,
+                        description = "Categoría: ${categoryLabel ?: "sin elegir"}. Cambiar categoría",
                     )
+                    state.rememberCategory?.let { option ->
+                        RememberToggleRow(
+                            label = option.label,
+                            checked = option.checked,
+                            onCheckedChange = onRememberCategory,
+                            enabled = editable,
+                            modifier = Modifier.padding(horizontal = 12.dp).testTag("capture_remember_category"),
+                        )
+                    }
+                    KipuFieldRowDivider()
                 }
-                KipuFieldRowDivider()
                 InstrumentRow(state, editable, onPickInstrument)
+                if (state.isTransfer) {
+                    KipuFieldRowDivider()
+                    KipuFieldRow(
+                        icon = Icons.Outlined.AccountBalanceWallet,
+                        iconBg = palette.transferBg,
+                        iconTint = palette.transferBlue,
+                        label = if (state.direction == CaptureDirection.INCOME) "Cuenta de origen" else "Cuenta de destino",
+                        value = state.otherTransferInstrument?.label ?: "Elegir cuenta",
+                        valueMuted = state.otherTransferInstrument == null,
+                        enabled = editable,
+                        onClick = onPickOtherTransferAccount,
+                        tag = "capture_other_transfer_account",
+                    )
+                }
             }
 
             AnimatedVisibility(state.instrumentChoiceRequired, enter = enterAnim, exit = exitAnim) {
@@ -739,7 +782,7 @@ private fun AmountSection(
         symbol = currencySymbol(state.currency),
         amountText = state.amountText,
         onAmountChanged = onAmount,
-        amountColor = if (state.direction == CaptureDirection.INCOME) palette.incomeText else palette.expenseText,
+        amountColor = if (state.isTransfer) palette.transferBlue else if (state.direction == CaptureDirection.INCOME) palette.incomeText else palette.expenseText,
         inputTag = "capture_amount",
         enabled = editable,
         accent = when {
@@ -788,7 +831,11 @@ private fun InstrumentRow(state: CaptureReviewUiState, editable: Boolean, onPick
         icon = instrument.icon(),
         iconBg = palette.transferBg,
         iconTint = palette.transferBlue,
-        label = "Cuenta o tarjeta",
+        label = when {
+            !state.isTransfer -> "Cuenta o tarjeta"
+            state.direction == CaptureDirection.INCOME -> "Cuenta de destino"
+            else -> "Cuenta de origen"
+        },
         value = instrument?.let { "${it.label} · ${it.currency}" } ?: "Elegir cuenta o tarjeta",
         valueMuted = instrument == null,
         onClick = onPickInstrument,

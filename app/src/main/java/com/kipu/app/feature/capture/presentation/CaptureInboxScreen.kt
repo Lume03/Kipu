@@ -495,6 +495,7 @@ private fun EmptyBlock(
 private fun KindChip(candidate: CaptureCandidateRecord) {
     val reasons = candidate.confidenceReasons
     when {
+        candidate.isOwnTransfer -> KipuStatusChip("Transferencia", KipuChipTone.NEUTRAL)
         CaptureReason.POSSIBLE_DUPLICATE in reasons -> KipuStatusChip("Posible duplicado", KipuChipTone.WARNING)
         candidate.instrumentAmbiguous -> KipuStatusChip(
             listOfNotNull("Elegir cuenta", candidate.cardLast4?.let { "····$it" }).joinToString(" · "),
@@ -520,12 +521,12 @@ private fun CaptureCandidateCard(
     val amount = formatCaptureAmount(candidate.amountMinor, candidate.currency)
     val missing = candidate.missingFields()
     val title = candidate.merchantSourceText?.takeIf(String::isNotBlank) ?: "Comercio sin identificar"
-    val (sign, amountColor) = when (candidate.direction) {
+    val (sign, amountColor) = if (candidate.isOwnTransfer) "" to palette.transferBlue else when (candidate.direction) {
         CaptureDirection.EXPENSE -> "−" to palette.expenseText
         CaptureDirection.INCOME -> "+" to palette.incomeText
         null -> "" to palette.primaryText
     }
-    val directionLabel = when (candidate.direction) {
+    val directionLabel = if (candidate.isOwnTransfer) "Transferencia" else when (candidate.direction) {
         CaptureDirection.EXPENSE -> "Gasto"
         CaptureDirection.INCOME -> "Ingreso"
         null -> "Movimiento"
@@ -538,7 +539,8 @@ private fun CaptureCandidateCard(
             1 -> ", falta 1 dato"
             else -> ", faltan ${missing.size} datos"
         }
-    val primaryReason = candidate.confidenceReasons.firstOrNull()
+    val primaryReason = CaptureReason.OWN_TRANSFER_SAME_DIRECTION.takeIf { it in candidate.confidenceReasons }
+        ?: candidate.confidenceReasons.firstOrNull()
 
     Surface(
         shape = RoundedCornerShape(22.dp),

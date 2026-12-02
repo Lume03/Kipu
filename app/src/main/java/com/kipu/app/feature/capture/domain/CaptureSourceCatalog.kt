@@ -11,7 +11,7 @@ class CaptureSourceCatalog(private val debug: Boolean) {
             return CaptureProvider.entries.singleOrNull { it.name.equals(title.trim(), ignoreCase = true) }
         }
         val base = packages[packageName] ?: return null
-        return if (base != CaptureProvider.YAPE && base != CaptureProvider.GOOGLE_WALLET &&
+        return if (base != CaptureProvider.YAPE && base != CaptureProvider.GOOGLE_WALLET && base != CaptureProvider.LEMON &&
             Regex("(?i)\\bplin\\b").containsMatchIn("$title $text")
         ) {
             CaptureProvider.PLIN
@@ -19,10 +19,11 @@ class CaptureSourceCatalog(private val debug: Boolean) {
     }
 
     companion object {
-        const val CATALOG_VERSION = 2
+        const val CATALOG_VERSION = 3
         const val DEBUG_SHELL = "com.android.shell"
         private val packages = mapOf(
             "com.bcp.innovacxion.yapeapp" to CaptureProvider.YAPE,
+            "com.applemoncash" to CaptureProvider.LEMON,
             "com.bcp.bank.bcp" to CaptureProvider.BCP,
             "pe.com.interbank.mobilebanking" to CaptureProvider.INTERBANK,
             "com.bbva.nxt_peru" to CaptureProvider.BBVA,

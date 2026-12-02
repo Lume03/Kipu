@@ -2,12 +2,15 @@ package com.kipu.app.feature.capture.domain
 
 import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 /** Every operation is scoped to [ownerId]; candidates never leave the device. */
 interface CaptureCandidateStore {
     suspend fun pendingFollowups(ownerId: String): List<CaptureCandidateRecord>
     suspend fun completeFollowup(ownerId: String, id: String, flag: Int)
     fun observePending(ownerId: String): Flow<List<CaptureCandidateRecord>>
+    suspend fun pendingInWindow(ownerId: String, from: Long, to: Long): List<CaptureCandidateRecord> =
+        observePending(ownerId).first().filter { it.occurredAt?.let { time -> time in from..to } == true }
     fun observePendingExpectedMatches(ownerId: String): Flow<List<CaptureCandidateRecord>>
     /** Only unresolved association decisions on confirmed captures may change here. LINKED is atomic with payment. */
     suspend fun setExpectedMatchState(ownerId: String, id: String, state: ExpectedMatchState, now: Long): Boolean

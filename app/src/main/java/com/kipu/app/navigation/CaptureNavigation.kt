@@ -101,6 +101,7 @@ fun NavGraphBuilder.captureDestinations(navController: NavController) {
             onMerchant = viewModel::onMerchantChanged,
             onCategory = viewModel::onCategorySelected,
             onInstrument = viewModel::onInstrumentSelected,
+            onOtherTransferInstrument = viewModel::onOtherTransferInstrumentSelected,
             onCreditMode = viewModel::onCreditModeSelected,
             onInstallments = viewModel::onInstallmentsChanged,
             onInterest = viewModel::onInterestSelected,

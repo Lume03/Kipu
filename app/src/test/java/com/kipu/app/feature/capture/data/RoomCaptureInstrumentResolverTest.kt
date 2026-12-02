@@ -73,6 +73,17 @@ class RoomCaptureInstrumentResolverTest {
         assertNull(resolver.resolve(owner, CaptureProvider.YAPE, parsed(null)).accountId)
     }
 
+    @Test fun `Lemon Cash resolves its preset or account alias and uses the linked balance`() = runTest {
+        activeAccounts = listOf(account("lemon", "LEMON"))
+        assertEquals("lemon", resolver.resolve(owner, CaptureProvider.LEMON, parsed(null)).accountId)
+        activeAccounts = listOf(account("custom").copy(alias = "Lemon Cash"))
+        assertEquals("custom", resolver.resolve(owner, CaptureProvider.LEMON, parsed(null)).accountId)
+        activeAccounts = listOf(account("bank"), account("lemon", "LEMON", "bank"))
+        assertEquals("bank", resolver.resolve(owner, CaptureProvider.LEMON, parsed(null)).accountId)
+        activeAccounts = activeAccounts + account("other", "LEMON")
+        assertTrue(resolver.resolve(owner, CaptureProvider.LEMON, parsed(null)).ambiguous)
+    }
+
     @Test fun `standalone Yape is resolved to its own account but broken links are not used`() = runTest {
         activeAccounts = listOf(account("yape", "YAPE"))
         assertEquals("yape", resolver.resolve(owner, CaptureProvider.YAPE, parsed(null)).accountId)

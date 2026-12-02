@@ -26,7 +26,7 @@ class AutoRegisterCaptureCandidate @Inject constructor(
     private val clock: Clock,
 ) {
     suspend operator fun invoke(candidate: CaptureCandidateRecord): AutoRegisterResult {
-        if (!isEligible(candidate)) return AutoRegisterResult.NotEligible
+        if (!candidate.isOwnTransfer && !isEligible(candidate)) return AutoRegisterResult.NotEligible
         val command = ConfirmCaptureCommand.fromCandidate(candidate) ?: return AutoRegisterResult.NotEligible
         return when (val result = confirm(command, CaptureConfirmationMode.AUTOMATIC)) {
             is CaptureConfirmationResult.Registered -> AutoRegisterResult.Registered(result.transactionId)
@@ -52,6 +52,7 @@ class AutoRegisterCaptureCandidate @Inject constructor(
     companion object {
         fun isEligible(candidate: CaptureCandidateRecord): Boolean =
             candidate.status == CaptureCandidateStatus.PENDING &&
+                !candidate.isOwnTransfer &&
                 candidate.confidence == CaptureConfidenceLevel.HIGH &&
                 candidate.direction != null &&
                 (candidate.instrumentKind == CaptureInstrumentKind.DEBIT_ACCOUNT ||
@@ -79,6 +80,10 @@ class ScoreAndAutoRegisterPostProcessor @Inject constructor(
 
     override suspend fun process(candidate: CaptureCandidateRecord) {
         if (candidate.status != CaptureCandidateStatus.PENDING) return
+        if (candidate.isOwnTransfer) {
+            autoRegister(candidate)
+            return
+        }
         val assessment = scorer.score(candidate)
         if (!candidates.updateConfidence(candidate.ownerId, candidate.id, assessment.level, assessment.reasons, clock.millis())) return
         autoRegister(candidate.copy(confidence = assessment.level, confidenceReasons = assessment.reasons))

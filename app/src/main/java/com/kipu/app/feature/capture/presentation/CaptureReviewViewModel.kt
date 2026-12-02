@@ -114,7 +114,9 @@ data class CaptureReviewUiState(
     val similarTransaction: Transaction? = null,
     val expectedChoices: List<Pair<ExpectedPayment, String>> = emptyList(),
     val resolvedForChoice: CaptureCandidateRecord? = null,
+    val otherTransferInstrument: CaptureInstrumentChoice? = null,
 ) {
+    val isTransfer: Boolean get() = candidate?.isOwnTransfer == true
     val isCredit: Boolean get() = selectedInstrument?.kind == CaptureInstrumentKind.CREDIT_CARD
 
     /** HU-48 esc. 4: installment controls exist only while the instrument is a credit card. */
@@ -357,8 +359,14 @@ class CaptureReviewViewModel @Inject constructor(
         return when (candidate.instrumentKind) {
             CaptureInstrumentKind.CREDIT_CARD ->
                 choices.find { it.kind == CaptureInstrumentKind.CREDIT_CARD && it.id == candidate.cardId }
-            CaptureInstrumentKind.WALLET -> choices.singleOrNull {
-                it.kind == CaptureInstrumentKind.WALLET && (it.accountId ?: it.id) == candidate.accountId
+            CaptureInstrumentKind.WALLET -> {
+                val wallets = choices.filter {
+                    it.kind == CaptureInstrumentKind.WALLET && (it.accountId ?: it.id) == candidate.accountId
+                }
+                if (candidate.provider == com.kipu.app.feature.capture.domain.CaptureProvider.LEMON) {
+                    wallets.singleOrNull { it.brandKey == "LEMON" || it.label.equals("Lemon Cash", ignoreCase = true) }
+                        ?: choices.firstOrNull { it.id == candidate.accountId }
+                } else wallets.singleOrNull()
             }
             CaptureInstrumentKind.DEBIT_ACCOUNT ->
                 choices.find { it.kind != CaptureInstrumentKind.CREDIT_CARD && it.id == candidate.accountId }
@@ -437,6 +445,10 @@ class CaptureReviewViewModel @Inject constructor(
         _state.update { it.copy(installmentsText = text, installmentsError = null) }
     }
 
+    fun onOtherTransferInstrumentSelected(choice: CaptureInstrumentChoice) = _state.update {
+        it.copy(otherTransferInstrument = choice, instrumentError = null)
+    }
+
     fun confirm() = submit(acceptSimilar = false)
 
     /** The user saw the similar-movement sheet and chose to save anyway. */
@@ -484,8 +496,14 @@ class CaptureReviewViewModel @Inject constructor(
             state.currency.isNullOrBlank() -> "Elige la moneda"
             else -> null
         }
-        val instrumentError = if (instrument == null) "Elige la cuenta o tarjeta" else null
-        val categoryError = if (state.direction == CaptureDirection.EXPENSE && state.categoryId == null) {
+        val otherAccount = state.otherTransferInstrument?.let { it.accountId ?: it.id }
+        val instrumentError = when {
+            instrument == null -> if (state.isTransfer) "Elige la cuenta" else "Elige la cuenta o tarjeta"
+            state.isTransfer && (otherAccount == null || otherAccount == (instrument.accountId ?: instrument.id)) ->
+                "Elige dos cuentas distintas para la transferencia"
+            else -> null
+        }
+        val categoryError = if (!state.isTransfer && state.direction == CaptureDirection.EXPENSE && state.categoryId == null) {
             "Elige una categoría para el gasto"
         } else {
             null
@@ -519,6 +537,7 @@ class CaptureReviewViewModel @Inject constructor(
             instrumentKind = requireNotNull(instrument).kind,
             accountId = instrument.accountId ?: instrument.id,
             selectedAccountId = instrument.id.takeUnless { isCredit },
+            otherTransferAccountId = otherAccount,
             cardId = if (isCredit) instrument.id else null,
             creditMode = if (isCredit) state.creditMode else null,
             installmentCount = if (needsInstallments) installments else null,

@@ -61,6 +61,7 @@ import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 /** Apps whose notifications the catalog reads (see CaptureSourceCatalog); Plin arrives through them. */
 private val CONSENT_PROVIDERS = listOf(
     CaptureProvider.YAPE,
+    CaptureProvider.LEMON,
     CaptureProvider.BCP,
     CaptureProvider.INTERBANK,
     CaptureProvider.BBVA,
