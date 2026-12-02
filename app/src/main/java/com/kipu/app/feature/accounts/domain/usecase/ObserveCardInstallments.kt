@@ -23,7 +23,11 @@ class ObserveCardInstallments @Inject constructor(
         repository.observeCardInstallments(cardId), repository.observeCardById(cardId), observeLimaCivilDate(clock),
     ) { installments, card, today ->
         val currency = card?.currency ?: installments.firstOrNull()?.principal?.currency ?: Currency.PEN
-        CardInstallmentsSummary.from(installments.filter { it.principal.currency == currency }.map { it.atDate(today) }, currency)
+        val visible = installments.filter {
+            // Historical one-time purchases were already billed in the imported statement.
+            it.principal.currency == currency && (!it.historical || (it.installmentsCount > 1 && it.dueDate >= today))
+        }
+        CardInstallmentsSummary.from(visible.map { it.atDate(today) }, currency)
     }
 }
 

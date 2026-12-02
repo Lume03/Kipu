@@ -9,6 +9,7 @@ import com.kipu.app.feature.categories.domain.MerchantPreferenceResolution
 import com.kipu.app.feature.categories.domain.model.CategoryId
 import com.kipu.app.feature.categories.domain.model.CategoryType
 import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
+import com.kipu.app.feature.categories.domain.model.MerchantAliasRule
 import com.kipu.app.feature.categories.domain.model.SourceMerchantText
 import com.kipu.app.feature.categories.domain.usecase.SaveMerchantAliasRule
 import com.kipu.app.feature.categories.domain.usecase.ResolvePreferredCategory
@@ -32,11 +33,8 @@ class PrepareStatementImportReview @Inject constructor(
         val aliases = categories.observeMerchantAliasRules(UserId(ownerId)).first()
         for (line in snapshot.lines) {
             if (line.status != StatementImportLineStatus.PENDING || !line.needsPurchaseCategory()) continue
-            val alias = MerchantAliasRules.evaluate(UserId(ownerId), line.originalDescription, aliases, catalog.map { it.id }.toSet())
-            val merchant = line.merchantId?.let { id -> catalog.singleOrNull { it.id.value == id } }
-                ?: if (!line.merchantReviewed && alias is MerchantAliasEvaluation.Match) catalog.singleOrNull { it.id == alias.merchantId } else null
-            if (merchant == null && !line.merchantReviewed && line.suggestedMerchantId == null && alias == MerchantAliasEvaluation.NoMatch) {
-                MerchantTextMatcher.suggest(line.originalDescription, catalog)?.let {
+            val merchant = resolveMerchant(ownerId, line, catalog, aliases) {
+                if (line.suggestedMerchantId == null) {
                     store.setMerchantSuggestion(ownerId, line.id, it.id.value)
                 }
             }
@@ -48,6 +46,39 @@ class PrepareStatementImportReview @Inject constructor(
             }
         }
         return store.observe(ownerId, importId).first()
+    }
+
+    private suspend fun resolveMerchant(
+        ownerId: String,
+        line: StatementImportLine,
+        catalog: List<MerchantCatalogEntry>,
+        aliases: List<MerchantAliasRule>,
+        onSuggestion: suspend (MerchantCatalogEntry) -> Unit = {},
+    ): MerchantCatalogEntry? {
+        line.merchantId?.let { id -> return catalog.singleOrNull { it.id.value == id } }
+        if (line.merchantReviewed) return null
+        return when (val alias = MerchantAliasRules.evaluate(UserId(ownerId), line.originalDescription, aliases, catalog.map { it.id }.toSet())) {
+            is MerchantAliasEvaluation.Match -> catalog.singleOrNull { it.id == alias.merchantId }
+            MerchantAliasEvaluation.NoMatch -> {
+                val merchant = MerchantTextMatcher.suggest(line.originalDescription, catalog)
+                if (line.historical) merchant else {
+                    merchant?.let { onSuggestion(it) }
+                    null
+                }
+            }
+            else -> null
+        }
+    }
+
+    internal suspend fun resolveHistoricalPurchase(ownerId: String, line: StatementImportLine): StatementImportLine {
+        if (line.merchantId != null || line.merchantReviewed) return line
+        val catalog = categories.observeMerchantCatalog().first().filter { it.isActive }
+        val aliases = categories.observeMerchantAliasRules(UserId(ownerId)).first()
+        val merchant = resolveMerchant(ownerId, line.copy(historical = true), catalog, aliases) ?: return line
+        val category = line.categoryId ?: categoryForMerchant(ownerId, merchant, line.kind)
+        check(store.editLine(ownerId, line.id, StatementImportLineEdit(line.description, line.amountMinor, line.occurredDate,
+            category, line.kind, merchant.id.value, line.sourceAccountId)))
+        return line.copy(categoryId = category, merchantId = merchant.id.value)
     }
 
     /** UI can require category selection before confirmation; the confirm use case also enforces it. */

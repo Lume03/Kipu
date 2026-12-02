@@ -34,7 +34,7 @@ internal fun assignInstallmentMatches(
             for ((index, row) in group.withIndex()) {
                 val options = available.getValue(row.id)
                 val match = if (unambiguous) options[index] else
-                    candidates.getValue(row.id).firstOrNull()?.copy(ambiguous = true)
+                    options.firstOrNull()?.copy(ambiguous = true)
                 put(row.id, StatementInstallmentMatch(match, options))
             }
         }

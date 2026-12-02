@@ -14,9 +14,14 @@ import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.feature.accounts.domain.model.CreditLiabilityAccountIds
 import com.kipu.app.feature.accounts.domain.usecase.ConfirmCreditPurchase
 import com.kipu.app.feature.accounts.domain.usecase.ObserveInstruments
+import com.kipu.app.feature.accounts.domain.usecase.ObserveCardInstallments
 import com.kipu.app.feature.accounts.domain.usecase.PayCreditCard
 import com.kipu.app.feature.capture.domain.CaptureRegistrationReceipts
 import com.kipu.app.feature.categories.domain.CategoriesRepository
+import com.kipu.app.feature.categories.domain.model.MerchantAliasRule
+import com.kipu.app.feature.categories.domain.model.MerchantAliasRuleId
+import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
+import com.kipu.app.feature.categories.domain.model.MerchantId
 import com.kipu.app.feature.categories.domain.usecase.ResolvePreferredCategory
 import com.kipu.app.feature.movements.data.local.TransactionEntity
 import com.kipu.app.feature.statements.data.local.RoomStatementImportMatching
@@ -45,6 +50,8 @@ class HistoricalStatementImportTest {
     private lateinit var store: RoomStatementImportStore
     private lateinit var confirm: ConfirmStatementImport
     private lateinit var matching: RoomStatementImportMatching
+    private lateinit var categories: CategoriesRepository
+    private lateinit var prepare: PrepareStatementImportReview
     private val opened = LocalDate.of(2026, 7, 10)
     private val purchaseDate = LocalDate.of(2026, 4, 18)
     private val source = AccountId("61000000-0000-4000-8000-000000000080")
@@ -59,10 +66,12 @@ class HistoricalStatementImportTest {
             ObserveInstruments(fixture.repository), db.creditDao(), fixture.repository)
         store = RoomStatementImportStore(db, db.statementImportDao(),
             Clock.fixed(at(opened), ZoneOffset.UTC), matching)
-        val categories = mockk<CategoriesRepository> {
+        categories = mockk<CategoriesRepository> {
             every { observePremiumVerified(UserId(fixture.owner)) } returns flowOf(false)
+            every { observeMerchantCatalog() } returns flowOf(emptyList())
+            every { observeMerchantAliasRules(UserId(fixture.owner)) } returns flowOf(emptyList())
         }
-        val prepare = PrepareStatementImportReview(store, categories, ResolvePreferredCategory(categories), mockk(), mockk())
+        prepare = PrepareStatementImportReview(store, categories, ResolvePreferredCategory(categories), mockk(), mockk())
         val transactions = object : DatabaseTransactionRunner {
             override suspend fun <R> invoke(block: suspend () -> R): R = db.withTransaction { block() }
         }
@@ -129,6 +138,78 @@ class HistoricalStatementImportTest {
         assertTrue(fixture.db.creditDao().getOutstandingInstallmentsForCard(fixture.owner, fixture.cardId.value).isEmpty())
         val upcoming = fixture.repository.observeUpcomingCardInstallments(fixture.owner).first()
         assertEquals(listOf(4, 5, 6), upcoming.map { it.installmentNumber })
+    }
+
+    @Test fun `mid plan twins create independent schedules and link independently next cycle`() = runBlocking {
+        val owner = fixture.owner
+        val fourth = installment(4)
+        val draft = createDraft("twins-fourth", 4, listOf(fourth, fourth.copy(fingerprint = "twin-4")))
+        val result = confirm(owner, draft.id)
+        assertTrue(result.failed.toString(), result.completed)
+        assertEquals(2, result.summary?.historicalCount)
+        val ids = store.observe(owner, draft.id).first()!!.lines.map { requireNotNull(it.registeredMovementId) }.toSet()
+        assertEquals(2, ids.size)
+        for (id in ids) {
+            val rows = fixture.db.creditDao().getInstallmentsForTransaction(owner, id)
+            assertEquals((1..6).toList(), rows.map { it.installmentNumber })
+            assertEquals(listOf(1, 2, 3, 4), rows.filter { it.statementBilledAt != null }.map { it.installmentNumber })
+        }
+
+        val fifth = installment(5)
+        val next = createDraft("twins-fifth", 5, listOf(fifth, fifth.copy(fingerprint = "twin-5")))
+        val continuation = confirm(owner, next.id)
+        assertTrue(continuation.failed.toString(), continuation.completed)
+        assertEquals(2, continuation.summary?.linkedCount)
+        assertEquals(ids, store.observe(owner, next.id).first()!!.lines.map { it.registeredMovementId }.toSet())
+    }
+
+    @Test fun `card installment list and summary omit billed and past historical rows`() = runBlocking {
+        val owner = fixture.owner
+        val single = importLine("old-single").copy(occurredDate = purchaseDate, processDate = purchaseDate)
+        val draft = createDraft("card-dues", 4, listOf(single, installment(4)))
+        assertTrue(confirm(owner, draft.id).completed)
+        val raw = fixture.db.creditDao().observeInstallmentBalancesForCard(owner, fixture.cardId.value).first()
+        assertEquals(7, raw.count { it.statementHistorical })
+        assertTrue(raw.any { it.statementHistorical && it.installment.installmentsCount == 1 && it.installment.statementBilledAt == null })
+        val beforeDue = Clock.fixed(at(purchaseDate), ZoneOffset.UTC)
+        val initial = ObserveCardInstallments(fixture.repository, beforeDue)(fixture.cardId).first()
+        assertEquals(listOf(5, 6), initial.installments.map { it.installmentNumber })
+
+        val liveDate = opened.plusDays(1)
+        val liveOperation = fixture.operation()
+        ConfirmCreditPurchase(fixture.repository)(fixture.cardId, Money(5000, Currency.PEN), "Compra activa",
+            at(liveDate), operationId = liveOperation, categoryId = fixture.categoryId).getOrThrow()
+        val liveId = fixture.db.movementDao().getReceipt(owner, liveOperation.value)!!.transactionId
+        val today = LocalDate.of(2026, 9, 1)
+        val summary = ObserveCardInstallments(fixture.repository, Clock.fixed(at(today), ZoneOffset.UTC))(fixture.cardId).first()
+        assertEquals(listOf(5, 6), summary.installments.filter { it.historical }.map { it.installmentNumber })
+        assertEquals(listOf(liveId), summary.overdue.map { it.purchaseId })
+        assertEquals(5000L, summary.overdueTotal.minorUnits)
+    }
+
+    @Test fun `historical import assigns catalog and alias matches for analysis and preserves unmatched text`() = runBlocking {
+        val owner = fixture.owner
+        val pedidosYa = MerchantId("00000000-0000-0000-0001-000000000016")
+        every { categories.observeMerchantCatalog() } returns flowOf(listOf(MerchantCatalogEntry(pedidosYa, "PedidosYa", "pedidosya")))
+        every { categories.observeMerchantAliasRules(UserId(owner)) } returns flowOf(listOf(
+            MerchantAliasRule(MerchantAliasRuleId("delivery-alias"), UserId(owner), "despacho web", pedidosYa),
+        ))
+        val purchase = importLine("catalog").copy(occurredDate = purchaseDate, processDate = purchaseDate, amountMinor = 2060,
+            description = "DLC*PEDIDOSYA FOOD")
+        val alias = purchase.copy(fingerprint = "alias", amountMinor = 2160, description = "DESPACHO WEB")
+        val unknown = purchase.copy(fingerprint = "unknown", amountMinor = 2070, description = "TIENDA SIN CATALOGO")
+        val reviewed = createDraft("merchant-review", 1, listOf(purchase))
+        assertEquals(pedidosYa.value, prepare(owner, reviewed.id)!!.lines.single().merchantId)
+        assertTrue(confirm(owner, reviewed.id).completed)
+        val direct = createDraft("merchant-direct", 2, listOf(alias, unknown))
+        val result = confirm(owner, direct.id)
+        assertTrue(result.failed.toString(), result.completed)
+
+        val expenses = fixture.db.analyticsDao().observeExpenses(owner, 0, Long.MAX_VALUE).first()
+        val catalogExpenses = expenses.filter { it.merchantId == pedidosYa.value }
+        assertEquals(4220L, catalogExpenses.sumOf { it.amountMinor })
+        assertTrue(catalogExpenses.all { it.merchantProvisionalText == null })
+        assertEquals(unknown.description, expenses.single { it.merchantId == null }.merchantProvisionalText)
     }
 
     @Test fun `matches manual merchant and existing payment but accepts different merchant at the same price`() = runBlocking {

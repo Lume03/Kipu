@@ -283,10 +283,11 @@ class ConfirmStatementImport @Inject constructor(
             reject(StatementLineFailureReason.DuplicateReviewRequired)
         }
 
+        val purchase = if (historical && line.needsPurchaseCategory()) review.resolveHistoricalPurchase(ownerId, line) else line
         val movementId = when (line.kind) {
             StatementLineKind.PURCHASE, StatementLineKind.INSTALLMENT_PURCHASE,
             StatementLineKind.INTEREST, StatementLineKind.INSURANCE, StatementLineKind.FEE -> {
-                val category = review.effectiveCategory(ownerId, line) ?: reject(StatementLineFailureReason.CategoryRequired)
+                val category = review.effectiveCategory(ownerId, purchase) ?: reject(StatementLineFailureReason.CategoryRequired)
                 val installments = if (line.kind == StatementLineKind.INSTALLMENT_PURCHASE) {
                     line.installmentCount?.takeIf { it in 2..36 } ?: reject(StatementLineFailureReason.InvalidInstallments)
                 } else 1
@@ -297,7 +298,7 @@ class ConfirmStatementImport @Inject constructor(
                     ) else null
                     registerCredit.fromStatement(CardId(cardId), money, line.description, effectiveAt,
                         line.processDate.atTime(12, 0).atZone(LIMA).toInstant(), OperationId(key), category,
-                        line.merchantId, historical, statementBill, line.originalDescription.takeIf { line.merchantId != null }).getOrElse {
+                        purchase.merchantId, historical, statementBill, line.originalDescription.takeIf { purchase.merchantId != null }).getOrElse {
                         if (it is CancellationException) throw it
                         reject(if (bill != null) StatementLineFailureReason.InstallmentMismatch else StatementLineFailureReason.RegistrationFailed)
                     }
@@ -347,7 +348,7 @@ class ConfirmStatementImport @Inject constructor(
             check(store.markLineResolved(ownerId, lineId, movementId, resolution, bill?.number ?: 0,
                 bill?.let { it.count - it.number } ?: 0))
         } else check(store.markLineRegistered(ownerId, lineId, movementId))
-        return line
+        return purchase
     }
 
     private suspend fun refundPurchase(ownerId: String, cardId: String, line: StatementImportLine, historical: Boolean): String? {
