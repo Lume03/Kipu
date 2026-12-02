@@ -50,7 +50,10 @@ data class StatementImportUiState(
     val showPremium: Boolean = false,
     val message: String? = null,
     val openImportId: String? = null,
+    val queue: StatementImportQueue? = null,
 )
+
+internal data class StatementPdf(val uri: Uri, val name: String?, val size: Long?)
 
 /** Source URI and password deliberately never enter saved state or navigation. */
 @HiltViewModel
@@ -67,6 +70,7 @@ class StatementImportViewModel @Inject constructor(
     val state: StateFlow<StatementImportUiState> = _state.asStateFlow()
     private var owner: String? = (session.localAccess.value as? LocalAccess.Available)?.userId
     private var source: Uri? = null
+    private val remainingPdfs = ArrayDeque<StatementPdf>()
     private var consent = false
     private var operation: Job? = null
 
@@ -77,6 +81,7 @@ class StatementImportViewModel @Inject constructor(
                 if (!hasAccess()) {
                     operation?.cancel()
                     source = null
+                    remainingPdfs.clear()
                     consent = false
                     _state.value = StatementImportUiState(message = "Desbloquea tu sesión para importar estados de cuenta.")
                 } else {
@@ -118,10 +123,82 @@ class StatementImportViewModel @Inject constructor(
         source = uri
         if (uri != null) {
             _state.update { it.copy(fileName = fileName, fileSize = fileSize, attemptsLeft = MAX_PASSWORD_ATTEMPTS,
-                lockedOut = false, wrongPassword = false, notice = null, scan = null) }
+                lockedOut = false, wrongPassword = false, notice = null, scan = null, queue = null) }
             read()
         }
     }
+
+    internal fun documentsPicked(files: List<StatementPdf>) {
+        if (files.size <= 1) {
+            val file = files.firstOrNull()
+            documentPicked(file?.uri, file?.name, file?.size)
+            return
+        }
+        pickerLaunched()
+        if (!hasAccess() || !consent || _state.value.busy) return
+        remainingPdfs.clear()
+        remainingPdfs.addAll(files)
+        _state.update { it.copy(queue = StatementImportQueue(files.size), scan = null, notice = null, lockedOut = false) }
+        nextPdf()
+        readQueue()
+    }
+
+    private fun nextPdf() {
+        val file = remainingPdfs.removeFirstOrNull()
+        source = file?.uri
+        _state.update { it.copy(fileName = file?.name, fileSize = file?.size, attemptsLeft = MAX_PASSWORD_ATTEMPTS,
+            showPassword = false, wrongPassword = false, password = "") }
+    }
+
+    private fun readQueue(secret: CharArray? = null) {
+        _state.update { it.copy(reading = true) }
+        work {
+            val user = requireNotNull(owner)
+            var password = secret
+            while (hasAccess()) {
+                val uri = source ?: break
+                val current = _state.value
+                val name = current.fileName ?: "PDF ${requireNotNull(current.queue).total - remainingPdfs.size}"
+                var needsPassword = false
+                var wrong = false
+                var queue = requireNotNull(current.queue).read(name, import = {
+                    importer(user, DocumentRef(uri.toString()), consent, password).also {
+                        wrong = it == StatementImportResult.WrongPassword
+                        needsPassword = wrong || it == StatementImportResult.PasswordRequired
+                    }
+                }, lookup = { id -> store.observe(user, id).first()?.statement })
+                password = null
+                if (!hasAccess()) return@work
+                val left = current.attemptsLeft - if (wrong) 1 else 0
+                if (needsPassword && left > 0) {
+                    _state.update { it.copy(queue = queue, showPassword = true, wrongPassword = wrong, attemptsLeft = left) }
+                    return@work
+                }
+                if (needsPassword) queue = queue.skip(name, "Contraseña incorrecta tras tres intentos")
+                _state.update { it.copy(queue = queue) }
+                nextPdf()
+            }
+            val queue = requireNotNull(_state.value.queue)
+            if (queue.issues.isEmpty()) _state.update { it.copy(openImportId = queue.current?.id) }
+        }
+        operation?.invokeOnCompletion { secret?.fill('\u0000') }
+    }
+
+    fun resumeQueue() {
+        if (!hasAccess() || _state.value.busy || source != null) return
+        _state.update { it.copy(openImportId = it.queue?.current?.id) }
+    }
+
+    fun advanceQueue(id: String, completed: Boolean, summary: StatementImportSummary?) {
+        if (!hasAccess()) return
+        _state.update {
+            val queue = it.queue?.takeIf { queue -> queue.current?.id == id } ?: return@update it
+            val advanced = queue.advance(completed, summary)
+            it.copy(queue = advanced, openImportId = advanced.current?.id)
+        }
+    }
+
+    fun dismissQueue() { _state.update { it.copy(queue = null) } }
     fun passwordChanged(value: String) {
         if (_state.value.showPassword && !_state.value.busy && hasAccess()) _state.update { it.copy(password = value) }
     }
@@ -129,9 +206,18 @@ class StatementImportViewModel @Inject constructor(
         if (!_state.value.showPassword || _state.value.busy || !hasAccess() || source == null) return
         val secret = _state.value.password.toCharArray()
         _state.update { it.copy(password = "", showPassword = false) }
-        read(secret)
+        if (_state.value.queue != null) readQueue(secret) else read(secret)
     }
     fun cancelPassword() {
+        if (_state.value.queue != null && source != null) {
+            _state.update {
+                val queue = requireNotNull(it.queue)
+                it.copy(queue = queue.skip(it.fileName ?: "PDF ${queue.total - remainingPdfs.size}", "Lectura cancelada"))
+            }
+            nextPdf()
+            readQueue()
+            return
+        }
         source = null
         _state.update { it.copy(password = "", showPassword = false, wrongPassword = false, lockedOut = false) }
     }

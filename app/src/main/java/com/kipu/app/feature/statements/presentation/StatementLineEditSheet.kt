@@ -111,7 +111,7 @@ internal fun StatementLineEditSheet(
     var amount by remember(line.id) { mutableStateOf(BigDecimal.valueOf(line.amountMinor, 2).toPlainString()) }
     var date by remember(line.id) { mutableStateOf(line.occurredDate.format(statementDateFormat)) }
     var category by remember(line.id) { mutableStateOf(line.categoryId) }
-    var sourceAccount by remember(line.id) { mutableStateOf(line.sourceAccountId) }
+    var sourceAccount by remember(line.id) { mutableStateOf(line.sourceAccountId ?: line.suggestedSourceAccountId) }
     var kind by remember(line.id) { mutableStateOf(line.kind) }
     var showCategory by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }

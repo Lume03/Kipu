@@ -60,7 +60,9 @@ import java.util.Locale
 private val Money = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
 
 /** 1,234.50 — grouped so the long statement totals stay readable. */
-internal fun statementPlainAmount(minor: Long): String = Money.format(BigDecimal.valueOf(minor, 2))
+internal fun statementPlainAmount(minor: Long): String = statementPlainAmount(BigDecimal.valueOf(minor, 2))
+
+internal fun statementPlainAmount(amount: BigDecimal): String = Money.format(amount)
 
 internal fun statementSymbol(currency: Currency) = if (currency == Currency.PEN) "S/ " else "US$ "
 

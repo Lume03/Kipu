@@ -57,6 +57,7 @@ data class StatementReviewUiState(
     val successCount: Int? = null,
     val discarded: Boolean = false,
     val showPremium: Boolean = false,
+    val summary: StatementImportSummary? = null,
 ) {
     val source: StatementSource get() = snapshot?.statement?.source ?: StatementSource.CREDIT_CARD
     val selectedCard: Card? get() = if (source == StatementSource.DEPOSIT_ACCOUNT) debitCards.find { it.id.value == snapshot?.statement?.cardId } else card
@@ -64,7 +65,10 @@ data class StatementReviewUiState(
     val selected: List<StatementImportLine> get() = snapshot?.lines.orEmpty().filter {
         it.selected && it.status == StatementImportLineStatus.PENDING
     }
-    val canConfirm: Boolean get() = !loading && !busy && selectedCard != null && selected.isNotEmpty() &&
+    val hasExplicitOmissions: Boolean get() = snapshot?.lines.orEmpty().any {
+        it.status == StatementImportLineStatus.PENDING && it.duplicateDecision == StatementDuplicateDecision.SKIP
+    }
+    val canConfirm: Boolean get() = !loading && !busy && selectedCard != null && (selected.isNotEmpty() || hasExplicitOmissions) &&
         snapshot?.statement?.status == StatementImportStatus.PENDING && successCount == null
 
     /** Abonos take income categories; every other movement, the expense ones. */
@@ -72,6 +76,7 @@ data class StatementReviewUiState(
 
     fun selectable(line: StatementImportLine): Boolean = line.status == StatementImportLineStatus.PENDING &&
         line.kind !in setOf(StatementLineKind.POINTS_REDEMPTION, StatementLineKind.INSTALLMENT_MONTHLY_CHARGE) &&
+        line.duplicateDecision != StatementDuplicateDecision.SKIP &&
         (selectedCard == null || selectedCard?.currency == line.currency || line.historical)
 }
 
@@ -105,7 +110,21 @@ class StatementReviewViewModel @Inject constructor(
                     val user = requireNotNull(owner)
                     launch {
                         try {
+                            // A preceding statement may have created the purchase or payment for this draft.
+                            val initial = store.observe(user, importId).first()
+                            if (initial?.statement?.status == StatementImportStatus.PENDING) {
+                                initial.lines.filter { line ->
+                                    line.status == StatementImportLineStatus.PENDING && line.duplicateDecision == null &&
+                                        line.matchedMovement?.ambiguous == false &&
+                                        (line.kind == StatementLineKind.CARD_PAYMENT || (line.installmentNumber ?: 1) > 1)
+                                }.forEach { store.setDuplicateDecision(user, it.id, StatementDuplicateDecision.LINK) }
+                            }
                             prepare(user, importId)
+                            if (initial?.statement?.status == StatementImportStatus.COMPLETED) {
+                                val summary = confirmer.summary(user, importId)
+                                if (hasAccess()) _state.update { it.copy(summary = summary,
+                                    successCount = initial.lines.count { line -> line.status == StatementImportLineStatus.REGISTERED }) }
+                            }
                             val rememberInputs = combine(
                                 merchantRepository.observeMerchantCatalog(),
                                 merchantRepository.observeMerchantAliasRules(UserId(user)),
@@ -209,6 +228,12 @@ class StatementReviewViewModel @Inject constructor(
         _state.update { it.copy(missingCategoryIds = emptySet(), failures = emptyMap()) }
     }
 
+    fun setDuplicateDecision(id: String, decision: StatementDuplicateDecision) = work { user ->
+        if (store.setDuplicateDecision(user, id, decision)) {
+            _state.update { it.copy(failures = it.failures - id, missingCategoryIds = it.missingCategoryIds - id) }
+        } else message("No pudimos guardar la decisión. Revisa la coincidencia e inténtalo otra vez.")
+    }
+
     fun editLine(id: String, edit: StatementImportLineEdit, onSaved: () -> Unit = {}) = work { user ->
         if (store.editLine(user, id, edit)) {
             _state.update { it.copy(missingCategoryIds = it.missingCategoryIds - id, failures = it.failures - id) }
@@ -264,7 +289,7 @@ class StatementReviewViewModel @Inject constructor(
         val current = _state.value
         if (current.snapshot?.statement?.cardId == null) { message(StatementLineFailureReason.CardRequired.message()); return@work }
         if (current.selectedCard == null) { message(StatementLineFailureReason.CardUnavailable.message()); return@work }
-        if (current.selected.isEmpty()) { message("Selecciona al menos un movimiento para registrar."); return@work }
+        if (current.selected.isEmpty() && !current.hasExplicitOmissions) { message("Selecciona al menos un movimiento para registrar."); return@work }
         val missing = prepare.missingCategoryLineIds(user, importId).toSet()
         if (missing.isNotEmpty()) {
             _state.update { it.copy(missingCategoryIds = missing, message = "Elige una categoría para los movimientos resaltados antes de registrar.") }
@@ -274,7 +299,7 @@ class StatementReviewViewModel @Inject constructor(
         val result = confirmer(user, importId)
         if (!hasAccess()) return@work
         _state.update { it.copy(failures = result.failed.associate { failure -> failure.lineId to failure.reason },
-            learningWarnings = result.learningWarnings, missingCategoryIds = emptySet(), successCount = if (result.completed) previous + result.registered else null,
+            learningWarnings = result.learningWarnings, summary = result.summary, missingCategoryIds = emptySet(), successCount = if (result.completed) previous + result.registered else null,
             showPremium = result.error == StatementLineFailureReason.PremiumRequired,
             message = result.error?.message() ?: if (result.failed.isNotEmpty())
                 "Registraste ${result.registered} movimientos. Revisa los que necesitan atención y vuelve a intentarlo."

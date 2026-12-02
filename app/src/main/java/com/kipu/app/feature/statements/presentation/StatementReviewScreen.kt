@@ -66,8 +66,12 @@ private val MONTHS = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ag
 private fun LocalDate.short() = "$dayOfMonth ${MONTHS[monthValue - 1]}"
 private fun LocalDate.long() = "${short()} $year"
 
-private fun StatementImportLine.needsReview(state: StatementReviewUiState) = possibleDuplicate || kind == StatementLineKind.UNKNOWN ||
-    (needsPurchaseCategory() && categoryId == null) || id in state.failures || id in state.missingCategoryIds
+private fun StatementImportLine.needsCategoryInReview() = needsPurchaseCategory() &&
+    duplicateDecision !in setOf(StatementDuplicateDecision.LINK, StatementDuplicateDecision.SKIP)
+
+private fun StatementImportLine.needsReview(state: StatementReviewUiState) =
+    (possibleDuplicate && duplicateDecision == null) || kind == StatementLineKind.UNKNOWN ||
+        (needsCategoryInReview() && categoryId == null) || id in state.failures || id in state.missingCategoryIds
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,6 +95,10 @@ fun StatementReviewScreen(
     onRememberAlias: (String, Boolean) -> Unit = { _, _ -> },
     onRememberCategory: (String, Boolean) -> Unit = { _, _ -> },
     merchantDiscovery: MerchantDiscoveryUi? = null,
+    queueProgress: String? = null,
+    nextStatementLabel: String = "Siguiente estado",
+    onNextStatement: (() -> Unit)? = null,
+    onDuplicateDecision: (String, StatementDuplicateDecision) -> Unit = { _, _ -> },
 ) {
     val palette = rememberCalmEmeraldColors()
     var filter by remember { mutableStateOf(StatementFilter.ALL) }
@@ -126,10 +134,27 @@ fun StatementReviewScreen(
         },
     ) { padding ->
         when {
-            state.successCount != null -> StatementSuccess(state, lines, onViewMovements, onBack)
+            state.successCount != null && state.summary != null -> StatementConfirmedSummary(
+                state, Modifier.padding(padding), queueProgress, onViewMovements, onNextStatement ?: onBack,
+                if (onNextStatement == null) "Listo" else nextStatementLabel,
+            )
+            state.successCount != null -> StatementSuccess(state, lines, onViewMovements, onNextStatement ?: onBack)
             state.loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             else -> LazyColumn(Modifier.fillMaxSize().padding(padding).testTag("statement_review_list"),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                queueProgress?.let { item { StatementToneChip(it, "teal") } }
+                if (lines.any { it.historical }) item {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        StatementToneChip("Histórico", "blue")
+                        Text("Estos movimientos son anteriores a tu tarjeta en Kipu: se guardan para tu historial y no cambian tu saldo",
+                            style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
+                    }
+                }
+                if (onNextStatement != null) item {
+                    TextButton(onClick = onNextStatement, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (statement?.status == StatementImportStatus.PENDING) "Dejar pendiente y continuar" else nextStatementLabel)
+                    }
+                }
                 state.message?.let { message -> item {
                     StatementNotice(message, onDismiss = onDismissMessage, failed = state.failures.isNotEmpty())
                     if (state.showPremium) TextButton(onClick = onPlans) { Text("Ver planes") }
@@ -161,7 +186,8 @@ fun StatementReviewScreen(
                     else if (visible.isEmpty()) item { Text("No hay movimientos en este filtro.", color = palette.secondaryMuted, modifier = Modifier.padding(8.dp)) }
                     visible.groupBy { it.occurredDate }.forEach { (day, rows) ->
                         item(key = "day-$day") { DayGroup(day, rows, state, editable, onSelect, onEdit = { editId = it },
-                            onAcceptSuggestion = onAcceptSuggestion, onRejectSuggestion = onRejectSuggestion) }
+                            onAcceptSuggestion = onAcceptSuggestion, onRejectSuggestion = onRejectSuggestion,
+                            onDuplicateDecision = onDuplicateDecision) }
                     }
                 }
             }
@@ -178,7 +204,7 @@ fun StatementReviewScreen(
             showNewAccountAction = false, onCardSelected = { cardPicker = false; onCard(it.id.value) })
     }
     // Abonos take income categories: offer the kinds the uncategorized lines need; the ViewModel applies each only where it fits.
-    val missingIncome = state.selected.filter { it.categoryId == null && it.needsPurchaseCategory() }.map { it.kind == StatementLineKind.ACCOUNT_CREDIT }.toSet()
+    val missingIncome = state.selected.filter { it.categoryId == null && it.needsCategoryInReview() }.map { it.kind == StatementLineKind.ACCOUNT_CREDIT }.toSet()
     if (categoryPicker && state.snapshot != null) StatementCategoryPicker(when {
         missingIncome == setOf(true) -> state.incomeCategories
         true in missingIncome -> (state.categories + state.incomeCategories).distinctBy { it.id }
@@ -415,7 +441,8 @@ private fun ToolsRow(state: StatementReviewUiState, editable: Boolean, onSelectA
 
 @Composable
 private fun DayGroup(day: LocalDate, rows: List<StatementImportLine>, state: StatementReviewUiState, editable: Boolean,
-    onSelect: (StatementImportLine, Boolean) -> Unit, onEdit: (String) -> Unit, onAcceptSuggestion: (String) -> Unit, onRejectSuggestion: (String) -> Unit) {
+    onSelect: (StatementImportLine, Boolean) -> Unit, onEdit: (String) -> Unit, onAcceptSuggestion: (String) -> Unit, onRejectSuggestion: (String) -> Unit,
+    onDuplicateDecision: (String, StatementDuplicateDecision) -> Unit) {
     val palette = rememberCalmEmeraldColors()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(day.long().uppercase(Locale.ROOT), Modifier.padding(start = 6.dp, top = 4.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold,
@@ -424,6 +451,11 @@ private fun DayGroup(day: LocalDate, rows: List<StatementImportLine>, state: Sta
             rows.forEachIndexed { index, line ->
                 StatementLineRow(line, state, editable, onSelect = { onSelect(line, it) }, onEdit = { onEdit(line.id) },
                     onAcceptSuggestion = { onAcceptSuggestion(line.id) }, onRejectSuggestion = { onRejectSuggestion(line.id) })
+                if (line.status == StatementImportLineStatus.PENDING &&
+                    (line.matchedMovement != null || line.duplicateDecision != null)) {
+                    StatementMatchActions(line, editable && state.selectedCard != null &&
+                        (state.selectedCard?.currency == line.currency || line.historical)) { onDuplicateDecision(line.id, it) }
+                }
                 if (index < rows.lastIndex) HorizontalDivider(color = palette.borderSubtle)
             }
         }
@@ -451,18 +483,22 @@ private fun StatementLineRow(line: StatementImportLine, state: StatementReviewUi
             if (line.status == StatementImportLineStatus.PENDING) line.pendingSuggestion(state.merchants)?.let { suggested ->
                 StatementMerchantSuggestion(line.id, suggested, enabled = editableLine, onAccept = onAcceptSuggestion, onReject = onRejectSuggestion)
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StatementKindChip(line.kind, line.installmentCount)
-                if (line.kind != StatementLineKind.POINTS_REDEMPTION) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val installment = line.installmentNumber
+                val count = line.installmentCount
+                if (installment != null && count != null) StatementToneChip("Cuota $installment/$count", "blue")
+                else StatementKindChip(line.kind, count)
+                if (line.kind != StatementLineKind.POINTS_REDEMPTION && line.needsCategoryInReview()) {
                     Text(category?.displayName ?: "Sin categoría", style = MaterialTheme.typography.bodySmall, maxLines = 1,
                         color = if (category == null) statementTone("warn").fg else palette.secondaryMuted, fontWeight = if (category == null) FontWeight.Bold else FontWeight.Normal)
                 }
             }
-            if (line.possibleDuplicate) StatementToneChip("Posible duplicado", "bad", Icons.Filled.WarningAmber)
+            if (line.historical) StatementToneChip("Histórico", "blue")
+            if (line.matchedMovement == null && line.possibleDuplicate) StatementToneChip("Posible duplicado", "bad", Icons.Filled.WarningAmber)
             if (line.maybeOwnTransfer()) Box(Modifier.testTag("statement_own_transfer_${line.id}")) { StatementToneChip("¿Transferencia propia?", "blue", Icons.Filled.SwapHoriz) }
             if (line.kind == StatementLineKind.POINTS_REDEMPTION) Text("Informativo: el canje de puntos no se registra.", style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
-            if (state.selectedCard != null && state.selectedCard?.currency != line.currency) Text("Moneda distinta a la tarjeta; no se puede seleccionar.", style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
-            if (line.kind == StatementLineKind.CARD_PAYMENT) Text("Cuenta origen: ${state.accounts.find { it.id.value == line.sourceAccountId }?.alias ?: "Elige una cuenta"}",
+            if (state.selectedCard != null && state.selectedCard?.currency != line.currency && !line.historical) Text("Moneda distinta a la tarjeta; no se puede seleccionar.", style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
+            if (line.kind == StatementLineKind.CARD_PAYMENT) Text("Cuenta origen: ${state.accounts.find { it.id.value == (line.sourceAccountId ?: line.suggestedSourceAccountId) }?.alias ?: "Elige una cuenta"}",
                 style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
             if (line.status == StatementImportLineStatus.REGISTERED) StatementToneChip("Registrado", "ok", Icons.Filled.Check)
             if (error != null) Text(error, color = statementTone("bad").fg, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
@@ -482,6 +518,53 @@ private fun StatementLineRow(line: StatementImportLine, state: StatementReviewUi
                     }
                 },
             )
+        }
+    }
+    val number = line.installmentNumber
+    val count = line.installmentCount
+    if (number != null && count != null) Column(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        line.installmentTeaBps?.let { tea ->
+            val rate = String.format(Locale.forLanguageTag("es-PE"), "%.2f", tea / 100.0)
+            Text("TEA $rate % · ${if (tea > 0 || (line.installmentInterestMinor ?: 0) > 0) "con interés" else "sin interés"}",
+                style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
+        }
+        if (number > 1 && number < count && line.duplicateDecision != StatementDuplicateDecision.LINK &&
+            (line.matchedMovement == null || line.duplicateDecision == StatementDuplicateDecision.IMPORT_ANYWAY)) {
+            Text("Cuotas 1–$number facturadas · ${count - number} pendientes", style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StatementMatchActions(line: StatementImportLine, enabled: Boolean,
+    onDecision: (StatementDuplicateDecision) -> Unit) {
+    val palette = rememberCalmEmeraldColors()
+    val match = line.matchedMovement
+    val masked = LocalBalanceMasked.current
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+        val matchText = if (match == null) {
+            "La coincidencia anterior ya no está disponible."
+        } else {
+            val label = if (match.ambiguous) "Varias coincidencias. Una de ellas" else "Ya registrado"
+            "$label · ${match.description} · ${match.occurredDate.short()} · ${statementAmount(match.currency, match.amountMinor, masked)}"
+        }
+        Text(matchText,
+            style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((decision, action) in listOf(
+                StatementDuplicateDecision.LINK to "Enlazar",
+                StatementDuplicateDecision.IMPORT_ANYWAY to "Importar igual",
+                StatementDuplicateDecision.SKIP to "Omitir",
+            )) {
+                if (decision == StatementDuplicateDecision.IMPORT_ANYWAY && line.historical && line.kind == StatementLineKind.CARD_PAYMENT) continue
+                FilterChip(selected = line.duplicateDecision == decision, onClick = { onDecision(decision) },
+                    label = { Text(action) }, enabled = enabled && (decision != StatementDuplicateDecision.LINK || match?.ambiguous == false),
+                    modifier = Modifier.heightIn(min = 48.dp))
+            }
         }
     }
 }
@@ -519,14 +602,15 @@ private fun ReviewBottomBar(state: StatementReviewUiState, onRegister: () -> Uni
                 colors = ButtonDefaults.buttonColors(containerColor = palette.primaryDeep, contentColor = palette.onPrimaryDeep),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("statement_confirm")) {
                 if (state.busy) CircularProgressIndicator(Modifier.size(20.dp), color = palette.onPrimaryDeep, strokeWidth = 2.dp)
-                else { Text("Registrar ${state.selected.size} movimientos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+                else { Text(if (state.selected.isEmpty() && state.hasExplicitOmissions) "Confirmar omisiones" else "Registrar ${state.selected.size} movimientos",
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             }
             when {
                 state.selectedCard == null -> Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Filled.WarningAmber, null, Modifier.size(14.dp), tint = statementTone("warn").fg)
                     Text(if (deposit) "Elige la tarjeta de débito para continuar" else "Elige la tarjeta para continuar", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = statementTone("warn").fg)
                 }
-                state.selected.isEmpty() -> Text("Marca al menos un movimiento para registrar.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
+                state.selected.isEmpty() && !state.hasExplicitOmissions -> Text("Marca al menos un movimiento para registrar.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
             }
         }
     }
@@ -537,7 +621,8 @@ private fun ReviewBottomBar(state: StatementReviewUiState, onRegister: () -> Uni
 private fun StatementConfirmSheet(state: StatementReviewUiState, onDismiss: () -> Unit, onCategorize: () -> Unit, onConfirm: () -> Unit) {
     val palette = rememberCalmEmeraldColors()
     val selected = state.selected
-    val missing = selected.count { it.categoryId == null && it.needsPurchaseCategory() }
+    val missing = selected.count { it.categoryId == null && it.needsCategoryInReview() }
+    val registerLabel = if (selected.isEmpty()) "Confirmar omisiones" else "Registrar ${selected.size} movimientos"
     val deposit = state.snapshot?.statement?.isDeposit == true
     val linkedAccount = (state.selectedCard as? DebitCard)?.let { card -> state.accounts.find { it.id == card.linkedAccountId } }
     val isMasked = LocalBalanceMasked.current
@@ -561,7 +646,7 @@ private fun StatementConfirmSheet(state: StatementReviewUiState, onDismiss: () -
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), modifier = Modifier.testTag("statement_confirm_sheet")) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Registrar ${selected.size} movimientos", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = palette.primaryText)
+                Text(registerLabel, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = palette.primaryText)
                 state.selectedCard?.let { card ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(palette.tealTint(.08f)).border(1.5.dp, palette.tealTint(.3f), RoundedCornerShape(16.dp)).padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -595,14 +680,17 @@ private fun StatementConfirmSheet(state: StatementReviewUiState, onDismiss: () -
                             color = if (missing > 0) statementTone("warn").fg else palette.secondaryMuted, fontWeight = if (missing > 0) FontWeight.Bold else FontWeight.Normal)
                     }
                 }
-                Text(if (deposit) "Se registrarán ${selected.size} movimientos en ${linkedAccount?.alias ?: "la cuenta vinculada"}: los cargos como gastos y los abonos como ingresos. Podrás editarlos después."
-                    else "Se suman a los movimientos de la tarjeta y actualizan tu deuda. Podrás editarlos después.", style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
+                Text(when {
+                    selected.isEmpty() -> "Los movimientos sin marcar se omitirán de esta importación."
+                    deposit -> "Se registrarán ${selected.size} movimientos en ${linkedAccount?.alias ?: "la cuenta vinculada"}: los cargos como gastos y los abonos como ingresos. Podrás editarlos después."
+                    else -> "Las líneas históricas se guardan para tu historial. Las compras y pagos nuevos desde el alta de la tarjeta pueden actualizar tus saldos."
+                }, style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
             }
             Spacer(Modifier.height(14.dp))
             Button(onClick = onConfirm, enabled = missing == 0, shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = palette.primaryDeep, contentColor = palette.onPrimaryDeep),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("statement_confirm_sheet_register")) {
-                Text(if (missing > 0) "Categoriza $missing para registrar" else "Registrar ${selected.size} movimientos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(if (missing > 0) "Categoriza $missing para registrar" else registerLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
             TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Seguir revisando", fontWeight = FontWeight.Bold, color = palette.secondaryMuted) }
         }
@@ -618,6 +706,47 @@ private fun StatementRegisteringOverlay() {
                 Text("Registrando movimientos…", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
                 Text("No cierres Kipu. Esto toma unos segundos.", color = Color.White.copy(alpha = .85f), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             }
+        }
+    }
+}
+
+@Composable
+private fun StatementConfirmedSummary(
+    state: StatementReviewUiState,
+    modifier: Modifier,
+    queueProgress: String?,
+    onViewMovements: () -> Unit,
+    onDone: () -> Unit,
+    doneLabel: String,
+) {
+    val summary = requireNotNull(state.summary)
+    val palette = rememberCalmEmeraldColors()
+    LazyColumn(modifier.fillMaxSize().testTag("statement_success"), contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                queueProgress?.let { StatementToneChip(it, "teal") }
+                Text("Estado de cuenta confirmado", style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold, color = palette.primaryText)
+            }
+        }
+        item {
+            Surface(color = palette.surfaceCard, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, palette.borderSubtle)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatementCounts(listOf(summary))
+                    if (state.snapshot?.statement?.isDeposit != true && (summary.bankTotals.isNotEmpty() || summary.kipuDebt.isNotEmpty())) {
+                        HorizontalDivider(color = palette.borderSubtle)
+                        StatementDebtComparison(summary)
+                    }
+                }
+            }
+        }
+        statementLearningWarningsText(state.learningWarnings, state.snapshot?.lines.orEmpty(), state.merchants)?.let { text ->
+            item { StatementNotice(text, Modifier.testTag("statement_learning_warnings"), tone = "warn") }
+        }
+        item {
+            Button(onClick = onDone, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(doneLabel) }
+            TextButton(onClick = onViewMovements, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Ver movimientos") }
         }
     }
 }
@@ -642,7 +771,7 @@ private fun StatementSuccess(state: StatementReviewUiState, lines: List<Statemen
                 StatementNotice(text, Modifier.testTag("statement_learning_warnings"), tone = "warn")
             }
             Spacer(Modifier.height(10.dp))
-            Text(if (state.snapshot?.statement?.isDeposit == true) "Ya están en tu cuenta como gastos e ingresos." else "Ya están en tu tarjeta y tu deuda refleja el estado de cuenta.", color = Color.White.copy(alpha = .9f), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+            Text(if (state.snapshot?.statement?.isDeposit == true) "Ya están en tu cuenta como gastos e ingresos." else "Puedes revisar los movimientos desde tu tarjeta.", color = Color.White.copy(alpha = .9f), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             if (registered.isNotEmpty()) Row(Modifier.padding(top = 26.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SuccessStat("$categorized", "con categoría", Modifier.weight(1f))
                 SuccessStat("${registered.size - categorized}", "sin categoría", Modifier.weight(1f))

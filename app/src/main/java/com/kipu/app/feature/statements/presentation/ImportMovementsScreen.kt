@@ -101,10 +101,15 @@ fun ImportMovementsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) viewModel.documentPicked(null) else scope.launch {
-            val details = withContext(Dispatchers.IO) { fileDetails(context, uri) }
-            viewModel.documentPicked(uri, details?.first, details?.second)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        scope.launch {
+            val files = withContext(Dispatchers.IO) {
+                uris.map { uri ->
+                    val details = fileDetails(context, uri)
+                    StatementPdf(uri, details?.first, details?.second)
+                }
+            }
+            viewModel.documentsPicked(files)
         }
     }
     LaunchedEffect(state.pickDocument) {
@@ -119,7 +124,7 @@ fun ImportMovementsScreen(
         onPick = viewModel::requestImport, onResume = viewModel::resumeImport, onAcceptConsent = viewModel::acceptConsent, onCancelConsent = viewModel::cancelConsent,
         onPassword = viewModel::passwordChanged, onSubmitPassword = viewModel::submitPassword, onCancelPassword = viewModel::cancelPassword,
         onDismissNotice = viewModel::dismissNotice, onDismissPremium = viewModel::dismissPremium,
-        onDismissMessage = viewModel::dismissMessage,
+        onDismissMessage = viewModel::dismissMessage, onResumeQueue = viewModel::resumeQueue, onDismissQueue = viewModel::dismissQueue,
         onScanFinished = {
             val id = state.openImportId
             viewModel.clearScan()
@@ -146,6 +151,8 @@ internal fun ImportMovementsContent(
     onDismissPremium: () -> Unit,
     onScanFinished: () -> Unit,
     onDismissMessage: () -> Unit,
+    onResumeQueue: () -> Unit = {},
+    onDismissQueue: () -> Unit = {},
 ) {
     val palette = rememberCalmEmeraldColors()
     val snackbar = remember { SnackbarHostState() }
@@ -162,6 +169,9 @@ internal fun ImportMovementsContent(
                 navigationIconContentColor = palette.primaryText))
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (!state.busy && !state.showPassword) state.queue?.let {
+                StatementQueuePanel(it, onResumeQueue, onDismissQueue)
+            }
             Text("Elige qué quieres traer a Kipu. Todo se lee en tu teléfono.", style = MaterialTheme.typography.bodyLarge, color = palette.secondaryMuted)
             ImportOption(onClick = onYape, icon = Icons.Filled.ReceiptLong, tile = "violet", title = "Comprobante de Yape", badge = "Gratis" to "teal",
                 body = "Comparte o sube una captura y Kipu la convierte en un movimiento.", modifier = Modifier.testTag("import_option_yape"))
@@ -188,14 +198,15 @@ internal fun ImportMovementsContent(
                         colors = ButtonDefaults.buttonColors(containerColor = palette.primaryDeep, contentColor = palette.onPrimaryDeep),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("statement_pick_pdf")) {
                         Icon(Icons.Filled.FileUpload, null, Modifier.size(20.dp)); Spacer(Modifier.width(9.dp))
-                        Text("Elegir un PDF", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text("Elegir PDF", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                     }
                 }
             }
-            if (state.pending.isNotEmpty()) {
+            val pending = state.pending.filterNot { draft -> state.queue?.statements?.drop(state.queue.position)?.any { it.id == draft.id } == true }
+            if (pending.isNotEmpty()) {
                 Text("PARA RETOMAR", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold, letterSpacing = .6.sp, color = palette.secondaryMuted,
                     modifier = Modifier.padding(start = 4.dp, bottom = 0.dp))
-                state.pending.forEach { statement -> PendingStatementCard(statement, enabled = !state.busy, onResume = { onResume(statement.id) }) }
+                pending.forEach { statement -> PendingStatementCard(statement, enabled = !state.busy, onResume = { onResume(statement.id) }) }
             }
             Spacer(Modifier.weight(1f, fill = false))
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
