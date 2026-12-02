@@ -52,11 +52,10 @@ class AutoRegisterCaptureCandidateTest {
         assertEquals(MovementType.EXPENSE, registered.single().type)
     }
 
-    @Test fun `medium low income ambiguous and inferred candidates stay pending`() = runTest {
+    @Test fun `medium low ambiguous inferred and uncategorized expense candidates stay pending`() = runTest {
         listOf(
             captureCandidate(owner).copy(confidence = CaptureConfidenceLevel.MEDIUM),
             captureCandidate(owner).copy(confidence = CaptureConfidenceLevel.LOW),
-            captureCandidate(owner).copy(direction = CaptureDirection.INCOME),
             captureCandidate(owner).copy(instrumentAmbiguous = true),
             captureCandidate(owner).copy(occurredAtInferred = true),
             captureCandidate(owner).copy(categoryId = null),
@@ -65,6 +64,11 @@ class AutoRegisterCaptureCandidateTest {
             assertEquals(CaptureCandidateStatus.PENDING, store.row(owner, candidate.id)!!.status)
         }
         assertTrue(registered.isEmpty())
+    }
+
+    @Test fun `HIGH wallet income registers automatically without a category`() = runTest {
+        val income = stored(captureCandidate(owner).copy(direction = CaptureDirection.INCOME, categoryId = null))
+        assertTrue(autoRegister(income) is AutoRegisterResult.Registered)
     }
 
     @Test fun `credit card is never registered automatically even when HIGH`() = runTest {

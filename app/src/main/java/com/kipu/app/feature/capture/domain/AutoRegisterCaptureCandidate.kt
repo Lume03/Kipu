@@ -6,7 +6,7 @@ import javax.inject.Inject
 sealed interface AutoRegisterResult {
     data class Registered(val transactionId: String) : AutoRegisterResult
 
-    /** Not HIGH debit/expense; stays PENDING for the inbox. */
+    /** Not HIGH debit/wallet; stays PENDING for the inbox. */
     data object NotEligible : AutoRegisterResult
 
     /** The gate denied right before saving (e.g. Premium expired); stays PENDING with AUTO_REGISTER_DENIED. */
@@ -17,7 +17,7 @@ sealed interface AutoRegisterResult {
 }
 
 /**
- * HU-47: registers a candidate without user action only when it is HIGH, an expense from a debit account or
+ * HU-47: registers a candidate without user action only when it is HIGH, from a debit account or
  * wallet, with a unique instrument and a reliable date. Credit cards are never automatic (RN-17).
  */
 class AutoRegisterCaptureCandidate @Inject constructor(
@@ -53,13 +53,14 @@ class AutoRegisterCaptureCandidate @Inject constructor(
         fun isEligible(candidate: CaptureCandidateRecord): Boolean =
             candidate.status == CaptureCandidateStatus.PENDING &&
                 candidate.confidence == CaptureConfidenceLevel.HIGH &&
-                candidate.direction == CaptureDirection.EXPENSE &&
+                candidate.direction != null &&
                 (candidate.instrumentKind == CaptureInstrumentKind.DEBIT_ACCOUNT ||
                     candidate.instrumentKind == CaptureInstrumentKind.WALLET) &&
                 !candidate.instrumentAmbiguous &&
                 !candidate.occurredAtInferred &&
                 candidate.accountId != null &&
-                candidate.categoryId != null &&
+                // An expense needs its category; an income (e.g. a Yape received) is valid without one.
+                (candidate.direction == CaptureDirection.INCOME || candidate.categoryId != null) &&
                 CaptureReason.POSSIBLE_DUPLICATE !in candidate.confidenceReasons
     }
 }

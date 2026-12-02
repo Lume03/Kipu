@@ -88,7 +88,7 @@ private class PeruNotificationParser : NotificationCaptureParser {
                 Regex("(?i)\\ben\\s+(.+?)(?=\\s+con\\b|\\s+el\\s+\\d{1,2}[/.-]|$)").find(raw)?.groupValues?.get(1)
             expense -> Regex("(?i)\\ba\\s+(.+?)(?=\\s+el\\s+\\d{1,2}[/.-]|$)").find(raw)?.groupValues?.get(1)
             else -> null
-        }?.trim()?.takeIf { it.isNotBlank() && !Regex("(?i)^(S/|PEN|USD|US\\$)").containsMatchIn(it) }
+        }?.trim()?.replace(Regex("(?i)^yape!\\s*"), "")?.takeIf { it.isNotBlank() && !Regex("(?i)^(S/|PEN|USD|US\\$)").containsMatchIn(it) }
         return ParsedCapture(
             amountMinor = money?.first, currency = money?.second, direction = direction,
             merchantSourceText = merchant, cardLast4 = last4, occurredAt = occurredAt,

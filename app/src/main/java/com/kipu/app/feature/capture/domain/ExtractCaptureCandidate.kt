@@ -56,10 +56,15 @@ class ExtractCaptureCandidate @Inject constructor(
             return CaptureExtractionResult.Ignored(CaptureSourceOutcome.IGNORED_UNPARSEABLE)
         }
         val instrument = instruments.resolve(ownerId, signal.provider, parsed)
+        // Wallet pushes (Yape, Plin) carry no date but are posted the moment the operation happens; for other
+        // sources the post time is only trusted when the notification is read as it arrives.
+        val walletPush = signal.provider == CaptureProvider.YAPE || signal.provider == CaptureProvider.PLIN
+        val dateReliable = parsed.occurredAtReliable || walletPush ||
+            now - signal.postTimeMillis in 0..LIVE_NOTIFICATION_WINDOW_MILLIS
         val reasons = mutableListOf<CaptureReason>()
         if (parsed.amountMinor == null) reasons += CaptureReason.AMOUNT_MISSING
         if (parsed.currency == null) reasons += CaptureReason.CURRENCY_MISSING
-        if (!parsed.occurredAtReliable) reasons += CaptureReason.DATE_INFERRED
+        if (!dateReliable) reasons += CaptureReason.DATE_INFERRED
         if (instrument.ambiguous) reasons += CaptureReason.INSTRUMENT_AMBIGUOUS
         if (instrument.accountId == null && instrument.cardId == null) reasons += CaptureReason.INSTRUMENT_UNRESOLVED
         if (instrument.kind == CaptureInstrumentKind.CREDIT_CARD) reasons += CaptureReason.CREDIT_CARD_REQUIRES_REVIEW
@@ -106,7 +111,7 @@ class ExtractCaptureCandidate @Inject constructor(
             operationReference = parsed.operationReference,
             provider = signal.provider, sourceEventFingerprint = fingerprint, status = CaptureCandidateStatus.PENDING,
             direction = parsed.direction, amountMinor = parsed.amountMinor, currency = parsed.currency,
-            occurredAt = parsed.occurredAt ?: signal.postTimeMillis, occurredAtInferred = !parsed.occurredAtReliable,
+            occurredAt = parsed.occurredAt ?: signal.postTimeMillis, occurredAtInferred = !dateReliable,
             merchantSourceText = parsed.merchantSourceText, merchantId = merchantId, categoryId = categoryId,
             cardLast4 = parsed.cardLast4, instrumentKind = instrument.kind, accountId = instrument.accountId,
             cardId = instrument.cardId, instrumentAmbiguous = instrument.ambiguous,
@@ -150,6 +155,9 @@ class ExtractCaptureCandidate @Inject constructor(
     }
 
     companion object {
+        /** A push read within this window of being posted was captured live, not replayed from the shade. */
+        const val LIVE_NOTIFICATION_WINDOW_MILLIS = 10 * 60_000L
+
         const val EVIDENCE_RETENTION_MILLIS = 7L * 24 * 60 * 60 * 1000
         fun maskEvidence(text: String): String = text
             .replace(Regex("\\d(?:[ -]?\\d){4,}"), "••••")

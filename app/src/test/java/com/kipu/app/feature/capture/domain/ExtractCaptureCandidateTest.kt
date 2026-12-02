@@ -97,8 +97,26 @@ class ExtractCaptureCandidateTest {
         assertTrue(CaptureReason.INSTRUMENT_AMBIGUOUS in result.candidate.confidenceReasons)
     }
 
-    @Test fun `post time is explicitly inferred and evidence is masked and expires after seven days`() = runTest {
-        val source = signal("Yapeaste S/ 25.50 a Juan P. referencia 1234 5678 9012 3456 " + "x".repeat(400))
+    @Test fun `live notification time is reliable without a date in the text`() = runTest {
+        val candidate = (pipeline()(owner, signal("Juan P. te yapeó S/ 25.50")) as CaptureExtractionResult.Created).candidate
+        assertEquals(now - 1000, candidate.occurredAt)
+        assertFalse(candidate.occurredAtInferred)
+        assertFalse(CaptureReason.DATE_INFERRED in candidate.confidenceReasons)
+    }
+
+    @Test fun `Yape post time is reliable even when read late`() = runTest {
+        val source = CaptureSignal(CaptureProvider.YAPE, CaptureSourceCatalog.DEBUG_SHELL, "key",
+            now - 3 * 60 * 60_000L, "Yape", "Yape! Jorge Alonso te envió un pago por S/ 0.30")
+        val candidate = (pipeline()(owner, source) as CaptureExtractionResult.Created).candidate
+        assertEquals(30L, candidate.amountMinor)
+        assertEquals("Jorge Alonso", candidate.merchantSourceText)
+        assertFalse(candidate.occurredAtInferred)
+    }
+
+    @Test fun `stale bank post time is explicitly inferred and evidence is masked and expires after seven days`() = runTest {
+        val text = "Yapeaste S/ 25.50 a Juan P. referencia 1234 5678 9012 3456 " + "x".repeat(400)
+        val source = CaptureSignal(CaptureProvider.BCP, CaptureSourceCatalog.DEBUG_SHELL, "key",
+            now - ExtractCaptureCandidate.LIVE_NOTIFICATION_WINDOW_MILLIS - 1, "BCP", text)
         val candidate = (pipeline()(owner, source) as CaptureExtractionResult.Created).candidate
         assertEquals(source.postTimeMillis, candidate.occurredAt)
         assertTrue(candidate.occurredAtInferred)
@@ -132,8 +150,7 @@ class ExtractCaptureCandidateTest {
         assertEquals(CaptureInstrumentKind.CREDIT_CARD, candidate.instrumentKind)
         assertEquals(CreditMode.DIRECT, candidate.creditMode)
         assertEquals(source.postTimeMillis, candidate.occurredAt)
-        assertTrue(candidate.occurredAtInferred)
-        assertTrue(CaptureReason.DATE_INFERRED in candidate.confidenceReasons)
+        assertFalse(candidate.occurredAtInferred)
         assertTrue(CaptureReason.CREDIT_CARD_REQUIRES_REVIEW in candidate.confidenceReasons)
         val confirm = mockk<ConfirmCaptureCandidate>(relaxed = true)
         val autoRegister = AutoRegisterCaptureCandidate(candidates, confirm, Clock.fixed(Instant.ofEpochMilli(now), ZoneOffset.UTC))

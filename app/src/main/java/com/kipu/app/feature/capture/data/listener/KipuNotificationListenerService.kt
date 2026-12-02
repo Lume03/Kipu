@@ -12,10 +12,12 @@ import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,11 +31,38 @@ class KipuNotificationListenerService : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val serial = Mutex()
 
+    private var catchUp: Job? = null
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         sbn ?: return
+        val ownerId = gate.currentOwnerId() ?: return
+        capture(sbn, ownerId)
+    }
+
+    /**
+     * While the session is locked or not yet restored (e.g. after Android restarts Kipu) posts are dropped.
+     * Each time an owner becomes available, the supported notifications still in the shade are read once;
+     * the source fingerprint (key + post time) keeps already captured ones from repeating.
+     */
+    override fun onListenerConnected() {
+        catchUp?.cancel()
+        catchUp = scope.launch {
+            gate.observeOwnerId().filterNotNull().collect { ownerId ->
+                val since = System.currentTimeMillis() - CATCH_UP_WINDOW_MILLIS
+                val active = runCatching { activeNotifications }.getOrNull().orEmpty()
+                active.filter { it.postTime >= since }.sortedBy { it.postTime }.forEach { capture(it, ownerId) }
+            }
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        catchUp?.cancel()
+        catchUp = null
+    }
+
+    private fun capture(sbn: StatusBarNotification, ownerId: String) {
         val sourcePackage = sbn.packageName
         if (sourcePackage == packageName || !catalog.supportsPackage(sourcePackage)) return
-        val ownerId = gate.currentOwnerId() ?: return
         scope.launch {
             repeat(3) { attempt ->
                 try {
@@ -64,9 +93,12 @@ class KipuNotificationListenerService : NotificationListenerService() {
         }
     }
 
-    // No onListenerConnected history scan: only callbacks posted after authorization are processed.
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val CATCH_UP_WINDOW_MILLIS = 24 * 60 * 60_000L
     }
 }
