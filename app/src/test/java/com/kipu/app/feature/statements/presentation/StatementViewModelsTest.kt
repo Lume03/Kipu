@@ -69,6 +69,133 @@ class StatementViewModelsTest {
     private fun reviewVm() = StatementReviewViewModel(SavedStateHandle(mapOf("importId" to "import")),
         store, prepare, confirm, instruments, categories, session, merchantRepository)
 
+    private fun queueFiles(vararg passwords: String?, secrets: MutableList<CharArray> = mutableListOf()) =
+        passwords.mapIndexed { index, expected ->
+            val name = "estado-${index + 1}.pdf"
+            val pdfUri = mockk<Uri>(name = name)
+            val document = DocumentRef(pdfUri.toString())
+            val draft = requireNotNull(snapshot.value).let {
+                it.copy(statement = it.statement.copy(id = name))
+            }
+            every { store.observe(TEST_OWNER, name) } returns flowOf(draft)
+            coEvery { importer(TEST_OWNER, document, true, any()) } answers {
+                val secret = arg<CharArray?>(3)
+                val supplied = secret?.concatToString()
+                if (secret != null) {
+                    secrets += secret
+                    secret.fill('\u0000')
+                }
+                when {
+                    supplied == expected -> StatementImportResult.Imported(name)
+                    supplied == null -> StatementImportResult.PasswordRequired
+                    else -> StatementImportResult.WrongPassword
+                }
+            }
+            StatementPdf(pdfUri, name, null)
+        }
+
+    private fun TestScope.startQueue(files: List<StatementPdf>): StatementImportViewModel {
+        val vm = flowVm()
+        advanceUntilIdle()
+        vm.requestImport()
+        advanceUntilIdle()
+        vm.acceptConsent()
+        vm.documentsPicked(files)
+        advanceUntilIdle()
+        return vm
+    }
+
+    private fun TestScope.submit(vm: StatementImportViewModel, password: String) {
+        vm.passwordChanged(password)
+        vm.submitPassword()
+        assertEquals("", vm.state.value.password)
+        advanceUntilIdle()
+    }
+
+    @Test fun `queue detects all protected PDFs and reuses the password even when the reader erases each copy`() = runTest {
+        val secrets = mutableListOf<CharArray>()
+        val files = queueFiles("comun", null, "comun", secrets = secrets)
+        val vm = startQueue(files)
+        assertEquals(listOf(files[0].name, files[2].name), vm.state.value.passwordFiles)
+        assertEquals(files[1].name, vm.state.value.queue?.statements?.single()?.id)
+        assertNull(vm.state.value.openImportId)
+
+        submit(vm, "comun")
+        assertFalse(vm.state.value.showPassword)
+        assertEquals(files.map { it.name }.toSet(), vm.state.value.queue?.statements?.map { it.id }?.toSet())
+        assertNotNull(vm.state.value.openImportId)
+        assertEquals(2, secrets.size)
+        assertNotSame(secrets[0], secrets[1])
+        assertTrue(secrets.all { secret -> secret.all { it == '\u0000' } })
+    }
+
+    @Test fun `partial group unlock enters individual flow with the remaining file and result`() = runTest {
+        val files = queueFiles("comun", "otra")
+        val vm = startQueue(files)
+        submit(vm, "comun")
+
+        val partial = vm.state.value
+        assertEquals("1 de 2 desbloqueados", partial.passwordBatchResult)
+        assertEquals(files[0].name, partial.queue?.statements?.single()?.id)
+        assertEquals(files[1].name, partial.fileName)
+        assertEquals(2, partial.attemptsLeft)
+        assertTrue(partial.wrongPassword)
+        assertTrue(partial.showPassword)
+        assertTrue(partial.passwordFiles.isEmpty())
+
+        submit(vm, "otra")
+        assertFalse(vm.state.value.showPassword)
+        assertEquals(2, vm.state.value.queue?.statements?.size)
+    }
+
+    @Test fun `a failed batch counts against each PDF and each is removed after its own third attempt`() = runTest {
+        val files = queueFiles("primera", "segunda")
+        val vm = startQueue(files)
+        submit(vm, "incorrecta")
+        assertEquals("0 de 2 desbloqueados", vm.state.value.passwordBatchResult)
+        assertEquals(2, vm.state.value.attemptsLeft)
+        assertEquals(files[0].name, vm.state.value.fileName)
+
+        submit(vm, "incorrecta")
+        assertEquals(1, vm.state.value.attemptsLeft)
+        submit(vm, "incorrecta")
+        assertEquals(files[1].name, vm.state.value.fileName)
+        assertEquals(2, vm.state.value.attemptsLeft)
+        assertEquals("${files[0].name} · Contraseña incorrecta tras tres intentos", vm.state.value.queue?.issues?.single())
+
+        submit(vm, "incorrecta")
+        submit(vm, "incorrecta")
+        assertFalse(vm.state.value.showPassword)
+        assertEquals(2, vm.state.value.queue?.issues?.size)
+        assertNull(vm.state.value.openImportId)
+        coVerify(exactly = 8) { importer(TEST_OWNER, any(), true, any()) }
+    }
+
+    @Test fun `choosing an individual PDF affects only its attempts`() = runTest {
+        val files = queueFiles("primera", "segunda")
+        val vm = startQueue(files)
+        vm.passwordChanged("descartar al cambiar")
+        vm.choosePasswordFile(1)
+        assertEquals(files[1].name, vm.state.value.fileName)
+        assertEquals("", vm.state.value.password)
+        assertTrue(vm.state.value.passwordFiles.isEmpty())
+        submit(vm, "incorrecta")
+        assertEquals(2, vm.state.value.attemptsLeft)
+        submit(vm, "segunda")
+        assertEquals(files[0].name, vm.state.value.fileName)
+        assertEquals(3, vm.state.value.attemptsLeft)
+        assertFalse(vm.state.value.wrongPassword)
+    }
+
+    @Test fun `a selection with only one protected PDF uses the individual prompt`() = runTest {
+        val files = queueFiles("secreta", null)
+        val vm = startQueue(files)
+        assertEquals(files[0].name, vm.state.value.fileName)
+        assertTrue(vm.state.value.showPassword)
+        assertTrue(vm.state.value.passwordFiles.isEmpty())
+        assertEquals(3, vm.state.value.attemptsLeft)
+    }
+
     @Test fun `review exposes checked remembered choices only for premium and eligible changed category`() = runTest {
         val merchant = MerchantCatalogEntry(MerchantId("tambo"), "Tambo", "tambo")
         val cat = Category(CategoryId("food"), null, null, CategoryOrigin.SYSTEM, true)

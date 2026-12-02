@@ -51,6 +51,8 @@ data class StatementImportUiState(
     val message: String? = null,
     val openImportId: String? = null,
     val queue: StatementImportQueue? = null,
+    val passwordFiles: List<String> = emptyList(),
+    val passwordBatchResult: String? = null,
 )
 
 internal data class StatementPdf(val uri: Uri, val name: String?, val size: Long?)
@@ -71,7 +73,12 @@ class StatementImportViewModel @Inject constructor(
     val state: StateFlow<StatementImportUiState> = _state.asStateFlow()
     private var owner: String? = (session.localAccess.value as? LocalAccess.Available)?.userId
     private var source: Uri? = null
-    private val remainingPdfs = ArrayDeque<StatementPdf>()
+    private data class LockedPdf(
+        val file: StatementPdf,
+        val name: String,
+        val attemptsLeft: Int = MAX_PASSWORD_ATTEMPTS,
+    )
+    private var lockedPdfs = emptyList<LockedPdf>()
     private var consent = false
     private var operation: Job? = null
 
@@ -82,7 +89,7 @@ class StatementImportViewModel @Inject constructor(
                 if (!hasAccess()) {
                     operation?.cancel()
                     source = null
-                    remainingPdfs.clear()
+                    lockedPdfs = emptyList()
                     consent = false
                     _state.value = StatementImportUiState(message = "Desbloquea tu sesión para importar estados de cuenta.")
                 } else {
@@ -121,10 +128,12 @@ class StatementImportViewModel @Inject constructor(
     fun documentPicked(uri: Uri?, fileName: String? = null, fileSize: Long? = null) {
         pickerLaunched()
         if (!hasAccess() || !consent || _state.value.busy) return
-        source = uri
         if (uri != null) {
+            source = uri
+            lockedPdfs = emptyList()
             _state.update { it.copy(fileName = fileName, fileSize = fileSize, attemptsLeft = MAX_PASSWORD_ATTEMPTS,
-                lockedOut = false, wrongPassword = false, notice = null, scan = null, queue = null) }
+                lockedOut = false, wrongPassword = false, notice = null, scan = null, queue = null,
+                passwordFiles = emptyList(), passwordBatchResult = null, password = "", showPassword = false) }
             read()
         }
     }
@@ -137,56 +146,77 @@ class StatementImportViewModel @Inject constructor(
         }
         pickerLaunched()
         if (!hasAccess() || !consent || _state.value.busy) return
-        remainingPdfs.clear()
-        remainingPdfs.addAll(files)
-        _state.update { it.copy(queue = StatementImportQueue(files.size), scan = null, notice = null, lockedOut = false) }
-        nextPdf()
-        readQueue()
+        source = null
+        lockedPdfs = emptyList()
+        _state.update { it.copy(queue = StatementImportQueue(files.size), scan = null, notice = null, lockedOut = false,
+            openImportId = null, showPassword = false, password = "", passwordBatchResult = null, passwordFiles = emptyList()) }
+        readQueue(files.mapIndexed { index, file -> LockedPdf(file, file.name ?: "PDF ${index + 1}") })
     }
 
-    private fun nextPdf() {
-        val file = remainingPdfs.removeFirstOrNull()
-        source = file?.uri
-        _state.update { it.copy(fileName = file?.name, fileSize = file?.size, attemptsLeft = MAX_PASSWORD_ATTEMPTS,
-            showPassword = false, wrongPassword = false, password = "") }
+    private fun showQueuePassword(queue: StatementImportQueue, collective: Boolean, batchResult: String?) {
+        val first = lockedPdfs.firstOrNull()
+        val names = if (collective && lockedPdfs.size > 1) lockedPdfs.map { it.name } else emptyList()
+        _state.update {
+            it.copy(queue = queue, showPassword = first != null, passwordFiles = names, password = "",
+                fileName = first?.name, fileSize = first?.file?.size,
+                attemptsLeft = first?.attemptsLeft ?: MAX_PASSWORD_ATTEMPTS,
+                wrongPassword = first != null && first.attemptsLeft < MAX_PASSWORD_ATTEMPTS,
+                passwordBatchResult = batchResult.takeIf { first != null },
+                message = batchResult.takeIf { first == null },
+                openImportId = queue.current?.id.takeIf { first == null && queue.issues.isEmpty() })
+        }
     }
 
-    private fun readQueue(secret: CharArray? = null) {
-        _state.update { it.copy(reading = true) }
-        work {
+    private fun readQueue(files: List<LockedPdf>, secret: CharArray? = null) {
+        val job = work {
+            _state.update { it.copy(reading = true) }
             val user = requireNotNull(owner)
-            var password = secret
-            while (hasAccess()) {
-                val uri = source ?: break
-                val current = _state.value
-                val name = current.fileName ?: "PDF ${requireNotNull(current.queue).total - remainingPdfs.size}"
-                var needsPassword = false
-                var wrong = false
-                var queue = requireNotNull(current.queue).read(name, import = {
-                    importer(user, DocumentRef(uri.toString()), consent, password).also {
-                        wrong = it == StatementImportResult.WrongPassword
-                        needsPassword = wrong || it == StatementImportResult.PasswordRequired
+            var queue = requireNotNull(_state.value.queue)
+            val stillLocked = mutableListOf<LockedPdf>()
+            var unlocked = 0
+            for (pdf in files) {
+                if (!hasAccess()) return@work
+                var result: StatementImportResult? = null
+                queue = queue.read(pdf.name, import = {
+                    // Both the importer and the PDF reader erase the buffer they receive.
+                    val attempt = secret?.copyOf()
+                    try {
+                        importer(user, DocumentRef(pdf.file.uri.toString()), consent, attempt).also { result = it }
+                    } finally {
+                        attempt?.fill('\u0000')
                     }
                 }, lookup = { id -> store.observe(user, id).first()?.statement })
-                password = null
-                if (!hasAccess()) return@work
-                val left = current.attemptsLeft - if (wrong) 1 else 0
-                if (needsPassword && left > 0) {
-                    _state.update { it.copy(queue = queue, showPassword = true, wrongPassword = wrong, attemptsLeft = left) }
-                    return@work
+                when (result) {
+                    StatementImportResult.PasswordRequired, StatementImportResult.WrongPassword -> {
+                        val left = pdf.attemptsLeft - if (secret != null) 1 else 0
+                        if (left > 0) stillLocked += pdf.copy(attemptsLeft = left)
+                        else queue = queue.skip(pdf.name, "Contraseña incorrecta tras tres intentos")
+                    }
+                    is StatementImportResult.Imported, is StatementImportResult.AlreadyImported,
+                    StatementImportResult.Unsupported, StatementImportResult.NoExtractableText -> unlocked++
+                    else -> Unit
                 }
-                if (needsPassword) queue = queue.skip(name, "Contraseña incorrecta tras tres intentos")
-                _state.update { it.copy(queue = queue) }
-                nextPdf()
             }
-            val queue = requireNotNull(_state.value.queue)
-            if (queue.issues.isEmpty()) _state.update { it.copy(openImportId = queue.current?.id) }
+            if (!hasAccess()) return@work
+            lockedPdfs = stillLocked + lockedPdfs.drop(files.size)
+            val result = if (secret != null && files.size > 1 && unlocked < files.size)
+                "$unlocked de ${files.size} desbloqueados" else _state.value.passwordBatchResult
+            showQueuePassword(queue, collective = secret == null, batchResult = result)
         }
-        operation?.invokeOnCompletion { secret?.fill('\u0000') }
+        if (job == null) secret?.fill('\u0000')
+        else job.invokeOnCompletion { secret?.fill('\u0000') }
+    }
+
+    internal fun choosePasswordFile(index: Int) {
+        val state = _state.value
+        if (!hasAccess() || state.busy || !state.showPassword || state.passwordFiles.isEmpty()) return
+        val selected = lockedPdfs.getOrNull(index) ?: return
+        lockedPdfs = listOf(selected) + lockedPdfs.filterIndexed { position, _ -> position != index }
+        showQueuePassword(requireNotNull(state.queue), collective = false, batchResult = state.passwordBatchResult)
     }
 
     fun resumeQueue() {
-        if (!hasAccess() || _state.value.busy || source != null) return
+        if (!hasAccess() || _state.value.busy || source != null || lockedPdfs.isNotEmpty()) return
         _state.update { it.copy(openImportId = it.queue?.current?.id) }
     }
 
@@ -211,24 +241,30 @@ class StatementImportViewModel @Inject constructor(
         }
     }
 
-    fun dismissQueue() { _state.update { it.copy(queue = null) } }
+    fun dismissQueue() {
+        if (!_state.value.busy && lockedPdfs.isEmpty()) _state.update { it.copy(queue = null) }
+    }
     fun passwordChanged(value: String) {
         if (_state.value.showPassword && !_state.value.busy && hasAccess()) _state.update { it.copy(password = value) }
     }
     fun submitPassword() {
-        if (!_state.value.showPassword || _state.value.busy || !hasAccess() || source == null) return
-        val secret = _state.value.password.toCharArray()
+        val state = _state.value
+        if (!state.showPassword || state.busy || !hasAccess() || state.password.isEmpty()) return
+        val secret = state.password.toCharArray()
         _state.update { it.copy(password = "", showPassword = false) }
-        if (_state.value.queue != null) readQueue(secret) else read(secret)
+        if (state.queue != null) {
+            val files = if (state.passwordFiles.isNotEmpty()) lockedPdfs else lockedPdfs.take(1)
+            readQueue(files, secret)
+        } else read(secret)
     }
     fun cancelPassword() {
-        if (_state.value.queue != null && source != null) {
-            _state.update {
-                val queue = requireNotNull(it.queue)
-                it.copy(queue = queue.skip(it.fileName ?: "PDF ${queue.total - remainingPdfs.size}", "Lectura cancelada"))
-            }
-            nextPdf()
-            readQueue()
+        val state = _state.value
+        if (!state.showPassword || state.busy || !hasAccess()) return
+        if (state.queue != null) {
+            val cancelled = if (state.passwordFiles.isNotEmpty()) lockedPdfs else lockedPdfs.take(1)
+            lockedPdfs = lockedPdfs.drop(cancelled.size)
+            val queue = cancelled.fold(state.queue) { queue, pdf -> queue.skip(pdf.name, "Lectura cancelada") }
+            showQueuePassword(queue, collective = false, batchResult = state.passwordBatchResult)
             return
         }
         source = null
@@ -312,17 +348,20 @@ class StatementImportViewModel @Inject constructor(
         catch (_: Exception) { null }
     }
 
-    private fun work(block: suspend () -> Unit) {
-        if (!hasAccess() || _state.value.busy) return
+    private fun work(block: suspend () -> Unit): Job? {
+        if (!hasAccess() || _state.value.busy) return null
         _state.update { it.copy(busy = true, message = null) }
         operation = viewModelScope.launch {
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
                 source = null
+                lockedPdfs = emptyList()
                 if (hasAccess()) _state.update { it.copy(password = "", showPassword = false,
+                    passwordFiles = emptyList(), passwordBatchResult = null,
                     message = "No pudimos completar la lectura. Vuelve a elegir el PDF.") }
             } finally { if (hasAccess()) _state.update { it.copy(busy = false, reading = false) } }
         }
+        return operation
     }
 }

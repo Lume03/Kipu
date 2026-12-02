@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
@@ -68,6 +70,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -123,6 +127,7 @@ fun ImportMovementsScreen(
     ImportMovementsContent(state, onBack, onYape, onPlans,
         onPick = viewModel::requestImport, onResume = viewModel::resumeImport, onAcceptConsent = viewModel::acceptConsent, onCancelConsent = viewModel::cancelConsent,
         onPassword = viewModel::passwordChanged, onSubmitPassword = viewModel::submitPassword, onCancelPassword = viewModel::cancelPassword,
+        onChoosePasswordFile = viewModel::choosePasswordFile,
         onDismissNotice = viewModel::dismissNotice, onDismissPremium = viewModel::dismissPremium,
         onDismissMessage = viewModel::dismissMessage, onResumeQueue = viewModel::resumeQueue, onDismissQueue = viewModel::dismissQueue, onAdjustQueue = viewModel::adjustQueueOpeningDebt,
         onScanFinished = {
@@ -154,6 +159,7 @@ internal fun ImportMovementsContent(
     onResumeQueue: () -> Unit = {},
     onDismissQueue: () -> Unit = {},
     onAdjustQueue: () -> Unit = {},
+    onChoosePasswordFile: (Int) -> Unit = {},
 ) {
     val palette = rememberCalmEmeraldColors()
     val snackbar = remember { SnackbarHostState() }
@@ -219,7 +225,7 @@ internal fun ImportMovementsContent(
     }
 
     if (state.showConsent) StatementConsentSheet(onAccept = onAcceptConsent, onCancel = onCancelConsent)
-    if (state.showPassword) StatementPasswordDialog(state, onPassword, onSubmitPassword, onCancelPassword)
+    if (state.showPassword) StatementPasswordDialog(state, onPassword, onSubmitPassword, onCancelPassword, onChoosePasswordFile)
     if (state.lockedOut) StatementAnswerSheet(Icons.Filled.Lock, "bad", "Demasiados intentos",
         "Por seguridad cerramos el archivo. Vuelve a elegirlo e inténtalo con calma.", "Elegir el PDF otra vez",
         onPrimary = { onDismissNotice(); onPick() }, onDismiss = onDismissNotice, tag = "statement_locked",
@@ -301,23 +307,37 @@ private fun StatementConsentSheet(onAccept: () -> Unit, onCancel: () -> Unit) {
         "Entendido, elegir PDF", onPrimary = onAccept, onDismiss = onCancel, tag = "statement_consent")
 }
 
-/** Password prompt: names the file, counts attempts and never keeps the secret anywhere but the field. */
 @Composable
-private fun StatementPasswordDialog(state: StatementImportUiState, onPassword: (String) -> Unit, onSubmit: () -> Unit, onCancel: () -> Unit) {
+private fun StatementPasswordDialog(
+    state: StatementImportUiState,
+    onPassword: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onCancel: () -> Unit,
+    onChooseFile: (Int) -> Unit,
+) {
     val palette = rememberCalmEmeraldColors()
-    var visible by remember { mutableStateOf(false) }
+    val count = state.passwordFiles.size
+    val collective = count > 1
+    var visible by remember(collective, state.fileName) { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(shape = RoundedCornerShape(28.dp), color = palette.surfaceCard, shadowElevation = 20.dp,
             modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth().testTag("statement_password_dialog")) {
-            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(Modifier.size(48.dp).clip(RoundedCornerShape(15.dp)).background(palette.tealTint()), contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.Lock, null, Modifier.size(24.dp), tint = palette.primaryDeep)
                     }
-                    Text("Este PDF tiene contraseña", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = palette.primaryText)
+                    Text(if (collective) "$count PDFs necesitan contraseña" else "Este PDF tiene contraseña",
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = palette.primaryText)
                 }
-                Text("Escríbela para abrirlo en este teléfono. No la guardamos.", style = MaterialTheme.typography.bodyMedium, color = palette.secondaryMuted)
-                StatementFileChip(state.fileName, state.fileSize)
+                Text(if (collective) "Si comparten contraseña, escríbela una vez. No la guardamos."
+                    else "Escríbela para abrirlo en este teléfono. No la guardamos.",
+                    style = MaterialTheme.typography.bodyMedium, color = palette.secondaryMuted)
+                state.passwordBatchResult?.let {
+                    Text(it, style = MaterialTheme.typography.labelLarge, color = palette.primaryText)
+                }
+                if (!collective) StatementFileChip(state.fileName, state.fileSize)
                 OutlinedTextField(value = state.password, onValueChange = onPassword, singleLine = true, label = { Text("Contraseña") },
                     modifier = Modifier.fillMaxWidth().testTag("statement_password"), shape = RoundedCornerShape(16.dp),
                     leadingIcon = { Icon(Icons.Filled.Lock, null, Modifier.size(20.dp)) },
@@ -334,11 +354,41 @@ private fun StatementPasswordDialog(state: StatementImportUiState, onPassword: (
                     trailingIcon = { IconButton(onClick = { visible = !visible }) {
                         Icon(if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, if (visible) "Ocultar contraseña" else "Mostrar contraseña")
                     } })
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancelar", fontWeight = FontWeight.Bold, color = palette.secondaryMuted) }
-                    Button(onClick = onSubmit, enabled = state.password.isNotEmpty(), shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryDeep, contentColor = palette.onPrimaryDeep),
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("statement_password_open")) { Text("Abrir", fontWeight = FontWeight.Bold) }
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                    if (collective) {
+                        Button(onClick = onSubmit, enabled = state.password.isNotEmpty(), shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryDeep, contentColor = palette.onPrimaryDeep),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("statement_password_open")) {
+                            Text("Desbloquear todos", fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.semantics {
+                            stateDescription = if (expanded) "Expandido" else "Contraído"
+                        }) {
+                            Text(if (expanded) "Ocultar archivos" else "Ver los $count archivos")
+                            Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null)
+                        }
+                        if (expanded) Column(Modifier.fillMaxWidth()) {
+                            Text("Elige un archivo para escribir su contraseña.", style = MaterialTheme.typography.bodyMedium,
+                                color = palette.secondaryMuted)
+                            state.passwordFiles.forEachIndexed { index, name ->
+                                TextButton(onClick = { onChooseFile(index) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text(name)
+                                }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Cancelar", fontWeight = FontWeight.Bold, color = palette.secondaryMuted)
+                        }
+                        if (!collective) {
+                            Button(onClick = onSubmit, enabled = state.password.isNotEmpty(), shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.primaryDeep, contentColor = palette.onPrimaryDeep),
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("statement_password_open")) {
+                                Text("Abrir", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
         }
