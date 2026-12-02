@@ -1363,7 +1363,11 @@ private fun ProposalCard(
             }
         }
         val receipt = creation?.receipt
-        if (creation?.preview?.duplicateReceipt == true) {
+        val duplicate = creation?.preview?.duplicateMovementId
+        if (duplicate != null) {
+            RouteLink(stringResource(R.string.assistant_receipt_possible_duplicate), enabled,
+                { onOpenRoute("movements/history?transactionId=${Uri.encode(duplicate)}") })
+        } else if (creation?.preview?.duplicateReceipt == true) {
             Muted(stringResource(R.string.assistant_receipt_duplicate))
         }
         if (receipt != null && receipt.items.isNotEmpty()) {

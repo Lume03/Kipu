@@ -193,8 +193,11 @@ class AssistantHistory @Inject constructor(
     }
 
     internal suspend fun finishTurn(owner: String, userMessageId: String, reply: AssistantMessageEntity) =
+        finishReceiptBatch(owner, userMessageId, listOf(reply))
+
+    internal suspend fun finishReceiptBatch(owner: String, userMessageId: String, replies: List<AssistantMessageEntity>) =
         database.withTransaction {
-            append(owner, reply)
+            for (reply in replies) append(owner, reply)
             dao.status(owner, userMessageId, "ready")
         }
 

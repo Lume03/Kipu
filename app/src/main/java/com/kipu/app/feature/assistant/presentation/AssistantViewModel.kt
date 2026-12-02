@@ -1,6 +1,8 @@
 package com.kipu.app.feature.assistant.presentation
 
 import android.content.Context
+import android.net.Uri
+import java.io.File
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,9 +17,11 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -95,6 +99,12 @@ sealed interface AssistantEvent {
     data class PrefillInput(val text: String) : AssistantEvent
 }
 
+internal data class ReceiptDraft(
+    val attachments: List<ReceiptAttachment> = emptyList(),
+    val preparing: Boolean = false,
+    val errorRes: Int? = null,
+)
+
 @HiltViewModel
 class AssistantViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
@@ -115,6 +125,9 @@ class AssistantViewModel @Inject constructor(
     private val owner get() = (session.localAccess.value as? LocalAccess.Available)?.userId
     private var messagesJob: Job? = null
     private var quotaJob: Job? = null
+    private val _receiptDraft = MutableStateFlow(ReceiptDraft())
+    internal val receiptDraft = _receiptDraft.asStateFlow()
+    private var attachmentJob: Job? = null
     private var turnJob: Job? = null
     private var actionJob: Job? = null
     private var turnGeneration = 0L
@@ -234,7 +247,79 @@ class AssistantViewModel @Inject constructor(
         }
     }
 
-    internal fun sendReceipt(text: String, image: AgentReceiptImage) {
+    internal fun addReceiptAttachments(uris: List<Uri>, capture: File? = null) {
+        val draft = _receiptDraft.value
+        when {
+            uris.isEmpty() || draft.preparing || _state.value.sending -> {
+                capture?.delete()
+                return
+            }
+            uris.size > MAX_RECEIPT_ATTACHMENTS - draft.attachments.size -> {
+                capture?.delete()
+                receiptError(R.string.assistant_receipt_limit)
+                return
+            }
+        }
+        _receiptDraft.value = draft.copy(preparing = true, errorRes = null)
+        attachmentJob = viewModelScope.launch {
+            val prepared = mutableListOf<ReceiptAttachment>()
+            var errorRes: Int? = null
+            var added = false
+            try {
+                withContext(Dispatchers.IO) {
+                    val directory = File(context.cacheDir, "assistant-receipts")
+                    for (uri in uris) {
+                        kotlin.coroutines.coroutineContext.ensureActive()
+                        try {
+                            prepared += prepareReceiptAttachment(context.contentResolver, uri, directory)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            if (errorRes == null) {
+                                errorRes = (failure as? ReceiptAttachmentException)?.messageRes
+                                    ?: R.string.assistant_receipt_error
+                            }
+                        }
+                    }
+                }
+                _receiptDraft.value = ReceiptDraft(draft.attachments + prepared, errorRes = errorRes)
+                added = true
+            } finally {
+                capture?.delete()
+                if (!added) prepared.forEach(ReceiptAttachment::delete)
+            }
+        }
+    }
+
+    internal fun receiptError(messageRes: Int) {
+        _receiptDraft.update { it.copy(errorRes = messageRes) }
+    }
+
+    internal fun removeReceiptAttachment(attachment: ReceiptAttachment) {
+        if (_receiptDraft.value.preparing || _state.value.sending) return
+        _receiptDraft.update { it.copy(attachments = it.attachments - attachment, errorRes = null) }
+        attachment.delete()
+    }
+
+    private fun clearReceiptDraft() {
+        attachmentJob?.cancel()
+        val draft = _receiptDraft.value
+        _receiptDraft.value = ReceiptDraft()
+        draft.attachments.forEach(ReceiptAttachment::delete)
+    }
+
+    override fun onCleared() {
+        clearReceiptDraft()
+        super.onCleared()
+    }
+
+    internal fun sendReceipt(text: String) {
+        val draft = _receiptDraft.value
+        if (draft.preparing || draft.attachments.isEmpty() || _state.value.sending) return
+        if (_state.value.quota?.remaining?.let { it < draft.attachments.size } == true) {
+            receiptError(R.string.assistant_receipt_quota)
+            return
+        }
         val label = context.getString(R.string.assistant_receipt_attached)
         val caption = text.trim()
         val message = if (caption.isEmpty()) label else "$label · $caption"
@@ -242,7 +327,8 @@ class AssistantViewModel @Inject constructor(
             _state.update { it.copy(error = AssistantError.INVALID_MESSAGE) }
             return
         }
-        send(message, null, image)
+        _receiptDraft.update { it.copy(errorRes = null) }
+        send(message, null, draft.attachments)
     }
 
     fun retry() {
@@ -259,7 +345,7 @@ class AssistantViewModel @Inject constructor(
         send(last.text, last.id)
     }
 
-    private fun send(text: String, replacingId: String?, image: AgentReceiptImage? = null) {
+    private fun send(text: String, replacingId: String?, attachments: List<ReceiptAttachment>? = null) {
         val user = owner ?: return
         val current = _state.value
         if (current.sending || actionJob?.isActive == true) return
@@ -270,6 +356,9 @@ class AssistantViewModel @Inject constructor(
         turnJob = viewModelScope.launch {
             var messageId = replacingId
             try {
+                val payloads = attachments?.let { files ->
+                    withContext(Dispatchers.IO) { files.map(ReceiptAttachment::payload) }
+                }
                 val conversationId = current.conversationId
                     ?: history.create(user, text.title(), current.origin.wireName).id.also { watch(user, it, current.origin) }
                 val id = messageId ?: UUID.randomUUID().toString().also { messageId = it }
@@ -277,7 +366,7 @@ class AssistantViewModel @Inject constructor(
                     history.append(user, message(id, conversationId, USER, text, PENDING))
                 } else history.status(user, id, PENDING)
                 val context = history.recentContext(user, conversationId, id).mapNotNull(::toAgentMessage) + AgentMessage(USER, text)
-                when (val response = agent.turn(user, current.origin, context, retry, image) { progress ->
+                when (val response = agent.turn(user, current.origin, context, retry, payloads) { progress ->
                     _state.update { it.copy(progress = progress) }
                 }) {
                     is AssistantTurn.Answer -> {
@@ -301,15 +390,35 @@ class AssistantViewModel @Inject constructor(
                                 else -> raw
                             }
                         }
-                        val replyText = blocks.filter { it.string("tipo") == "texto" }
-                            .mapNotNull { it.string("texto") }.joinToString("\n")
-                        val reply = message(UUID.randomUUID().toString(), conversationId, ASSISTANT, replyText, READY).copy(
-                            blocksJson = agentJson.encodeToString(blocks),
-                            toolResultsJson = agentJson.encodeToString(response.results.filter { snapshot ->
-                                snapshot.tool in proposalTools || blocks.any { it.string("id_llamada") == snapshot.id }
-                            }),
-                        )
-                        history.finishTurn(user, id, reply)
+                        val replyGroups = if (attachments != null) {
+                            // History claims actions by message ID, so each proposal needs its own row.
+                            val groups = mutableListOf<List<JsonObject>>()
+                            var group = mutableListOf<JsonObject>()
+                            for (block in blocks) {
+                                group.add(block)
+                                if (block.string("tipo") == "propuesta_accion") {
+                                    groups.add(group)
+                                    group = mutableListOf()
+                                }
+                            }
+                            if (group.isNotEmpty()) groups.add(group)
+                            groups
+                        } else listOf(blocks)
+                        val replies = replyGroups.map { group ->
+                            val replyText = group.filter { it.string("tipo") == "texto" }
+                                .mapNotNull { it.string("texto") }.joinToString("\n")
+                            message(UUID.randomUUID().toString(), conversationId, ASSISTANT, replyText, READY).copy(
+                                blocksJson = agentJson.encodeToString(group),
+                                toolResultsJson = agentJson.encodeToString(response.results.filter { snapshot ->
+                                    snapshot.tool in proposalTools || group.any { it.string("id_llamada") == snapshot.id }
+                                }),
+                            )
+                        }
+                        if (attachments == null) history.finishTurn(user, id, replies.single())
+                        else {
+                            history.finishReceiptBatch(user, id, replies)
+                            clearReceiptDraft()
+                        }
                         continuation = null
                         retryMessageId = null
                         _state.update { it.copy(quota = response.quota, availabilityError = null) }
@@ -530,6 +639,7 @@ class AssistantViewModel @Inject constructor(
     }
 
     private fun resetConversation() {
+        clearReceiptDraft()
         turnGeneration++
         turnJob?.cancel()
         messagesJob?.cancel()

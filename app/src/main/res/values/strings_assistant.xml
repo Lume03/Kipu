@@ -62,19 +62,27 @@
     <string name="assistant_history">Historial de conversaciones</string>
     <string name="assistant_new_conversation">Nueva conversación</string>
     <string name="assistant_empty_title">Hola, soy Camayoc</string>
-    <string name="assistant_empty_subtitle">Llevo la cuenta de tu dinero como un quipu. Pregúntame por tus gastos, saldos o metas, o envíame una boleta.</string>
+    <string name="assistant_empty_subtitle">Llevo la cuenta de tu dinero como un quipu. Pregúntame por tus gastos, saldos o metas, o envíame fotos o PDF de tus comprobantes.</string>
     <string name="assistant_input_hint">Pregúntale a Camayoc…</string>
     <string name="assistant_input_label">Mensaje para Camayoc AI</string>
     <string name="assistant_send">Enviar</string>
-    <string name="assistant_receipt_attach">Adjuntar boleta</string>
-    <string name="assistant_receipt_remove">Quitar boleta adjunta</string>
+    <string name="assistant_receipt_attach">Adjuntar comprobantes</string>
     <string name="assistant_receipt_camera">Cámara</string>
     <string name="assistant_receipt_gallery">Galería</string>
+    <string name="assistant_receipt_file">Archivo</string>
+    <string name="assistant_receipt_limit">Puedes adjuntar hasta 5 comprobantes por mensaje.</string>
+    <string name="assistant_receipt_pdf_size">El PDF supera los 2 MB. Elige un archivo más liviano.</string>
+    <string name="assistant_receipt_pdf_pages">El PDF tiene más de 5 páginas. Elige un archivo más corto.</string>
+    <string name="assistant_receipt_quota">Tu cuota no alcanza para todos los adjuntos. Quita algunos para enviar.</string>
+    <string name="assistant_receipt_preview_number">Comprobante %1$d</string>
+    <string name="assistant_receipt_remove_number">Quitar comprobante %1$d</string>
+    <string name="assistant_receipt_preview_close">Cerrar vista previa</string>
+    <string name="assistant_receipt_preview_page">Página %1$d de %2$d</string>
+    <string name="assistant_receipt_possible_duplicate">Posible duplicado: ya registrado</string>
     <string name="assistant_receipt_attached">Boleta adjunta</string>
-    <string name="assistant_receipt_preparing">Preparando la foto…</string>
-    <string name="assistant_receipt_error">No pude abrir esa imagen. Prueba con otra foto.</string>
-    <string name="assistant_receipt_reattach">Vuelve a adjuntar la boleta para intentarlo de nuevo.</string>
-    <string name="assistant_receipt_ready_hint">Envíala y preparo el gasto para que lo revises.</string>
+    <string name="assistant_receipt_preparing">Preparando los adjuntos…</string>
+    <string name="assistant_receipt_error">No pude abrir uno de los adjuntos. Prueba con otro archivo o foto.</string>
+    <string name="assistant_receipt_reattach">Vuelve a adjuntar los comprobantes para intentarlo de nuevo.</string>
     <string name="assistant_dictate">Dictar mensaje</string>
     <string name="assistant_disclaimer">La IA puede cometer errores. Revisa tus datos.</string>
     <string name="assistant_char_count">%1$d/1200</string>
@@ -97,7 +105,7 @@
         <item>Ya casi está…</item>
     </string-array>
     <string-array name="assistant_progress_receipt">
-        <item>Leyendo tu boleta…</item>
+        <item>Leyendo tus comprobantes…</item>
         <item>Buscando el comercio…</item>
         <item>Sumando los productos…</item>
     </string-array>

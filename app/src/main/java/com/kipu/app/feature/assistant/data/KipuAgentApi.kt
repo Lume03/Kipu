@@ -38,7 +38,7 @@ class KipuAgentApi @Inject constructor(
     }
 
     private suspend fun exchange(owner: String, request: AgentRequest?): JsonObject =
-        withTimeoutOrNull(20_000) {
+        withTimeoutOrNull(if (request?.adjuntos == null) 20_000 else 60_000) {
             val session = (sessions.currentSession() ?: sessions.refreshSession())
                 ?.takeIf { it.userId.toString() == owner }
                 ?: throw AgentFailure("UNAUTHENTICATED")

@@ -170,6 +170,13 @@ class AssistantActionExecutor @Inject constructor(
                         draft.drafts, context.accounts, action.receipt?.moneda ?: Currency.PEN, guidance,
                     )),
                     duplicateReceipt = action.receipt?.comprobante?.let { lineItems.hasReceipt(owner, it) } == true,
+                    duplicateMovementId = action.receipt?.let {
+                        draft.drafts.singleOrNull()?.let { movement ->
+                            val merchant = context.merchantCatalog.firstOrNull { it.id.value == movement.merchantId }?.name
+                                ?: movement.merchantProvisionalText ?: payload.movimientos?.singleOrNull()?.comercio
+                            findReceiptDuplicate(movement, merchant, movements.observeTransactions(owner).first())
+                        }
+                    },
                     canSplitReceipt = action.receipt?.let { receipt ->
                         draft.drafts.singleOrNull()?.let { movement ->
                             splitReceipt(movement, receipt, context.expenseCategoryIds()).isNotEmpty() &&

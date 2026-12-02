@@ -92,9 +92,11 @@ export type AgentRequest = {
   input: Input;
   ronda?: { turn_token: string; resultados: unknown[] };
   imagen?: ReceiptImage;
+  adjuntos?: ReceiptImage[];
 };
 
-const receiptMimeTypes = ["image/jpeg", "image/png", "image/webp"] as const;
+const receiptMimeTypes = ["image/jpeg", "image/png", "image/webp", "application/pdf"] as const;
+export const maxReceiptAttachments = 5;
 type SunatQr = {
   ruc: string;
   tipo: string;
@@ -166,6 +168,8 @@ function receiptImage(value: unknown, today: string): ReceiptImage | null {
     ? header.startsWith("\xff\xd8\xff")
     : value.mime === "image/png"
     ? header.startsWith("\x89PNG\r\n\x1a\n")
+    : value.mime === "application/pdf"
+    ? header.startsWith("%PDF-")
     : header.startsWith("RIFF") && header.slice(8) === "WEBP";
   return matchesMime
     ? {
@@ -473,6 +477,7 @@ export function parseRequest(value: unknown): AgentRequest | null {
       "catalogos",
       "ronda",
       "imagen",
+      "adjuntos",
     ]) ||
     !Array.isArray(value.conversacion) || value.conversacion.length < 1 ||
     value.conversacion.length > 12 ||
@@ -545,8 +550,20 @@ export function parseRequest(value: unknown): AgentRequest | null {
   const imagen = value.imagen === undefined
     ? null
     : receiptImage(value.imagen, value.fecha_local);
-  if (value.imagen !== undefined && (!imagen || round !== undefined)) {
+  if (value.imagen !== undefined && (!imagen || imagen.mime === "application/pdf" ||
+      round !== undefined || value.adjuntos !== undefined)) {
     return null;
+  }
+  let adjuntos: ReceiptImage[] | undefined;
+  if (value.adjuntos !== undefined) {
+    if (round !== undefined || !Array.isArray(value.adjuntos) ||
+        value.adjuntos.length < 1 || value.adjuntos.length > maxReceiptAttachments) return null;
+    adjuntos = [];
+    for (const entry of value.adjuntos) {
+      const attachment = receiptImage(entry, value.fecha_local);
+      if (!attachment) return null;
+      adjuntos.push(attachment);
+    }
   }
   if (
     round !== undefined &&
@@ -556,6 +573,7 @@ export function parseRequest(value: unknown): AgentRequest | null {
   ) return null;
   return {
     ...(imagen && { imagen }),
+    ...(adjuntos && { adjuntos }),
     input: {
       conversacion: messages,
       pantalla: value.pantalla,

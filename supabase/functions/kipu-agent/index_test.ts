@@ -1847,3 +1847,164 @@ Deno.test("result shape validates flow and debt amounts and projects unfamiliar 
   }]);
   equals(parse(-10.001), null);
 });
+
+const pdfReceipt = {
+  mime: "application/pdf",
+  base64: btoa("%PDF-1.7 fixture"),
+};
+
+Deno.test("attachment contract accepts mixed files and checks PDF magic, size and batch bounds", () => {
+  const request = {
+    ...base,
+    conversacion: [{ rol: "usuario", texto: "Boleta adjunta" }],
+  };
+  const adjuntos = [receiptImage, pdfReceipt];
+  equals(parseRequest({ ...request, adjuntos })?.adjuntos, adjuntos);
+  equals(
+    parseRequest({ ...request, imagen: receiptImage })?.imagen,
+    receiptImage,
+  );
+  for (
+    const invalid of [
+      { adjuntos: [] },
+      { adjuntos: Array(6).fill(receiptImage) },
+      { adjuntos, imagen: receiptImage },
+      { adjuntos, ronda: { turn_token: "token", resultados: [] } },
+      { adjuntos: [{ ...pdfReceipt, base64: receiptImage.base64 }] },
+      {
+        adjuntos: [{
+          ...pdfReceipt,
+          base64: btoa("%PDF-" + "x".repeat(2 * 1024 * 1024 - 4)),
+        }],
+      },
+    ]
+  ) {
+    equals(parseRequest({ ...request, ...invalid }), null);
+  }
+});
+
+Deno.test("batch reserves every attachment in one call before OCR", async () => {
+  const reservations: unknown[] = [];
+  const agent = mock([], {
+    quota: (_user, action, units) => {
+      reservations.push([action, units]);
+      return Promise.resolve({ ...quota, used: 19, code: "QUOTA_EXHAUSTED" });
+    },
+  });
+  const result = await agent.post("Boleta adjunta", {
+    adjuntos: [receiptImage, pdfReceipt],
+  });
+  equals(result.status, 429);
+  equals(result.body.code, "QUOTA_EXHAUSTED");
+  equals(reservations, [["consume", 2]]);
+  equals(agent.requests.length, 0);
+});
+
+Deno.test("batch sends each attachment separately and numbers distinct, repeated and unreadable receipts", async () => {
+  const ocr = (merchant: string, total: number) => [{
+    text: JSON.stringify({
+      legible: true,
+      comercio: merchant,
+      fecha: "2026-11-29",
+      moneda: "PEN",
+      total,
+      items: [],
+      medio_pago: null,
+      categoria: "Comida",
+    }),
+  }];
+  const qr = {
+    ruc: "20131312955",
+    tipo: "03",
+    serie: "B001",
+    numero: "123",
+    igv: "3.82",
+    total: "25.00",
+    fecha: "2026-11-29",
+  };
+  const reservations: unknown[] = [];
+  const agent = mock([
+    ocr("Plaza Vea", 12),
+    ocr("plázavea", 12),
+    ocr("KFC", 25),
+    ocr("Otra tienda", 50),
+    [{ text: '{"legible":false}' }],
+  ], {
+    quota: (_user, action, units) => {
+      reservations.push([action, units]);
+      return Promise.resolve({ ...quota, used: 5 });
+    },
+  });
+  const { status, body } = await agent.post("Boleta adjunta", {
+    adjuntos: [receiptImage, pdfReceipt, { ...receiptImage, qr }, {
+      ...pdfReceipt,
+      qr,
+    }, receiptImage],
+  });
+  equals(status, 200);
+  equals(reservations, [["consume", 5]]);
+  equals(body.cuota.used, 5);
+  equals(agent.requests.length, 5);
+  const contents = agent.requests[1].contents as {
+    parts: { inlineData?: unknown }[];
+  }[];
+  equals(contents[0].parts[1].inlineData, {
+    mimeType: pdfReceipt.mime,
+    data: pdfReceipt.base64,
+  });
+  equals(
+    body.bloques[0].texto,
+    "5 comprobantes · 2 movimientos distintos · 2 repetidos",
+  );
+  equals(
+    body.bloques.filter((block: Part) => block.tipo === "propuesta_accion")
+      .length,
+    2,
+  );
+  assert(
+    body.bloques.some((block: Part) =>
+      block.texto === "Comprobante 2 · Repetido de la boleta 1"
+    ),
+  );
+  assert(
+    body.bloques.some((block: Part) =>
+      block.texto === "Comprobante 4 · Repetido de la boleta 3"
+    ),
+  );
+  assert(
+    body.bloques.some((block: Part) =>
+      String(block.texto).includes("No pude leer el comprobante 5")
+    ),
+  );
+});
+
+Deno.test("an unkeyed copy does not merge two different SUNAT receipts", async () => {
+  const qr = {
+    ruc: "20131312955",
+    tipo: "03",
+    serie: "B001",
+    numero: "123",
+    igv: "3.82",
+    total: "25.00",
+    fecha: "2026-11-29",
+  };
+  const read = [{ text: JSON.stringify({
+    legible: true,
+    comercio: "KFC",
+    fecha: qr.fecha,
+    moneda: "PEN",
+    total: 25,
+    items: [],
+    medio_pago: null,
+    categoria: "Comida",
+  }) }];
+  const agent = mock([read, read, read]);
+  const { status, body } = await agent.post("Boleta adjunta", {
+    adjuntos: [receiptImage, { ...receiptImage, qr }, {
+      ...receiptImage,
+      qr: { ...qr, numero: "124" },
+    }],
+  });
+  equals(status, 200);
+  equals(body.bloques[0].texto, "3 comprobantes · 2 movimientos distintos · 1 repetido");
+});

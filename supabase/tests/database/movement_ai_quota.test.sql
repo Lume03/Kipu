@@ -33,6 +33,20 @@ RESET ROLE;
 
 SELECT is((SELECT used FROM internal.movement_ai_daily_usage WHERE day = (now() AT TIME ZONE 'America/Lima')::date),
   2, 'monthly denial charges no global slot');
+
+UPDATE internal.movement_ai_limits SET free_monthly = 4, global_daily = 5 WHERE singleton;
+SET LOCAL ROLE service_role;
+SELECT is(public.movement_ai_quota('74000000-0000-4000-8000-000000000011', 'consume', 4)->>'code',
+  'QUOTA_EXHAUSTED', 'an oversized batch cannot partially consume the monthly balance');
+SELECT is(public.movement_ai_quota('74000000-0000-4000-8000-000000000012', 'consume', 4)->>'code',
+  'DAILY_LIMIT', 'an oversized batch cannot partially consume the daily balance');
+SELECT is((public.movement_ai_quota('74000000-0000-4000-8000-000000000011', 'consume', 3)->>'used')::int,
+  4, 'all three units are available and consumed together after the denials');
+RESET ROLE;
+SELECT is((SELECT used FROM internal.movement_ai_daily_usage WHERE day = (now() AT TIME ZONE 'America/Lima')::date),
+  5, 'successful batch reservation also consumes three daily units');
+SELECT ok(NOT has_function_privilege('authenticated', 'public.movement_ai_quota(uuid,text,integer)', 'EXECUTE'),
+  'JWT clients cannot reserve quota for a batch');
 SELECT ok(relrowsecurity AND relforcerowsecurity, relname || ' forces RLS') FROM pg_class WHERE oid IN (
   'internal.movement_ai_monthly_usage'::regclass, 'internal.movement_ai_daily_usage'::regclass,
   'internal.movement_ai_limits'::regclass);

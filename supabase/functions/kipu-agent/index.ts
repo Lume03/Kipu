@@ -33,6 +33,7 @@ import {
   insightRoute,
   maxCalls,
   maxReceiptBase64,
+  maxReceiptAttachments,
   namedBalanceQuestion,
   namedBudgetQuestion,
   namedGoalRemaining,
@@ -46,7 +47,7 @@ import {
 } from "./contract.ts";
 import { appHelpArticles, type Article, loadHelp, lookupHelp } from "./help.ts";
 import { insightInstruction } from "./insights.ts";
-import { receiptBlocks } from "./receipt.ts";
+import { receiptBatchBlocks, receiptBlocks } from "./receipt.ts";
 import { routes } from "./routes.ts";
 import {
   createTurnSigner,
@@ -271,19 +272,20 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     }
 
     const payload = parseRequest(
-      await readJson(request, 512 * 1024 + maxReceiptBase64),
+      await readJson(request, 512 * 1024 + maxReceiptAttachments * maxReceiptBase64),
     );
     if (!payload) return error("INVALID_REQUEST", 400);
-    const { input, ronda, imagen } = payload;
+    const { input, ronda, imagen, adjuntos } = payload;
+    const hasReceipt = Boolean(imagen || adjuntos);
     const question = input.conversacion.at(-1)!.texto;
     const words = labelWords(question);
-    const compound = !imagen ? compoundExpenseQuestion(input) : null;
+    const compound = !hasReceipt ? compoundExpenseQuestion(input) : null;
     const ranking = compound?.ranking ?? expenseRanking(input);
-    const insight = !imagen ? compound?.insight ?? insightRoute(question) : null;
+    const insight = !hasReceipt ? compound?.insight ?? insightRoute(question) : null;
     const product = productQuestion(input);
-    const projection = !imagen ? goalProjectionRoute(question, input.fecha_local) : null;
+    const projection = !hasReceipt ? goalProjectionRoute(question, input.fecha_local) : null;
     const goalName = namedGoalRemaining(question);
-    const budgetCategory = !imagen ? budgetChipCategory(input) : undefined;
+    const budgetCategory = !hasReceipt ? budgetChipCategory(input) : undefined;
     const inventory = balanceInventory(question);
     const help = product || projection || goalName || budgetCategory || insight || ranking || inventory
       ? null
@@ -301,7 +303,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const installments =
       /^(?:como (?:van|estan) mis cuotas|que cuotas tengo pendientes|(?:muestrame|ver) mis cuotas(?: pendientes)?)$/
         .test(words);
-    const direct = !imagen && help === null &&
+    const direct = !hasReceipt && help === null &&
       (product ?? projection ??
         (goalName ? { name: "metas", args: { texto: goalName, solo_faltante: true } } : null) ??
         insight ?? ranking ??
@@ -368,6 +370,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
       deps,
       user,
       ronda ? "retry" : "consume",
+      adjuntos && adjuntos.length > 1 ? adjuntos.length : undefined,
     );
     if (initialQuota instanceof Response) return initialQuota;
     let quota = initialQuota;
@@ -494,12 +497,14 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     }
     let attempt = 0;
     let retriedInvalidOutput = false;
-    let signal = AbortSignal.timeout(imagen ? 16_000 : 8_000);
+    let signal = AbortSignal.timeout(hasReceipt ? 16_000 : 8_000);
     for (;;) {
       attempt++;
       try {
-        if (imagen) {
-          const blocks = await receiptBlocks(deps, input, imagen, signal);
+        if (adjuntos || imagen) {
+          const blocks = adjuntos
+            ? await receiptBatchBlocks(deps, input, adjuntos, signal)
+            : await receiptBlocks(deps, input, imagen!, signal);
           deps.reportProvider?.({
             outcome: "ok",
             attempt,

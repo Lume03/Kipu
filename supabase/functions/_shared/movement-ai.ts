@@ -22,7 +22,7 @@ type ProviderEvent<Counts> =
 type MovementCounts = { movements: number; with_amount: number };
 export type Dependencies<Counts = MovementCounts> = {
   authenticate(token: string): Promise<string | null>;
-  quota(user: string, action: Action): Promise<Quota>;
+  quota(user: string, action: Action, units?: number): Promise<Quota>;
   canUseProvider(user: string): boolean;
   fetchImpl: typeof fetch;
   key: string;
@@ -1095,9 +1095,12 @@ export async function reserveAiQuota<Counts>(
   deps: Dependencies<Counts>,
   user: string,
   action: Action,
+  units?: number,
 ): Promise<Quota | Response> {
   try {
-    const quota = await deps.quota(user, action);
+    const quota = units === undefined
+      ? await deps.quota(user, action)
+      : await deps.quota(user, action, units);
     return quota.code ? error(quota.code, 429, quota) : quota;
   } catch {
     return error("QUOTA_UNAVAILABLE", 503);
@@ -1232,10 +1235,11 @@ export function movementAiDependencies<Counts>(
         ? user.id
         : null;
     },
-    quota: async (user, action) =>
+    quota: async (user, action, units) =>
       await serviceRpc("movement_ai_quota", {
         p_user_id: user,
         p_action: action,
+        ...(units !== undefined && { p_units: units }),
       }) as Quota,
   };
 }

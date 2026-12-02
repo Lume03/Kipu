@@ -129,7 +129,6 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.R
-import com.kipu.app.feature.assistant.data.AgentReceiptImage
 import com.kipu.app.feature.assistant.data.AssistantBlock
 import com.kipu.app.feature.assistant.data.AssistantConversation
 import com.kipu.app.feature.assistant.data.AssistantInsightBudget
@@ -199,49 +198,42 @@ internal fun AssistantRoute(
     }
 
     val blocker = if (offline) AssistantError.OFFLINE else state.availabilityError?.takeIf { it in BLOCKING }
-    var receipt by remember(state.conversationId) { mutableStateOf<AgentReceiptImage?>(null) }
-    var preparingReceipt by remember(state.conversationId) { mutableStateOf(false) }
-    var receiptError by remember(state.conversationId) { mutableStateOf(false) }
+    val receiptDraft by viewModel.receiptDraft.collectAsStateWithLifecycle()
+    val hasReceipt = receiptDraft.attachments.isNotEmpty()
     AssistantScreen(
         state = state,
         input = input,
         onInput = { input = it },
         inputFocus = inputFocus,
         blocker = blocker,
-        hasReceipt = receipt != null,
-        preparingReceipt = preparingReceipt,
-        receiptError = receiptError,
+        hasReceipt = hasReceipt,
+        preparingReceipt = receiptDraft.preparing,
+        receiptError = receiptDraft.errorRes,
+        receiptStrip = {
+            ReceiptAttachmentStrip(
+                receiptDraft.attachments, !state.sending && !receiptDraft.preparing,
+                viewModel::removeReceiptAttachment,
+            )
+        },
         attachment = {
             key(state.conversationId) {
                 AssistantReceiptAttachment(
                     pickFromGallery = pickReceipt && state.historyReady,
                     onPickerHandled = onPickerHandled,
-                    enabled = blocker == null && !state.sending && !preparingReceipt,
-                    attached = receipt != null,
-                    onPreparing = {
-                        preparingReceipt = true
-                        receiptError = false
-                    },
-                    onPrepared = {
-                        receipt = it
-                        preparingReceipt = false
-                        receiptError = it == null
-                    },
-                    onRemove = { receipt = null },
+                    enabled = blocker == null && !state.sending && !receiptDraft.preparing,
+                    onPick = viewModel::addReceiptAttachments,
+                    onError = viewModel::receiptError,
                 )
             }
         },
         onSend = {
             val text = input.text
-            val image = receipt
-            val merchantAnswer = image == null && state.activeFollowUp?.second?.field == FollowUpField.MERCHANT
-            if ((image != null || text.isNotBlank()) && assistantCanSend(blocker, merchantAnswer, state.sending) && !preparingReceipt) {
-                if (image != null) viewModel.sendReceipt(text, image) else viewModel.sendText(text)
+            val merchantAnswer = !hasReceipt && state.activeFollowUp?.second?.field == FollowUpField.MERCHANT
+            if ((hasReceipt || text.isNotBlank()) && assistantCanSend(blocker, merchantAnswer, state.sending) && !receiptDraft.preparing) {
+                if (hasReceipt) viewModel.sendReceipt(text) else viewModel.sendText(text)
                 // Keep the draft when validation rejected it, so nothing typed is lost.
                 if (viewModel.state.value.sending) {
                     input = TextFieldValue()
-                    receipt = null
-                    receiptError = false
                     // Leave room for the answer: the list then scrolls to the reply in progress.
                     keyboard?.hide()
                     focusManager.clearFocus()
@@ -284,7 +276,8 @@ private fun AssistantScreen(
     blocker: AssistantError?,
     hasReceipt: Boolean,
     preparingReceipt: Boolean,
-    receiptError: Boolean,
+    receiptError: Int?,
+    receiptStrip: @Composable () -> Unit,
     attachment: @Composable () -> Unit,
     onSend: () -> Unit,
     onSuggestion: (AssistantSuggestion) -> Unit,
@@ -385,10 +378,11 @@ private fun AssistantScreen(
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
-                    when {
-                        preparingReceipt || hasReceipt -> PendingReceiptChip(preparing = preparingReceipt)
-                        receiptError -> Text(
-                            stringResource(R.string.assistant_receipt_error),
+                    receiptStrip()
+                    if (preparingReceipt) PendingReceiptChip()
+                    if (receiptError != null) {
+                        Text(
+                            stringResource(receiptError),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -466,7 +460,7 @@ private fun AssistantScreen(
                             error = turnError,
                             canRetry = failedTurn && blocker == null && !failedReceipt,
                             canResume = state.canResumeTurn,
-                            failedReceipt = failedReceipt,
+                            failedReceipt = failedReceipt && !hasReceipt,
                             onRetry = onRetry,
                         )
                     }
@@ -792,7 +786,7 @@ private fun ProgressRow(progress: AssistantProgress, receipt: Boolean, reducedMo
 
 /** Photo waiting in the composer, so the clip button's "remove" state has a visible subject. */
 @Composable
-private fun PendingReceiptChip(preparing: Boolean) {
+private fun PendingReceiptChip() {
     val colors = rememberCalmEmeraldColors()
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -805,18 +799,13 @@ private fun PendingReceiptChip(preparing: Boolean) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(Modifier.size(36.dp).background(colors.surfaceCard, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-                if (preparing) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.primaryDeep)
-                else Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, tint = colors.primaryDeep, modifier = Modifier.size(20.dp))
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.primaryDeep)
             }
             Column {
                 Text(
-                    stringResource(if (preparing) R.string.assistant_receipt_preparing else R.string.assistant_receipt_attached),
+                    stringResource(R.string.assistant_receipt_preparing),
                     style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.primaryText,
                 )
-                if (!preparing) {
-                    Text(stringResource(R.string.assistant_receipt_ready_hint), style = MaterialTheme.typography.bodySmall,
-                        color = colors.secondaryMuted)
-                }
             }
         }
     }

@@ -27,7 +27,7 @@ internal data class AgentRequest(
     val zona_horaria: String,
     val catalogos: AgentCatalogs,
     val ronda: AgentRound? = null,
-    val imagen: AgentReceiptImage? = null,
+    val adjuntos: List<AgentReceiptImage>? = null,
 )
 
 @Serializable
@@ -206,6 +206,7 @@ internal data class CreationPreview(
     val guidance: ProposalGuidance? = null,
     val insightBudget: AssistantInsightBudget? = null,
     val duplicateReceipt: Boolean = false,
+    val duplicateMovementId: String? = null,
     val canSplitReceipt: Boolean = false,
 )
 

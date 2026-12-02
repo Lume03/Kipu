@@ -1,6 +1,8 @@
 package com.kipu.app.feature.assistant
 
 import android.content.Context
+import android.net.Uri
+import com.kipu.app.R
 import androidx.lifecycle.SavedStateHandle
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.RemoteSession
@@ -22,6 +24,26 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AssistantViewModelTest {
+    @Test fun receiptSelectionAboveFiveIsRejectedBeforeOpeningFiles() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val session = mockk<SessionCoordinator> {
+                every { localAccess } returns MutableStateFlow(LocalAccess.NoOwner)
+            }
+            val context = mockk<Context>()
+            val vm = AssistantViewModel(SavedStateHandle(), context, session, mockk(), mockk(), mockk())
+            runCurrent()
+            vm.addReceiptAttachments(List(6) { mockk<Uri>() })
+            assertEquals(R.string.assistant_receipt_limit, vm.receiptDraft.value.errorRes)
+            assertTrue(vm.receiptDraft.value.attachments.isEmpty())
+            assertFalse(vm.receiptDraft.value.preparing)
+            verify { context wasNot Called }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+
     @Test fun budgetSuggestionBecomesAnInlineActionAndStaysConsumedAfterHistoryReopens() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
