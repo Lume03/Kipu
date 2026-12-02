@@ -6,6 +6,9 @@ import com.kipu.app.feature.accounts.domain.usecase.ObserveInstruments
 import com.kipu.app.feature.accounts.domain.model.DebitCard
 
 import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.core.finance.domain.model.CardId
+import com.kipu.app.core.finance.domain.model.Money
+import com.kipu.app.feature.accounts.domain.FinancialInstrumentsRepository
 import com.kipu.app.feature.accounts.data.local.CardDao
 import com.kipu.app.feature.accounts.data.local.CreditDao
 import com.kipu.app.feature.accounts.data.local.openingDateInLima
@@ -28,6 +31,7 @@ class RoomStatementImportMatching @Inject constructor(
     private val dao: StatementImportMatchingDao,
     private val instruments: ObserveInstruments,
     private val credit: CreditDao? = null,
+    private val repository: FinancialInstrumentsRepository? = null,
 ) : StatementImportMatching {
     override suspend fun activeDebitCards(ownerId: String): List<StatementImportDebitCard> {
         val accounts = instruments.observeAccounts(true).first().filter { it.userId.value == ownerId && !it.isArchived && !it.isPlanLocked }.associateBy { it.id.value }
@@ -47,12 +51,30 @@ class RoomStatementImportMatching @Inject constructor(
             date.atStartOfDay(zone).toInstant().toEpochMilli(), date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
     }
 
-    override suspend fun activeCreditCards(ownerId: String) = cards.getActive(ownerId)
-        .filter { it.type == "CREDIT" && !it.isArchived && it.deletedAt == null && it.userId == ownerId }
-        .map { StatementImportCard(it.id, it.issuer, it.lastFourDigits, Currency.valueOf(it.currency), it.openingDateInLima()) }
+    override suspend fun activeCreditCards(ownerId: String): List<StatementImportCard> {
+        val active = cards.getActive(ownerId).filter { it.type == "CREDIT" && !it.isArchived && it.deletedAt == null }
+        val usdById = active.filter { it.currency == "USD" }.associateBy { it.id }
+        val primaryByCompanion = active.filter { it.currency == "PEN" }.mapNotNull { pen ->
+            val id = com.kipu.app.feature.accounts.domain.model.CreditLiabilityAccountIds.usdCompanionCardId(ownerId, pen.id)
+            usdById[id]?.let { it.id to pen.id }
+        }.toMap()
+        return active.map {
+            val currency = Currency.valueOf(it.currency)
+            val primary = primaryByCompanion[it.id] ?: it.id
+            val companionCurrency = if (primary in primaryByCompanion.values) {
+                if (currency == Currency.PEN) Currency.USD else Currency.PEN
+            } else null
+            StatementImportCard(it.id, it.issuer, it.lastFourDigits, currency, it.openingDateInLima(), primary, companionCurrency)
+        }
+    }
 
     override suspend fun findCardMatch(ownerId: String, cardId: String, line: StatementImportLine): StatementMovementMatch? {
-        if (line.kind !in setOf(StatementLineKind.PURCHASE, StatementLineKind.INSTALLMENT_PURCHASE, StatementLineKind.CARD_PAYMENT)) return null
+        val matches = findCardMatches(ownerId, cardId, line)
+        return matches.firstOrNull()?.copy(ambiguous = matches.size > 1)
+    }
+
+    override suspend fun findCardMatches(ownerId: String, cardId: String, line: StatementImportLine): List<StatementMovementMatch> {
+        if (line.kind !in setOf(StatementLineKind.PURCHASE, StatementLineKind.INSTALLMENT_PURCHASE, StatementLineKind.CARD_PAYMENT)) return emptyList()
         val isPayment = line.kind == StatementLineKind.CARD_PAYMENT
         val count = line.installmentCount ?: 1
         val date = line.occurredDate
@@ -73,7 +95,7 @@ class RoomStatementImportMatching @Inject constructor(
             }
         }
         val matches = if (!isPayment || candidates.isNotEmpty()) candidates else {
-            val lastFour = cards.getById(ownerId, cardId)?.lastFourDigits ?: return null
+            val lastFour = cards.getById(ownerId, cardId)?.lastFourDigits ?: return emptyList()
             val cardNumber = Regex("(?<![0-9])${Regex.escape(lastFour)}(?![0-9])")
             dao.paymentDebits(ownerId, line.amountMinor, line.currency.name, from, until, line.importId)
                 .filter { candidate -> listOfNotNull(candidate.merchantText, candidate.note).any {
@@ -83,16 +105,22 @@ class RoomStatementImportMatching @Inject constructor(
         }
         val exact = matches.filter { Instant.ofEpochMilli(it.occurredAt).atZone(STATEMENT_ZONE).toLocalDate() == date }
         val best = exact.ifEmpty { matches }
-        val match = best.firstOrNull() ?: return null
-        return StatementMovementMatch(match.id, match.merchantName ?: match.merchantText ?: match.note ?: "Pago de tarjeta",
-            Instant.ofEpochMilli(match.occurredAt).atZone(STATEMENT_ZONE).toLocalDate(), match.amountMinor, line.currency,
-            match.sourceAccountId, ambiguous = best.size > 1)
+        return best.map { match ->
+            StatementMovementMatch(match.id, match.merchantName ?: match.merchantText ?: match.note ?: "Pago de tarjeta",
+                Instant.ofEpochMilli(match.occurredAt).atZone(STATEMENT_ZONE).toLocalDate(), match.amountMinor, line.currency,
+                match.sourceAccountId)
+        }
     }
 
     override suspend fun preferredPaymentAccount(ownerId: String, cardId: String, currency: Currency) =
         dao.preferredPaymentAccount(ownerId, cardId, currency.name)
 
-    override suspend fun cardDebt(ownerId: String, cardId: String) = credit?.getOutstandingBalanceForCard(ownerId, cardId)
+    override suspend fun cardDebt(ownerId: String, cardId: String) = credit?.getSignedDebtForCard(ownerId, cardId)
+
+    override suspend fun adjustOpeningDebt(ownerId: String, targets: Map<StatementImportCard, Long>): Result<Unit> =
+        requireNotNull(repository).adjustCreditOpeningDebt(ownerId, targets.entries.associate {
+            CardId(it.key.id) to Money(it.value, it.key.currency)
+        })
 
 }
 

@@ -11,6 +11,7 @@ import com.kipu.app.feature.accounts.domain.model.Account
 import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.accounts.domain.model.CardNetwork
 import com.kipu.app.feature.accounts.domain.model.CreditCard
+import com.kipu.app.feature.accounts.domain.model.CreditLiabilityAccountIds
 import com.kipu.app.feature.accounts.domain.model.DebitCard
 import com.kipu.app.feature.statements.domain.*
 import com.kipu.app.feature.statements.storedStatement
@@ -44,13 +45,15 @@ class StatementReviewScreenTest {
     private val debit = DebitCard(CardId(cardId), UserId(owner), alias = "Débito BCP", issuer = "BCP", network = CardNetwork.VISA,
         lastFourDigits = "9876", currency = Currency.PEN, linkedAccountId = AccountId(accountId))
 
-    private fun show(state: StatementReviewUiState, dark: Boolean = false, fontScale: Float = 1f, card: (String) -> Unit = {}, confirm: () -> Unit = {}) {
+    private fun show(state: StatementReviewUiState, dark: Boolean = false, fontScale: Float = 1f, card: (String) -> Unit = {},
+        adjustOpening: (() -> Unit)? = null, chooseTarget: (String, String) -> Unit = { _, _ -> }, confirm: () -> Unit = {}) {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
               KipuTheme(darkTheme = dark) {
                 StatementReviewScreen(state, onBack = {}, onCard = card, onSelect = { _, _ -> },
                     onSelectAll = {}, onEdit = { _, _, _ -> }, onBatchCategory = {},
-                    onConfirm = confirm, onDiscard = {}, onDismissMessage = {}, onPlans = {})
+                    onConfirm = confirm, onDiscard = {}, onDismissMessage = {}, onPlans = {},
+                    onAdjustOpeningDebt = adjustOpening, onDuplicateTarget = chooseTarget)
               }
             }
         }
@@ -90,6 +93,47 @@ class StatementReviewScreenTest {
         compose.onNodeWithTag("statement_success").assertTextEquals("3 movimientos registrados")
         compose.onNodeWithText("Ver movimientos").assertIsDisplayed()
         compose.onNodeWithText("Listo").assertIsDisplayed()
+    }
+
+    @Test fun latestCreditSummaryAdjustsOpeningOnlyOnExplicitAction() {
+        var adjusted = false
+        val summary = StatementImportSummary(0, 1, 0, 0, 0, 0, mapOf(Currency.PEN to 15000L),
+            mapOf(Currency.PEN to 10000L), canAdjustOpeningDebt = true)
+        show(StatementReviewUiState(loading = false, successCount = 1, summary = summary),
+            adjustOpening = { adjusted = true })
+        val action = "Ajustar deuda inicial al saldo del banco"
+        compose.onNodeWithTag("statement_success").performScrollToNode(hasText(action))
+        assertTrue(!adjusted)
+        compose.onNodeWithText(action).assertIsEnabled().performClick()
+        assertTrue(adjusted)
+    }
+
+    @Test fun ambiguousInstallmentLinkUsesTheSelectedPurchase() {
+        val card = CreditCard(CardId(cardId), UserId(owner), issuer = "BCP", network = CardNetwork.VISA,
+            lastFourDigits = "1234", currency = Currency.PEN, creditLimitMinorUnits = 100000, billingDay = 20, dueDay = 5)
+        val first = StatementMovementMatch("first", line.description, line.occurredDate, line.amountMinor, line.currency)
+        val second = first.copy(id = "second")
+        val pending = line.copy(kind = StatementLineKind.INSTALLMENT_PURCHASE, installmentNumber = 2, installmentCount = 6,
+            matchedMovement = first.copy(ambiguous = true), duplicateCandidates = listOf(first, second))
+        var selected: Pair<String, String>? = null
+        show(StatementReviewUiState(loading = false, cards = listOf(card), snapshot =
+            StatementImportSnapshot(storedStatement().copy(cardId = cardId), listOf(pending))),
+            chooseTarget = { lineId, targetId -> selected = lineId to targetId })
+        compose.onNodeWithTag("statement_review_list").performScrollToNode(hasText("Enlazar"))
+        compose.onNodeWithText("Enlazar").performClick()
+        compose.onNodeWithText("Compra 2", substring = true).performClick()
+        assertEquals(line.id to second.id, selected)
+    }
+
+    @Test fun selectingBcpCardKeepsLiveUsdRowsEligibleOnlyWithItsCompanion() {
+        val pen = CreditCard(CardId(cardId), UserId(owner), issuer = "BCP", network = CardNetwork.VISA,
+            lastFourDigits = "1234", currency = Currency.PEN, creditLimitMinorUnits = 100000, billingDay = 20, dueDay = 5)
+        val usd = pen.copy(id = CardId(CreditLiabilityAccountIds.usdCompanionCardId(owner, cardId)), currency = Currency.USD)
+        val state = StatementReviewUiState(loading = false, cards = listOf(pen, usd))
+        assertTrue(state.supportsCurrency(Currency.USD, pen))
+        assertEquals(listOf(pen), state.statementCards)
+        val unrelated = usd.copy(id = CardId.generate())
+        assertTrue(!state.copy(cards = listOf(pen, unrelated)).supportsCurrency(Currency.USD, pen))
     }
 
     @Test

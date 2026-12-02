@@ -1,5 +1,7 @@
 package com.kipu.app.feature.statements.presentation
 
+import androidx.compose.material3.AlertDialog
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -99,6 +101,8 @@ fun StatementReviewScreen(
     nextStatementLabel: String = "Siguiente estado",
     onNextStatement: (() -> Unit)? = null,
     onDuplicateDecision: (String, StatementDuplicateDecision) -> Unit = { _, _ -> },
+    onDuplicateTarget: (String, String) -> Unit = { _, _ -> },
+    onAdjustOpeningDebt: (() -> Unit)? = null,
 ) {
     val palette = rememberCalmEmeraldColors()
     var filter by remember { mutableStateOf(StatementFilter.ALL) }
@@ -136,7 +140,7 @@ fun StatementReviewScreen(
         when {
             state.successCount != null && state.summary != null -> StatementConfirmedSummary(
                 state, Modifier.padding(padding), queueProgress, onViewMovements, onNextStatement ?: onBack,
-                if (onNextStatement == null) "Listo" else nextStatementLabel,
+                if (onNextStatement == null) "Listo" else nextStatementLabel, onAdjustOpeningDebt,
             )
             state.successCount != null -> StatementSuccess(state, lines, onViewMovements, onNextStatement ?: onBack)
             state.loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -187,7 +191,7 @@ fun StatementReviewScreen(
                     visible.groupBy { it.occurredDate }.forEach { (day, rows) ->
                         item(key = "day-$day") { DayGroup(day, rows, state, editable, onSelect, onEdit = { editId = it },
                             onAcceptSuggestion = onAcceptSuggestion, onRejectSuggestion = onRejectSuggestion,
-                            onDuplicateDecision = onDuplicateDecision) }
+                            onDuplicateDecision = onDuplicateDecision, onDuplicateTarget = onDuplicateTarget) }
                     }
                 }
             }
@@ -199,7 +203,7 @@ fun StatementReviewScreen(
             selectedCardId = statement.cardId, title = "Elegir tarjeta de débito", subtitle = "Los movimientos se registrarán en su cuenta vinculada",
             showNewAccountAction = false, onDebitCardSelected = { cardPicker = false; onCard(it.id.value) })
         else AccountSelectorBottomSheet(
-            onDismissRequest = { cardPicker = false }, accounts = emptyList(), creditCards = state.cards,
+            onDismissRequest = { cardPicker = false }, accounts = emptyList(), creditCards = state.statementCards,
             selectedCardId = statement?.cardId, title = "Elegir tarjeta de crédito", subtitle = "Asigna los movimientos a tu tarjeta Kipu",
             showNewAccountAction = false, onCardSelected = { cardPicker = false; onCard(it.id.value) })
     }
@@ -442,7 +446,8 @@ private fun ToolsRow(state: StatementReviewUiState, editable: Boolean, onSelectA
 @Composable
 private fun DayGroup(day: LocalDate, rows: List<StatementImportLine>, state: StatementReviewUiState, editable: Boolean,
     onSelect: (StatementImportLine, Boolean) -> Unit, onEdit: (String) -> Unit, onAcceptSuggestion: (String) -> Unit, onRejectSuggestion: (String) -> Unit,
-    onDuplicateDecision: (String, StatementDuplicateDecision) -> Unit) {
+    onDuplicateDecision: (String, StatementDuplicateDecision) -> Unit,
+    onDuplicateTarget: (String, String) -> Unit) {
     val palette = rememberCalmEmeraldColors()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(day.long().uppercase(Locale.ROOT), Modifier.padding(start = 6.dp, top = 4.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold,
@@ -454,7 +459,8 @@ private fun DayGroup(day: LocalDate, rows: List<StatementImportLine>, state: Sta
                 if (line.status == StatementImportLineStatus.PENDING &&
                     (line.matchedMovement != null || line.duplicateDecision != null)) {
                     StatementMatchActions(line, editable && state.selectedCard != null &&
-                        (state.selectedCard?.currency == line.currency || line.historical)) { onDuplicateDecision(line.id, it) }
+                        (state.supportsCurrency(line.currency) || line.historical),
+                        onTarget = { onDuplicateTarget(line.id, it) }) { onDuplicateDecision(line.id, it) }
                 }
                 if (index < rows.lastIndex) HorizontalDivider(color = palette.borderSubtle)
             }
@@ -497,7 +503,7 @@ private fun StatementLineRow(line: StatementImportLine, state: StatementReviewUi
             if (line.matchedMovement == null && line.possibleDuplicate) StatementToneChip("Posible duplicado", "bad", Icons.Filled.WarningAmber)
             if (line.maybeOwnTransfer()) Box(Modifier.testTag("statement_own_transfer_${line.id}")) { StatementToneChip("¿Transferencia propia?", "blue", Icons.Filled.SwapHoriz) }
             if (line.kind == StatementLineKind.POINTS_REDEMPTION) Text("Informativo: el canje de puntos no se registra.", style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
-            if (state.selectedCard != null && state.selectedCard?.currency != line.currency && !line.historical) Text("Moneda distinta a la tarjeta; no se puede seleccionar.", style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
+            if (!state.supportsCurrency(line.currency) && !line.historical) Text("Moneda distinta a la tarjeta; no se puede seleccionar.", style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
             if (line.kind == StatementLineKind.CARD_PAYMENT) Text("Cuenta origen: ${state.accounts.find { it.id.value == (line.sourceAccountId ?: line.suggestedSourceAccountId) }?.alias ?: "Elige una cuenta"}",
                 style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
             if (line.status == StatementImportLineStatus.REGISTERED) StatementToneChip("Registrado", "ok", Icons.Filled.Check)
@@ -541,13 +547,16 @@ private fun StatementLineRow(line: StatementImportLine, state: StatementReviewUi
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StatementMatchActions(line: StatementImportLine, enabled: Boolean,
+    onTarget: (String) -> Unit,
     onDecision: (StatementDuplicateDecision) -> Unit) {
     val palette = rememberCalmEmeraldColors()
     val match = line.matchedMovement
     val masked = LocalBalanceMasked.current
+    var choosingTarget by remember(line.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
         val matchText = if (match == null) {
-            "La coincidencia anterior ya no está disponible."
+            if (line.duplicateDecision == StatementDuplicateDecision.LINK) "La coincidencia anterior ya no está disponible."
+            else "Selecciona cómo quieres registrar esta fila."
         } else {
             val label = if (match.ambiguous) "Varias coincidencias. Una de ellas" else "Ya registrado"
             "$label · ${match.description} · ${match.occurredDate.short()} · ${statementAmount(match.currency, match.amountMinor, masked)}"
@@ -561,12 +570,30 @@ private fun StatementMatchActions(line: StatementImportLine, enabled: Boolean,
                 StatementDuplicateDecision.SKIP to "Omitir",
             )) {
                 if (decision == StatementDuplicateDecision.IMPORT_ANYWAY && line.historical && line.kind == StatementLineKind.CARD_PAYMENT) continue
-                FilterChip(selected = line.duplicateDecision == decision, onClick = { onDecision(decision) },
-                    label = { Text(action) }, enabled = enabled && (decision != StatementDuplicateDecision.LINK || match?.ambiguous == false),
+                FilterChip(selected = line.duplicateDecision == decision, onClick = {
+                    if (decision == StatementDuplicateDecision.LINK && match?.ambiguous != false) choosingTarget = true
+                    else onDecision(decision)
+                }, label = { Text(action) }, enabled = enabled &&
+                    (decision != StatementDuplicateDecision.LINK || match?.ambiguous == false || line.duplicateCandidates.isNotEmpty()),
                     modifier = Modifier.heightIn(min = 48.dp))
             }
         }
     }
+    if (choosingTarget) AlertDialog(
+        onDismissRequest = { choosingTarget = false },
+        title = { Text("Elige la compra que quieres enlazar") },
+        text = {
+            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                line.duplicateCandidates.forEachIndexed { index, candidate ->
+                    TextButton(onClick = { choosingTarget = false; onTarget(candidate.id) }) {
+                        Text("Compra ${index + 1} · ${candidate.description} · ${candidate.occurredDate.short()} · " +
+                            statementAmount(candidate.currency, candidate.amountMinor, masked))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { choosingTarget = false }) { Text("Cancelar") } },
+    )
 }
 
 @Composable
@@ -718,6 +745,7 @@ private fun StatementConfirmedSummary(
     onViewMovements: () -> Unit,
     onDone: () -> Unit,
     doneLabel: String,
+    onAdjustOpeningDebt: (() -> Unit)?,
 ) {
     val summary = requireNotNull(state.summary)
     val palette = rememberCalmEmeraldColors()
@@ -745,7 +773,11 @@ private fun StatementConfirmedSummary(
             item { StatementNotice(text, Modifier.testTag("statement_learning_warnings"), tone = "warn") }
         }
         item {
-            Button(onClick = onDone, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(doneLabel) }
+            if (summary.canAdjustOpeningDebt && onAdjustOpeningDebt != null) {
+                TextButton(onClick = onAdjustOpeningDebt, enabled = !state.busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Ajustar deuda inicial al saldo del banco") }
+            }
+            Button(onClick = onDone, enabled = !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(doneLabel) }
             TextButton(onClick = onViewMovements, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Ver movimientos") }
         }
     }

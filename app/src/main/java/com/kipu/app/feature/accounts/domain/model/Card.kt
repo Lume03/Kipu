@@ -139,12 +139,15 @@ data class CreditCard(
     ),
     val closingDayInclusive: Boolean = false,
     val cycleDateBasis: CycleDateBasis = CycleDateBasis.OPERATION,
+    /** Used when registering the card's liability. */
+    val openingDebtMinor: Long = 0L,
 ) : Card {
     val billingCycleConfiguration: BillingCycleConfiguration
         get() = BillingCycleConfiguration(billingDay, dueDay, closingDayInclusive, cycleDateBasis)
 
     init {
         validateCardCommon()
+        require(openingDebtMinor in 0..com.kipu.app.core.finance.domain.model.Money.MAX_MONEY_MINOR)
         require(creditLimitMinorUnits >= 0) {
             "Credit limit cannot be negative"
         }

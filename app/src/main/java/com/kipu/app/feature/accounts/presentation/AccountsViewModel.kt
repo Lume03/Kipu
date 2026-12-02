@@ -601,6 +601,8 @@ class AccountsViewModel @Inject constructor(
         colorToken: String?,
         iconToken: String?,
         stylePresetId: String? = null,
+        openingDebtMinor: Long = 0L,
+        usdOpeningDebtMinor: Long? = null,
         onSuccess: (com.kipu.app.feature.accounts.domain.model.CreditCard) -> Unit = {},
     ) {
         viewModelScope.launch {
@@ -626,6 +628,7 @@ class AccountsViewModel @Inject constructor(
                     stylePresetId = stylePresetId,
                     colorToken = colorToken ?: preset?.defaultColorToken,
                     iconToken = iconToken ?: preset?.defaultIconToken,
+                    openingDebtMinor = openingDebtMinor,
                 )
             }
             val card = cardResult.getOrElse { error ->
@@ -633,7 +636,7 @@ class AccountsViewModel @Inject constructor(
                 return@launch
             }
 
-            registerCreditCardUseCase(card).fold(
+            registerCreditCardUseCase(card, usdOpeningDebtMinor = usdOpeningDebtMinor).fold(
                 onSuccess = { created ->
                     _eventChannel.send(
                         AccountUiEvent.ShowMessage("Tarjeta de crédito registrada · Pendiente de sincronización"),

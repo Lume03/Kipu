@@ -75,6 +75,7 @@ data class StatementImportLine(
     val resolution: StatementLineResolution? = null,
     val installmentsMarked: Int = 0,
     val installmentsScheduled: Int = 0,
+    val duplicateCandidates: List<StatementMovementMatch> = emptyList(),
 )
 
 data class StatementImportSnapshot(val statement: StatementImport, val lines: List<StatementImportLine>)
@@ -87,6 +88,7 @@ data class StatementImportSummary(
     val skippedCount: Int,
     val bankTotals: Map<Currency, Long>,
     val kipuDebt: Map<Currency, Long>,
+    val canAdjustOpeningDebt: Boolean = false,
 )
 data class StatementImportCandidate(val line: StatementLine, val selected: Boolean, val possibleDuplicate: Boolean)
 data class StatementImportCreation(val statement: StatementImport, val created: Boolean)
@@ -125,7 +127,9 @@ interface StatementImportStore {
     suspend fun markLineResolved(ownerId: String, lineId: String, movementId: String, resolution: StatementLineResolution,
         installmentsMarked: Int = 0, installmentsScheduled: Int = 0): Boolean = markLineRegistered(ownerId, lineId, movementId)
     suspend fun setDuplicateDecision(ownerId: String, lineId: String, decision: StatementDuplicateDecision): Boolean = false
+    suspend fun setDuplicateTarget(ownerId: String, lineId: String, targetId: String): Boolean = false
     suspend fun excludeLine(ownerId: String, lineId: String): Boolean = setLineSelected(ownerId, lineId, false)
     suspend fun complete(ownerId: String, importId: String): Boolean
+    suspend fun isLatestCompletedCreditStatement(statement: StatementImport): Boolean = false
     suspend fun purgeExpired(ownerId: String, now: Long): Int
 }

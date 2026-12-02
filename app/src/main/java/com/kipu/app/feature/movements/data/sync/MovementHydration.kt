@@ -1,5 +1,7 @@
 package com.kipu.app.feature.movements.data.sync
 
+import com.kipu.app.feature.accounts.data.remote.hasValidPrincipal
+
 import com.kipu.app.feature.accounts.data.local.InstrumentDeletion
 import com.kipu.app.core.logging.SecureLog
 import com.kipu.app.core.session.SessionCoordinator
@@ -200,15 +202,17 @@ class MovementHydration @javax.inject.Inject constructor(
 
     private suspend fun applyPulledAccount(userId: String, remote: SyncAccountPayload, revision: Long): Boolean =
         ownerTransaction(userId) {
-            if (remote.id.isBlank() || remote.currency !in setOf("PEN", "USD") || remote.initialBalanceMinorUnits < 0L) {
-                return@ownerTransaction false
-            }
-            if (remote.type == "CREDIT_LIABILITY" && remote.initialBalanceMinorUnits != 0L) {
+            val creditLiability = remote.type == "CREDIT_LIABILITY"
+            if (remote.id.isBlank() || remote.currency !in setOf("PEN", "USD") ||
+                (remote.initialBalanceMinorUnits < 0L && !creditLiability) ||
+                (creditLiability && remote.initialBalanceMinorUnits != 0L && remote.openingMovements == null)
+            ) {
                 return@ownerTransaction false
             }
             val existing = accountDao.getById(userId, remote.id)
             if (existing != null && (revision < existing.remoteRevision ||
-                    (remote.deletedAt == null && (existing.deletedAt != null || hasUnsentInstrument(userId, remote.id))))) {
+                    (remote.deletedAt == null && (existing.deletedAt != null || hasUnsentInstrument(userId, remote.id) ||
+                        (creditLiability && hasUnsentCreditOpening(userId, remote.id)))))) {
                 return@ownerTransaction true
             }
             val localType = if (remote.type == "WALLET") "DIGITAL_WALLET" else remote.type
@@ -232,7 +236,7 @@ class MovementHydration @javax.inject.Inject constructor(
                     alias = remote.alias, type = localType, currency = remote.currency,
                     presetId = remote.presetId, color = remote.color, icon = remote.icon,
                     initialBalanceMinorUnits = remote.initialBalanceMinorUnits,
-                    openedAt = openedAt, remoteRevision = revision,
+                    openedAt = openedAt * 1_000L, remoteRevision = revision,
                     createdAt = openedAt, updatedAt = System.currentTimeMillis(),
                     linkedAccountId = remote.linkedAccountId,
                     cardLastFour = remote.cardLastFour,
@@ -250,6 +254,7 @@ class MovementHydration @javax.inject.Inject constructor(
                 applyOpeningFacts(userId, remote)
                 if (existing != null) accountDao.update(existing.copy(
                     initialBalanceMinorUnits = requireNotNull(remote.effectiveOpeningBalanceMinorUnits),
+                    openedAt = if (creditLiability) parseFeedInstant(remote.openedAt).toEpochMilli() * 1_000L else existing.openedAt,
                 ))
             }
             accountDao.updateAppearance(
@@ -303,16 +308,18 @@ class MovementHydration @javax.inject.Inject constructor(
                 dao.deleteSyntheticOpeningLedger(userId, legacyId)
                 continue
             }
+            val creditLiability = remote.type == "CREDIT_LIABILITY"
+            val signed = if (creditLiability) -fact.amountMinorUnits else fact.amountMinorUnits
             dao.upsertPulledOpeningTransaction(TransactionEntity(
-                id = legacyId, userId = userId, type = if (fact.amountMinorUnits < 0) "EXPENSE" else "INCOME",
+                id = legacyId, userId = userId, type = if (signed < 0) "EXPENSE" else "INCOME",
                 amountMinor = kotlin.math.abs(fact.amountMinorUnits), currencyCode = fact.currency,
                 sourceAccountId = remote.id, legacyKind = fact.kind, occurredAt = effectiveAt,
                 syncStatus = "MIGRATED_LOCAL", createdAt = createdAt, updatedAt = createdAt,
             ))
             dao.upsertPulledOpeningLedger(LedgerEntryEntity(
                 id = legacyId, userId = userId, transactionId = legacyId, accountId = remote.id,
-                role = if (fact.amountMinorUnits < 0) "SOURCE" else "DESTINATION",
-                signedAmountMinor = fact.amountMinorUnits, currencyCode = fact.currency, createdAt = createdAt,
+                role = if (creditLiability) "LIABILITY" else if (signed < 0) "SOURCE" else "DESTINATION",
+                signedAmountMinor = signed, currencyCode = fact.currency, createdAt = createdAt,
             ))
         }
     }
@@ -350,7 +357,7 @@ class MovementHydration @javax.inject.Inject constructor(
                             color = null,
                             icon = null,
                             initialBalanceMinorUnits = 0L,
-                            openedAt = openedAt,
+                            openedAt = openedAt * 1_000L,
                             isArchived = false,
                             remoteRevision = 0L,
                             createdAt = openedAt,
@@ -359,9 +366,7 @@ class MovementHydration @javax.inject.Inject constructor(
                     )
                     liabilityAccount = accountDao.getById(userId, accountId)
                 }
-                if (liabilityAccount?.type != "CREDIT_LIABILITY" || liabilityAccount.currency != remote.currency ||
-                    liabilityAccount.initialBalanceMinorUnits != 0L
-                ) return@ownerTransaction false
+                if (liabilityAccount?.type != "CREDIT_LIABILITY" || liabilityAccount.currency != remote.currency) return@ownerTransaction false
             }
             if (remote.type == "DEBIT" && (remote.creditLimitMinorUnits != null || remote.billingDay != null || remote.dueDay != null)) return@ownerTransaction false
 
@@ -420,6 +425,15 @@ class MovementHydration @javax.inject.Inject constructor(
             arrayOf(userId, aggregateId),
         )).use { it.moveToFirst(); it.getInt(0) != 0 }
 
+    private fun hasUnsentCreditOpening(userId: String, accountId: String): Boolean =
+        database.openHelper.readableDatabase.query(androidx.sqlite.db.SimpleSQLiteQuery(
+            """SELECT EXISTS(SELECT 1 FROM instrument_sync_outbox command
+                JOIN cards c ON c.user_id=command.user_id AND c.id=command.aggregate_id
+                WHERE command.user_id=? AND c.account_id=? AND command.command_type='RECORD_OPENING_ADJUSTMENT'
+                AND command.state IN ('PENDING','IN_FLIGHT','ERROR'))""",
+            arrayOf(userId, accountId),
+        )).use { it.moveToFirst(); it.getInt(0) != 0 }
+
     private suspend fun applyPulledTransaction(
         userId: String,
         remote: SyncTransactionPayload,
@@ -465,7 +479,7 @@ class MovementHydration @javax.inject.Inject constructor(
             val liabilityId = card.accountId ?: return@ownerTransaction false
             val sourceId = remote.sourceAccountId ?: return@ownerTransaction false
             val entries = remote.ledgerEntries
-            if (remote.allocations.isEmpty() || entries.size != 2 ||
+            if (entries.size != 2 ||
                 entries.count { it.accountId == sourceId && it.role == "SOURCE" && it.signedAmountMinor == -remote.amountMinor && it.currencyCode == remote.currencyCode } != 1 ||
                 entries.count { it.accountId == liabilityId && it.role == "LIABILITY" && it.signedAmountMinor == remote.amountMinor && it.currencyCode == remote.currencyCode } != 1 ||
                 entries.sumOf { it.signedAmountMinor } != 0L
@@ -653,7 +667,7 @@ class MovementHydration @javax.inject.Inject constructor(
         val count = remote.installmentCount ?: return false
         if (count !in 1..36 || remote.installments.size != count ||
             remote.installments.map { it.installmentNumber }.toSet().size != count ||
-            remote.installments.sumOf { it.principalMinor } != remote.amountMinor
+            !remote.installments.hasValidPrincipal(remote.amountMinor)
         ) return false
         val creditDao = database.creditDao()
         val current = creditDao.getInstallmentsForTransaction(userId, remote.id)
@@ -715,7 +729,7 @@ class MovementHydration @javax.inject.Inject constructor(
         remote: SyncTransactionPayload,
         occurredAt: Long,
     ): Boolean {
-        if (remote.allocations.any { it.amountMinor <= 0L } || remote.allocations.sumOf { it.amountMinor } != remote.amountMinor) return false
+        if (remote.allocations.any { it.amountMinor <= 0L } || remote.allocations.sumOf { it.amountMinor } > remote.amountMinor) return false
         val creditDao = database.creditDao()
         val existing = creditDao.getAllocationsForPayment(userId, remote.id)
         val remotePairs = remote.allocations.map { it.installmentId to it.amountMinor }.sortedBy { it.first }

@@ -77,10 +77,10 @@ $$;
 CREATE OR REPLACE VIEW public.v_credit_summary WITH (security_invoker=true) AS
 SELECT c.id AS card_id,c.user_id,c.alias AS card_alias,c.network,c.last4,c.credit_limit_minor,
  c.closing_day,c.due_day,c.style_preset_id,
- coalesce(debt.total,0)::numeric AS used_credit_minor,
- CASE WHEN c.credit_limit_minor IS NOT NULL THEN greatest(0,c.credit_limit_minor-coalesce(debt.total,0))::numeric ELSE NULL::numeric END AS available_credit_minor
-FROM public.cards c JOIN public.accounts a ON a.id=c.account_id
-LEFT JOIN LATERAL (SELECT sum(b.outstanding_minor) AS total FROM (
+ used.total AS used_credit_minor,
+ CASE WHEN c.credit_limit_minor IS NOT NULL THEN greatest(0,c.credit_limit_minor-used.total)::numeric ELSE NULL::numeric END AS available_credit_minor
+FROM public.cards c JOIN public.accounts a ON a.id=c.account_id AND a.user_id=c.user_id
+LEFT JOIN LATERAL (SELECT sum(b.outstanding_minor + least(b.paid_minor,b.principal_minor+b.interest_minor)) AS total FROM (
 
     WITH base AS (
         SELECT ci.*, purchase.occurred_at AS purchase_occurred_at,
@@ -115,7 +115,22 @@ LEFT JOIN LATERAL (SELECT sum(b.outstanding_minor) AS total FROM (
     SELECT id,transaction_id,installment_number,due_date,principal_minor,interest_minor,paid_minor,refunded_minor,
            (before_refund-refunded_minor)::bigint AS outstanding_minor,purchase_occurred_at FROM credited
 ) b) debt ON true
+LEFT JOIN LATERAL (
+    SELECT sum(p.amount_minor) AS total FROM public.transactions p
+    WHERE p.user_id=c.user_id AND p.card_id=c.id AND p.currency_code=c.currency_code
+      AND p.operation_kind='CARD_PAYMENT' AND p.status IN ('CONFIRMED','REVISED') AND p.deleted_at IS NULL
+) payments ON true
+CROSS JOIN LATERAL (
+    SELECT greatest(0,a.initial_balance_minor_units+coalesce(debt.total,0)-coalesce(payments.total,0))::numeric AS total
+) used
 WHERE c.is_credit=true AND c.deleted_at IS NULL;
+
+CREATE FUNCTION private.credit_card_debt_minor(p_owner uuid,p_card uuid)
+RETURNS bigint LANGUAGE sql STABLE SET search_path='' AS $$
+  SELECT coalesce((SELECT used_credit_minor::bigint FROM public.v_credit_summary
+    WHERE user_id=p_owner AND card_id=p_card),0)
+$$;
+REVOKE ALL ON FUNCTION private.credit_card_debt_minor(uuid,uuid) FROM PUBLIC, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION internal.credit_transaction_sync_projection_v1(p_transaction public.transactions)
 RETURNS jsonb
@@ -199,8 +214,9 @@ BEGIN
         OR p_purchase.installment_count NOT BETWEEN 2 AND 36 OR v_closing IS NULL
         OR (v_due IS NOT NULL AND v_due < v_closing) OR v_tea NOT BETWEEN 0 AND 100000
         OR (num_nonnulls(v_principal,v_interest,v_amount) NOT IN (0,3))
-        OR (v_amount IS NOT NULL AND (v_principal < 0 OR v_principal > p_purchase.amount_minor OR v_interest < 0
-            OR v_amount <= 0 OR v_principal + v_interest <> v_amount OR (v_interest > 0 AND coalesce(v_tea,0)=0)))
+        OR (v_amount IS NOT NULL AND (v_principal < 0 OR v_interest < 0
+            OR v_amount NOT BETWEEN 1 AND 99999999999999 OR v_principal::numeric + v_interest <> v_amount
+            OR (v_interest > 0 AND coalesce(v_tea,0)=0)))
     THEN RAISE EXCEPTION 'INVALID_STATEMENT_INSTALLMENT' USING ERRCODE='22023';
     END IF;
     SELECT max(statement_billed_at) INTO v_latest FROM public.credit_installments
@@ -209,16 +225,11 @@ BEGIN
         WHERE user_id=p_purchase.user_id AND transaction_id=p_purchase.id AND installment_number=v_number AND deleted_at IS NULL;
     IF v_row.statement_amount_verified THEN
         IF v_row.statement_billed_at IS DISTINCT FROM v_closing
-            OR (v_principal IS NOT NULL AND (v_row.principal_minor <> v_principal OR v_row.interest_minor <> v_interest
-                OR v_row.tea_bps IS DISTINCT FROM v_terms_tea))
+            OR (v_principal IS NOT NULL AND (v_row.principal_minor <> v_principal OR v_row.interest_minor <> v_interest))
+            OR (v_tea IS NOT NULL AND v_row.tea_bps IS DISTINCT FROM v_terms_tea)
         THEN RAISE EXCEPTION 'STATEMENT_INSTALLMENT_MISMATCH' USING ERRCODE='22023';
         END IF;
         RETURN false;
-    END IF;
-    IF v_tea IS NOT NULL AND EXISTS (
-        SELECT 1 FROM public.credit_installments WHERE user_id=p_purchase.user_id AND transaction_id=p_purchase.id
-            AND statement_amount_verified AND tea_bps IS DISTINCT FROM v_terms_tea
-    ) THEN RAISE EXCEPTION 'STATEMENT_RATE_MISMATCH' USING ERRCODE='22023';
     END IF;
     v_reestimate := v_tea IS NOT NULL AND v_row.tea_bps IS DISTINCT FROM v_terms_tea;
 
@@ -248,7 +259,7 @@ BEGIN
         ELSIF v_shift < 0 AND v_row.statement_billed_at IS NULL THEN
             v_row.statement_billed_at := (v_closing + make_interval(months=>v_shift))::date;
         END IF;
-        IF v_tea IS NOT NULL THEN
+        IF v_tea IS NOT NULL AND (v_shift=0 OR NOT v_row.statement_amount_verified) THEN
             v_row.financing := CASE WHEN v_tea=0 THEN 'INTEREST_FREE' ELSE 'WITH_INTEREST' END;
             v_row.tea_bps := v_terms_tea;
             v_row.rate_source := CASE WHEN v_tea=0 THEN NULL ELSE 'USER_ENTERED' END;
@@ -274,16 +285,8 @@ BEGIN
         v_adjustment := greatest(v_residual,-v_row.principal_minor);
         UPDATE public.credit_installments SET principal_minor=principal_minor+v_adjustment WHERE id=v_row.id;
         v_residual := v_residual-v_adjustment;
+        IF v_adjustment<>0 THEN v_changed := true; END IF;
     END LOOP;
-    IF v_residual<>0 OR EXISTS (
-        SELECT 1 FROM public.credit_installments i
-        JOIN public.credit_payment_allocations a ON a.user_id=i.user_id AND a.installment_id=i.id
-        JOIN public.transactions payment ON payment.user_id=a.user_id AND payment.id=a.payment_transaction_id
-        WHERE i.user_id=p_purchase.user_id AND i.transaction_id=p_purchase.id AND payment.status IN ('CONFIRMED','REVISED')
-            AND payment.deleted_at IS NULL
-        GROUP BY i.id HAVING sum(a.allocated_minor) > max(i.principal_minor+i.interest_minor)
-    ) THEN RAISE EXCEPTION 'STATEMENT_INSTALLMENT_MISMATCH' USING ERRCODE='22023';
-    END IF;
     RETURN v_changed;
 END
 $$;
@@ -322,8 +325,10 @@ DECLARE
     v_response jsonb;
     v_projection jsonb;
     v_changed boolean;
+    v_delegating boolean := false;
 BEGIN
     IF NOT v_historical AND NOT coalesce(v_link,false) AND v_bill IS NULL THEN
+        v_delegating := true;
         RETURN internal.register_transaction_pre_statement_v1(p_command);
     END IF;
     IF v_owner IS NULL THEN
@@ -428,7 +433,9 @@ BEGIN
                 v_card.closing_day_inclusive,v_card.cycle_date_basis,v_processed)
         FROM private.credit_purchase_schedule(v_amount,v_count,v_tea,v_rounding) s;
     ELSE
+        v_delegating := true;
         v_response := internal.register_transaction_pre_statement_v1(p_command || jsonb_build_object('contract_version',1));
+        v_delegating := false;
         IF v_response->>'status' NOT IN ('APPLIED','DUPLICATE') THEN RETURN v_response; END IF;
         SELECT * INTO STRICT v_purchase FROM public.transactions WHERE user_id=v_owner AND id=v_id FOR UPDATE;
     END IF;
@@ -454,16 +461,149 @@ BEGIN
             VALUES(v_owner,v_key,'REGISTER_STATEMENT_CREDIT_V3',v_hash,v_response,3);
     ELSE
         v_response := v_response || jsonb_build_object('installments',v_projection->'installments',
-            'remaining_debt_minor',(SELECT coalesce(sum(outstanding_minor),0) FROM private.credit_installment_balances(v_owner,v_card.id,v_currency)));
+            'remaining_debt_minor',private.credit_card_debt_minor(v_owner,v_card.id));
     END IF;
     RETURN v_response;
 EXCEPTION WHEN data_exception OR integrity_constraint_violation OR no_data_found THEN
+    IF v_delegating THEN RAISE; END IF;
     RETURN jsonb_build_object('status','REJECTED','error',jsonb_build_object(
         'code',CASE WHEN SQLSTATE='22023' THEN SQLERRM ELSE 'INVALID_STATEMENT_COMMAND' END,'retryable',false));
 END
 $$;
 REVOKE ALL ON FUNCTION public.register_transaction_v1(jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.register_transaction_v1(jsonb) TO authenticated, service_role;
+
+ALTER TABLE public.accounts DROP CONSTRAINT accounts_initial_balance_minor_units_check,
+    ADD CONSTRAINT accounts_initial_balance_minor_units_check
+    CHECK (initial_balance_minor_units >= 0 OR account_type='CREDIT_LIABILITY');
+
+CREATE FUNCTION internal.ensure_credit_opening_v1(p_account public.accounts)
+RETURNS void LANGUAGE sql SET search_path='' AS $$
+    INSERT INTO public.financial_movements (
+        id, operation_id, user_id, kind, amount_minor_units, currency,
+        account_id, opening_account_id, effective_at, status
+    )
+    SELECT internal.credit_liability_identity_v1('opening-movement',p_account.user_id,p_account.id),
+        coalesce(p_account.creation_operation_id,p_account.id), p_account.user_id, 'OPENING',
+        p_account.initial_balance_minor_units, p_account.currency_code, p_account.id, p_account.id, p_account.opened_at, 'POSTED'
+    WHERE p_account.account_type='CREDIT_LIABILITY'
+    ON CONFLICT (user_id, opening_account_id) WHERE opening_account_id IS NOT NULL DO NOTHING
+$$;
+REVOKE ALL ON FUNCTION internal.ensure_credit_opening_v1(public.accounts) FROM PUBLIC, anon, authenticated;
+
+CREATE FUNCTION public.register_card_with_opening_v1(p_command jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE
+    v_user uuid := auth.uid();
+    v_card public.cards;
+    v_account public.accounts;
+    v_opened_at timestamptz := (p_command->>'opened_at')::timestamptz;
+    v_opening bigint := (p_command->>'opening_debt_minor')::bigint;
+    v_response jsonb;
+BEGIN
+    IF v_user IS NULL THEN RAISE EXCEPTION 'UNAUTHORIZED: Authentication required'; END IF;
+    IF p_command->>'type' IS DISTINCT FROM 'CREDIT'
+       OR v_opened_at IS NULL OR v_opened_at>now()+interval '5 minutes'
+       OR v_opening IS NULL OR v_opening NOT BETWEEN 0 AND 99999999999999
+    THEN RAISE EXCEPTION 'INVALID_REQUEST: Invalid card opening' USING ERRCODE='22023'; END IF;
+    v_response := public.register_card_v1(p_command);
+    IF NOT EXISTS (SELECT 1 FROM internal.command_receipts
+        WHERE user_id=v_user AND idempotency_key=((p_command->>'operation_id')::uuid)::text
+          AND command_type='REGISTER_CARD'
+          AND request_hash=encode(extensions.digest(convert_to((p_command-'payload_hash')::text,'UTF8'),'sha256'),'hex'))
+    THEN RAISE EXCEPTION 'OPERATION_COLLISION: Operation ID reused with differing payload'; END IF;
+    SELECT * INTO STRICT v_card FROM public.cards
+    WHERE id=(v_response->>'card_id')::uuid AND user_id=v_user AND is_credit FOR UPDATE;
+    IF EXISTS (SELECT 1 FROM public.financial_movements
+        WHERE user_id=v_user AND opening_account_id=v_card.account_id)
+    THEN RETURN v_response; END IF;
+
+    UPDATE public.accounts SET initial_balance_minor_units=v_opening, opened_at=v_opened_at, revision=revision+1
+    WHERE user_id=v_user AND id=v_card.account_id AND account_type='CREDIT_LIABILITY'
+    RETURNING * INTO STRICT v_account;
+    PERFORM internal.ensure_credit_opening_v1(v_account);
+    UPDATE public.cards SET created_at=v_opened_at WHERE user_id=v_user AND id=v_card.id RETURNING * INTO v_card;
+    UPDATE internal.sync_changes SET payload=internal.card_sync_projection_v1(v_card)
+    WHERE user_id=v_user AND entity_type='CARD' AND entity_id=v_card.id AND revision=v_card.revision;
+    PERFORM internal.publish_account_state_v1(v_account);
+    RETURN v_response;
+END
+$$;
+REVOKE ALL ON FUNCTION public.register_card_with_opening_v1(jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.register_card_with_opening_v1(jsonb) TO authenticated, service_role;
+
+CREATE FUNCTION public.record_credit_opening_adjustment_v1(p_command jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+BEGIN
+    PERFORM 1 FROM public.cards c
+    WHERE c.user_id=auth.uid() AND c.account_id=(p_command->>'account_id')::uuid
+      AND c.is_credit AND NOT c.is_archived AND c.deleted_at IS NULL FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'CREDIT_CARD_UNAVAILABLE' USING ERRCODE='22023'; END IF;
+    RETURN public.record_opening_adjustment_v1(p_command);
+END
+$$;
+REVOKE ALL ON FUNCTION public.record_credit_opening_adjustment_v1(jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.record_credit_opening_adjustment_v1(jsonb) TO authenticated, service_role;
+
+DO $migration$
+DECLARE
+    signature regprocedure;
+    old_text text;
+    new_text text;
+    definition text;
+BEGIN
+    FOR signature,old_text,new_text IN SELECT * FROM (VALUES
+        ('internal.credit_liability_identity_v1(text,uuid,uuid)'::regprocedure,
+            $old$('account', 'create-operation')$old$, $new$('account', 'create-operation', 'opening-movement')$new$),
+        ('internal.post_opening_movement_ledger_v1()'::regprocedure,
+            'NEW.account_id,NEW.amount_minor_units,NEW.currency',
+            'NEW.account_id,CASE WHEN EXISTS (SELECT 1 FROM public.accounts
+                WHERE user_id=NEW.user_id AND id=NEW.account_id AND account_type=''CREDIT_LIABILITY'')
+                THEN -NEW.amount_minor_units ELSE NEW.amount_minor_units END,NEW.currency'),
+        ('public.record_opening_adjustment_v1(jsonb)'::regprocedure,
+            'IF v_new_amount < 0 THEN',
+            'IF v_new_amount NOT BETWEEN -99999999999999 AND 99999999999999
+                OR (v_new_amount < 0 AND v_account.account_type<>''CREDIT_LIABILITY'') THEN'),
+        ('public.record_opening_adjustment_v1(jsonb)'::regprocedure,
+            'SELECT * INTO v_opening_movement',
+            'IF v_account.account_type=''CREDIT_LIABILITY'' THEN
+                IF v_account.is_archived THEN RAISE EXCEPTION ''INVALID_REQUEST: Invalid card opening adjustment''; END IF;
+                v_new_effective_at := v_account.opened_at;
+                PERFORM internal.ensure_credit_opening_v1(v_account);
+            END IF;
+            SELECT * INTO v_opening_movement'),
+        ('public.allocate_credit_payment_v1_pre_liability(jsonb)'::regprocedure,
+            'SELECT c.id,c.user_id,c.is_credit,c.is_archived,c.account_id,c.revision INTO v_card',
+            'SELECT c.id,c.user_id,c.is_credit,c.is_archived,c.account_id,c.revision,c.currency_code INTO v_card'),
+        ('public.allocate_credit_payment_v1_pre_liability(jsonb)'::regprocedure,
+            'SELECT coalesce(sum(b.outstanding_minor),0)::bigint INTO v_debt
+    FROM private.credit_installment_balances(v_user_id,v_card_id,v_currency) b;',
+            'v_debt := CASE WHEN v_card.currency_code=v_currency THEN private.credit_card_debt_minor(v_user_id,v_card_id) ELSE 0 END;'),
+        ('public.allocate_credit_payment_v1_pre_liability(jsonb)'::regprocedure,
+            $old$IF v_left<>0 OR v_total_allocated<>v_amount THEN
+        RAISE EXCEPTION 'Credit payment allocation invariant failed for transaction %',v_tx_id USING ERRCODE='23514';
+    END IF;$old$, ''),
+        ('public.allocate_credit_payment_v1_pre_liability(jsonb)'::regprocedure,
+            'v_remaining_debt := v_debt-v_total_allocated;',
+            'v_remaining_debt := v_debt-v_amount;'),
+        ('public.delete_financial_instrument_v1(jsonb)'::regprocedure,
+            'EXISTS (
+            SELECT 1 FROM private.credit_installment_balances(v_user_id,v_id,NULL) b WHERE b.outstanding_minor>0
+        )', 'private.credit_card_debt_minor(v_user_id,v_id)>0'),
+        ('public.set_instrument_archived_v1(jsonb)'::regprocedure,
+            'EXISTS (SELECT 1 FROM private.credit_installment_balances(v_user_id, v_instrument_id, NULL) b WHERE b.outstanding_minor > 0)',
+            'private.credit_card_debt_minor(v_user_id,v_instrument_id)>0')
+    ) AS edits(signature,old_text,new_text) LOOP
+        definition := replace(pg_catalog.pg_get_functiondef(signature),chr(13),'');
+        old_text := replace(old_text,chr(13),'');
+        new_text := replace(new_text,chr(13),'');
+        IF length(definition)-length(replace(definition,old_text,''))<>length(old_text) THEN
+            RAISE EXCEPTION 'Unexpected opening debt migration source in % for %',signature,left(old_text,65);
+        END IF;
+        EXECUTE replace(definition,old_text,new_text);
+    END LOOP;
+END
+$migration$;
 
 COMMIT;
 

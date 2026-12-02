@@ -1,5 +1,6 @@
 package com.kipu.app.feature.accounts.domain.model
 
+import com.kipu.app.core.finance.domain.model.Money
 import java.time.LocalDate
 
 data class StatementInstallment(
@@ -18,7 +19,8 @@ data class StatementInstallment(
         require(teaBps == null || teaBps in 0..100_000)
         require((principalMinor == null && interestMinor == null && amountMinor == null) ||
             (principalMinor != null && principalMinor >= 0 && interestMinor != null && interestMinor >= 0 &&
-                amountMinor != null && amountMinor > 0 && Math.addExact(principalMinor, interestMinor) == amountMinor))
+                amountMinor != null && amountMinor in 1..Money.MAX_MONEY_MINOR &&
+                principalMinor <= amountMinor && interestMinor == amountMinor - principalMinor))
         require(interestMinor == null || interestMinor == 0L || (teaBps ?: 0) > 0)
     }
 

@@ -37,7 +37,8 @@ class FinancialInstrumentsApi @Inject constructor(
     }
 
     suspend fun registerCard(request: RegisterCardRequestDto, expectedOwner: String? = null): FinancialApiResponse<CommandResponseDto> {
-        return callRpc("register_card_v1", request, expectedOwner)
+        val rpc = if (request.openingDebtMinor == null) "register_card_v1" else "register_card_with_opening_v1"
+        return callRpc(rpc, request, expectedOwner)
     }
 
     suspend fun updateAppearance(request: UpdateAppearanceRequestDto, expectedOwner: String? = null): FinancialApiResponse<CommandResponseDto> {
@@ -59,8 +60,10 @@ class FinancialInstrumentsApi @Inject constructor(
         return callRpc("delete_unused_card_v1", request, expectedOwner)
     }
 
-    suspend fun recordOpeningAdjustment(request: RecordOpeningAdjustmentRequestDto, expectedOwner: String? = null): FinancialApiResponse<CommandResponseDto> {
-        return callRpc("record_opening_adjustment_v1", request, expectedOwner)
+    suspend fun recordOpeningAdjustment(request: RecordOpeningAdjustmentRequestDto, expectedOwner: String? = null,
+        creditLiability: Boolean = false): FinancialApiResponse<CommandResponseDto> {
+        val rpc = if (creditLiability) "record_credit_opening_adjustment_v1" else "record_opening_adjustment_v1"
+        return callRpc(rpc, request, expectedOwner)
     }
 
     suspend fun registerCreditPurchase(request: CreditCommandRequestDto, expectedOwner: String? = null): FinancialApiResponse<CreditCommandResponseDto> {

@@ -77,14 +77,14 @@ interface FinancialMovementDao {
     suspend fun rebuildAccountProjection(userId: String, accountId: String, now: Long)
 
     @Transaction
-    suspend fun insert(movement: FinancialMovementEntity) {
+    suspend fun insert(movement: FinancialMovementEntity, creditLiability: Boolean = false) {
         insertRaw(movement)
         val accountId = movement.accountId ?: return
         if (movement.status != "POSTED") return
         require(movement.amountMinorUnits in -99_999_999_999_999L..99_999_999_999_999L) {
             "Account movement exceeds supported monetary range"
         }
-        val amount = movement.amountMinorUnits
+        val amount = if (creditLiability) -movement.amountMinorUnits else movement.amountMinorUnits
         if (amount == 0L) {
             rebuildAccountProjection(movement.userId, accountId, System.currentTimeMillis())
             return
@@ -114,7 +114,7 @@ interface FinancialMovementDao {
                 userId = movement.userId,
                 transactionId = transactionId,
                 accountId = accountId,
-                role = if (amount < 0L) "SOURCE" else "DESTINATION",
+                role = if (creditLiability) "LIABILITY" else if (amount < 0L) "SOURCE" else "DESTINATION",
                 signedAmountMinor = amount,
                 currencyCode = movement.currency,
                 createdAt = createdAtMillis,

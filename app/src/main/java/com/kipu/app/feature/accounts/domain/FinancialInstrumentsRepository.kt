@@ -45,6 +45,10 @@ interface FinancialInstrumentsRepository {
         Result.failure(UnsupportedOperationException("Debit card identity updates are unavailable"))
     suspend fun registerDebitCard(card: DebitCard, operationId: OperationId): Result<DebitCard>
     suspend fun registerCreditCard(card: CreditCard, operationId: OperationId): Result<CreditCard>
+    suspend fun registerCreditCardWithUsd(card: CreditCard, usdOpeningDebtMinor: Long, operationId: OperationId): Result<CreditCard> =
+        Result.failure(UnsupportedOperationException())
+    suspend fun adjustCreditOpeningDebt(ownerId: String, targets: Map<CardId, Money>): Result<Unit> =
+        Result.failure(UnsupportedOperationException())
     suspend fun updatePersonalTea(cardId: CardId, teaBps: Int?, operationId: OperationId): Result<Unit> =
         Result.failure(UnsupportedOperationException("Personal TEA updates are unavailable"))
     suspend fun updateCreditCardTerms(

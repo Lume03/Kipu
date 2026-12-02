@@ -60,6 +60,8 @@ fun NavGraphBuilder.statementDestinations(navController: NavController) {
                 "Estado ${queue.position + 1} de ${queue.statements.size} · ${current.cycleEnd.statementMonth()}"
             } else null,
             nextStatementLabel = if (queue?.hasNext == true) "Siguiente estado" else "Ver resumen total",
-            onNextStatement = next, onDuplicateDecision = viewModel::setDuplicateDecision)
+            onNextStatement = next, onDuplicateDecision = viewModel::setDuplicateDecision,
+            onDuplicateTarget = viewModel::setDuplicateTarget,
+            onAdjustOpeningDebt = viewModel::adjustOpeningDebt)
     }
 }

@@ -1,5 +1,7 @@
 package com.kipu.app.feature.statements.presentation
 
+import com.kipu.app.core.finance.domain.model.Currency
+
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -74,10 +76,25 @@ data class StatementReviewUiState(
     /** Abonos take income categories; every other movement, the expense ones. */
     fun categoriesFor(kind: StatementLineKind): List<CategoryOption> = if (kind == StatementLineKind.ACCOUNT_CREDIT) incomeCategories else categories
 
+    fun supportsCurrency(currency: Currency, selected: Card? = selectedCard): Boolean {
+        if (selected == null) return true
+        if (selected.currency == currency) return true
+        val penCard = (selected as? CreditCard)?.takeIf { it.currency == Currency.PEN } ?: return false
+        val usdId = com.kipu.app.feature.accounts.domain.model.CreditLiabilityAccountIds.usdCompanionCardId(penCard.userId.value, penCard.id.value)
+        return currency == Currency.USD && cards.any { it.id.value == usdId }
+    }
+
+    val statementCards: List<CreditCard> get() {
+        val companions = cards.filter { it.currency == Currency.PEN }.map {
+            com.kipu.app.feature.accounts.domain.model.CreditLiabilityAccountIds.usdCompanionCardId(it.userId.value, it.id.value)
+        }.toSet()
+        return cards.filterNot { it.id.value in companions && it.id.value != snapshot?.statement?.cardId }
+    }
+
     fun selectable(line: StatementImportLine): Boolean = line.status == StatementImportLineStatus.PENDING &&
         line.kind !in setOf(StatementLineKind.POINTS_REDEMPTION, StatementLineKind.INSTALLMENT_MONTHLY_CHARGE) &&
         line.duplicateDecision != StatementDuplicateDecision.SKIP &&
-        (selectedCard == null || selectedCard?.currency == line.currency || line.historical)
+        (supportsCurrency(line.currency) || line.historical)
 }
 
 @HiltViewModel
@@ -116,7 +133,7 @@ class StatementReviewViewModel @Inject constructor(
                                 initial.lines.filter { line ->
                                     line.status == StatementImportLineStatus.PENDING && line.duplicateDecision == null &&
                                         line.matchedMovement?.ambiguous == false &&
-                                        (line.kind == StatementLineKind.CARD_PAYMENT || (line.installmentNumber ?: 1) > 1)
+                                        line.canAutoLink()
                                 }.forEach { store.setDuplicateDecision(user, it.id, StatementDuplicateDecision.LINK) }
                             }
                             prepare(user, importId)
@@ -207,7 +224,7 @@ class StatementReviewViewModel @Inject constructor(
             return@work
         }
         store.observe(user, importId).first()?.lines.orEmpty().filter { it.selected &&
-            ((it.currency != card.currency && !it.historical) || it.kind == StatementLineKind.POINTS_REDEMPTION) &&
+            ((!_state.value.supportsCurrency(it.currency, card) && !it.historical) || it.kind == StatementLineKind.POINTS_REDEMPTION) &&
             it.status == StatementImportLineStatus.PENDING
         }.forEach { store.setLineSelected(user, it.id, false) }
         _state.update { it.copy(message = null, failures = emptyMap()) }
@@ -232,6 +249,19 @@ class StatementReviewViewModel @Inject constructor(
         if (store.setDuplicateDecision(user, id, decision)) {
             _state.update { it.copy(failures = it.failures - id, missingCategoryIds = it.missingCategoryIds - id) }
         } else message("No pudimos guardar la decisión. Revisa la coincidencia e inténtalo otra vez.")
+    }
+
+    fun setDuplicateTarget(id: String, targetId: String) = work { user ->
+        if (store.setDuplicateTarget(user, id, targetId)) {
+            _state.update { it.copy(failures = it.failures - id, missingCategoryIds = it.missingCategoryIds - id) }
+        } else message("La compra ya no está disponible para enlazar.")
+    }
+
+    fun adjustOpeningDebt() = work(allowCompleted = true) { user ->
+        confirmer.adjustOpeningDebt(user, importId).fold(
+            onSuccess = { summary -> if (hasAccess()) _state.update { it.copy(summary = summary) } },
+            onFailure = { message("No pudimos ajustar la deuda inicial. Revisa que este sea el último estado de la tarjeta.") },
+        )
     }
 
     fun editLine(id: String, edit: StatementImportLineEdit, onSaved: () -> Unit = {}) = work { user ->
@@ -313,8 +343,8 @@ class StatementReviewViewModel @Inject constructor(
     fun dismissMessage() { _state.update { it.copy(message = null) } }
     private fun message(text: String) { if (hasAccess()) _state.update { it.copy(message = text) } }
 
-    private fun work(block: suspend (String) -> Unit) {
-        if (!hasAccess() || _state.value.busy || _state.value.loading || _state.value.successCount != null) return
+    private fun work(allowCompleted: Boolean = false, block: suspend (String) -> Unit) {
+        if (!hasAccess() || _state.value.busy || _state.value.loading || (!allowCompleted && _state.value.successCount != null)) return
         _state.update { it.copy(busy = true, message = null) }
         operation = viewModelScope.launch {
             try { block(requireNotNull(owner)) }

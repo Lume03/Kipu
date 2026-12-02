@@ -150,6 +150,21 @@ WITH paid AS (
 )
 """
 
+/** Reconstruct billed debt before payments, then subtract each payment once, including amounts paid toward opening debt. */
+private const val CREDIT_CARD_DEBT_SQL = """
+SELECT COALESCE((SELECT SUM(f.amount_minor_units) FROM financial_movements f
+    WHERE f.user_id=c.user_id AND f.account_id=c.account_id AND f.status='POSTED'
+      AND f.kind IN ('OPENING','ADJUSTMENT','REVERSAL')), 0)
+  + COALESCE((SELECT SUM(b.outstanding_minor + MIN(b.paid_minor, b.principal_minor+b.interest_minor))
+    FROM balances b JOIN transactions t ON t.user_id=b.user_id AND t.id=b.transaction_id
+    WHERE b.user_id=c.user_id AND b.card_id=c.id AND t.statement_historical=0), 0)
+  - COALESCE((SELECT SUM(p.amount_minor) FROM transactions p
+    WHERE p.user_id=c.user_id AND p.card_id=c.id AND p.currency_code=c.currency
+      AND p.operation_kind='CARD_PAYMENT' AND COALESCE(p.legacy_kind,'')<>'CARD_PAYMENT_CASH'
+      AND p.status IN ('ACTIVE','CONFIRMED','REVISED') AND p.sync_status NOT IN ('CONFLICT','FAILED_PERMANENT')), 0)
+FROM cards c WHERE c.user_id=:userId AND c.id=:cardId
+"""
+
 @androidx.room.Dao
 interface CreditDao {
     @androidx.room.Query(CREDIT_INSTALLMENT_BALANCES_SQL +
@@ -166,18 +181,17 @@ interface CreditDao {
         "SELECT * FROM balances WHERE user_id = :userId AND card_id = :cardId ORDER BY due_date, installment_number, id")
     fun observeInstallmentsForCard(userId: String, cardId: String): kotlinx.coroutines.flow.Flow<List<CreditInstallmentEntity>>
 
-    @androidx.room.Query(CREDIT_INSTALLMENT_BALANCES_SQL +
-        """SELECT COALESCE(SUM(b.outstanding_minor), 0) FROM balances b JOIN transactions t ON t.user_id=b.user_id AND t.id=b.transaction_id
-            WHERE b.user_id = :userId AND b.card_id = :cardId AND t.statement_historical = 0""")
+    @androidx.room.Query(CREDIT_INSTALLMENT_BALANCES_SQL + "SELECT MAX(0, COALESCE((" + CREDIT_CARD_DEBT_SQL + "), 0))")
     fun observeOutstandingBalanceForCard(userId: String, cardId: String): kotlinx.coroutines.flow.Flow<Long>
 
     fun observeOutstandingPrincipalForCard(userId: String, cardId: String): kotlinx.coroutines.flow.Flow<Long> =
         observeOutstandingBalanceForCard(userId, cardId)
 
-    @androidx.room.Query(CREDIT_INSTALLMENT_BALANCES_SQL +
-        """SELECT COALESCE(SUM(b.outstanding_minor), 0) FROM balances b JOIN transactions t ON t.user_id=b.user_id AND t.id=b.transaction_id
-            WHERE b.user_id = :userId AND b.card_id = :cardId AND t.statement_historical = 0""")
+    @androidx.room.Query(CREDIT_INSTALLMENT_BALANCES_SQL + "SELECT MAX(0, COALESCE((" + CREDIT_CARD_DEBT_SQL + "), 0))")
     suspend fun getOutstandingBalanceForCard(userId: String, cardId: String): Long
+
+    @androidx.room.Query(CREDIT_INSTALLMENT_BALANCES_SQL + "SELECT COALESCE((" + CREDIT_CARD_DEBT_SQL + "), 0)")
+    suspend fun getSignedDebtForCard(userId: String, cardId: String): Long
 
     suspend fun getOutstandingPrincipalForCard(userId: String, cardId: String): Long =
         getOutstandingBalanceForCard(userId, cardId)

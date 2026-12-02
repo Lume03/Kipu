@@ -42,7 +42,8 @@ class ImportCardStatement @Inject constructor(
                 StatementParseResult.InvalidStatement -> return StatementImportResult.Invalid
                 is StatementParseResult.Parsed -> result.statement
             }
-            val cards = (if (parsed.source == StatementSource.CREDIT_CARD) matching.activeCreditCards(ownerId) else emptyList()).filter { it.lastFour == parsed.cardLastFour }
+            val cards = (if (parsed.source == StatementSource.CREDIT_CARD) matching.activeCreditCards(ownerId) else emptyList())
+                .filter { it.lastFour == parsed.cardLastFour && it.id == it.primaryCardId }
             val card = cards.singleOrNull() ?: cards.filter {
                 parsed.issuer.equals("BCP", ignoreCase = true) && it.issuer.equals("BCP", ignoreCase = true)
             }.singleOrNull()
@@ -53,7 +54,7 @@ class ImportCardStatement @Inject constructor(
             val candidates = parsed.lines.filter { it.kind != StatementLineKind.INSTALLMENT_MONTHLY_CHARGE }.map { line ->
                 StatementImportCandidate(line, line.defaultSelected &&
                     line.kind != StatementLineKind.CARD_PAYMENT && line.kind != StatementLineKind.POINTS_REDEMPTION &&
-                    (card == null || card.currency == line.currency || card.isHistorical(line.occurredDate)), false)
+                    (card == null || line.currency in card.supportedCurrencies || card.isHistorical(line.occurredDate)), false)
             }
             val saved = store.create(ownerId, keyed, card?.id, candidates)
             return if (saved.created) StatementImportResult.Imported(saved.statement.id)

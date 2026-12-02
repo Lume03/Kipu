@@ -9,6 +9,11 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface StatementImportDao {
+    @Query("""SELECT NOT EXISTS (SELECT 1 FROM statement_imports
+        WHERE owner_id=:ownerId AND card_id=:cardId AND source='CREDIT_CARD' AND cycle_end>:cycleEnd
+        AND (status='COMPLETED' OR (status='PENDING' AND expires_at>:now)))""")
+    suspend fun isLatestCompletedCreditStatement(ownerId: String, cardId: String, cycleEnd: String, now: Long): Boolean
+
     @Query("UPDATE statement_import_lines SET possible_duplicate=:duplicate, selected=CASE WHEN :duplicate THEN 0 ELSE selected END WHERE owner_id=:ownerId AND id=:lineId AND status='PENDING'")
     suspend fun setDuplicate(ownerId: String, lineId: String, duplicate: Boolean)
 

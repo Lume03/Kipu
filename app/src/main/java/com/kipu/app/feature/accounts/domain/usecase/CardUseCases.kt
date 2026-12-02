@@ -34,9 +34,11 @@ class RegisterCreditCard @Inject constructor(
     suspend operator fun invoke(
         card: CreditCard,
         operationId: OperationId = OperationId.generate(),
+        usdOpeningDebtMinor: Long? = null,
     ): Result<CreditCard> {
         val currentCount = repository.getActiveComputableCount()
-        if (currentCount >= FinancialInstrumentsRepository.FREE_TIER_MAX_COMPUTABLE_INSTRUMENTS && !planAccess.isPremiumVerified()) {
+        val newCards = if (usdOpeningDebtMinor == null) 1 else 2
+        if (currentCount + newCards > FinancialInstrumentsRepository.FREE_TIER_MAX_COMPUTABLE_INSTRUMENTS && !planAccess.isPremiumVerified()) {
             return Result.failure(QuotaExceededException("Límite de instrumentos activos alcanzado para el plan Free (máx. ${FinancialInstrumentsRepository.FREE_TIER_MAX_COMPUTABLE_INSTRUMENTS})"))
         }
 
@@ -56,7 +58,8 @@ class RegisterCreditCard @Inject constructor(
             return Result.failure(IllegalArgumentException("El día de pago debe estar entre 1 y 31"))
         }
 
-        return repository.registerCreditCard(card, operationId)
+        return if (usdOpeningDebtMinor == null) repository.registerCreditCard(card, operationId)
+        else repository.registerCreditCardWithUsd(card, usdOpeningDebtMinor, operationId)
     }
 }
 

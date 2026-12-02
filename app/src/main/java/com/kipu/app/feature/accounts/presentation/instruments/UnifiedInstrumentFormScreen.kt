@@ -266,6 +266,11 @@ fun UnifiedInstrumentFormScreen(
     var currency by rememberSaveable { mutableStateOf(Currency.PEN) }
     var balanceInput by rememberSaveable { mutableStateOf("") }
     var creditLimitInput by rememberSaveable { mutableStateOf("") }
+    var openingDebtInput by rememberSaveable { mutableStateOf("") }
+    var usdOpeningDebtInput by rememberSaveable { mutableStateOf("") }
+    var openUsdBalance by rememberSaveable { mutableStateOf(false) }
+    var openingDebtError by remember { mutableStateOf(false) }
+    var usdOpeningDebtError by remember { mutableStateOf(false) }
     var billingDayInput by rememberSaveable { mutableStateOf("") }
     var dueDayInput by rememberSaveable { mutableStateOf("") }
     var selectedIcon by rememberSaveable { mutableStateOf("account_balance") }
@@ -466,6 +471,8 @@ fun UnifiedInstrumentFormScreen(
         account.type in setOf(AccountType.SAVINGS, AccountType.BANK) && account.preset == expectedWalletBank && account.currency == currency
     }
 
+    val supportsUsdBalance = bank.code == "BCP" && currency == Currency.PEN && network == CardNetwork.VISA
+
     fun handleSaveCreditCard() {
         if (isSubmitting) return
         var hasError = false
@@ -534,6 +541,15 @@ fun UnifiedInstrumentFormScreen(
         val iconToken = "credit_card"
 
         val parsedTeaBps = teaMinor?.toInt()
+        val openingDebt = parseOpeningDebt(openingDebtInput)
+        val usdOpeningDebt = if (supportsUsdBalance && openUsdBalance) parseOpeningDebt(usdOpeningDebtInput) else null
+        openingDebtError = openingDebt == null
+        usdOpeningDebtError = supportsUsdBalance && openUsdBalance && usdOpeningDebt == null
+        if (openingDebtError || usdOpeningDebtError) {
+            isSubmitting = false
+            showStep3ErrorBanner = true
+            return
+        }
 
         viewModel.registerCreditCard(
             alias = chosenTitle,
@@ -549,6 +565,8 @@ fun UnifiedInstrumentFormScreen(
             colorToken = colorToken,
             iconToken = iconToken,
             stylePresetId = selectedStylePreset?.id,
+            openingDebtMinor = requireNotNull(openingDebt),
+            usdOpeningDebtMinor = usdOpeningDebt,
         ) { createdCreditCard ->
             isSubmitting = false
             registeredCreditCard = createdCreditCard
@@ -1026,6 +1044,18 @@ fun UnifiedInstrumentFormScreen(
                         isError = limitError != null,
                         errorMessage = limitError,
                     )
+                    OpeningDebtField(currency, openingDebtInput, openingDebtError) {
+                        openingDebtInput = it
+                        openingDebtError = false
+                    }
+                    if (supportsUsdBalance) {
+                        FilterChip(selected = openUsdBalance, onClick = { openUsdBalance = !openUsdBalance },
+                            label = { Text("Esta tarjeta también tiene saldo en USD") })
+                        if (openUsdBalance) OpeningDebtField(Currency.USD, usdOpeningDebtInput, usdOpeningDebtError) {
+                            usdOpeningDebtInput = it
+                            usdOpeningDebtError = false
+                        }
+                    }
 
                     CalmEmeraldDateInputsCard(
                         billingDayInput = billingDayInput,
@@ -1353,6 +1383,19 @@ fun UnifiedInstrumentFormScreen(
         )
     }
 }
+
+@Composable
+private fun OpeningDebtField(currency: Currency, value: String, invalid: Boolean, onChange: (String) -> Unit) {
+    OutlinedTextField(value = value, onValueChange = onChange, modifier = Modifier.fillMaxWidth(),
+        singleLine = true, label = { Text("Deuda actual en ${currency.name} (opcional)") },
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        isError = invalid, supportingText = if (invalid) ({ Text("Ingresa un importe válido mayor o igual a cero.") }) else null)
+}
+
+internal fun parseOpeningDebt(input: String): Long? =
+    if (input.isBlank()) 0L else MoneyInputParser.parseMinorUnits(input)?.takeIf {
+        it in 0..com.kipu.app.core.finance.domain.model.Money.MAX_MONEY_MINOR
+    }
 
 private fun finishInstrumentSave(
     message: String,

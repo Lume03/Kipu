@@ -3,11 +3,15 @@ package com.kipu.app.feature.statements
 import androidx.room.withTransaction
 import com.kipu.app.core.database.DatabaseTransactionRunner
 import com.kipu.app.core.finance.domain.model.AccountId
+import com.kipu.app.core.finance.domain.model.CardId
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.feature.accounts.domain.model.Account
 import com.kipu.app.feature.accounts.domain.model.AccountType
+import com.kipu.app.feature.accounts.domain.model.CardNetwork
+import com.kipu.app.feature.accounts.domain.model.CreditCard
+import com.kipu.app.feature.accounts.domain.model.CreditLiabilityAccountIds
 import com.kipu.app.feature.accounts.domain.usecase.ConfirmCreditPurchase
 import com.kipu.app.feature.accounts.domain.usecase.ObserveInstruments
 import com.kipu.app.feature.accounts.domain.usecase.PayCreditCard
@@ -52,7 +56,7 @@ class HistoricalStatementImportTest {
         db.openHelper.writableDatabase.execSQL("UPDATE cards SET created_at=? WHERE id=?",
             arrayOf<Any>(at(opened).toEpochMilli() * 1000L, fixture.cardId.value))
         matching = RoomStatementImportMatching(db.cardDao(), db.statementImportMatchingDao(),
-            ObserveInstruments(fixture.repository), db.creditDao())
+            ObserveInstruments(fixture.repository), db.creditDao(), fixture.repository)
         store = RoomStatementImportStore(db, db.statementImportDao(),
             Clock.fixed(at(opened), ZoneOffset.UTC), matching)
         val categories = mockk<CategoriesRepository> {
@@ -211,19 +215,112 @@ class HistoricalStatementImportTest {
         assertTrue(upcoming.all { it.total.currency == Currency.USD })
     }
 
+    @Test fun `capitalized bank principal preserves verified bills and accepts the final amount`() = runBlocking {
+        val first = createDraft("capitalized-first", 5, listOf(installment(5)))
+        assertTrue(confirm(fixture.owner, first.id).completed)
+        val purchase = store.observe(fixture.owner, first.id).first()!!.lines.single().registeredMovementId!!
+        val finalBill = installment(6).copy(installmentPrincipalMinor = 55000,
+            installmentInterestMinor = 542, installmentBilledMinor = 55542, installmentTeaBps = 9100)
+        val last = createDraft("capitalized-last", 6, listOf(finalBill))
+        val result = confirm(fixture.owner, last.id)
+        assertTrue(result.failed.toString(), result.completed)
+        val rows = fixture.db.creditDao().getInstallmentsForTransaction(fixture.owner, purchase)
+        assertEquals(65000L, rows.sumOf { it.principalMinor })
+        assertEquals(9189, rows[4].teaBps)
+        assertEquals(55542L, rows.last().principalMinor + rows.last().interestMinor)
+        assertTrue(rows.last().statementAmountVerified)
+        assertEquals(0L, result.summary?.kipuDebt?.get(Currency.PEN))
+        val conflict = createDraft("capitalized-conflict", 6, listOf(finalBill.copy(
+            installmentPrincipalMinor = 55500, installmentBilledMinor = 56042,
+        )))
+        assertEquals(StatementLineFailureReason.InstallmentMismatch, confirm(fixture.owner, conflict.id).failed.single().reason)
+        assertEquals(rows, fixture.db.creditDao().getInstallmentsForTransaction(fixture.owner, purchase))
+    }
+
+    @Test fun `identical continuation rows reserve separate purchases and unequal counts require a choice`() = runBlocking {
+        val base = createDraft("identical-first", 1, listOf(installment(1), installment(1).copy(fingerprint = "other-1")))
+        val initial = store.observe(fixture.owner, base.id).first()!!.lines
+        assertTrue(store.setDuplicateDecision(fixture.owner, initial.last().id, StatementDuplicateDecision.IMPORT_ANYWAY))
+        assertTrue(confirm(fixture.owner, base.id).completed)
+        val ids = store.observe(fixture.owner, base.id).first()!!.lines.map { it.registeredMovementId!! }.sorted()
+
+        val pair = createDraft("identical-second", 2, listOf(installment(2), installment(2).copy(fingerprint = "other-2")))
+        repeat(2) {
+            val lines = store.observe(fixture.owner, pair.id).first()!!.lines
+            assertEquals(ids, lines.map { it.matchedMovement?.id })
+            assertTrue(lines.all { it.duplicateDecision == StatementDuplicateDecision.LINK })
+        }
+        assertEquals(2, confirm(fixture.owner, pair.id).summary?.linkedCount)
+
+        val remainder = createDraft("identical-third", 3, listOf(installment(3)))
+        val line = store.observe(fixture.owner, remainder.id).first()!!.lines.single()
+        assertTrue(line.matchedMovement!!.ambiguous)
+        assertEquals(ids, line.duplicateCandidates.map { it.id })
+        assertEquals(StatementLineFailureReason.DuplicateReviewRequired, confirm(fixture.owner, remainder.id).failed.single().reason)
+        assertFalse(store.setDuplicateDecision(fixture.owner, line.id, StatementDuplicateDecision.LINK))
+        assertFalse(store.setDuplicateTarget(fixture.owner, line.id, "absent"))
+        assertTrue(store.setDuplicateTarget(fixture.owner, line.id, ids.last()))
+        assertEquals(1, confirm(fixture.owner, remainder.id).summary?.linkedCount)
+        assertEquals(ids.last(), store.observe(fixture.owner, remainder.id).first()!!.lines.single().registeredMovementId)
+    }
+
+    @Test fun `BCP opening debts reconcile per currency only after explicit adjustment to the latest statement`() = runBlocking {
+        val owner = fixture.owner
+        val pen = CreditCard(CardId.generate(), UserId(owner), "Visa prueba", "BCP", CardNetwork.VISA,
+            "9876", Currency.PEN, 400_000, 26, 19, createdAt = at(opened), openingDebtMinor = 25_000)
+        fixture.repository.registerCreditCardWithUsd(pen, 3_400, fixture.operation()).getOrThrow()
+        val usdId = CreditLiabilityAccountIds.usdCompanionCardId(owner, pen.id.value)
+        assertEquals(25_000L, matching.cardDebt(owner, pen.id.value))
+        assertEquals(3_400L, matching.cardDebt(owner, usdId))
+        val liabilities = fixture.db.cardDao().getActive(owner).filter { it.id in setOf(pen.id.value, usdId) }
+        assertEquals(2, liabilities.map { it.accountId }.distinct().size)
+        liabilities.forEach {
+            val accountId = requireNotNull(it.accountId)
+            assertEquals(at(opened).toEpochMilli() * 1000L, fixture.db.accountDao().getById(owner, accountId)?.openedAt)
+            assertEquals(-matching.cardDebt(owner, it.id)!!, fixture.db.financialMovementDao().getAccountBalance(owner, accountId))
+        }
+        val totals = mapOf(Currency.PEN to 20_000L, Currency.USD to 4_400L)
+        val earlier = createDraft("opening-earlier", 4, listOf(installment(4)), pen.id.value, totals)
+        assertTrue(confirm(owner, earlier.id).completed)
+        val latest = createDraft("opening-latest", 5, listOf(installment(5), installment(5).copy(
+            fingerprint = "usd", currency = Currency.USD,
+        )), pen.id.value, totals)
+        val result = confirm(owner, latest.id)
+        val before = requireNotNull(result.summary)
+        assertTrue(result.failed.toString(), result.completed)
+        assertTrue(before.canAdjustOpeningDebt)
+        assertEquals(mapOf(Currency.PEN to 25_000L, Currency.USD to 3_400L), before.kipuDebt)
+        assertFalse(confirm.summary(owner, earlier.id)!!.canAdjustOpeningDebt)
+        assertTrue(confirm.adjustOpeningDebt(owner, earlier.id).isFailure)
+        val after = confirm.adjustOpeningDebt(owner, latest.id).getOrThrow()
+        assertEquals(totals, after.kipuDebt)
+        assertFalse(after.canAdjustOpeningDebt)
+        assertEquals(after, confirm.adjustOpeningDebt(owner, latest.id).getOrThrow())
+        assertEquals(2, liabilities.count { row ->
+            fixture.db.financialMovementDao().observeEffectiveOpeningMinor(owner, requireNotNull(row.accountId)).first() ==
+                totals.getValue(Currency.valueOf(row.currency))
+        })
+        val usdLine = store.observe(owner, latest.id).first()!!.lines.last()
+        val movement = fixture.db.movementDao().getTransactionById(owner, usdLine.registeredMovementId!!)!!
+        assertEquals(usdId, movement.cardId)
+        assertTrue(movement.statementHistorical)
+    }
+
     private fun installment(number: Int) = importLine("bill-$number", kind = StatementLineKind.INSTALLMENT_PURCHASE).copy(
         processDate = purchaseDate.plusDays(1), occurredDate = purchaseDate, description = "Tienda Prisma",
         amountMinor = purchaseAmount, installmentNumber = number, installmentCount = 6, installmentTotalMinor = purchaseAmount,
         installmentPrincipalMinor = 10000, installmentInterestMinor = 1234, installmentBilledMinor = 11234, installmentTeaBps = 9189,
     )
 
-    private suspend fun createDraft(fingerprint: String, cycle: Int, lines: List<StatementLine>): StatementImport {
+    private suspend fun createDraft(fingerprint: String, cycle: Int, lines: List<StatementLine>,
+        cardId: String = fixture.cardId.value, bankTotals: Map<Currency, Long> = mapOf(Currency.PEN to 100000L),
+    ): StatementImport {
         val closing = purchaseDate.withDayOfMonth(26).plusMonths((cycle - 1).toLong())
         val parsed = parsedStatement(lines, fingerprint).copy(
             cycleEnd = closing, cycleStart = closing.minusMonths(1).plusDays(1), dueDate = closing.plusDays(24),
-            totals = mapOf(Currency.PEN to StatementCurrencyTotals(null, null, 0, null, bankTotalMinor = 100000)),
+            totals = bankTotals.mapValues { (_, amount) -> StatementCurrencyTotals(null, null, 0, null, bankTotalMinor = amount) },
         )
-        val draft = store.create(fixture.owner, parsed, fixture.cardId.value, lines.map { StatementImportCandidate(it, true, false) }).statement
+        val draft = store.create(fixture.owner, parsed, cardId, lines.map { StatementImportCandidate(it, true, false) }).statement
         for (line in store.observe(fixture.owner, draft.id).first()!!.lines) {
             if (line.kind in setOf(StatementLineKind.PURCHASE, StatementLineKind.INSTALLMENT_PURCHASE)) {
                 store.editLine(fixture.owner, line.id, StatementImportLineEdit(line.description, line.amountMinor,

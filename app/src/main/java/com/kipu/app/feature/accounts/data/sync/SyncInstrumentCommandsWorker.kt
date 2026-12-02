@@ -1,5 +1,7 @@
 package com.kipu.app.feature.accounts.data.sync
 
+import com.kipu.app.feature.accounts.data.remote.hasValidPrincipal
+
 import com.kipu.app.core.sync.OutboxPolicy
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
@@ -248,6 +250,7 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
             return processCreditCardTermsCommand(cmd, nowMicros)
         }
 
+        var requiresOpeningContract = false
         val result: FinancialApiResponse<Any> = try {
             when (cmd.commandType) {
                 "CREATE_ACCOUNT" -> {
@@ -256,6 +259,7 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
                 }
                 "REGISTER_CARD" -> {
                     val dto = json.decodeFromString<RegisterCardRequestDto>(cmd.payloadJson)
+                    requiresOpeningContract = dto.openingDebtMinor != null
                     val accountId = cardDao.getById(cmd.userId, dto.cardId)?.accountId
                     if (dto.type == "CREDIT" && accountId == null) {
                         FinancialApiResponse.Error(400, "Credit card liability account is missing")
@@ -292,7 +296,8 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
                 }
                 "RECORD_OPENING_ADJUSTMENT" -> {
                     val dto = json.decodeFromString<RecordOpeningAdjustmentRequestDto>(cmd.payloadJson)
-                    api.recordOpeningAdjustment(dto, expectedOwner = cmd.userId)
+                    requiresOpeningContract = cmd.aggregateType == "CARD"
+                    api.recordOpeningAdjustment(dto, expectedOwner = cmd.userId, creditLiability = requiresOpeningContract)
                 }
                 else -> {
                     SecureLog.w("SyncInstrumentWorker", "Unknown command type: ${cmd.commandType}")
@@ -348,7 +353,10 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
                 }
                 true
             }
-            is FinancialApiResponse.Error -> handleHttp(cmd, result.statusCode, nowMicros)
+            is FinancialApiResponse.Error -> if (requiresOpeningContract && result.statusCode == 404) {
+                updateCreditCommandState(cmd, "ERROR", nowMicros + 30_000_000L, "OPENING_CONTRACT_UNAVAILABLE")
+                false
+            } else handleHttp(cmd, result.statusCode, nowMicros)
             is FinancialApiResponse.NetworkFailure -> {
                 if (result.exception is kotlinx.coroutines.CancellationException) throw result.exception
                 val backoffSeconds = (1L shl kotlin.math.min(cmd.attemptCount + 1, 6)) * 5L
@@ -584,7 +592,7 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
         val count = request.transaction.installmentCount ?: return@ownerTransaction false
         if (count !in 1..36 || remoteInstallments.size != count) return@ownerTransaction false
         if (remoteInstallments.map { it.installmentNumber }.toSet().size != count) return@ownerTransaction false
-        if (remoteInstallments.sumOf { it.principalMinor } != request.transaction.amountMinor) return@ownerTransaction false
+        if (!remoteInstallments.hasValidPrincipal(request.transaction.amountMinor)) return@ownerTransaction false
         val localInstallments = database.creditDao().getInstallmentsForTransaction(userId, request.transaction.id)
         if (localInstallments.size != count) return@ownerTransaction false
         val localByNumber = localInstallments.associateBy { it.installmentNumber }

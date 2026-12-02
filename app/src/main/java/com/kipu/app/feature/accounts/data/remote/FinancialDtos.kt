@@ -85,6 +85,10 @@ data class RegisterCardRequestDto(
     @SerialName("closing_day_inclusive") val closingDayInclusive: Boolean? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     @SerialName("cycle_date_basis") val cycleDateBasis: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    @SerialName("opening_debt_minor") val openingDebtMinor: Long? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    @SerialName("opened_at") val openedAt: String? = null,
 )
 
 @OptIn(ExperimentalSerializationApi::class)

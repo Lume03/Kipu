@@ -69,7 +69,7 @@ class RoomStatementImportStore @Inject constructor(
                 val statement = it.statement.toDomain()
                 val lines = it.lines.sortedBy { line -> line.position }.map(StatementImportLineEntity::toDomain)
                 val card = creditCard(ownerId, statement)
-                StatementImportSnapshot(statement, if (card == null) lines else lines.map { line -> enrich(ownerId, card, line) })
+                StatementImportSnapshot(statement, if (card == null) lines else enrich(ownerId, card, lines))
             }
     }
 
@@ -78,9 +78,16 @@ class RoomStatementImportStore @Inject constructor(
         val statement = dao.get(owner, importId)?.toDomain()?.takeIf {
             it.status != StatementImportStatus.PENDING || it.expiresAt > clock.millis()
         } ?: return null
-        val line = dao.getLine(owner, lineId)?.takeIf { it.importId == importId }?.toDomain()
         val card = creditCard(owner, statement)
-        return StatementImportSnapshot(statement, listOfNotNull(if (line != null && card != null) enrich(owner, card, line) else line))
+        val line = dao.getLine(owner, lineId)?.takeIf { it.importId == importId }?.toDomain()
+        val resolved = if (line?.installmentNumber != null && card != null) {
+            enrich(owner, card, lines(owner, importId).filter {
+                it.installmentNumber == line.installmentNumber && it.installmentCount == line.installmentCount &&
+                    it.currency == line.currency && it.occurredDate == line.occurredDate && it.amountMinor == line.amountMinor
+            })
+                .singleOrNull { it.id == lineId }
+        } else if (line != null && card != null) enrich(owner, card, listOf(line)).single() else line
+        return StatementImportSnapshot(statement, listOfNotNull(resolved))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -165,14 +172,24 @@ class RoomStatementImportStore @Inject constructor(
         dao.markLineResolved(owner(ownerId), lineId, movementId, resolution.name, installmentsMarked, installmentsScheduled) == 1
 
     override suspend fun setDuplicateDecision(ownerId: String, lineId: String, decision: StatementDuplicateDecision): Boolean =
+        resolveDuplicate(ownerId, lineId, decision, null)
+
+    override suspend fun setDuplicateTarget(ownerId: String, lineId: String, targetId: String): Boolean =
+        resolveDuplicate(ownerId, lineId, StatementDuplicateDecision.LINK, targetId)
+
+    private suspend fun resolveDuplicate(ownerId: String, lineId: String, decision: StatementDuplicateDecision, targetId: String?): Boolean =
         database.withTransaction {
             val owner = owner(ownerId)
             val row = dao.getLine(owner, lineId)?.toDomain() ?: return@withTransaction false
             val statement = dao.get(owner, row.importId)?.toDomain() ?: return@withTransaction false
             val card = creditCard(owner, statement) ?: return@withTransaction false
-            val match = matching.findCardMatch(owner, card.id, row)
-            if (decision == StatementDuplicateDecision.LINK && (match == null || match.ambiguous)) return@withTransaction false
-            dao.setDuplicateDecision(owner, lineId, decision.name, match?.id, decision != StatementDuplicateDecision.SKIP) == 1
+            val siblings = lines(owner, row.importId).filter { it.installmentNumber == row.installmentNumber }
+            val line = enrich(owner, card, siblings).single { it.id == lineId }
+            val match = if (targetId == null) line.matchedMovement?.takeUnless { it.ambiguous }
+                else line.duplicateCandidates.singleOrNull { it.id == targetId }
+            if (decision == StatementDuplicateDecision.LINK && match == null) return@withTransaction false
+            dao.setDuplicateDecision(owner, lineId, decision.name, match?.id.takeIf { decision == StatementDuplicateDecision.LINK },
+                decision != StatementDuplicateDecision.SKIP) == 1
         }
 
     override suspend fun excludeLine(ownerId: String, lineId: String): Boolean = dao.excludeLine(owner(ownerId), lineId) == 1
@@ -184,6 +201,12 @@ class RoomStatementImportStore @Inject constructor(
     }
     override suspend fun purgeExpired(ownerId: String, now: Long) = dao.purgeExpired(owner(ownerId), now, now - RETENTION_MILLIS)
 
+    override suspend fun isLatestCompletedCreditStatement(statement: StatementImport): Boolean =
+        statement.status == StatementImportStatus.COMPLETED && statement.source == StatementSource.CREDIT_CARD &&
+            statement.cardId?.let {
+                dao.isLatestCompletedCreditStatement(owner(statement.ownerId), it, statement.cycleEnd.toString(), clock.millis())
+            } == true
+
     private fun owner(value: String) = UUID.fromString(value).toString()
 
     private suspend fun creditCard(owner: String, statement: StatementImport): StatementImportCard? =
@@ -191,28 +214,44 @@ class RoomStatementImportStore @Inject constructor(
             matching.activeCreditCards(owner).singleOrNull { it.id == id }
         }
 
-    private suspend fun enrich(owner: String, card: StatementImportCard, line: StatementImportLine): StatementImportLine {
-        val historical = card.isHistorical(line.occurredDate)
-        if (line.status != StatementImportLineStatus.PENDING) return line.copy(historical = historical)
-        val match = matching.findCardMatch(owner, card.id, line)
-        return line.copy(
-            historical = historical,
-            matchedMovement = match,
-            possibleDuplicate = match != null,
-            suggestedSourceAccountId = if (line.kind == StatementLineKind.CARD_PAYMENT)
-                match?.sourceAccountId ?: matching.preferredPaymentAccount(owner, card.id, line.currency) else null,
-        )
+    private suspend fun lines(owner: String, importId: String): List<StatementImportLine> =
+        dao.observeLines(owner, importId).first().map(StatementImportLineEntity::toDomain)
+
+    private suspend fun enrich(owner: String, card: StatementImportCard, lines: List<StatementImportLine>): List<StatementImportLine> {
+        val cardsByCurrency = if (card.supportedCurrencies.size > 1) matching.activeCreditCards(owner)
+            .filter { it.primaryCardId == card.primaryCardId }.associateBy { it.currency } else emptyMap()
+        val candidates = lines.filter { it.status == StatementImportLineStatus.PENDING }.associate { line ->
+            val destination = cardsByCurrency[line.currency] ?: card
+            line.id to matching.findCardMatches(owner, destination.id, line).distinctBy { it.id }.sortedBy { it.id }
+        }
+        val assignments = assignInstallmentMatches(lines, candidates)
+        return lines.map { line ->
+            val historical = card.isHistorical(line.occurredDate)
+            if (line.status != StatementImportLineStatus.PENDING) return@map line.copy(historical = historical)
+            val all = candidates.getValue(line.id)
+            val installment = assignments[line.id]
+            val match = if (installment != null) installment.match else all.firstOrNull()?.let {
+                it.copy(ambiguous = it.ambiguous || all.size > 1)
+            }
+            line.copy(
+                historical = historical, matchedMovement = match, possibleDuplicate = match != null,
+                duplicateCandidates = installment?.candidates.orEmpty(),
+                suggestedSourceAccountId = if (line.kind == StatementLineKind.CARD_PAYMENT)
+                    match?.sourceAccountId ?: matching.preferredPaymentAccount(owner, (cardsByCurrency[line.currency] ?: card).id, line.currency) else null,
+            )
+        }
     }
 
     private suspend fun updateCreditSelection(owner: String, statement: StatementImport) {
         val card = creditCard(owner, statement) ?: return
-        for (row in dao.observeLines(owner, statement.id).first().filter { it.status == "PENDING" }) {
-            val line = enrich(owner, card, row.toDomain())
-            if (line.duplicateDecision != null || (line.currency != card.currency && !line.historical)) continue
+        for (line in enrich(owner, card, lines(owner, statement.id)).filter { it.status == StatementImportLineStatus.PENDING }) {
+            if (line.duplicateDecision != null || (line.currency !in card.supportedCurrencies && !line.historical)) continue
             val match = line.matchedMovement ?: continue
-            if (!match.ambiguous && (line.kind == StatementLineKind.CARD_PAYMENT || (line.installmentNumber ?: 1) > 1)) {
+            if (!match.ambiguous && line.canAutoLink()) {
                 dao.setDuplicateDecision(owner, line.id, StatementDuplicateDecision.LINK.name, match.id, true)
-            } else dao.setDuplicate(owner, line.id, true)
+            } else if (!match.ambiguous || line.installmentNumber == null) {
+                dao.setDuplicate(owner, line.id, true)
+            }
         }
     }
     private suspend fun validCard(owner: String, cardId: String) = database.cardDao().getById(owner, cardId)?.let {

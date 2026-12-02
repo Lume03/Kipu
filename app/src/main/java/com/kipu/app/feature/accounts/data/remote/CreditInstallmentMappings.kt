@@ -1,12 +1,20 @@
 package com.kipu.app.feature.accounts.data.remote
 
 import com.kipu.app.feature.accounts.data.local.CreditInstallmentEntity
+import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.accounts.domain.model.Financing
 import com.kipu.app.feature.accounts.domain.model.PurchaseRateSource
 import com.kipu.app.feature.accounts.domain.model.PurchaseTerms
 import com.kipu.app.feature.accounts.domain.model.PurchaseType
 import com.kipu.app.feature.accounts.domain.model.RoundingPolicy
 import java.time.LocalDate
+
+internal fun List<CreditInstallmentResponseDto>.hasValidPrincipal(purchaseMinor: Long): Boolean {
+    if (any { it.principalMinor !in 0..Money.MAX_MONEY_MINOR || (it.statementAmountVerified && it.statementBilledAt == null) }) return false
+    if (all { it.statementAmountVerified }) return true
+    val verifiedPrincipal = filter { it.statementAmountVerified }.sumOf { it.principalMinor }
+    return sumOf { it.principalMinor } == maxOf(purchaseMinor, verifiedPrincipal)
+}
 
 /** Missing optional fields describe the legacy interest-free contract. */
 internal fun toLocalInstallment(

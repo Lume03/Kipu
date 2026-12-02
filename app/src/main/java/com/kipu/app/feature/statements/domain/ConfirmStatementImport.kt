@@ -140,7 +140,10 @@ class ConfirmStatementImport @Inject constructor(
         val lines = snapshot.lines
         val card = snapshot.statement.cardId?.takeIf { snapshot.statement.source == StatementSource.CREDIT_CARD }
             ?.let { id -> matching.activeCreditCards(ownerId).singleOrNull { it.id == id } }
-        val debt = card?.let { matching.cardDebt(ownerId, it.id) }
+        val debts = if (card == null) emptyMap() else matching.activeCreditCards(ownerId)
+            .filter { it.primaryCardId == card.primaryCardId }.mapNotNull { target ->
+                matching.cardDebt(ownerId, target.id)?.let { target.currency to it }
+            }.toMap()
         return StatementImportSummary(
             newCount = lines.count { it.status == StatementImportLineStatus.REGISTERED &&
                 it.resolution in setOf(null, StatementLineResolution.NEW) },
@@ -150,9 +153,28 @@ class ConfirmStatementImport @Inject constructor(
             installmentsScheduled = lines.sumOf { it.installmentsScheduled },
             skippedCount = lines.count { it.status == StatementImportLineStatus.EXCLUDED },
             bankTotals = snapshot.statement.bankTotals,
-            kipuDebt = if (card != null && debt != null) mapOf(card.currency to debt) else emptyMap(),
+            kipuDebt = debts,
+            canAdjustOpeningDebt = debts.any { (currency, amount) ->
+                snapshot.statement.bankTotals[currency]?.let { it != amount } == true
+            } && store.isLatestCompletedCreditStatement(snapshot.statement),
         )
     }
+
+    suspend fun adjustOpeningDebt(ownerId: String, importId: String): Result<StatementImportSummary> = runCatching {
+        check(access.canImport(ownerId))
+        transactions {
+            val snapshot = requireNotNull(store.observe(ownerId, importId).first())
+            check(store.isLatestCompletedCreditStatement(snapshot.statement))
+            val cards = matching.activeCreditCards(ownerId)
+            val selected = cards.single { it.id == snapshot.statement.cardId }
+            val targets = cards.filter { it.primaryCardId == selected.primaryCardId }.mapNotNull { card ->
+                snapshot.statement.bankTotals[card.currency]?.let { card to it }
+            }.toMap()
+            check(targets.isNotEmpty())
+            matching.adjustOpeningDebt(ownerId, targets).getOrThrow()
+            requireNotNull(summary(ownerId, importId))
+        }
+    }.onFailure { if (it is CancellationException) throw it }
 
     private suspend fun confirmLine(ownerId: String, importId: String, lineId: String): StatementImportLine? {
         if (!access.canImport(ownerId)) reject(StatementLineFailureReason.PremiumRequired)
@@ -214,8 +236,17 @@ class ConfirmStatementImport @Inject constructor(
             check(store.markLineRegistered(ownerId, lineId, movementId))
             return line
         }
-        val card = matching.activeCreditCards(ownerId).singleOrNull { it.id == cardId }
+        val cards = matching.activeCreditCards(ownerId)
+        val primary = cards.singleOrNull { it.id == cardId }
             ?: reject(StatementLineFailureReason.CardUnavailable)
+        val card = cards.singleOrNull { it.primaryCardId == primary.primaryCardId && it.currency == line.currency } ?: primary
+        return confirmCardLine(ownerId, card, snapshot, line, key)
+    }
+
+    private suspend fun confirmCardLine(ownerId: String, card: StatementImportCard, snapshot: StatementImportSnapshot,
+        line: StatementImportLine, key: String): StatementImportLine {
+        val cardId = card.id
+        val lineId = line.id
         val historical = card.isHistorical(line.occurredDate)
         if (card.currency != line.currency && !historical) reject(StatementLineFailureReason.CurrencyMismatch)
         if (line.amountMinor <= 0 || line.description.isBlank()) reject(StatementLineFailureReason.InvalidLine)
@@ -234,7 +265,7 @@ class ConfirmStatementImport @Inject constructor(
             check(store.excludeLine(ownerId, lineId))
             return line.copy(status = StatementImportLineStatus.EXCLUDED)
         }
-        val autoLink = match != null && !match.ambiguous && (line.kind == StatementLineKind.CARD_PAYMENT || (bill?.number ?: 1) > 1)
+        val autoLink = match != null && !match.ambiguous && line.canAutoLink()
         if (line.duplicateDecision == StatementDuplicateDecision.LINK ||
             (line.duplicateDecision == null && autoLink)) {
             val linked = match?.takeIf { !it.ambiguous && (line.duplicateTargetId == null || it.id == line.duplicateTargetId) }

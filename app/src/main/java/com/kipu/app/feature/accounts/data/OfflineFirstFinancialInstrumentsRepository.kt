@@ -84,6 +84,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -364,7 +365,9 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                     ?: throw IllegalArgumentException("Account not found: ${accountId.value}")
 
                 require(correctedAmount.currency.name == account.currency) { "Opening adjustment currency mismatch" }
-                require(correctedAmount.minorUnits >= 0L) { "Corrected opening balance must be nonnegative" }
+                require(correctedAmount.minorUnits >= 0L || account.type == "CREDIT_LIABILITY") {
+                    "Corrected opening balance must be nonnegative"
+                }
 
                 // The original opening anchors the adjustment chain; the effective base may
                 // already be a later ADJUSTMENT that has not yet been reversed.
@@ -378,6 +381,13 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 }
                 movements.close()
 
+                val liabilityCard = if (account.type == "CREDIT_LIABILITY") {
+                    cardDao.getActive(userId).single { it.accountId == account.id && it.type == "CREDIT" }
+                } else null
+                if (originalOpeningId == null && liabilityCard != null) {
+                    insertCreditOpening(account)
+                    originalOpeningId = CreditLiabilityAccountIds.openingMovementId(userId, account.id)
+                }
                 requireNotNull(originalOpeningId) { "Original opening movement not found for account ${accountId.value}" }
 
                 val activeOpening = database.openHelper.readableDatabase.query(
@@ -432,7 +442,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                         status = MovementStatus.POSTED.name,
                         reversesMovementId = activeOpeningId,
                         createdAt = nowMicros,
-                    )
+                    ), creditLiability = liabilityCard != null,
                 )
 
                 // 2. ADJUSTMENT movement
@@ -450,7 +460,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                         status = MovementStatus.POSTED.name,
                         adjustsMovementId = originalOpeningId,
                         createdAt = nowMicros,
-                    )
+                    ), creditLiability = liabilityCard != null,
                 )
 
                 // 3. Outbox command
@@ -477,14 +487,16 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                     )
                 )
 
-                val predecessorOpId = syncDao.getLatestForAggregate(userId, "ACCOUNT", accountId.value)?.takeIf { com.kipu.app.core.sync.OutboxPolicy.canPrecede(it.state) }?.operationId
+                val aggregateType = if (liabilityCard == null) "ACCOUNT" else "CARD"
+                val aggregateId = liabilityCard?.id ?: accountId.value
+                val predecessorOpId = syncDao.getLatestForAggregate(userId, aggregateType, aggregateId)?.takeIf { com.kipu.app.core.sync.OutboxPolicy.canPrecede(it.state) }?.operationId
                 syncDao.insert(
                     InstrumentSyncOutboxEntity(
                         operationId = operationId.value,
                         userId = userId,
                         commandType = "RECORD_OPENING_ADJUSTMENT",
-                        aggregateType = "ACCOUNT",
-                        aggregateId = accountId.value,
+                        aggregateType = aggregateType,
+                        aggregateId = aggregateId,
                         predecessorOperationId = predecessorOpId,
                         expectedRevision = account.remoteRevision.coerceAtLeast(1),
                         contractVersion = 1,
@@ -501,6 +513,22 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         if (commitResult.isSuccess) scheduleSyncBestEffort(userId)
         return commitResult
     }
+
+    override suspend fun adjustCreditOpeningDebt(ownerId: String, targets: Map<CardId, Money>): Result<Unit> = runCatching {
+        require(currentUserId() == ownerId)
+        database.withTransaction {
+            for ((cardId, target) in targets) {
+                val card = requireNotNull(cardDao.getById(ownerId, cardId.value))
+                require(card.type == "CREDIT" && !card.isArchived && card.deletedAt == null && card.currency == target.currency.name)
+                val account = requireNotNull(accountDao.getById(ownerId, requireNotNull(card.accountId)))
+                val debt = database.creditDao().getSignedDebtForCard(ownerId, card.id)
+                if (debt == target.minorUnits) continue
+                val opening = database.financialMovementDao().observeEffectiveOpeningMinor(ownerId, account.id).first() ?: 0L
+                recordOpeningAdjustment(AccountId(account.id), Money(Math.addExact(opening, Math.subtractExact(target.minorUnits, debt)), target.currency),
+                    Instant.ofEpochMilli(account.openedAt / 1000L), OperationId.generate()).getOrThrow()
+            }
+        }
+    }.onFailure { if (it is CancellationException) throw it }
 
     override suspend fun updateAccountAppearance(
         accountId: AccountId,
@@ -665,113 +693,150 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
     }
 
     override suspend fun registerCreditCard(card: CreditCard, operationId: OperationId): Result<CreditCard> {
+        return registerCreditCards(card, operationId, null)
+    }
+
+    override suspend fun registerCreditCardWithUsd(card: CreditCard, usdOpeningDebtMinor: Long, operationId: OperationId): Result<CreditCard> {
+        if (card.currency != Currency.PEN || !card.issuer.equals("BCP", ignoreCase = true) || card.network != CardNetwork.VISA ||
+            usdOpeningDebtMinor !in 0..Money.MAX_MONEY_MINOR) {
+            return Result.failure(IllegalArgumentException("Esta tarjeta no admite un segundo saldo en USD"))
+        }
+        val usdId = CardId(CreditLiabilityAccountIds.usdCompanionCardId(card.userId.value, card.id.value))
+        val usdCard = card.copy(
+            id = usdId, currency = Currency.USD, openingDebtMinor = usdOpeningDebtMinor,
+            creditLimitMinorUnits = 0, personalTeaBps = null,
+            liabilityAccountId = AccountId(CreditLiabilityAccountIds.accountId(card.userId.value, usdId.value)),
+        )
+        return registerCreditCards(card, operationId, usdCard)
+    }
+
+    private suspend fun registerCreditCards(card: CreditCard, operationId: OperationId, companion: CreditCard?): Result<CreditCard> {
         val userId = currentUserId() ?: return Result.failure(IllegalStateException("No active owner session"))
         if (card.userId.value != userId) {
             return Result.failure(IllegalArgumentException("Credit card owner does not match the active session"))
         }
-        val nowMicros = System.currentTimeMillis() * 1000L
-
         return runCatching {
             database.withTransaction {
-                val liabilityAccountId = card.liabilityAccountId.value
-                accountDao.insertIfAbsent(
-                    AccountEntity(
-                        id = liabilityAccountId,
-                        userId = userId,
-                        creationOperationId = CreditLiabilityAccountIds.creationOperationId(userId, card.id.value),
-                        alias = "Pasivo tarjeta •••• ${card.lastFourDigits}",
-                        type = "CREDIT_LIABILITY",
-                        currency = card.currency.name,
-                        presetId = null,
-                        color = null,
-                        icon = null,
-                        initialBalanceMinorUnits = 0L,
-                        openedAt = nowMicros,
-                        isArchived = false,
-                        remoteRevision = 0L,
-                        createdAt = nowMicros,
-                        updatedAt = nowMicros,
-                    ),
-                )
-                val liabilityAccount = requireNotNull(accountDao.getById(userId, liabilityAccountId))
-                require(liabilityAccount.type == "CREDIT_LIABILITY" && liabilityAccount.currency == card.currency.name) {
-                    "Credit card liability account is incompatible"
-                }
-                cardDao.insert(
-                    CardEntity(
-                        id = card.id.value,
-                        userId = userId,
-                        creationOperationId = operationId.value,
-                        type = "CREDIT",
-                        alias = card.alias,
-                        issuer = card.issuer,
-                        network = card.network.name,
-                        lastFourDigits = card.lastFourDigits,
-                        currency = card.currency.name,
-                        accountId = liabilityAccountId,
-                        creditLimitMinorUnits = card.creditLimitMinorUnits,
-                        billingDay = card.billingDay,
-                        dueDay = card.dueDay,
-                        presetId = card.preset?.name,
-                        stylePresetId = card.stylePresetId,
-                        color = card.colorToken,
-                        icon = card.iconToken,
-                        isArchived = false,
-                        remoteRevision = 0L,
-                        createdAt = nowMicros,
-                        updatedAt = nowMicros,
-                        personalTeaBps = card.personalTeaBps,
-                        closingDayInclusive = card.closingDayInclusive,
-                        cycleDateBasis = card.cycleDateBasis.name,
-                    )
-                )
-
-                val payloadHash = sha256("${operationId.value}:${card.id.value}:${card.creditLimitMinorUnits}:${card.stylePresetId.orEmpty()}")
-                val payload = RegisterCardRequestDto(
-                    operationId = operationId.value,
-                    cardId = card.id.value,
-                    type = "CREDIT",
-                    issuer = card.issuer,
-                    network = card.network.name,
-                    lastFourDigits = card.lastFourDigits,
-                    currency = card.currency.name,
-                    alias = card.alias,
-                    accountId = liabilityAccountId,
-                    creditLimitMinorUnits = card.creditLimitMinorUnits,
-                    billingDay = card.billingDay,
-                    dueDay = card.dueDay,
-                    closingDayInclusive = card.closingDayInclusive,
-                    cycleDateBasis = card.cycleDateBasis.name,
-                    presetId = card.preset?.name,
-                    stylePresetId = card.stylePresetId,
-                    color = card.colorToken,
-                    icon = card.iconToken,
-                    payloadHash = payloadHash,
-                )
-                val payloadJson = json.encodeToString(payload)
-
-                val creditPredecessorOpId = syncDao.getLatestForAggregate(userId, "CARD", card.id.value)?.takeIf { com.kipu.app.core.sync.OutboxPolicy.canPrecede(it.state) }?.operationId
-                syncDao.insert(
-                    InstrumentSyncOutboxEntity(
-                        operationId = operationId.value,
-                        userId = userId,
-                        commandType = "REGISTER_CARD",
-                        aggregateType = "CARD",
-                        aggregateId = card.id.value,
-                        predecessorOperationId = creditPredecessorOpId,
-                        expectedRevision = 0L,
-                        contractVersion = 1,
-                        payloadJson = payloadJson,
-                        payloadHash = payloadHash,
-                        state = "PENDING",
-                        createdAt = nowMicros,
-                        updatedAt = nowMicros,
-                    )
-                )
+                insertCreditCard(card, operationId, withOpening = companion != null || card.openingDebtMinor != 0L)
+                if (companion != null) insertCreditCard(companion, OperationId.generate(), withOpening = true, primaryOperation = operationId)
             }
             scheduleSyncBestEffort(userId)
             card
+        }.onFailure { if (it is CancellationException) throw it }
+    }
+
+    private suspend fun insertCreditCard(card: CreditCard, operationId: OperationId, withOpening: Boolean, primaryOperation: OperationId? = null) {
+        val userId = card.userId.value
+        val nowMicros = System.currentTimeMillis() * 1000L
+        val openingAt = card.createdAt.toEpochMilli() * 1000L
+        val liabilityAccountId = card.liabilityAccountId.value
+        accountDao.insertIfAbsent(
+            AccountEntity(
+                id = liabilityAccountId,
+                userId = userId,
+                creationOperationId = CreditLiabilityAccountIds.creationOperationId(userId, card.id.value),
+                alias = "Pasivo tarjeta •••• ${card.lastFourDigits}",
+                type = "CREDIT_LIABILITY",
+                currency = card.currency.name,
+                presetId = null,
+                color = null,
+                icon = null,
+                initialBalanceMinorUnits = card.openingDebtMinor,
+                openedAt = openingAt,
+                isArchived = false,
+                remoteRevision = 0L,
+                createdAt = nowMicros,
+                updatedAt = nowMicros,
+            ),
+        )
+        val liabilityAccount = requireNotNull(accountDao.getById(userId, liabilityAccountId))
+        require(liabilityAccount.type == "CREDIT_LIABILITY" && liabilityAccount.currency == card.currency.name) {
+            "Credit card liability account is incompatible"
         }
+        if (withOpening) insertCreditOpening(liabilityAccount)
+        cardDao.insert(
+            CardEntity(
+                id = card.id.value,
+                userId = userId,
+                creationOperationId = operationId.value,
+                type = "CREDIT",
+                alias = card.alias,
+                issuer = card.issuer,
+                network = card.network.name,
+                lastFourDigits = card.lastFourDigits,
+                currency = card.currency.name,
+                accountId = liabilityAccountId,
+                creditLimitMinorUnits = card.creditLimitMinorUnits,
+                billingDay = card.billingDay,
+                dueDay = card.dueDay,
+                presetId = card.preset?.name,
+                stylePresetId = card.stylePresetId,
+                color = card.colorToken,
+                icon = card.iconToken,
+                isArchived = false,
+                remoteRevision = 0L,
+                createdAt = openingAt,
+                updatedAt = nowMicros,
+                personalTeaBps = card.personalTeaBps,
+                closingDayInclusive = card.closingDayInclusive,
+                cycleDateBasis = card.cycleDateBasis.name,
+            )
+        )
+
+        val payloadHash = sha256("${operationId.value}:${card.id.value}:${card.creditLimitMinorUnits}:${card.stylePresetId.orEmpty()}:${card.openingDebtMinor}")
+        val payload = RegisterCardRequestDto(
+            operationId = operationId.value,
+            cardId = card.id.value,
+            type = "CREDIT",
+            issuer = card.issuer,
+            network = card.network.name,
+            lastFourDigits = card.lastFourDigits,
+            currency = card.currency.name,
+            alias = card.alias,
+            accountId = liabilityAccountId,
+            creditLimitMinorUnits = card.creditLimitMinorUnits,
+            billingDay = card.billingDay,
+            dueDay = card.dueDay,
+            closingDayInclusive = card.closingDayInclusive,
+            cycleDateBasis = card.cycleDateBasis.name,
+            presetId = card.preset?.name,
+            stylePresetId = card.stylePresetId,
+            color = card.colorToken,
+            icon = card.iconToken,
+            payloadHash = payloadHash,
+            openingDebtMinor = card.openingDebtMinor.takeIf { withOpening },
+            openedAt = card.createdAt.toString().takeIf { withOpening },
+        )
+        val payloadJson = json.encodeToString(payload)
+
+        val creditPredecessorOpId = syncDao.getLatestForAggregate(userId, "CARD", card.id.value)?.takeIf { com.kipu.app.core.sync.OutboxPolicy.canPrecede(it.state) }?.operationId
+        syncDao.insert(
+            InstrumentSyncOutboxEntity(
+                operationId = operationId.value,
+                userId = userId,
+                commandType = "REGISTER_CARD",
+                aggregateType = "CARD",
+                aggregateId = card.id.value,
+                predecessorOperationId = creditPredecessorOpId ?: primaryOperation?.value,
+                expectedRevision = 0L,
+                contractVersion = 1,
+                payloadJson = payloadJson,
+                payloadHash = payloadHash,
+                state = "PENDING",
+                createdAt = nowMicros,
+                updatedAt = nowMicros,
+            )
+        )
+    }
+
+    private suspend fun insertCreditOpening(account: AccountEntity) {
+        movementDao.insert(FinancialMovementEntity(
+            id = CreditLiabilityAccountIds.openingMovementId(account.userId, account.id),
+            operationId = account.creationOperationId, operationSequence = 0,
+            userId = account.userId, kind = MovementKind.OPENING.name, amountMinorUnits = account.initialBalanceMinorUnits,
+            currency = account.currency, accountId = account.id, openingAccountId = account.id,
+            effectiveAt = account.openedAt, status = MovementStatus.POSTED.name, createdAt = account.createdAt,
+        ), creditLiability = true)
     }
 
     override suspend fun updatePersonalTea(
@@ -1230,9 +1295,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
 
                 val creditDao = database.creditDao()
                 val outstandingInstallments = creditDao.getOutstandingInstallmentsForCard(userId, cardId.value)
-                val currentDebt = outstandingInstallments.fold(0L) { sum, item ->
-                    Math.addExact(sum, item.outstandingMinor)
-                }
+                val currentDebt = creditDao.getOutstandingBalanceForCard(userId, cardId.value)
                 require(currentDebt >= paymentAmount.minorUnits) { "Payment amount exceeds current card debt" }
 
                 val command = CreditCommandRequestDto(
@@ -1293,8 +1356,9 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                     now = nowMillis,
                 )
 
-                val allocationPlan = CreditPaymentAllocator.allocate(
-                    paymentAmount.minorUnits,
+                val installmentPayment = minOf(paymentAmount.minorUnits, outstandingInstallments.sumOf { it.outstandingMinor })
+                val allocationPlan = if (installmentPayment == 0L) emptyList() else CreditPaymentAllocator.allocate(
+                    installmentPayment,
                     outstandingInstallments.map { item ->
                         DuePrincipalInstallment(
                             id = item.installment.id,
@@ -1612,7 +1676,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                         updatedAt = nowMillis,
                     )
                 }
-                creditDao.insertInstallments(if (bill == null) schedule else reconcileStatementSchedule(schedule, bill))
+                creditDao.insertInstallments(if (bill == null) schedule else reconcileStatementSchedule(schedule, bill, amount.minorUnits))
                 database.movementDao().insertOrUpdateReceipt(
                     com.kipu.app.feature.movements.data.local.LocalCommandReceiptEntity(
                         userId = userId,
@@ -1664,18 +1728,14 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 val credit = database.creditDao()
                 val current = credit.getInstallmentsForTransaction(owner, purchaseId)
                 val first = current.first()
-                val estimates = if (bill.teaBps != null && bill.terms.teaBps != first.teaBps) {
+                val observed = current.single { it.installmentNumber == bill.number }
+                val estimates = if (bill.teaBps != null && bill.terms.teaBps != observed.teaBps) {
                     val rounding = com.kipu.app.feature.accounts.domain.model.RoundingPolicy.valueOf(first.roundingPolicy)
                     InstallmentCalculator.simulate(cardId, amount, bill.count, java.time.LocalDate.ofEpochDay(first.dueDate),
                         card.dueDay ?: 1, terms = bill.terms.copy(roundingPolicy = rounding)).schedule
                 } else emptyList()
-                val updated = reconcileStatementSchedule(current, bill, estimates)
+                val updated = reconcileStatementSchedule(current, bill, purchase.amountMinor, estimates)
                 if (current == updated) return@withTransaction 0
-                for (row in updated) {
-                    require(credit.getAllocatedMinorForInstallment(owner, row.id) <= row.principalMinor + row.interestMinor) {
-                        "Statement amount would invalidate an existing payment allocation"
-                    }
-                }
                 val now = System.currentTimeMillis()
                 credit.updateInstallments(updated.map { it.copy(updatedAt = now) })
                 credit.refreshInstallmentStatuses(owner)
