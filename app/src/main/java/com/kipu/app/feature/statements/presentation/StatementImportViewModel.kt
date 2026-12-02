@@ -79,6 +79,8 @@ class StatementImportViewModel @Inject constructor(
         val attemptsLeft: Int = MAX_PASSWORD_ATTEMPTS,
     )
     private var lockedPdfs = emptyList<LockedPdf>()
+    private var passwordBatchTotal = 0
+    private var passwordBatchUnlocked = 0
     private var consent = false
     private var operation: Job? = null
 
@@ -148,6 +150,8 @@ class StatementImportViewModel @Inject constructor(
         if (!hasAccess() || !consent || _state.value.busy) return
         source = null
         lockedPdfs = emptyList()
+        passwordBatchTotal = 0
+        passwordBatchUnlocked = 0
         _state.update { it.copy(queue = StatementImportQueue(files.size), scan = null, notice = null, lockedOut = false,
             openImportId = null, showPassword = false, password = "", passwordBatchResult = null, passwordFiles = emptyList()) }
         readQueue(files.mapIndexed { index, file -> LockedPdf(file, file.name ?: "PDF ${index + 1}") })
@@ -167,7 +171,7 @@ class StatementImportViewModel @Inject constructor(
         }
     }
 
-    private fun readQueue(files: List<LockedPdf>, secret: CharArray? = null) {
+    private fun readQueue(files: List<LockedPdf>, secret: CharArray? = null, collective: Boolean = false) {
         val job = work {
             _state.update { it.copy(reading = true) }
             val user = requireNotNull(owner)
@@ -199,9 +203,16 @@ class StatementImportViewModel @Inject constructor(
             }
             if (!hasAccess()) return@work
             lockedPdfs = stillLocked + lockedPdfs.drop(files.size)
-            val result = if (secret != null && files.size > 1 && unlocked < files.size)
-                "$unlocked de ${files.size} desbloqueados" else _state.value.passwordBatchResult
-            showQueuePassword(queue, collective = secret == null, batchResult = result)
+            if (secret == null) {
+                passwordBatchTotal = lockedPdfs.size
+                passwordBatchUnlocked = 0
+            } else {
+                passwordBatchUnlocked += unlocked
+            }
+            val batchResult = if (lockedPdfs.isNotEmpty() && passwordBatchTotal > 1 &&
+                (passwordBatchUnlocked > 0 || _state.value.passwordBatchResult != null || collective)
+            ) "$passwordBatchUnlocked de $passwordBatchTotal desbloqueados" else null
+            showQueuePassword(queue, collective = secret == null || collective && lockedPdfs.size > 1, batchResult = batchResult)
         }
         if (job == null) secret?.fill('\u0000')
         else job.invokeOnCompletion { secret?.fill('\u0000') }
@@ -251,10 +262,11 @@ class StatementImportViewModel @Inject constructor(
         val state = _state.value
         if (!state.showPassword || state.busy || !hasAccess() || state.password.isEmpty()) return
         val secret = state.password.toCharArray()
+        val collective = state.passwordFiles.isNotEmpty()
         _state.update { it.copy(password = "", showPassword = false) }
         if (state.queue != null) {
             val files = if (state.passwordFiles.isNotEmpty()) lockedPdfs else lockedPdfs.take(1)
-            readQueue(files, secret)
+            readQueue(files, secret, collective)
         } else read(secret)
     }
     fun cancelPassword() {

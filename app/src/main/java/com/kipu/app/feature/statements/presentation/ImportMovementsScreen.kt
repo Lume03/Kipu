@@ -348,7 +348,7 @@ private fun StatementPasswordDialog(
                     supportingText = {
                         if (state.wrongPassword) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Filled.WarningAmber, null, Modifier.size(14.dp))
-                            Text("Contraseña incorrecta. Te quedan ${state.attemptsLeft} ${if (state.attemptsLeft == 1) "intento" else "intentos"}.")
+                            Text("Contraseña incorrecta. Te ${if (state.attemptsLeft == 1) "queda" else "quedan"} ${state.attemptsLeft} ${if (state.attemptsLeft == 1) "intento" else "intentos"}.")
                         } else Text("Si no la recuerdas, mira el correo con el que el banco te envió el estado.")
                     },
                     trailingIcon = { IconButton(onClick = { visible = !visible }) {

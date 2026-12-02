@@ -145,32 +145,46 @@ class StatementViewModelsTest {
 
         submit(vm, "otra")
         assertFalse(vm.state.value.showPassword)
+        assertNull(vm.state.value.passwordBatchResult)
+        assertNull(vm.state.value.message)
         assertEquals(2, vm.state.value.queue?.statements?.size)
     }
 
-    @Test fun `a failed batch counts against each PDF and each is removed after its own third attempt`() = runTest {
+    @Test fun `a wrong collective password keeps the collective retry and file list visible`() = runTest {
+        val files = queueFiles("comun", "comun")
+        val vm = startQueue(files)
+
+        submit(vm, "incorrecta")
+
+        val retry = vm.state.value
+        assertTrue(retry.showPassword)
+        assertEquals(files.map { it.name }, retry.passwordFiles)
+        assertEquals("0 de 2 desbloqueados", retry.passwordBatchResult)
+        assertEquals(2, retry.attemptsLeft)
+        assertTrue(retry.wrongPassword)
+
+        submit(vm, "comun")
+        assertFalse(vm.state.value.showPassword)
+        assertEquals(files.map { it.name }.toSet(), vm.state.value.queue?.statements?.map { it.id }?.toSet())
+    }
+
+    @Test fun `a failed batch counts against each PDF and removes each after its third attempt`() = runTest {
         val files = queueFiles("primera", "segunda")
         val vm = startQueue(files)
         submit(vm, "incorrecta")
         assertEquals("0 de 2 desbloqueados", vm.state.value.passwordBatchResult)
         assertEquals(2, vm.state.value.attemptsLeft)
-        assertEquals(files[0].name, vm.state.value.fileName)
+        assertEquals(files.map { it.name }, vm.state.value.passwordFiles)
 
         submit(vm, "incorrecta")
         assertEquals(1, vm.state.value.attemptsLeft)
-        submit(vm, "incorrecta")
-        assertEquals(files[1].name, vm.state.value.fileName)
-        assertEquals(2, vm.state.value.attemptsLeft)
-        assertEquals("${files[0].name} · Contraseña incorrecta tras tres intentos", vm.state.value.queue?.issues?.single())
-
-        submit(vm, "incorrecta")
+        assertEquals(files.map { it.name }, vm.state.value.passwordFiles)
         submit(vm, "incorrecta")
         assertFalse(vm.state.value.showPassword)
         assertEquals(2, vm.state.value.queue?.issues?.size)
         assertNull(vm.state.value.openImportId)
         coVerify(exactly = 8) { importer(TEST_OWNER, any(), true, any()) }
     }
-
     @Test fun `choosing an individual PDF affects only its attempts`() = runTest {
         val files = queueFiles("primera", "segunda")
         val vm = startQueue(files)
