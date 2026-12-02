@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -74,6 +76,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -120,14 +123,15 @@ fun ImportMovementsScreen(
         if (state.pickDocument) { viewModel.pickerLaunched(); picker.launch(arrayOf("application/pdf")) }
     }
     // A resumed draft has no scan to celebrate; a fresh import waits for the scan overlay below.
-    LaunchedEffect(state.openImportId, state.scan) {
+    val queueScanning = state.queueScanStep() != null
+    LaunchedEffect(state.openImportId, state.scan, queueScanning) {
         val id = state.openImportId
-        if (id != null && state.scan == null) { viewModel.consumeNavigation(); onReview(id) }
+        if (id != null && state.scan == null && !queueScanning) { viewModel.consumeNavigation(); onReview(id) }
     }
     ImportMovementsContent(state, onBack, onYape, onPlans,
         onPick = viewModel::requestImport, onResume = viewModel::resumeImport, onAcceptConsent = viewModel::acceptConsent, onCancelConsent = viewModel::cancelConsent,
         onPassword = viewModel::passwordChanged, onSubmitPassword = viewModel::submitPassword, onCancelPassword = viewModel::cancelPassword,
-        onChoosePasswordFile = viewModel::choosePasswordFile,
+        onChoosePasswordFile = viewModel::choosePasswordFile, onQueueScanFinished = viewModel::queueScanFinished,
         onDismissNotice = viewModel::dismissNotice, onDismissPremium = viewModel::dismissPremium,
         onDismissMessage = viewModel::dismissMessage, onResumeQueue = viewModel::resumeQueue, onDismissQueue = viewModel::dismissQueue, onAdjustQueue = viewModel::adjustQueueOpeningDebt,
         onScanFinished = {
@@ -160,6 +164,7 @@ internal fun ImportMovementsContent(
     onDismissQueue: () -> Unit = {},
     onAdjustQueue: () -> Unit = {},
     onChoosePasswordFile: (Int) -> Unit = {},
+    onQueueScanFinished: () -> Unit = {},
 ) {
     val palette = rememberCalmEmeraldColors()
     val snackbar = remember { SnackbarHostState() }
@@ -225,14 +230,31 @@ internal fun ImportMovementsContent(
     }
 
     if (state.showConsent) StatementConsentSheet(onAccept = onAcceptConsent, onCancel = onCancelConsent)
-    if (state.showPassword) StatementPasswordDialog(state, onPassword, onSubmitPassword, onCancelPassword, onChoosePasswordFile)
+    val queueScan = state.queueScanStep()
+    if (state.showPassword && queueScan == null) StatementPasswordDialog(state, onPassword, onSubmitPassword, onCancelPassword, onChoosePasswordFile)
     if (state.lockedOut) StatementAnswerSheet(Icons.Filled.Lock, "bad", "Demasiados intentos",
         "Por seguridad cerramos el archivo. Vuelve a elegirlo e inténtalo con calma.", "Elegir el PDF otra vez",
         onPrimary = { onDismissNotice(); onPick() }, onDismiss = onDismissNotice, tag = "statement_locked",
         extra = { StatementFileChip(state.fileName, state.fileSize) })
     state.notice?.let { notice -> StatementNoticeSheet(notice, state, onPick = { onDismissNotice(); onPick() }, onDismiss = onDismissNotice) }
     if (state.showPremium) StatementPremiumSheet(onDismiss = onDismissPremium, onPlans = { onDismissPremium(); onPlans() })
-    if (state.reading || (state.scan != null && state.openImportId != null)) StatementScanOverlay(state.scan, onFinished = onScanFinished)
+    if (queueScan != null) StatementScanOverlay(queueScan.first, onFinished = onQueueScanFinished, step = queueScan.second)
+    else if (state.reading || (state.scan != null && state.openImportId != null)) StatementScanOverlay(state.scan, onFinished = onScanFinished)
+}
+
+/**
+ * Several PDFs: the scan to play now and where it sits in the queue, or null once every read statement has had its
+ * scan and reading is over. A single PDF never takes this path, so its scan stays as it was.
+ */
+internal fun StatementImportUiState.queueScanStep(): Pair<StatementScanSummary?, StatementScanStep>? {
+    if (queue == null || queueFiles.size <= 1) return null
+    val shown = queueScansShown
+    if (!reading && shown >= queueScans.size) return null
+    val summary = queueScans.getOrNull(shown)
+    val current = summary?.ordinal ?: queueFiles.indexOfFirst { it.status == StatementQueueFileStatus.READING }.takeIf { it >= 0 }
+    return summary to StatementScanStep(index = shown, position = (current ?: shown) + 1, total = queueFiles.size, month = summary?.month,
+        files = queueFiles, shownOrdinals = queueScans.take(shown).map { it.ordinal }.toSet(), currentOrdinal = current,
+        last = !reading && shown == queueScans.lastIndex)
 }
 
 private fun fileDetails(context: android.content.Context, uri: Uri): Pair<String?, Long?>? = runCatching {
@@ -328,14 +350,13 @@ private fun StatementPasswordDialog(
                     Box(Modifier.size(48.dp).clip(RoundedCornerShape(15.dp)).background(palette.tealTint()), contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.Lock, null, Modifier.size(24.dp), tint = palette.primaryDeep)
                     }
-                    Text(if (collective) "$count PDFs necesitan contraseña" else "Este PDF tiene contraseña",
+                    Text(if (collective) "$count PDFs con contraseña" else "Este PDF tiene contraseña",
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = palette.primaryText)
                 }
-                Text(if (collective) "Si comparten contraseña, escríbela una vez. No la guardamos."
-                    else "Escríbela para abrirlo en este teléfono. No la guardamos.",
+                Text(if (collective) "No la guardamos." else "Escríbela para abrirlo en este teléfono. No la guardamos.",
                     style = MaterialTheme.typography.bodyMedium, color = palette.secondaryMuted)
                 state.passwordBatchResult?.let {
-                    Text(it, style = MaterialTheme.typography.labelLarge, color = palette.primaryText)
+                    StatementToneChip(it, "ok", Icons.Filled.Check)
                 }
                 if (!collective) StatementFileChip(state.fileName, state.fileSize)
                 OutlinedTextField(value = state.password, onValueChange = onPassword, singleLine = true, label = { Text("Contraseña") },
@@ -349,35 +370,46 @@ private fun StatementPasswordDialog(
                         if (state.wrongPassword) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Filled.WarningAmber, null, Modifier.size(14.dp))
                             Text("Contraseña incorrecta. Te ${if (state.attemptsLeft == 1) "queda" else "quedan"} ${state.attemptsLeft} ${if (state.attemptsLeft == 1) "intento" else "intentos"}.")
-                        } else Text("Si no la recuerdas, mira el correo con el que el banco te envió el estado.")
+                        } else if (!collective) Text("Si no la recuerdas, mira el correo con el que el banco te envió el estado.")
                     },
                     trailingIcon = { IconButton(onClick = { visible = !visible }) {
                         Icon(if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, if (visible) "Ocultar contraseña" else "Mostrar contraseña")
                     } })
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                    if (collective) {
-                        Button(onClick = onSubmit, enabled = state.password.isNotEmpty(), shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryDeep, contentColor = palette.onPrimaryDeep),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("statement_password_open")) {
-                            Text("Desbloquear todos", fontWeight = FontWeight.Bold)
+                if (collective) {
+                    // Files folded by default: one row that opens the list; tapping a file asks for its own password.
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))) {
+                        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 48.dp).padding(horizontal = 12.dp)
+                            .semantics { stateDescription = if (expanded) "Expandido" else "Contraído" }.testTag("statement_password_files"),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Filled.Description, null, Modifier.size(18.dp), tint = statementTone("bad").fg)
+                            Text("$count archivos", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                                color = palette.primaryText)
+                            Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = palette.secondaryMuted)
                         }
-                        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.semantics {
-                            stateDescription = if (expanded) "Expandido" else "Contraído"
-                        }) {
-                            Text(if (expanded) "Ocultar archivos" else "Ver los $count archivos")
-                            Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null)
-                        }
-                        if (expanded) Column(Modifier.fillMaxWidth()) {
-                            Text("Elige un archivo para escribir su contraseña.", style = MaterialTheme.typography.bodyMedium,
-                                color = palette.secondaryMuted)
-                            state.passwordFiles.forEachIndexed { index, name ->
-                                TextButton(onClick = { onChooseFile(index) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                                    Text(name)
-                                }
+                        if (expanded) state.passwordFiles.forEachIndexed { index, name ->
+                            HorizontalDivider(color = palette.borderSubtle)
+                            Row(Modifier.fillMaxWidth().clickable { onChooseFile(index) }.heightIn(min = 44.dp).padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = palette.primaryText,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Icon(Icons.Filled.ChevronRight, null, Modifier.size(18.dp), tint = palette.secondaryMuted)
                             }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = onSubmit, enabled = state.password.isNotEmpty(), shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryDeep, contentColor = palette.onPrimaryDeep),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("statement_password_open")) {
+                        Text("Desbloquear todos", fontWeight = FontWeight.Bold)
+                    }
+                }
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        if (collective) {
+                            TextButton(onClick = { onChooseFile(0) }, modifier = Modifier.heightIn(min = 48.dp).testTag("statement_password_one_by_one")) {
+                                Text("Una por archivo", fontWeight = FontWeight.Bold, color = palette.primaryDeep)
+                            }
+                            Spacer(Modifier.weight(1f))
+                        }
                         TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text("Cancelar", fontWeight = FontWeight.Bold, color = palette.secondaryMuted)
                         }

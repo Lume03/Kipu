@@ -1,5 +1,6 @@
 package com.kipu.app.feature.statements.presentation
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material3.Button
@@ -23,6 +26,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -39,6 +43,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +56,10 @@ import com.kipu.app.feature.statements.domain.StatementImportLine
 import com.kipu.app.feature.statements.domain.StatementImportLineStatus
 import com.kipu.app.feature.statements.domain.StatementLineKind
 import com.kipu.app.feature.statements.domain.StatementSource
+import com.kipu.app.feature.accounts.domain.model.Account
+import com.kipu.app.feature.accounts.presentation.components.AccountIdentityIcon
+import com.kipu.app.ui.component.BrandLogo
+import com.kipu.app.ui.component.KipuBrand
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.math.BigDecimal
 import java.text.DecimalFormat
@@ -115,12 +124,37 @@ internal fun StatementCategoryTile(category: CategoryOption?, modifier: Modifier
     }
 }
 
-/** Bank mark used while there is a single supported issuer; text only, never a real logo asset. */
+/** The issuer's bundled logo (BCP today); initials on the brand color only when the bank has no asset yet. */
 @Composable
 internal fun StatementBankTile(issuer: String, modifier: Modifier = Modifier, size: Dp = 44.dp) {
-    Box(modifier.size(size).clip(RoundedCornerShape(size * .28f)).background(Color(0xFF002A8D)), contentAlignment = Alignment.Center) {
-        Text(issuer.take(3).uppercase(Locale.ROOT), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = (size.value * .27f).sp)
-        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = size * .13f).size(size * .6f, 3.dp).background(Color(0xFFFF7800), RoundedCornerShape(2.dp)))
+    BrandLogo(KipuBrand.from(issuer), issuer, null, modifier, size = size, contentPadding = 0.dp)
+}
+
+/** Soft tile with an icon for rows that carry no category, such as a card payment. */
+@Composable
+internal fun StatementKindTile(icon: ImageVector, tone: String, size: Dp = 40.dp) {
+    val t = statementTone(tone)
+    Box(Modifier.size(size).clip(RoundedCornerShape(size * .32f)).background(t.bg), contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(size * .5f), tint = t.fg)
+    }
+}
+
+/** "Desde BCP Ahorros •••• 4410 ›": the card payment's source account as a compact selector on the row. */
+@Composable
+internal fun StatementSourceChip(account: Account?, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val palette = rememberCalmEmeraldColors()
+    val t = statementTone(if (account == null) "warn" else "gray")
+    Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(50), color = if (account == null) t.bg else palette.surfaceCard,
+        border = BorderStroke(1.dp, t.border), modifier = modifier) {
+        Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (account != null) AccountIdentityIcon(account, size = 20.dp)
+            else Icon(Icons.Filled.AccountBalance, null, Modifier.padding(start = 2.dp).size(16.dp), tint = t.fg)
+            Text(if (account == null) "Elegir cuenta de origen" else "Desde ${account.alias}${account.cardLastFour?.let { " •••• $it" }.orEmpty()}",
+                Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                color = if (account == null) t.fg else palette.primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Filled.ChevronRight, null, Modifier.size(16.dp), tint = if (account == null) t.fg else palette.secondaryMuted)
+        }
     }
 }
 

@@ -101,7 +101,7 @@ class StatementReviewScreenTest {
             mapOf(Currency.PEN to 10000L), canAdjustOpeningDebt = true)
         show(StatementReviewUiState(loading = false, successCount = 1, summary = summary),
             adjustOpening = { adjusted = true })
-        val action = "Ajustar deuda inicial al saldo del banco"
+        val action = "Ajustar deuda"
         compose.onNodeWithTag("statement_success").performScrollToNode(hasText(action))
         assertTrue(!adjusted)
         compose.onNodeWithText(action).assertIsEnabled().performClick()

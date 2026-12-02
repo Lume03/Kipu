@@ -414,6 +414,23 @@ fun MovementDetailSheet(
                                 color = emeraldColors.secondaryMuted,
                             )
                         }
+                        // Imported from an old card statement: kept for history, outside balances and debt.
+                        if (tx.statementHistorical) {
+                            Row(
+                                modifier = Modifier.padding(top = 6.dp).testTag("detail_statement_historical"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                com.kipu.app.feature.statements.presentation.StatementToneChip("Histórico", "blue")
+                                Text(
+                                    text = "No cambió tu saldo ni tu deuda.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = emeraldColors.secondaryMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                         tx.paymentChannel?.let { channel ->
                             Text(
                                 text = "Pagado con ${if (channel == "YAPE") "Yape" else "Plin"}",

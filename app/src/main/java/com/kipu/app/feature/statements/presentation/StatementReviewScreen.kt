@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -38,11 +39,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -51,6 +54,7 @@ import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.accounts.domain.model.DebitCard
 import com.kipu.app.feature.categories.presentation.components.MerchantDiscoveryUi
 import com.kipu.app.feature.movements.presentation.AccountSelectorBottomSheet
+import com.kipu.app.feature.movements.presentation.AccountSelectorPurpose
 import com.kipu.app.feature.movements.presentation.CategoryOption
 import com.kipu.app.feature.movements.presentation.PastelCategoryPickerBottomSheet
 import com.kipu.app.feature.receipts.presentation.tealTint
@@ -109,6 +113,7 @@ fun StatementReviewScreen(
     var cardPicker by remember { mutableStateOf(false) }
     var categoryPicker by remember { mutableStateOf(false) }
     var editId by remember { mutableStateOf<String?>(null) }
+    var sourceLineId by remember { mutableStateOf<String?>(null) }
     var discardDialog by remember { mutableStateOf(false) }
     var confirmSheet by remember { mutableStateOf(false) }
     var registerRequested by remember { mutableStateOf(false) }
@@ -150,7 +155,7 @@ fun StatementReviewScreen(
                 if (lines.any { it.historical }) item {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         StatementToneChip("Histórico", "blue")
-                        Text("Estos movimientos son anteriores a tu tarjeta en Kipu: se guardan para tu historial y no cambian tu saldo",
+                        Text("Anteriores a tu tarjeta en Kipu: quedan en tu historial y no cambian tu saldo.",
                             style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
                     }
                 }
@@ -191,7 +196,7 @@ fun StatementReviewScreen(
                     visible.groupBy { it.occurredDate }.forEach { (day, rows) ->
                         item(key = "day-$day") { DayGroup(day, rows, state, editable, onSelect, onEdit = { editId = it },
                             onAcceptSuggestion = onAcceptSuggestion, onRejectSuggestion = onRejectSuggestion,
-                            onDuplicateDecision = onDuplicateDecision, onDuplicateTarget = onDuplicateTarget) }
+                            onDuplicateDecision = onDuplicateDecision, onDuplicateTarget = onDuplicateTarget, onPickSource = { sourceLineId = it }) }
                     }
                 }
             }
@@ -227,6 +232,18 @@ fun StatementReviewScreen(
             onAcceptSuggestion = { onAcceptSuggestion(line.id) }, onRejectSuggestion = { onRejectSuggestion(line.id) },
             onRememberAlias = { onRememberAlias(line.id, it) }, onRememberCategory = { onRememberCategory(line.id, it) },
             merchantDiscovery = merchantDiscovery)
+    }
+    // Card payment source picked straight from the row: the same edit the line sheet saves, with only the account changed.
+    lines.find { it.id == sourceLineId && it.status == StatementImportLineStatus.PENDING }?.let { line ->
+        if (editable) AccountSelectorBottomSheet(onDismissRequest = { sourceLineId = null },
+            accounts = state.accounts.filter { it.currency == line.currency },
+            selectedAccountId = line.sourceAccountId ?: line.suggestedSourceAccountId, allowCreditCards = false,
+            purpose = AccountSelectorPurpose.CARD_PAYMENT, title = "Cuenta de origen", subtitle = "Elige desde dónde pagaste la tarjeta",
+            showNewAccountAction = false, onAccountSelected = { account ->
+                sourceLineId = null
+                onEdit(line.id, StatementImportLineEdit(line.description, line.amountMinor, line.occurredDate, line.categoryId, line.kind,
+                    line.merchantId, account.linkedAccountId?.value ?: account.id.value)) { savedLine.value = savedLine.value + 1 }
+            })
     }
     if (confirmSheet) StatementConfirmSheet(state, onDismiss = { confirmSheet = false }, onCategorize = { confirmSheet = false; categoryPicker = true },
         onConfirm = { confirmSheet = false; registerRequested = true; onConfirm() })
@@ -447,7 +464,7 @@ private fun ToolsRow(state: StatementReviewUiState, editable: Boolean, onSelectA
 private fun DayGroup(day: LocalDate, rows: List<StatementImportLine>, state: StatementReviewUiState, editable: Boolean,
     onSelect: (StatementImportLine, Boolean) -> Unit, onEdit: (String) -> Unit, onAcceptSuggestion: (String) -> Unit, onRejectSuggestion: (String) -> Unit,
     onDuplicateDecision: (String, StatementDuplicateDecision) -> Unit,
-    onDuplicateTarget: (String, String) -> Unit) {
+    onDuplicateTarget: (String, String) -> Unit, onPickSource: (String) -> Unit) {
     val palette = rememberCalmEmeraldColors()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(day.long().uppercase(Locale.ROOT), Modifier.padding(start = 6.dp, top = 4.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold,
@@ -455,7 +472,8 @@ private fun DayGroup(day: LocalDate, rows: List<StatementImportLine>, state: Sta
         Column(Modifier.fillMaxWidth().shadow(1.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp)).background(palette.surfaceCard).border(1.dp, palette.borderSubtle, RoundedCornerShape(22.dp))) {
             rows.forEachIndexed { index, line ->
                 StatementLineRow(line, state, editable, onSelect = { onSelect(line, it) }, onEdit = { onEdit(line.id) },
-                    onAcceptSuggestion = { onAcceptSuggestion(line.id) }, onRejectSuggestion = { onRejectSuggestion(line.id) })
+                    onAcceptSuggestion = { onAcceptSuggestion(line.id) }, onRejectSuggestion = { onRejectSuggestion(line.id) },
+                    onPickSource = { onPickSource(line.id) })
                 if (line.status == StatementImportLineStatus.PENDING &&
                     (line.matchedMovement != null || line.duplicateDecision != null)) {
                     StatementMatchActions(line, editable && state.selectedCard != null &&
@@ -470,7 +488,7 @@ private fun DayGroup(day: LocalDate, rows: List<StatementImportLine>, state: Sta
 
 @Composable
 private fun StatementLineRow(line: StatementImportLine, state: StatementReviewUiState, enabled: Boolean, onSelect: (Boolean) -> Unit, onEdit: () -> Unit,
-    onAcceptSuggestion: () -> Unit, onRejectSuggestion: () -> Unit) {
+    onAcceptSuggestion: () -> Unit, onRejectSuggestion: () -> Unit, onPickSource: () -> Unit) {
     val palette = rememberCalmEmeraldColors()
     val error = state.failures[line.id]?.message() ?: "Elige una categoría para continuar".takeIf { line.id in state.missingCategoryIds }
     val credit = line.isCredit()
@@ -482,31 +500,49 @@ private fun StatementLineRow(line: StatementImportLine, state: StatementReviewUi
         Checkbox(checked = line.selected && line.status == StatementImportLineStatus.PENDING, onCheckedChange = onSelect, enabled = enabled && state.selectable(line),
             colors = CheckboxDefaults.colors(checkedColor = palette.primaryDeep, checkmarkColor = palette.onPrimaryDeep),
             modifier = Modifier.semantics { contentDescription = "Seleccionar ${line.description}" })
-        StatementCategoryTile(category, size = 40.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        val merchant = state.merchants.firstOrNull { it.id.value == line.merchantId }
+        when {
+            merchant != null -> StatementMerchantLogo(merchant, size = 40.dp)
+            line.kind == StatementLineKind.CARD_PAYMENT -> StatementKindTile(Icons.Filled.SwapHoriz, "teal")
+            category == null && !line.needsCategoryInReview() -> StatementKindTile(Icons.Filled.ReceiptLong, "gray")
+            else -> StatementCategoryTile(category, size = 40.dp)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(line.description, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = palette.primaryText, maxLines = 2)
-            state.merchants.firstOrNull { it.id.value == line.merchantId }?.let { StatementLineMerchant(line.id, it) }
+            merchant?.let { StatementLineMerchant(line.id, it, category?.displayName) }
             if (line.status == StatementImportLineStatus.PENDING) line.pendingSuggestion(state.merchants)?.let { suggested ->
                 StatementMerchantSuggestion(line.id, suggested, enabled = editableLine, onAccept = onAcceptSuggestion, onReject = onRejectSuggestion)
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val installment = line.installmentNumber
                 val count = line.installmentCount
-                if (installment != null && count != null) StatementToneChip("Cuota $installment/$count", "blue")
-                else StatementKindChip(line.kind, count)
-                if (line.kind != StatementLineKind.POINTS_REDEMPTION && line.needsCategoryInReview()) {
-                    Text(category?.displayName ?: "Sin categoría", style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                        color = if (category == null) statementTone("warn").fg else palette.secondaryMuted, fontWeight = if (category == null) FontWeight.Bold else FontWeight.Normal)
+                when {
+                    installment != null && count != null -> StatementToneChip("Cuota $installment/$count", "blue")
+                    line.kind == StatementLineKind.CARD_PAYMENT -> StatementToneChip("Transferencia", "ok", Icons.Filled.SwapHoriz)
+                    else -> StatementKindChip(line.kind, count)
                 }
+                if (line.historical) StatementToneChip("Histórico", "blue")
+                if (line.matchedMovement == null && line.possibleDuplicate) StatementToneChip("Posible duplicado", "bad", Icons.Filled.WarningAmber)
+                if (line.maybeOwnTransfer()) Box(Modifier.testTag("statement_own_transfer_${line.id}")) { StatementToneChip("¿Transferencia propia?", "blue", Icons.Filled.SwapHoriz) }
+                if (line.status == StatementImportLineStatus.REGISTERED) StatementToneChip("Registrado", "ok", Icons.Filled.Check)
             }
-            if (line.historical) StatementToneChip("Histórico", "blue")
-            if (line.matchedMovement == null && line.possibleDuplicate) StatementToneChip("Posible duplicado", "bad", Icons.Filled.WarningAmber)
-            if (line.maybeOwnTransfer()) Box(Modifier.testTag("statement_own_transfer_${line.id}")) { StatementToneChip("¿Transferencia propia?", "blue", Icons.Filled.SwapHoriz) }
-            if (line.kind == StatementLineKind.POINTS_REDEMPTION) Text("Informativo: el canje de puntos no se registra.", style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
-            if (!state.supportsCurrency(line.currency) && !line.historical) Text("Moneda distinta a la tarjeta; no se puede seleccionar.", style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
-            if (line.kind == StatementLineKind.CARD_PAYMENT) Text("Cuenta origen: ${state.accounts.find { it.id.value == (line.sourceAccountId ?: line.suggestedSourceAccountId) }?.alias ?: "Elige una cuenta"}",
-                style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
-            if (line.status == StatementImportLineStatus.REGISTERED) StatementToneChip("Registrado", "ok", Icons.Filled.Check)
+            // Historical card payments are kept out of the ledger, so they never ask for a source account.
+            if (line.kind == StatementLineKind.CARD_PAYMENT && !line.historical) {
+                val source = line.sourceAccountId ?: line.suggestedSourceAccountId
+                StatementSourceChip(state.accounts.find { (it.linkedAccountId?.value ?: it.id.value) == source },
+                    enabled = editableLine, onClick = onPickSource, modifier = Modifier.testTag("statement_source_${line.id}"))
+            }
+            if (line.kind != StatementLineKind.POINTS_REDEMPTION && line.needsCategoryInReview() && (merchant == null || category == null)) {
+                Text(category?.displayName ?: "Sin categoría", style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                    color = if (category == null) statementTone("warn").fg else palette.secondaryMuted, fontWeight = if (category == null) FontWeight.Bold else FontWeight.Normal)
+            }
+            val note = when {
+                line.kind == StatementLineKind.POINTS_REDEMPTION -> "El canje de puntos no se registra."
+                line.kind == StatementLineKind.REFUND && line.historical -> "Sin la compra original, queda solo en tu historial."
+                !state.supportsCurrency(line.currency) && !line.historical -> "Otra moneda que la tarjeta."
+                else -> null
+            }
+            note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (error != null) Text(error, color = statementTone("bad").fg, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
         }
         val isMasked = LocalBalanceMasked.current
@@ -553,29 +589,40 @@ private fun StatementMatchActions(line: StatementImportLine, enabled: Boolean,
     val match = line.matchedMovement
     val masked = LocalBalanceMasked.current
     var choosingTarget by remember(line.id) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+    // One line naming what is already in Kipu, then the three answers as compact text chips on one row.
+    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 6.dp).testTag("statement_match_${line.id}")) {
         val matchText = if (match == null) {
-            if (line.duplicateDecision == StatementDuplicateDecision.LINK) "La coincidencia anterior ya no está disponible."
-            else "Selecciona cómo quieres registrar esta fila."
+            if (line.duplicateDecision == StatementDuplicateDecision.LINK) "La coincidencia ya no está disponible"
+            else "Elige cómo registrarlo"
         } else {
-            val label = if (match.ambiguous) "Varias coincidencias. Una de ellas" else "Ya registrado"
+            val label = if (match.ambiguous) "Varias coincidencias" else "Ya registrado"
             "$label · ${match.description} · ${match.occurredDate.short()} · ${statementAmount(match.currency, match.amountMinor, masked)}"
         }
-        Text(matchText,
-            style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Filled.Link, null, Modifier.size(15.dp), tint = statementTone("warn").fg)
+            Text(matchText, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = palette.primaryText,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             for ((decision, action) in listOf(
                 StatementDuplicateDecision.LINK to "Enlazar",
                 StatementDuplicateDecision.IMPORT_ANYWAY to "Importar igual",
                 StatementDuplicateDecision.SKIP to "Omitir",
             )) {
                 if (decision == StatementDuplicateDecision.IMPORT_ANYWAY && line.historical && line.kind == StatementLineKind.CARD_PAYMENT) continue
-                FilterChip(selected = line.duplicateDecision == decision, onClick = {
+                val chosen = line.duplicateDecision == decision
+                TextButton(onClick = {
                     if (decision == StatementDuplicateDecision.LINK && match?.ambiguous != false) choosingTarget = true
                     else onDecision(decision)
-                }, label = { Text(action) }, enabled = enabled &&
+                }, enabled = enabled &&
                     (decision != StatementDuplicateDecision.LINK || match?.ambiguous == false || line.duplicateCandidates.isNotEmpty()),
-                    modifier = Modifier.heightIn(min = 48.dp))
+                    shape = RoundedCornerShape(50), contentPadding = PaddingValues(horizontal = 12.dp),
+                    colors = ButtonDefaults.textButtonColors(containerColor = if (chosen) palette.tealTint(.14f) else Color.Transparent,
+                        contentColor = if (chosen) palette.primaryDeep else palette.secondaryMuted),
+                    modifier = Modifier.semantics { selected = chosen }) {
+                    if (chosen) { Icon(Icons.Filled.Check, null, Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)) }
+                    Text(action, style = MaterialTheme.typography.labelLarge, fontWeight = if (chosen) FontWeight.ExtraBold else FontWeight.SemiBold)
+                }
             }
         }
     }
@@ -752,19 +799,15 @@ private fun StatementConfirmedSummary(
     LazyColumn(modifier.fillMaxSize().testTag("statement_success"), contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                queueProgress?.let { StatementToneChip(it, "teal") }
-                Text("Estado de cuenta confirmado", style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold, color = palette.primaryText)
-            }
+            StatementSummaryHero("Estado de cuenta confirmado", state.snapshot?.statement?.label(), chip = queueProgress)
         }
         item {
-            Surface(color = palette.surfaceCard, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, palette.borderSubtle)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(color = palette.surfaceCard, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, palette.borderSubtle)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatementCounts(listOf(summary))
                     if (state.snapshot?.statement?.isDeposit != true && (summary.bankTotals.isNotEmpty() || summary.kipuDebt.isNotEmpty())) {
                         HorizontalDivider(color = palette.borderSubtle)
-                        StatementDebtComparison(summary)
+                        StatementDebtComparison(summary, onAdjustOpeningDebt?.takeIf { summary.canAdjustOpeningDebt }, enabled = !state.busy)
                     }
                 }
             }
@@ -773,12 +816,10 @@ private fun StatementConfirmedSummary(
             item { StatementNotice(text, Modifier.testTag("statement_learning_warnings"), tone = "warn") }
         }
         item {
-            if (summary.canAdjustOpeningDebt && onAdjustOpeningDebt != null) {
-                TextButton(onClick = onAdjustOpeningDebt, enabled = !state.busy,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Ajustar deuda inicial al saldo del banco") }
-            }
-            Button(onClick = onDone, enabled = !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(doneLabel) }
-            TextButton(onClick = onViewMovements, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Ver movimientos") }
+            Button(onClick = onDone, enabled = !state.busy, shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.primaryDeep, contentColor = palette.onPrimaryDeep),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(doneLabel, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium) }
+            TextButton(onClick = onViewMovements, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Ver movimientos", fontWeight = FontWeight.Bold) }
         }
     }
 }

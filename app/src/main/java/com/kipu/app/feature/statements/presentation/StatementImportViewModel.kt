@@ -29,7 +29,15 @@ data class StatementScanSummary(
     val sample: List<Pair<String, String>>,
     /** Savings statements: cargos and abonos as separate pills instead of the per-currency net. */
     val flows: List<String> = emptyList(),
+    /** Several PDFs: which picked file this is (0-based) and its cycle month, for «Leyendo 3 de 7 · Ago 2026». */
+    val ordinal: Int = 0,
+    val month: String? = null,
 )
+
+enum class StatementQueueFileStatus { WAITING, READING, READ, LOCKED, SKIPPED }
+
+/** One picked PDF in a multi-file import, as the compact queue under the scan shows it. */
+data class StatementQueueFile(val name: String, val status: StatementQueueFileStatus = StatementQueueFileStatus.WAITING, val month: String? = null)
 
 data class StatementImportUiState(
     val pending: List<StatementImport> = emptyList(),
@@ -53,6 +61,10 @@ data class StatementImportUiState(
     val queue: StatementImportQueue? = null,
     val passwordFiles: List<String> = emptyList(),
     val passwordBatchResult: String? = null,
+    /** Several PDFs: each file read so far gets its own scan, played one after another while reading goes on. */
+    val queueFiles: List<StatementQueueFile> = emptyList(),
+    val queueScans: List<StatementScanSummary> = emptyList(),
+    val queueScansShown: Int = 0,
 )
 
 internal data class StatementPdf(val uri: Uri, val name: String?, val size: Long?)
@@ -77,6 +89,7 @@ class StatementImportViewModel @Inject constructor(
         val file: StatementPdf,
         val name: String,
         val attemptsLeft: Int = MAX_PASSWORD_ATTEMPTS,
+        val ordinal: Int = 0,
     )
     private var lockedPdfs = emptyList<LockedPdf>()
     private var passwordBatchTotal = 0
@@ -152,9 +165,11 @@ class StatementImportViewModel @Inject constructor(
         lockedPdfs = emptyList()
         passwordBatchTotal = 0
         passwordBatchUnlocked = 0
+        val pdfs = files.mapIndexed { index, file -> LockedPdf(file, file.name ?: "PDF ${index + 1}", ordinal = index) }
         _state.update { it.copy(queue = StatementImportQueue(files.size), scan = null, notice = null, lockedOut = false,
-            openImportId = null, showPassword = false, password = "", passwordBatchResult = null, passwordFiles = emptyList()) }
-        readQueue(files.mapIndexed { index, file -> LockedPdf(file, file.name ?: "PDF ${index + 1}") })
+            openImportId = null, showPassword = false, password = "", passwordBatchResult = null, passwordFiles = emptyList(),
+            queueFiles = pdfs.map { pdf -> StatementQueueFile(pdf.name) }, queueScans = emptyList(), queueScansShown = 0) }
+        readQueue(pdfs)
     }
 
     private fun showQueuePassword(queue: StatementImportQueue, collective: Boolean, batchResult: String?) {
@@ -180,7 +195,9 @@ class StatementImportViewModel @Inject constructor(
             var unlocked = 0
             for (pdf in files) {
                 if (!hasAccess()) return@work
+                markQueueFile(pdf.ordinal, StatementQueueFileStatus.READING)
                 var result: StatementImportResult? = null
+                val known = queue.statements.size
                 queue = queue.read(pdf.name, import = {
                     // Both the importer and the PDF reader erase the buffer they receive.
                     val attempt = secret?.copyOf()
@@ -195,10 +212,21 @@ class StatementImportViewModel @Inject constructor(
                         val left = pdf.attemptsLeft - if (secret != null) 1 else 0
                         if (left > 0) stillLocked += pdf.copy(attemptsLeft = left)
                         else queue = queue.skip(pdf.name, "Contraseña incorrecta tras tres intentos")
+                        markQueueFile(pdf.ordinal, if (left > 0) StatementQueueFileStatus.LOCKED else StatementQueueFileStatus.SKIPPED)
                     }
                     is StatementImportResult.Imported, is StatementImportResult.AlreadyImported,
                     StatementImportResult.Unsupported, StatementImportResult.NoExtractableText -> unlocked++
                     else -> Unit
+                }
+                if (result != StatementImportResult.PasswordRequired && result != StatementImportResult.WrongPassword) {
+                    val id = when (val read = result) {
+                        is StatementImportResult.Imported -> read.importId
+                        is StatementImportResult.AlreadyImported -> read.importId
+                        else -> null
+                    }?.takeIf { queue.statements.size > known }
+                    val scan = id?.let { scanSummary(user, it)?.copy(ordinal = pdf.ordinal) }
+                    markQueueFile(pdf.ordinal, if (id != null) StatementQueueFileStatus.READ else StatementQueueFileStatus.SKIPPED, scan?.month)
+                    if (scan != null && hasAccess()) _state.update { it.copy(queueScans = it.queueScans + scan) }
                 }
             }
             if (!hasAccess()) return@work
@@ -216,6 +244,19 @@ class StatementImportViewModel @Inject constructor(
         }
         if (job == null) secret?.fill('\u0000')
         else job.invokeOnCompletion { secret?.fill('\u0000') }
+    }
+
+    private fun markQueueFile(ordinal: Int, status: StatementQueueFileStatus, month: String? = null) {
+        if (hasAccess()) _state.update { state ->
+            state.copy(queueFiles = state.queueFiles.mapIndexed { index, file ->
+                if (index == ordinal) file.copy(status = status, month = month ?: file.month) else file
+            })
+        }
+    }
+
+    /** The scan of one statement in the queue has had its moment; the next one (or the review) follows. */
+    fun queueScanFinished() {
+        _state.update { it.copy(queueScansShown = (it.queueScansShown + 1).coerceAtMost(it.queueScans.size)) }
     }
 
     internal fun choosePasswordFile(index: Int) {
@@ -350,6 +391,7 @@ class StatementImportViewModel @Inject constructor(
             fun total(currency: Currency) = lines.filter { it.currency == currency }.takeIf { it.isNotEmpty() && !deposit }
                 ?.let { rows -> statementCurrencyTotal(rows, currency) }
             StatementScanSummary(importId, snapshot.statement.label(), lines.size, total(Currency.PEN), total(Currency.USD),
+                month = snapshot.statement.cycleEnd.statementMonth(),
                 verified = snapshot.statement.reconciledPen != false && snapshot.statement.reconciledUsd != false,
                 sample = lines.take(9).map { it.description to statementPlainAmount(it.amountMinor) },
                 flows = if (!deposit) emptyList() else lines.map { it.currency }.distinct().flatMap { currency ->

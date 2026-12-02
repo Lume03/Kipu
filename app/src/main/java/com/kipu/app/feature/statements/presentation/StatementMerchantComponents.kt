@@ -74,13 +74,14 @@ internal fun StatementMerchantSuggestion(
     }
 }
 
-/** Merchant already set on a line: logo and name, under the description. */
+/** Merchant already set on a line, under the description; its logo leads the row, so only the name (and category) here. */
 @Composable
-internal fun StatementLineMerchant(lineId: String, merchant: MerchantCatalogEntry) {
-    Row(Modifier.testTag("statement_merchant_$lineId"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        StatementMerchantLogo(merchant, size = 18.dp)
-        Text(merchant.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
-            color = rememberCalmEmeraldColors().secondaryMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+internal fun StatementLineMerchant(lineId: String, merchant: MerchantCatalogEntry, category: String? = null) {
+    val muted = rememberCalmEmeraldColors().secondaryMuted
+    Row(Modifier.testTag("statement_merchant_$lineId"), verticalAlignment = Alignment.CenterVertically) {
+        Text(merchant.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
+            color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        category?.let { Text(" · $it", style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
 }
 

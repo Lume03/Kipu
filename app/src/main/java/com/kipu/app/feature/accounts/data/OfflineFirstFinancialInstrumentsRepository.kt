@@ -1760,7 +1760,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         val tx = CreditTransactionCommandDto(
             id = id, type = "INCOME", amountMinor = amount.minorUnits, currencyCode = amount.currency.name,
             occurredAt = effectiveAt.toString(), cardId = cardId.value, operationKind = "REFUND", installmentCount = 1,
-            statementHistorical = true, refundPurchaseId = purchaseId, note = if (purchaseId == null) "Devoluci?n hist?rica sin compra original" else null,
+            statementHistorical = true, refundPurchaseId = purchaseId, note = if (purchaseId == null) "Devolución histórica sin compra original" else null,
         )
         val result = runCatching {
             database.withTransaction {

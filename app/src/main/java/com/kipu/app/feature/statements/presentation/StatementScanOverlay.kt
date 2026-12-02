@@ -6,6 +6,9 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -32,7 +37,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,8 +59,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -89,16 +99,18 @@ private fun ramp(t: Float, start: Float, duration: Float) = ((t - start) / durat
  * drawn check and "¡Listo!". [onFinished] runs once the check has had its moment; reading itself keeps going underneath.
  */
 @Composable
-fun StatementScanOverlay(summary: StatementScanSummary?, onFinished: () -> Unit) {
+fun StatementScanOverlay(summary: StatementScanSummary?, onFinished: () -> Unit, step: StatementScanStep? = null) {
     val reduced = rememberReducedMotionEnabled()
-    val clock = remember { Animatable(0f) }
+    // Several PDFs replay the very same scene once per statement: a new step restarts the clock.
+    val stepKey = step?.index ?: -1
+    val clock = remember(stepKey) { Animatable(0f) }
     val known = summary != null
     val finishState = rememberUpdatedState(onFinished)
-    LaunchedEffect(reduced) {
+    LaunchedEffect(reduced, stepKey) {
         if (reduced) clock.snapTo(StatementScanTimeline.SCAN_END)
         else clock.animateTo(StatementScanTimeline.SCAN_END, tween((StatementScanTimeline.SCAN_END * 1000).toInt(), easing = LinearEasing))
     }
-    LaunchedEffect(known, reduced) {
+    LaunchedEffect(known, reduced, stepKey) {
         if (!known) return@LaunchedEffect
         if (reduced) { clock.snapTo(StatementScanTimeline.TOTAL); delay(700); finishState.value(); return@LaunchedEffect }
         // Let the scan reach its end before the check starts, even if the movements were known earlier.
@@ -109,12 +121,27 @@ fun StatementScanOverlay(summary: StatementScanSummary?, onFinished: () -> Unit)
     }
     Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false,
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        ScanScene({ clock.value }, summary, waitingForResult = !known && clock.value >= StatementScanTimeline.SCAN_END - .02f, onSkip = { if (known) finishState.value() })
+        ScanScene({ clock.value }, summary, waitingForResult = !known && clock.value >= StatementScanTimeline.SCAN_END - .02f, onSkip = { if (known) finishState.value() },
+            step = step)
     }
 }
 
+/** Where a multi-PDF scan is: the statement on screen («Leyendo 3 de 7 · Ago 2026») and the files behind it. */
+data class StatementScanStep(
+    val index: Int,
+    val position: Int,
+    val total: Int,
+    val month: String?,
+    val files: List<StatementQueueFile>,
+    val shownOrdinals: Set<Int>,
+    val currentOrdinal: Int?,
+    val last: Boolean,
+) {
+    val title: String get() = "Leyendo $position de $total" + (month?.let { " · $it" } ?: "")
+}
+
 @Composable
-private fun ScanScene(clock: () -> Float, summary: StatementScanSummary?, waitingForResult: Boolean, onSkip: () -> Unit) {
+private fun ScanScene(clock: () -> Float, summary: StatementScanSummary?, waitingForResult: Boolean, onSkip: () -> Unit, step: StatementScanStep? = null) {
     val palette = rememberCalmEmeraldColors()
     val rows = summary?.sample.orEmpty()
     Box(Modifier.fillMaxSize().testTag("statement_scan")
@@ -127,7 +154,7 @@ private fun ScanScene(clock: () -> Float, summary: StatementScanSummary?, waitin
                 Text(summary?.label ?: "Estado de cuenta", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
             }
             Box(Modifier.fillMaxWidth().height(70.dp), contentAlignment = Alignment.Center) {
-                Text(if (waitingForResult) "Casi listo…" else "Leyendo tu estado de cuenta", color = Color.White, fontWeight = FontWeight.ExtraBold,
+                Text(step?.title ?: if (waitingForResult) "Casi listo…" else "Leyendo tu estado de cuenta", color = Color.White, fontWeight = FontWeight.ExtraBold,
                     fontSize = 24.sp, lineHeight = 28.sp, textAlign = TextAlign.Center,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.graphicsLayer {
                         val t = clock()
@@ -224,11 +251,61 @@ private fun ScanScene(clock: () -> Float, summary: StatementScanSummary?, waitin
                     }
                 }
             }
+            step?.let { ScanQueueStrip(it) }
             Surface(onClick = onSkip, shape = RoundedCornerShape(16.dp), color = Color.White, contentColor = Color(0xFF0B5F58),
                 modifier = Modifier.padding(bottom = 24.dp).fillMaxWidth().heightIn(min = 56.dp).graphicsLayer { alpha = easeIn(ramp(clock(), 4.8f, .1f)) }.testTag("statement_scan_continue")) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Revisar movimientos", fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium)
+                    Text(if (step != null && !step.last) "Siguiente estado" else "Revisar movimientos", fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium)
                     Icon(Icons.Filled.ChevronRight, null, Modifier.size(22.dp))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The queue stays small under the scan: one segment per PDF (read, on screen, locked, skipped or waiting) and a line
+ * that unfolds the file list on demand. The statement being read keeps the stage.
+ */
+@Composable
+private fun ScanQueueStrip(step: StatementScanStep) {
+    var open by remember { mutableStateOf(false) }
+    val mint = Color(0xFF5EEAD4)
+    val amber = Color(0xFFFCD34D)
+    fun tint(ordinal: Int, file: StatementQueueFile): Color = when {
+        ordinal == step.currentOrdinal -> Color.White
+        ordinal in step.shownOrdinals -> mint
+        file.status == StatementQueueFileStatus.LOCKED -> amber
+        file.status == StatementQueueFileStatus.SKIPPED -> Color.White.copy(alpha = .35f)
+        else -> Color.White.copy(alpha = .18f)
+    }
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = .1f))
+        .testTag("statement_scan_queue")) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 48.dp).padding(horizontal = 14.dp)
+            .semantics { stateDescription = if (open) "Expandido" else "Contraído" },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                step.files.forEachIndexed { ordinal, file ->
+                    Box(Modifier.weight(1f).height(5.dp).background(tint(ordinal, file), RoundedCornerShape(3.dp)))
+                }
+            }
+            Text("${step.shownOrdinals.size} de ${step.total}", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+            Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, if (open) "Ocultar archivos" else "Ver archivos",
+                Modifier.size(20.dp), tint = Color.White.copy(alpha = .85f))
+        }
+        if (open) Column(Modifier.fillMaxWidth().heightIn(max = 168.dp).verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 8.dp)) {
+            step.files.forEachIndexed { ordinal, file ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(8.dp).background(tint(ordinal, file), CircleShape))
+                    Text(file.name, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(when {
+                        ordinal == step.currentOrdinal -> "Leyendo"
+                        file.status == StatementQueueFileStatus.READ -> file.month ?: "Listo"
+                        file.status == StatementQueueFileStatus.READING -> "Leyendo"
+                        file.status == StatementQueueFileStatus.LOCKED -> "Con contraseña"
+                        file.status == StatementQueueFileStatus.SKIPPED -> "Omitido"
+                        else -> "En cola"
+                    }, color = Color.White.copy(alpha = .8f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
             }
         }

@@ -51,6 +51,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -88,6 +90,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -270,6 +274,7 @@ fun UnifiedInstrumentFormScreen(
     var usdOpeningDebtInput by rememberSaveable { mutableStateOf("") }
     var openUsdBalance by rememberSaveable { mutableStateOf(false) }
     var openingDebtError by remember { mutableStateOf(false) }
+    var openingDebtExpanded by rememberSaveable { mutableStateOf(false) }
     var usdOpeningDebtError by remember { mutableStateOf(false) }
     var billingDayInput by rememberSaveable { mutableStateOf("") }
     var dueDayInput by rememberSaveable { mutableStateOf("") }
@@ -1044,19 +1049,6 @@ fun UnifiedInstrumentFormScreen(
                         isError = limitError != null,
                         errorMessage = limitError,
                     )
-                    OpeningDebtField(currency, openingDebtInput, openingDebtError) {
-                        openingDebtInput = it
-                        openingDebtError = false
-                    }
-                    if (supportsUsdBalance) {
-                        FilterChip(selected = openUsdBalance, onClick = { openUsdBalance = !openUsdBalance },
-                            label = { Text("Esta tarjeta también tiene saldo en USD") })
-                        if (openUsdBalance) OpeningDebtField(Currency.USD, usdOpeningDebtInput, usdOpeningDebtError) {
-                            usdOpeningDebtInput = it
-                            usdOpeningDebtError = false
-                        }
-                    }
-
                     CalmEmeraldDateInputsCard(
                         billingDayInput = billingDayInput,
                         onBillingDayChange = {
@@ -1109,6 +1101,23 @@ fun UnifiedInstrumentFormScreen(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    // Optional and rarely needed: closed by default, opened by itself when a value fails validation.
+                    OpeningDebtSection(expanded = openingDebtExpanded || openingDebtError || usdOpeningDebtError,
+                        onToggle = { openingDebtExpanded = !openingDebtExpanded }) {
+                        OpeningDebtField(currency, openingDebtInput, openingDebtError) {
+                            openingDebtInput = it
+                            openingDebtError = false
+                        }
+                        if (supportsUsdBalance) {
+                            FilterChip(selected = openUsdBalance, onClick = { openUsdBalance = !openUsdBalance },
+                                label = { Text("También tiene saldo en USD") }, modifier = Modifier.heightIn(min = 48.dp))
+                            if (openUsdBalance) OpeningDebtField(Currency.USD, usdOpeningDebtInput, usdOpeningDebtError) {
+                                usdOpeningDebtInput = it
+                                usdOpeningDebtError = false
                             }
                         }
                     }
@@ -1385,9 +1394,33 @@ fun UnifiedInstrumentFormScreen(
 }
 
 @Composable
+private fun OpeningDebtSection(expanded: Boolean, onToggle: () -> Unit, content: @Composable () -> Unit) {
+    val calmColors = rememberCalmEmeraldColors()
+    Surface(color = calmColors.surfaceCard, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, calmColors.borderSubtle),
+        modifier = Modifier.fillMaxWidth().testTag("card_opening_debt_section")) {
+        Column {
+            Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).heightIn(min = 56.dp).padding(horizontal = 16.dp)
+                .semantics { stateDescription = if (expanded) "Expandido" else "Contraído" },
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Agregar deuda actual", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold, color = calmColors.primaryText)
+                Text("opcional", style = MaterialTheme.typography.bodySmall, color = calmColors.secondaryMuted)
+                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ChevronRight, null,
+                    Modifier.padding(start = 6.dp).size(20.dp), tint = calmColors.secondaryMuted)
+            }
+            AnimatedVisibility(expanded) {
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun OpeningDebtField(currency: Currency, value: String, invalid: Boolean, onChange: (String) -> Unit) {
     OutlinedTextField(value = value, onValueChange = onChange, modifier = Modifier.fillMaxWidth(),
-        singleLine = true, label = { Text("Deuda actual en ${currency.name} (opcional)") },
+        singleLine = true, label = { Text("Deuda en ${currency.name}") },
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Decimal),
         isError = invalid, supportingText = if (invalid) ({ Text("Ingresa un importe válido mayor o igual a cero.") }) else null)
 }
