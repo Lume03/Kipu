@@ -28,7 +28,6 @@ class ImportCardStatementTest {
         every { parser.canParse(any()) } returns true
         every { parser.parse(any()) } returns StatementParseResult.Parsed(parsedStatement())
         coEvery { matching.activeCreditCards(any()) } returns emptyList()
-        coEvery { matching.hasDuplicate(any(), any(), any(), any(), any()) } returns false
         coEvery { store.create(any(), any(), any(), any()) } returns StatementImportCreation(storedStatement(), true)
     }
 
@@ -127,21 +126,19 @@ class ImportCardStatementTest {
         assertEquals(2, imports.size)
     }
 
-    @Test fun `duplicates mismatched currency payments and points stay unselected and monthly charges excluded`() = runTest {
+    @Test fun `mismatched currency payments and points stay unselected and monthly charges excluded`() = runTest {
         val lines = listOf(importLine(), importLine("usd", Currency.USD),
             importLine("payment", kind = StatementLineKind.CARD_PAYMENT),
             importLine("points", kind = StatementLineKind.POINTS_REDEMPTION),
             importLine("monthly", kind = StatementLineKind.INSTALLMENT_MONTHLY_CHARGE))
         every { parser.parse(any()) } returns StatementParseResult.Parsed(parsedStatement(lines))
         coEvery { matching.activeCreditCards("owner") } returns listOf(card("card"))
-        coEvery { matching.hasDuplicate("owner", "card", 1000, Currency.PEN, statementDate) } returns true
         val captured = slot<List<StatementImportCandidate>>()
         coEvery { store.create(any(), any(), any(), capture(captured)) } returns StatementImportCreation(storedStatement(), true)
         invoke()
         assertEquals(4, captured.captured.size)
-        assertTrue(captured.captured.none { it.selected })
-        assertTrue(captured.captured.first().possibleDuplicate)
-        assertFalse(captured.captured[1].possibleDuplicate)
+        assertTrue(captured.captured.first().selected)
+        assertTrue(captured.captured.drop(1).none { it.selected })
     }
 
     @Test fun `USD card accepts USD without duplicate`() = runTest {

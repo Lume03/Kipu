@@ -51,10 +51,9 @@ class ImportCardStatement @Inject constructor(
                 return StatementImportResult.AlreadyImported(it.id, it.status == StatementImportStatus.COMPLETED)
             }
             val candidates = parsed.lines.filter { it.kind != StatementLineKind.INSTALLMENT_MONTHLY_CHARGE }.map { line ->
-                val duplicate = card != null && matching.hasDuplicate(ownerId, card.id, line.amountMinor, line.currency, line.occurredDate)
-                StatementImportCandidate(line, line.defaultSelected && !duplicate &&
+                StatementImportCandidate(line, line.defaultSelected &&
                     line.kind != StatementLineKind.CARD_PAYMENT && line.kind != StatementLineKind.POINTS_REDEMPTION &&
-                    (card == null || card.currency == line.currency), duplicate)
+                    (card == null || card.currency == line.currency || card.isHistorical(line.occurredDate)), false)
             }
             val saved = store.create(ownerId, keyed, card?.id, candidates)
             return if (saved.created) StatementImportResult.Imported(saved.statement.id)

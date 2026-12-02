@@ -54,6 +54,8 @@ class PrepareStatementImportReview @Inject constructor(
     suspend fun missingCategoryLineIds(ownerId: String, importId: String): List<String> =
         store.observe(ownerId, importId).first()?.lines.orEmpty().filter {
             it.selected && it.status == StatementImportLineStatus.PENDING && it.needsPurchaseCategory() &&
+                it.duplicateDecision !in setOf(StatementDuplicateDecision.LINK, StatementDuplicateDecision.SKIP) &&
+                !(it.matchedMovement != null && (it.installmentNumber ?: 1) > 1 && it.duplicateDecision == null) &&
                 effectiveCategory(ownerId, it) == null
         }.map { it.id }
 

@@ -32,6 +32,7 @@ data class StatementImport(
     val source: StatementSource = StatementSource.CREDIT_CARD,
     val accountReference: String? = null,
     val accountTotals: Map<Currency, StatementAccountTotals> = emptyMap(),
+    val bankTotals: Map<Currency, Long> = emptyMap(),
 )
 
 data class StatementImportLine(
@@ -61,9 +62,32 @@ data class StatementImportLine(
     val originalDescription: String = description,
     /** Also records explicit rejection/removal, preventing suggestions on reopening. */
     val merchantReviewed: Boolean = false,
+    val installmentNumber: Int? = null,
+    val installmentPrincipalMinor: Long? = null,
+    val installmentInterestMinor: Long? = null,
+    val installmentBilledMinor: Long? = null,
+    val installmentTeaBps: Int? = null,
+    val duplicateDecision: StatementDuplicateDecision? = null,
+    val duplicateTargetId: String? = null,
+    val matchedMovement: StatementMovementMatch? = null,
+    val suggestedSourceAccountId: String? = null,
+    val historical: Boolean = false,
+    val resolution: StatementLineResolution? = null,
+    val installmentsMarked: Int = 0,
+    val installmentsScheduled: Int = 0,
 )
 
 data class StatementImportSnapshot(val statement: StatementImport, val lines: List<StatementImportLine>)
+data class StatementImportSummary(
+    val newCount: Int,
+    val historicalCount: Int,
+    val linkedCount: Int,
+    val installmentsMarked: Int,
+    val installmentsScheduled: Int,
+    val skippedCount: Int,
+    val bankTotals: Map<Currency, Long>,
+    val kipuDebt: Map<Currency, Long>,
+)
 data class StatementImportCandidate(val line: StatementLine, val selected: Boolean, val possibleDuplicate: Boolean)
 data class StatementImportCreation(val statement: StatementImport, val created: Boolean)
 data class StatementImportLineEdit(
@@ -86,6 +110,7 @@ interface StatementImportStore {
     suspend fun create(ownerId: String, parsed: ParsedStatement, matchedCardId: String?, lines: List<StatementImportCandidate>): StatementImportCreation
     suspend fun findByFingerprint(ownerId: String, fingerprint: String): StatementImport?
     fun observe(ownerId: String, importId: String): Flow<StatementImportSnapshot?>
+    suspend fun readForConfirmation(ownerId: String, importId: String, lineId: String): StatementImportSnapshot?
     fun observePending(ownerId: String): Flow<List<StatementImport>>
     suspend fun setCard(ownerId: String, importId: String, cardId: String?): Boolean
     suspend fun setLineSelected(ownerId: String, lineId: String, selected: Boolean): Boolean
@@ -97,6 +122,10 @@ interface StatementImportStore {
     suspend fun setAllSelected(ownerId: String, importId: String, selected: Boolean)
     suspend fun discard(ownerId: String, importId: String): Boolean
     suspend fun markLineRegistered(ownerId: String, lineId: String, movementId: String): Boolean
+    suspend fun markLineResolved(ownerId: String, lineId: String, movementId: String, resolution: StatementLineResolution,
+        installmentsMarked: Int = 0, installmentsScheduled: Int = 0): Boolean = markLineRegistered(ownerId, lineId, movementId)
+    suspend fun setDuplicateDecision(ownerId: String, lineId: String, decision: StatementDuplicateDecision): Boolean = false
+    suspend fun excludeLine(ownerId: String, lineId: String): Boolean = setLineSelected(ownerId, lineId, false)
     suspend fun complete(ownerId: String, importId: String): Boolean
     suspend fun purgeExpired(ownerId: String, now: Long): Int
 }

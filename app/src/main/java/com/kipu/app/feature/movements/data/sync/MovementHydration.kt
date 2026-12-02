@@ -440,13 +440,14 @@ class MovementHydration @javax.inject.Inject constructor(
         if (isCardPurchase || isCardPayment) {
             val cardId = remote.cardId ?: return@ownerTransaction false
             val card = cardDao.getById(userId, cardId) ?: return@ownerTransaction false
-            if (card.type != "CREDIT" || card.currency != remote.currencyCode) return@ownerTransaction false
+            if (card.type != "CREDIT" || (!remote.statementHistorical && card.currency != remote.currencyCode)) return@ownerTransaction false
             if (isCardPurchase && (remote.type != "EXPENSE" || remote.sourceAccountId != null || remote.installmentCount?.let { it in 1..36 } != true || remote.categoryId.isNullOrBlank())) return@ownerTransaction false
             if (isCardPayment && (remote.type != "TRANSFER" || remote.sourceAccountId == null || remote.destinationAccountId != null)) return@ownerTransaction false
         } else if ((!isRefund && remote.cardId != null) || remote.installments.isNotEmpty() || remote.allocations.isNotEmpty()) {
             return@ownerTransaction false
         }
-        if (isCardPurchase) {
+        if (remote.statementHistorical && ((!isCardPurchase && !isRefund) || remote.ledgerEntries.isNotEmpty())) return@ownerTransaction false
+        if (isCardPurchase && !remote.statementHistorical) {
             val card = cardDao.getById(userId, requireNotNull(remote.cardId)) ?: return@ownerTransaction false
             val liabilityId = card.accountId ?: return@ownerTransaction false
             if (remote.status == "VOIDED") {
@@ -487,6 +488,7 @@ class MovementHydration @javax.inject.Inject constructor(
                 return@ownerTransaction true
             }
             if ((!isRefund && existing.cardId != remote.cardId) || existing.operationKind != remoteKind ||
+                existing.statementHistorical != remote.statementHistorical ||
                 existing.installmentCount != remote.installmentCount
             ) return@ownerTransaction false
 
@@ -573,6 +575,7 @@ class MovementHydration @javax.inject.Inject constructor(
             operationKind = remoteKind,
             installmentCount = remote.installmentCount,
             source = remote.paymentChannel,
+            statementHistorical = remote.statementHistorical,
         ))
         if (isCardPurchase && !applyPulledInstallmentSnapshot(userId, remote, occurredAt)) return@ownerTransaction false
         if (isCardPayment && !applyPulledPaymentAllocations(userId, remote, occurredAt)) return@ownerTransaction false
@@ -668,6 +671,9 @@ class MovementHydration @javax.inject.Inject constructor(
             return true
         }
         if (current.size != count) return false
+        val remoteBilled = remote.installments.filter { it.statementAmountVerified }.map { it.installmentNumber }.toSet()
+        val applyStatementAmounts = remote.installments.any { it.statementBilledAt != null } &&
+            current.filter { it.statementAmountVerified }.all { it.installmentNumber in remoteBilled }
         for (installment in remote.installments) {
             val local = currentByNumber[installment.installmentNumber] ?: return false
             if (installment.id.isBlank() || installment.principalMinor < 0L || installment.interestMinor < 0L) return false
@@ -691,6 +697,14 @@ class MovementHydration @javax.inject.Inject constructor(
                 updatedAt = now,
             )
             if (updated != 1) return false
+        }
+        if (applyStatementAmounts) {
+            val rows = creditDao.getInstallmentsForTransaction(userId, remote.id).associateBy { it.installmentNumber }
+            creditDao.updateInstallments(remote.installments.map { installment ->
+                val row = rows.getValue(installment.installmentNumber)
+                com.kipu.app.feature.accounts.data.remote.toLocalInstallment(installment, userId, remote.id, count, row.createdAt, now)
+                    .copy(status = row.status, revision = row.revision)
+            })
         }
         creditDao.refreshInstallmentStatuses(userId)
         return true

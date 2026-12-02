@@ -27,6 +27,7 @@ import com.kipu.app.feature.accounts.data.local.CardDao
 import com.kipu.app.feature.accounts.data.remote.CreateAccountRequestDto
 import com.kipu.app.feature.accounts.data.remote.CommandResponseDto
 import com.kipu.app.feature.accounts.data.remote.CreditCommandRequestDto
+import com.kipu.app.feature.accounts.data.remote.STATEMENT_CREDIT_CONTRACT_VERSION
 import com.kipu.app.feature.accounts.data.remote.UpdatePersonalTeaRequestDto
 import com.kipu.app.feature.accounts.data.remote.UpdateCreditCardTermsRequestDto
 import com.kipu.app.feature.accounts.data.remote.DeleteUnusedCardRequestDto
@@ -236,7 +237,8 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
 
     private suspend fun dispatchCommand(cmd: InstrumentSyncOutboxEntity, nowMicros: Long): Boolean {
         requireSyncOwner(sessionCoordinator, cmd.userId)
-        if (cmd.commandType in setOf("CONFIRM_CREDIT_PURCHASE", "PAY_CREDIT_CARD", "ALLOCATE_CREDIT_PAYMENT")) {
+        if (cmd.commandType in setOf("CONFIRM_CREDIT_PURCHASE", "PAY_CREDIT_CARD", "ALLOCATE_CREDIT_PAYMENT",
+                "RECONCILE_STATEMENT_INSTALLMENT", "REGISTER_STATEMENT_REFUND")) {
             return processCanonicalCreditCommand(cmd, nowMicros)
         }
         if (cmd.commandType == "UPDATE_CARD_PERSONAL_TEA") {
@@ -378,9 +380,11 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
             return true
         }
         val transactionId = request.transaction.id
+        val isStatementUpdate = cmd.commandType == "RECONCILE_STATEMENT_INSTALLMENT"
         val response = try {
             when (cmd.commandType) {
-                "CONFIRM_CREDIT_PURCHASE" -> api.registerCreditPurchase(request, expectedOwner = cmd.userId)
+                "CONFIRM_CREDIT_PURCHASE", "RECONCILE_STATEMENT_INSTALLMENT", "REGISTER_STATEMENT_REFUND" ->
+                    api.registerCreditPurchase(request, expectedOwner = cmd.userId)
                 "PAY_CREDIT_CARD", "ALLOCATE_CREDIT_PAYMENT" -> api.allocateCreditPayment(request, expectedOwner = cmd.userId)
                 else -> error("Unsupported canonical credit command")
             }
@@ -399,6 +403,10 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
                     if (response.data.transactionId != null && response.data.transactionId != transactionId) {
                         updateCreditCommandState(cmd, "ERROR", nowMicros + 10_000_000L, "TRANSACTION_ID_MISMATCH")
                         return false
+                    }
+                    if (isStatementUpdate) {
+                        ownerTransaction(cmd.userId) { syncDao.markSynced(cmd.userId, cmd.operationId, nowMicros) }
+                        return true
                     }
                     if (cmd.commandType == "CONFIRM_CREDIT_PURCHASE" &&
                         !reconcilePurchaseInstallments(cmd.userId, request, response.data.installments)
@@ -430,17 +438,20 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
                 }
                 "CONFLICT" -> {
                     updateCreditCommandState(cmd, "CONFLICT", null, response.data.error?.code ?: "CONFLICT")
-                    ownerTransaction(cmd.userId) { movementDao.updateTransactionSyncStatus(
+                    if (!isStatementUpdate) ownerTransaction(cmd.userId) { movementDao.updateTransactionSyncStatus(
                         cmd.userId, transactionId, MovementSyncStatus.CONFLICT.name, System.currentTimeMillis(),
                     ) }
                     true
                 }
                 "REJECTED" -> {
-                    if (response.data.error?.retryable == true) {
+                    val versionPending = request.contractVersion == STATEMENT_CREDIT_CONTRACT_VERSION &&
+                        response.data.error?.code == "INVALID_CONTRACT_VERSION"
+                    if (response.data.error?.retryable == true || versionPending) {
                         updateCreditCommandState(cmd, "ERROR", nowMicros + 30_000_000L, response.data.error?.code)
                         return false
                     }
-                    rejectCreditCommand(cmd, transactionId, response.data.error?.code ?: "REJECTED")
+                    if (isStatementUpdate) updateCreditCommandState(cmd, "FAILED_PERMANENT", null, response.data.error?.code ?: "REJECTED")
+                    else rejectCreditCommand(cmd, transactionId, response.data.error?.code ?: "REJECTED")
                     true
                 }
                 else -> {
@@ -448,7 +459,7 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
                     false
                 }
             }
-            is FinancialApiResponse.Error -> handleHttp(cmd, response.statusCode, nowMicros, transactionId)
+            is FinancialApiResponse.Error -> handleHttp(cmd, response.statusCode, nowMicros, transactionId.takeUnless { isStatementUpdate })
             is FinancialApiResponse.NetworkFailure -> {
                 if (response.exception is kotlinx.coroutines.CancellationException) throw response.exception
                 val backoffSeconds = (1L shl kotlin.math.min(cmd.attemptCount + 1, 6)) * 5L
@@ -577,11 +588,12 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
         val localInstallments = database.creditDao().getInstallmentsForTransaction(userId, request.transaction.id)
         if (localInstallments.size != count) return@ownerTransaction false
         val localByNumber = localInstallments.associateBy { it.installmentNumber }
+        val hasStatementEvidence = request.transaction.statementBill != null || localInstallments.any { it.statementBilledAt != null }
         if (remoteInstallments.any { remote ->
                 val local = localByNumber[remote.installmentNumber]
                 local == null || remote.id.isBlank() || remote.principalMinor < 0L || remote.interestMinor < 0L ||
-                    java.time.LocalDate.parse(remote.dueDate).toEpochDay() != local.dueDate ||
-                    remote.principalMinor != local.principalMinor || remote.interestMinor != local.interestMinor
+                    (!hasStatementEvidence && (java.time.LocalDate.parse(remote.dueDate).toEpochDay() != local.dueDate ||
+                        remote.principalMinor != local.principalMinor || remote.interestMinor != local.interestMinor))
             }) return@ownerTransaction false // Retry after migration, without partially adopting an incompatible plan.
         val now = System.currentTimeMillis() * 1_000L
         for (remote in remoteInstallments) {

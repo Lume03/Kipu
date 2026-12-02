@@ -92,6 +92,7 @@ data class Transaction(
     val installmentCount: Int? = null,
     val paymentChannel: String? = null,
     val captureSource: MovementSource = MovementSource.MANUAL,
+    val statementHistorical: Boolean = false,
 ) {
     init {
         require(amountMinor > 0) { "Amount must be strictly positive: $amountMinor" }

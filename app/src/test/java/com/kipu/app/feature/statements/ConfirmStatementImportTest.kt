@@ -37,6 +37,7 @@ class ConfirmStatementImportTest {
     private var allowed = true
     private val store = mockk<StatementImportStore> {
         every { observe(owner, "import") } answers { flowOf(snapshot) }
+        coEvery { readForConfirmation(owner, "import", any()) } answers { snapshot }
         coEvery { editLine(owner, any(), any()) } answers {
             val id = secondArg<String>()
             val edit = thirdArg<StatementImportLineEdit>()
@@ -71,6 +72,7 @@ class ConfirmStatementImportTest {
     private val access = StatementImportAccess { allowed }
     private val matching = mockk<StatementImportMatching> {
         coEvery { activeCreditCards(owner) } returns listOf(StatementImportCard("61000000-0000-4000-8000-000000000010", "BCP", "1234", Currency.PEN))
+        coEvery { cardDebt(owner, any()) } returns 0L
     }
     private val applied = mutableMapOf<String, Transaction>()
     private val receipts = CaptureRegistrationReceipts { _, key -> applied[key] }
@@ -431,7 +433,7 @@ class ConfirmStatementImportTest {
     @Test fun `selected possible duplicate is an explicit confirmation using the same operation key`() = runTest {
         use(line().copy(possibleDuplicate = true))
         assertEquals(1, confirm(owner, "import").registered)
-        coVerify(exactly = 0) { matching.hasDuplicate(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { matching.findCardMatch(any(), any(), any()) }
     }
 
     @Test fun `refund matches same batch purchase even when refund was listed first`() = runTest {

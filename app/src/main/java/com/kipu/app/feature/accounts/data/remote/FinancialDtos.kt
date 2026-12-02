@@ -182,7 +182,26 @@ data class CreditTransactionCommandDto(
     @SerialName("rounding_policy") val roundingPolicy: String? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     @SerialName("processed_at") val processedAt: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    @SerialName("statement_historical") val statementHistorical: Boolean = false,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    @SerialName("statement_bill") val statementBill: StatementBillDto? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    @SerialName("refund_purchase_id") val refundPurchaseId: String? = null,
 )
+
+@Serializable
+data class StatementBillDto(
+    val number: Int,
+    @SerialName("closing_date") val closingDate: String,
+    @SerialName("due_date") val dueDate: String?,
+    @SerialName("principal_minor") val principalMinor: Long?,
+    @SerialName("interest_minor") val interestMinor: Long?,
+    @SerialName("amount_minor") val amountMinor: Long?,
+    @SerialName("tea_bps") val teaBps: Int?,
+)
+
+internal const val STATEMENT_CREDIT_CONTRACT_VERSION = 3
 
 @Serializable
 data class CreditCommandRequestDto(
@@ -232,6 +251,8 @@ data class CreditInstallmentResponseDto(
     @SerialName("tea_bps") val teaBps: Int? = null,
     @SerialName("rate_source") val rateSource: String? = null,
     @SerialName("rounding_policy") val roundingPolicy: String? = null,
+    @SerialName("statement_billed_at") val statementBilledAt: String? = null,
+    @SerialName("statement_amount_verified") val statementAmountVerified: Boolean = false,
 )
 
 @Serializable

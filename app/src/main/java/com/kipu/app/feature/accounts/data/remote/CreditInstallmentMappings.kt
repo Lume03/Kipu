@@ -38,5 +38,7 @@ internal fun toLocalInstallment(
         installmentsCount = terms.installmentsCount, teaBps = terms.teaBps,
         rateSource = terms.rateSource?.name, roundingPolicy = terms.roundingPolicy.name,
         billingClosingDate = remote.billingClosingDate?.let { LocalDate.parse(it).toEpochDay() },
+        statementBilledAt = remote.statementBilledAt?.let { LocalDate.parse(it).toEpochDay() },
+        statementAmountVerified = remote.statementAmountVerified,
     )
 }

@@ -33,6 +33,7 @@ import com.kipu.app.feature.accounts.data.local.InstrumentSyncDao
 import com.kipu.app.feature.accounts.data.local.InstrumentSyncOutboxEntity
 import com.kipu.app.feature.accounts.data.remote.CreateAccountRequestDto
 import com.kipu.app.feature.accounts.data.remote.CreditCommandRequestDto
+import com.kipu.app.feature.accounts.data.remote.STATEMENT_CREDIT_CONTRACT_VERSION
 import com.kipu.app.feature.accounts.data.remote.CreditTransactionCommandDto
 import com.kipu.app.feature.accounts.data.remote.FinancialApiResponse
 import com.kipu.app.feature.accounts.data.remote.FinancialInstrumentsApi
@@ -55,6 +56,8 @@ import com.kipu.app.feature.accounts.domain.model.AccountPreset
 import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.accounts.domain.model.Card
 import com.kipu.app.feature.accounts.domain.model.PurchaseTerms
+import com.kipu.app.feature.accounts.domain.model.StatementInstallment
+import com.kipu.app.feature.accounts.data.local.openingDateInLima
 import com.kipu.app.feature.accounts.domain.model.CardInstallment
 import com.kipu.app.feature.accounts.domain.model.CardNetwork
 import com.kipu.app.feature.accounts.domain.model.CardPreset
@@ -1390,6 +1393,19 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         merchantId: String?,
         note: String?,
         processedAt: Instant?,
+    ): Result<Unit> = registerCreditPurchase(cardId, amount, merchant, effectiveAt, terms, operationId,
+        categoryId, merchantId, note, processedAt)
+
+    override suspend fun confirmStatementCreditPurchase(
+        cardId: CardId, amount: Money, merchant: String, effectiveAt: Instant, processedAt: Instant?,
+        operationId: OperationId, categoryId: String, merchantId: String?, historical: Boolean, bill: StatementInstallment?, sourceDescription: String?,
+    ): Result<Unit> = registerCreditPurchase(cardId, amount, merchant, effectiveAt,
+        bill?.terms ?: PurchaseTerms.interestFree(), operationId, categoryId, merchantId, sourceDescription, processedAt, historical, bill)
+
+    private suspend fun registerCreditPurchase(
+        cardId: CardId, amount: Money, merchant: String, effectiveAt: Instant, terms: PurchaseTerms,
+        operationId: OperationId, categoryId: String, merchantId: String?, note: String?, processedAt: Instant?,
+        historical: Boolean = false, bill: StatementInstallment? = null,
     ): Result<Unit> {
         val installments = terms.installmentsCount
         val userId = currentUserId() ?: return Result.failure(IllegalStateException("No active owner session"))
@@ -1415,11 +1431,14 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
             rateSource = terms.rateSource?.name,
             roundingPolicy = terms.roundingPolicy.name,
             processedAt = processedAt?.toString(),
+            statementHistorical = historical,
+            statementBill = bill?.toDto(),
         )
+        val contractVersion = if (historical || bill != null) STATEMENT_CREDIT_CONTRACT_VERSION else 1
         // A local collision check over a typed JSON command. PostgreSQL independently
         // computes the authoritative receipt hash from its canonical JSONB value.
         val payloadHash = sha256(
-            """{"contract_version":1,"transaction":${creditCommandJson.encodeToString(transactionCommand)}}""",
+            """{"contract_version":$contractVersion,"transaction":${creditCommandJson.encodeToString(transactionCommand)}}""",
         )
 
         val commitResult = runCatching {
@@ -1458,7 +1477,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 require(cardId.value !in lockedInstrumentIds(userId)) {
                     "Card is locked by the Free plan selection"
                 }
-                require(card.currency == amount.currency.name) { "Card currency mismatch" }
+                require(historical || card.currency == amount.currency.name) { "Card currency mismatch" }
                 require(amount.minorUnits > 0L) { "Purchase amount must be positive" }
                 require(installments in 1..36) { "Installments must be between 1 and 36: $installments" }
                 require(merchant.isNotBlank()) { "Merchant cannot be blank" }
@@ -1481,6 +1500,9 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 }
 
                 val peruDate = effectiveAt.atZone(ZoneId.of("America/Lima")).toLocalDate()
+                require(!historical || card.openingDateInLima()?.let { peruDate < it } == true) {
+                    "Historical purchase must precede the card opening date"
+                }
                 val principalSchedule = InstallmentCalculator.simulateForPurchase(
                     cardId = cardId,
                     principal = amount,
@@ -1496,9 +1518,10 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                     terms = terms,
                 )
                 // Validate the aggregate obligation before any financial write, including interest.
-                Money(Math.addExact(currentDebt, principalSchedule.totalFinanced.minorUnits), amount.currency)
+                if (!historical) Money(Math.addExact(currentDebt, principalSchedule.totalFinanced.minorUnits), amount.currency)
 
                 val command = CreditCommandRequestDto(
+                    contractVersion = contractVersion,
                     idempotencyKey = operationId.value,
                     requestHash = payloadHash,
                     transaction = transactionCommand,
@@ -1521,73 +1544,75 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                     cardId = cardId.value,
                     operationKind = "CARD_PURCHASE",
                     installmentCount = installments,
+                    statementHistorical = historical,
                 )
                 database.movementDao().insertTransaction(transaction)
-                movementDao.insertRaw(
-                    FinancialMovementEntity(
-                        id = transactionId,
-                        operationId = operationId.value,
-                        operationSequence = 0,
-                        userId = userId,
-                        kind = MovementKind.CREDIT_PURCHASE.name,
-                        amountMinorUnits = amount.minorUnits,
-                        currency = amount.currency.name,
-                        cardId = cardId.value,
-                        effectiveAt = Math.multiplyExact(effectiveAt.toEpochMilli(), 1_000L),
-                        status = MovementStatus.POSTED.name,
-                        categoryId = categoryId,
-                        merchantId = merchantId,
-                        merchantProvisionalText = merchant.trim().takeIf { merchantId == null },
-                        createdAt = nowMicros,
-                    ),
-                )
-                database.movementDao().insertLedgerEntries(
-                    listOf(
-                        com.kipu.app.feature.movements.data.local.LedgerEntryEntity(
-                            id = stableCreditTransactionId(userId, operationId.value, "liability-ledger"),
+                if (!historical) {
+                    movementDao.insertRaw(
+                        FinancialMovementEntity(
+                            id = transactionId,
+                            operationId = operationId.value,
+                            operationSequence = 0,
                             userId = userId,
-                            transactionId = transactionId,
-                            accountId = liabilityAccountId,
-                            role = "LIABILITY",
-                            signedAmountMinor = -amount.minorUnits,
-                            currencyCode = amount.currency.name,
-                            createdAt = nowMillis,
+                            kind = MovementKind.CREDIT_PURCHASE.name,
+                            amountMinorUnits = amount.minorUnits,
+                            currency = amount.currency.name,
+                            cardId = cardId.value,
+                            effectiveAt = Math.multiplyExact(effectiveAt.toEpochMilli(), 1_000L),
+                            status = MovementStatus.POSTED.name,
+                            categoryId = categoryId,
+                            merchantId = merchantId,
+                            merchantProvisionalText = merchant.trim().takeIf { merchantId == null },
+                            createdAt = nowMicros,
                         ),
-                    ),
-                )
-                database.financialMovementDao().rebuildAccountProjection(
-                    userId = userId,
-                    accountId = liabilityAccountId,
-                    now = nowMillis,
-                )
-                database.creditDao().insertInstallments(
-                    principalSchedule.schedule.map { installment ->
-                        com.kipu.app.feature.accounts.data.local.CreditInstallmentEntity(
-                            id = stableCreditTransactionId(
-                                userId,
-                                operationId.value,
-                                "installment:" + installment.installmentNumber,
+                    )
+                    database.movementDao().insertLedgerEntries(
+                        listOf(
+                            com.kipu.app.feature.movements.data.local.LedgerEntryEntity(
+                                id = stableCreditTransactionId(userId, operationId.value, "liability-ledger"),
+                                userId = userId,
+                                transactionId = transactionId,
+                                accountId = liabilityAccountId,
+                                role = "LIABILITY",
+                                signedAmountMinor = -amount.minorUnits,
+                                currencyCode = amount.currency.name,
+                                createdAt = nowMillis,
                             ),
-                            userId = userId,
-                            transactionId = transactionId,
-                            installmentNumber = installment.installmentNumber,
-                            dueDate = installment.dueDate.toEpochDay(),
-                            principalMinor = installment.principalPortion.minorUnits,
-                            interestMinor = installment.interestPortion.minorUnits,
-                            billingClosingDate = installment.billingClosingDate?.toEpochDay(),
-                            purchaseType = terms.purchaseType.name,
-                            financing = terms.financing.name,
-                            installmentsCount = terms.installmentsCount,
-                            teaBps = terms.teaBps,
-                            rateSource = terms.rateSource?.name,
-                            roundingPolicy = terms.roundingPolicy.name,
-                            status = "PENDING",
-                            revision = 1L,
-                            createdAt = nowMillis,
-                            updatedAt = nowMillis,
-                        )
-                    },
-                )
+                        ),
+                    )
+                    database.financialMovementDao().rebuildAccountProjection(
+                        userId = userId,
+                        accountId = liabilityAccountId,
+                        now = nowMillis,
+                    )
+                }
+                val schedule = principalSchedule.schedule.map { installment ->
+                    com.kipu.app.feature.accounts.data.local.CreditInstallmentEntity(
+                        id = stableCreditTransactionId(
+                            userId,
+                            operationId.value,
+                            "installment:" + installment.installmentNumber,
+                        ),
+                        userId = userId,
+                        transactionId = transactionId,
+                        installmentNumber = installment.installmentNumber,
+                        dueDate = installment.dueDate.toEpochDay(),
+                        principalMinor = installment.principalPortion.minorUnits,
+                        interestMinor = installment.interestPortion.minorUnits,
+                        billingClosingDate = installment.billingClosingDate?.toEpochDay(),
+                        purchaseType = terms.purchaseType.name,
+                        financing = terms.financing.name,
+                        installmentsCount = terms.installmentsCount,
+                        teaBps = terms.teaBps,
+                        rateSource = terms.rateSource?.name,
+                        roundingPolicy = terms.roundingPolicy.name,
+                        status = "PENDING",
+                        revision = 1L,
+                        createdAt = nowMillis,
+                        updatedAt = nowMillis,
+                    )
+                }
+                creditDao.insertInstallments(if (bill == null) schedule else reconcileStatementSchedule(schedule, bill))
                 database.movementDao().insertOrUpdateReceipt(
                     com.kipu.app.feature.movements.data.local.LocalCommandReceiptEntity(
                         userId = userId,
@@ -1610,7 +1635,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                         aggregateId = cardId.value,
                         predecessorOperationId = predecessorOpId,
                         expectedRevision = card.remoteRevision.coerceAtLeast(1),
-                        contractVersion = 1,
+                        contractVersion = contractVersion,
                         payloadJson = creditCommandJson.encodeToString(command),
                         payloadHash = payloadHash,
                         state = "PENDING",
@@ -1622,6 +1647,112 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         }
         if (commitResult.isSuccess) scheduleSyncBestEffort(userId)
         return commitResult
+    }
+
+    override suspend fun reconcileStatementInstallment(
+        cardId: CardId, purchaseId: String, amount: Money, bill: StatementInstallment, operationId: OperationId,
+    ): Result<Int> {
+        val owner = currentUserId() ?: return Result.failure(IllegalStateException("No active owner session"))
+        val result = runCatching {
+            database.withTransaction {
+                val purchase = requireNotNull(database.movementDao().getTransactionById(owner, purchaseId))
+                require(purchase.cardId == cardId.value && purchase.operationKind == "CARD_PURCHASE" &&
+                    purchase.status == "ACTIVE" && purchase.installmentCount == bill.count &&
+                    purchase.amountMinor == amount.minorUnits && purchase.currencyCode == amount.currency.name)
+                val card = requireNotNull(cardDao.getById(owner, cardId.value))
+                require(card.deletedAt == null && !card.isArchived)
+                val credit = database.creditDao()
+                val current = credit.getInstallmentsForTransaction(owner, purchaseId)
+                val first = current.first()
+                val estimates = if (bill.teaBps != null && bill.terms.teaBps != first.teaBps) {
+                    val rounding = com.kipu.app.feature.accounts.domain.model.RoundingPolicy.valueOf(first.roundingPolicy)
+                    InstallmentCalculator.simulate(cardId, amount, bill.count, java.time.LocalDate.ofEpochDay(first.dueDate),
+                        card.dueDay ?: 1, terms = bill.terms.copy(roundingPolicy = rounding)).schedule
+                } else emptyList()
+                val updated = reconcileStatementSchedule(current, bill, estimates)
+                if (current == updated) return@withTransaction 0
+                for (row in updated) {
+                    require(credit.getAllocatedMinorForInstallment(owner, row.id) <= row.principalMinor + row.interestMinor) {
+                        "Statement amount would invalidate an existing payment allocation"
+                    }
+                }
+                val now = System.currentTimeMillis()
+                credit.updateInstallments(updated.map { it.copy(updatedAt = now) })
+                credit.refreshInstallmentStatuses(owner)
+                val tx = CreditTransactionCommandDto(id = purchaseId, type = "EXPENSE", amountMinor = purchase.amountMinor,
+                    currencyCode = purchase.currencyCode, occurredAt = Instant.ofEpochMilli(purchase.occurredAt).toString(),
+                    cardId = cardId.value, operationKind = "STATEMENT_INSTALLMENT", installmentCount = bill.count, statementBill = bill.toDto())
+                enqueueStatementCredit(owner, card, operationId, tx, "RECONCILE_STATEMENT_INSTALLMENT", now)
+                updated.count { row -> row.statementBilledAt != null &&
+                    current.none { it.id == row.id && it.statementBilledAt != null } }
+            }
+        }
+        if (result.isSuccess) scheduleSyncBestEffort(owner)
+        return result
+    }
+
+    override suspend fun recordHistoricalStatementRefund(
+        cardId: CardId, purchaseId: String, amount: Money, effectiveAt: Instant, operationId: OperationId,
+    ): Result<Unit> {
+        val owner = currentUserId() ?: return Result.failure(IllegalStateException("No active owner session"))
+        val now = System.currentTimeMillis()
+        val id = stableCreditTransactionId(owner, operationId.value, "refund")
+        val tx = CreditTransactionCommandDto(
+            id = id, type = "INCOME", amountMinor = amount.minorUnits, currencyCode = amount.currency.name,
+            occurredAt = effectiveAt.toString(), cardId = cardId.value, operationKind = "REFUND", installmentCount = 1,
+            statementHistorical = true, refundPurchaseId = purchaseId,
+        )
+        val result = runCatching {
+            database.withTransaction {
+                val movements = database.movementDao()
+                val hash = sha256(creditCommandJson.encodeToString(tx))
+                movements.getReceipt(owner, operationId.value)?.let {
+                    require(it.requestHash == hash && it.status == "APPLIED")
+                    return@withTransaction
+                }
+                val card = requireNotNull(cardDao.getById(owner, cardId.value))
+                val date = effectiveAt.atZone(ZoneId.of("America/Lima")).toLocalDate()
+                require(card.deletedAt == null && !card.isArchived && card.openingDateInLima()?.let { date < it } == true)
+                val purchase = requireNotNull(movements.getTransactionById(owner, purchaseId))
+                val links = database.transactionLinkDao()
+                val refunded = links.getValidRefundAmounts(owner, listOf(purchaseId)).singleOrNull()?.amountMinor ?: 0L
+                require(purchase.statementHistorical && purchase.cardId == cardId.value && purchase.operationKind == "CARD_PURCHASE" &&
+                    purchase.status == "ACTIVE" && purchase.syncStatus !in setOf("CONFLICT", "FAILED_PERMANENT") &&
+                    purchase.currencyCode == amount.currency.name && effectiveAt.toEpochMilli() >= purchase.occurredAt &&
+                    amount.minorUnits in 1..(purchase.amountMinor - refunded))
+                movements.insertTransaction(com.kipu.app.feature.movements.data.local.TransactionEntity(
+                    id = id, userId = owner, type = "INCOME", amountMinor = amount.minorUnits, currencyCode = amount.currency.name,
+                    merchantId = purchase.merchantId, merchantProvisionalText = purchase.merchantProvisionalText,
+                    occurredAt = effectiveAt.toEpochMilli(), createdAt = now, updatedAt = now, cardId = cardId.value,
+                    operationKind = "REFUND", statementHistorical = true,
+                ))
+                links.insert(com.kipu.app.feature.movements.data.local.TransactionLinkEntity(owner, purchaseId, id, "REFUND", now))
+                movements.insertOrUpdateReceipt(com.kipu.app.feature.movements.data.local.LocalCommandReceiptEntity(
+                    userId = owner, idempotencyKey = operationId.value, requestHash = hash, transactionId = id,
+                    status = "APPLIED", createdAt = now, updatedAt = now,
+                ))
+                enqueueStatementCredit(owner, card, operationId, tx, "REGISTER_STATEMENT_REFUND", now)
+            }
+        }
+        if (result.isSuccess) scheduleSyncBestEffort(owner)
+        return result
+    }
+
+    private suspend fun enqueueStatementCredit(
+        owner: String, card: CardEntity, operationId: OperationId, tx: CreditTransactionCommandDto, commandType: String, now: Long,
+    ) {
+        val hash = sha256(creditCommandJson.encodeToString(tx))
+        val payload = creditCommandJson.encodeToString(CreditCommandRequestDto(contractVersion = STATEMENT_CREDIT_CONTRACT_VERSION, idempotencyKey = operationId.value,
+            requestHash = hash, transaction = tx))
+        val predecessor = syncDao.getLatestForAggregate(owner, "CARD", card.id)
+            ?.takeIf { com.kipu.app.core.sync.OutboxPolicy.canPrecede(it.state) }?.operationId
+        syncDao.insert(InstrumentSyncOutboxEntity(
+            operationId = operationId.value, userId = owner, commandType = commandType,
+            aggregateType = "CARD", aggregateId = card.id, predecessorOperationId = predecessor,
+            expectedRevision = card.remoteRevision.coerceAtLeast(1), contractVersion = STATEMENT_CREDIT_CONTRACT_VERSION,
+            payloadJson = payload, payloadHash = hash, state = "PENDING",
+            createdAt = now * 1_000L, updatedAt = now * 1_000L,
+        ))
     }
     override suspend fun archiveInstrument(
         instrumentId: String,
@@ -1992,7 +2123,9 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         sessionCoordinator.localAccess.flatMapLatest { access ->
             if (access is LocalAccess.Available && access.userId == userId) {
                 database.creditDao().observeInstallmentBalancesForOwner(userId)
-                    .map { rows -> rows.map { it.toDomainInstallment() } }
+                    .map { rows -> rows.filter { !it.statementHistorical ||
+                        (it.installment.installmentsCount > 1 && it.installment.statementBilledAt == null)
+                    }.map { it.toDomainInstallment() } }
             } else flowOf(emptyList())
         }
 
@@ -2017,6 +2150,9 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
             paid = Money(paidMinor, currency), refunded = Money(refundedMinor, currency), outstanding = Money(outstandingMinor, currency),
             terms = terms, status = com.kipu.app.feature.accounts.domain.model.CardInstallmentStatus.PENDING,
             settledAt = settledAtMillis?.let(Instant::ofEpochMilli),
+            historical = statementHistorical,
+            statementBilledAt = installment.statementBilledAt?.let(java.time.LocalDate::ofEpochDay),
+            statementAmountVerified = installment.statementAmountVerified,
         ).atDate(java.time.LocalDate.now(ZoneId.of("America/Lima")))
     }
 

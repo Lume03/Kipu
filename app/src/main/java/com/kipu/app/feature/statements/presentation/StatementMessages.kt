@@ -16,6 +16,8 @@ internal fun StatementLineFailureReason.message(): String = when (this) {
     StatementLineFailureReason.RefundPurchaseRequired -> "No encontramos la compra original; desmárcala o regístrala desde la compra"
     StatementLineFailureReason.ClassificationRequired -> "Revisa y elige el tipo de este movimiento."
     StatementLineFailureReason.InvalidInstallments -> "La compra debe tener entre 2 y 36 cuotas."
+    StatementLineFailureReason.InstallmentMismatch -> "Revisa el monto de la cuota y los pagos aplicados a la compra."
+    StatementLineFailureReason.DuplicateReviewRequired -> "Revisa la coincidencia y elige cómo resolverla."
     StatementLineFailureReason.InvalidLine -> "Revisa la descripción, la fecha y el importe del movimiento."
     StatementLineFailureReason.NotSupported -> "Este tipo de movimiento es informativo y no se puede registrar."
     StatementLineFailureReason.NotFound -> "No encontramos esta importación. Puede haber vencido."

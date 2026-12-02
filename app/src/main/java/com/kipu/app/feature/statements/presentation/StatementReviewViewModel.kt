@@ -72,7 +72,7 @@ data class StatementReviewUiState(
 
     fun selectable(line: StatementImportLine): Boolean = line.status == StatementImportLineStatus.PENDING &&
         line.kind !in setOf(StatementLineKind.POINTS_REDEMPTION, StatementLineKind.INSTALLMENT_MONTHLY_CHARGE) &&
-        (selectedCard == null || selectedCard?.currency == line.currency)
+        (selectedCard == null || selectedCard?.currency == line.currency || line.historical)
 }
 
 @HiltViewModel
@@ -188,7 +188,8 @@ class StatementReviewViewModel @Inject constructor(
             return@work
         }
         store.observe(user, importId).first()?.lines.orEmpty().filter { it.selected &&
-            (it.currency != card.currency || it.kind == StatementLineKind.POINTS_REDEMPTION) && it.status == StatementImportLineStatus.PENDING
+            ((it.currency != card.currency && !it.historical) || it.kind == StatementLineKind.POINTS_REDEMPTION) &&
+            it.status == StatementImportLineStatus.PENDING
         }.forEach { store.setLineSelected(user, it.id, false) }
         _state.update { it.copy(message = null, failures = emptyMap()) }
     }

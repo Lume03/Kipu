@@ -11,6 +11,7 @@ import com.kipu.app.feature.accounts.domain.model.Account
 import com.kipu.app.feature.accounts.domain.model.AccountPreset
 import com.kipu.app.feature.accounts.domain.model.Card
 import com.kipu.app.feature.accounts.domain.model.PurchaseTerms
+import com.kipu.app.feature.accounts.domain.model.StatementInstallment
 import com.kipu.app.feature.accounts.domain.model.Financing
 import com.kipu.app.feature.accounts.domain.model.CardInstallment
 import com.kipu.app.feature.accounts.domain.model.CardNetwork
@@ -96,6 +97,19 @@ interface FinancialInstrumentsRepository {
     ): Result<Unit> = if (terms.financing == Financing.INTEREST_FREE) {
         confirmCreditPurchase(cardId, amount, merchant, effectiveAt, terms.installmentsCount, operationId, categoryId, merchantId, note)
     } else Result.failure(UnsupportedOperationException("Financed purchases are unavailable"))
+
+    suspend fun confirmStatementCreditPurchase(
+        cardId: CardId, amount: Money, merchant: String, effectiveAt: Instant, processedAt: Instant?,
+        operationId: OperationId, categoryId: String, merchantId: String?, historical: Boolean, bill: StatementInstallment?, sourceDescription: String?,
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Statement purchases are unavailable"))
+
+    suspend fun reconcileStatementInstallment(
+        cardId: CardId, purchaseId: String, amount: Money, bill: StatementInstallment, operationId: OperationId,
+    ): Result<Int> = Result.failure(UnsupportedOperationException("Statement installments are unavailable"))
+
+    suspend fun recordHistoricalStatementRefund(
+        cardId: CardId, purchaseId: String, amount: Money, effectiveAt: Instant, operationId: OperationId,
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Historical statement refunds are unavailable"))
 
     fun observeCardInstallments(cardId: CardId): Flow<List<CardInstallment>> = flowOf(emptyList())
     fun observeUpcomingCardInstallments(userId: String): Flow<List<CardInstallment>> = flowOf(emptyList())

@@ -78,6 +78,7 @@ internal data class SyncTransactionPayload(
     val installments: List<SyncInstallmentPayload> = emptyList(),
     val allocations: List<SyncAllocationPayload> = emptyList(),
     @SerialName("refund_purchase_id") val refundPurchaseId: String? = null,
+    @SerialName("statement_historical") val statementHistorical: Boolean = false,
 )
 
 internal typealias SyncInstallmentPayload = com.kipu.app.feature.accounts.data.remote.CreditInstallmentResponseDto

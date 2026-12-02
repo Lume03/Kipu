@@ -92,8 +92,9 @@ class PdfBoxStatementDocumentReaderTest {
         assertEquals(1, counts[StatementLineKind.REFUND])
         assertEquals(1, counts[StatementLineKind.INTEREST])
         assertEquals(1, counts[StatementLineKind.INSURANCE])
-        assertEquals(1, counts[StatementLineKind.INSTALLMENT_PURCHASE])
-        assertEquals(8, statement.lines.size)
+        assertEquals(2, counts[StatementLineKind.INSTALLMENT_PURCHASE])
+        assertEquals(listOf(1, 2), statement.lines.filter { it.kind == StatementLineKind.INSTALLMENT_PURCHASE }.map { it.installmentNumber })
+        assertEquals(9, statement.lines.size)
         assertEquals(11800L, statement.totals.getValue(Currency.PEN).billedMinor)
         assertEquals(700L, statement.totals.getValue(Currency.USD).billedMinor)
         assertTrue(statement.reconciliation.getValue(Currency.PEN).matches)
@@ -101,12 +102,13 @@ class PdfBoxStatementDocumentReaderTest {
     }
 
     @Test fun `private local statements reconcile in both currencies`() = runBlocking {
-        val directory = sequenceOf(
+        val directory = (System.getenv("KIPU_PRIVATE_VISA_STATEMENTS")?.let { sequenceOf(File(it)) } ?: emptySequence()) + sequenceOf(
             File("docs/EECC"),
             File("../docs/EECC"),
-        ).firstOrNull { it.isDirectory && it.listFiles { f -> f.extension.equals("pdf", true) }?.isNotEmpty() == true }
-        assumeTrue("Local statement samples are available", directory != null)
-        val files = directory!!.listFiles { file -> file.extension.equals("pdf", true) }.orEmpty().sortedBy { it.name }
+        )
+        val available = directory.firstOrNull { it.isDirectory && it.listFiles { f -> f.extension.equals("pdf", true) }?.isNotEmpty() == true }
+        assumeTrue("Local statement samples are available", available != null)
+        val files = available!!.listFiles { file -> file.extension.equals("pdf", true) }.orEmpty().sortedBy { it.name }
         assumeTrue("No local statement samples", files.isNotEmpty())
         val reader = PdfBoxStatementDocumentReader(context)
         val parser = BcpVisaStatementParser()
@@ -116,14 +118,19 @@ class PdfBoxStatementDocumentReaderTest {
             shadowOf(context.contentResolver).registerInputStreamSupplier(uri) { file.inputStream() }
             val read = reader.read(DocumentRef(uri.toString()), null)
             assertTrue("Local sample ${index + 1}: opening failed", read is StatementReadResult.Opened)
-            if (!parser.canParse((read as StatementReadResult.Opened).pages)) return@forEachIndexed
-            val parsed = parser.parse(read.pages)
+            val parsed = parser.parse((read as StatementReadResult.Opened).pages)
             assertTrue("Local sample ${index + 1}: parsing failed", parsed is StatementParseResult.Parsed)
             val statement = (parsed as StatementParseResult.Parsed).statement
             val counts = statement.lines.groupingBy { it.kind }.eachCount()
             val status = statement.reconciliation.mapValues { it.value.matches }
             println("Local sample ${index + 1}: counts=$counts reconciliation=$status")
             assertTrue("Local sample ${index + 1}: reconciliation failed", statement.reconciliation.values.all { it.matches })
+            assertTrue("Local sample ${index + 1}: bank total missing", statement.totals.values.any { it.bankTotalMinor != null })
+            assertTrue("Local sample ${index + 1}: incomplete installment detail",
+                statement.lines.filter { it.kind == StatementLineKind.INSTALLMENT_PURCHASE }.all {
+                    it.installmentTeaBps != null && it.installmentPrincipalMinor != null &&
+                        it.installmentInterestMinor != null && it.installmentBilledMinor != null
+                })
         }
     }
 }

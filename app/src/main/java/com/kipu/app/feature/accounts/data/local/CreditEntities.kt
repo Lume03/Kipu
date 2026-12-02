@@ -45,6 +45,8 @@ data class CreditInstallmentEntity(
     @ColumnInfo(name = "rounding_policy", defaultValue = "'LAST_INSTALLMENT_RESIDUAL'")
     val roundingPolicy: String = "LAST_INSTALLMENT_RESIDUAL",
     @ColumnInfo(name = "billing_closing_date") val billingClosingDate: Long? = null,
+    @ColumnInfo(name = "statement_billed_at") val statementBilledAt: Long? = null,
+    @ColumnInfo(name = "statement_amount_verified", defaultValue = "0") val statementAmountVerified: Boolean = false,
 )
 
 @Entity(
@@ -96,6 +98,7 @@ data class CreditInstallmentBalance(
     @ColumnInfo(name = "refunded_minor") val refundedMinor: Long,
     @ColumnInfo(name = "outstanding_minor") val outstandingMinor: Long,
     @ColumnInfo(name = "settled_at_millis") val settledAtMillis: Long? = null,
+    @ColumnInfo(name = "statement_historical") val statementHistorical: Boolean,
 )
 
 /** Refund credit is consumed once, FIFO over the unpaid portions of one purchase. */
@@ -150,11 +153,13 @@ WITH paid AS (
 @androidx.room.Dao
 interface CreditDao {
     @androidx.room.Query(CREDIT_INSTALLMENT_BALANCES_SQL +
-        "SELECT * FROM balances WHERE user_id = :userId AND card_id = :cardId ORDER BY due_date, purchase_occurred_at, installment_number, id")
+        """SELECT b.*, t.statement_historical FROM balances b JOIN transactions t ON t.user_id=b.user_id AND t.id=b.transaction_id
+            WHERE b.user_id = :userId AND b.card_id = :cardId ORDER BY b.due_date, b.purchase_occurred_at, b.installment_number, b.id""")
     fun observeInstallmentBalancesForCard(userId: String, cardId: String): kotlinx.coroutines.flow.Flow<List<CreditInstallmentBalance>>
 
     @androidx.room.Query(CREDIT_INSTALLMENT_BALANCES_SQL +
-        "SELECT * FROM balances WHERE user_id = :userId ORDER BY due_date, purchase_occurred_at, installment_number, id")
+        """SELECT b.*, t.statement_historical FROM balances b JOIN transactions t ON t.user_id=b.user_id AND t.id=b.transaction_id
+            WHERE b.user_id = :userId ORDER BY b.due_date, b.purchase_occurred_at, b.installment_number, b.id""")
     fun observeInstallmentBalancesForOwner(userId: String): kotlinx.coroutines.flow.Flow<List<CreditInstallmentBalance>>
 
     @androidx.room.Query(CREDIT_INSTALLMENT_BALANCES_SQL +
@@ -162,14 +167,16 @@ interface CreditDao {
     fun observeInstallmentsForCard(userId: String, cardId: String): kotlinx.coroutines.flow.Flow<List<CreditInstallmentEntity>>
 
     @androidx.room.Query(CREDIT_INSTALLMENT_BALANCES_SQL +
-        "SELECT COALESCE(SUM(outstanding_minor), 0) FROM balances WHERE user_id = :userId AND card_id = :cardId")
+        """SELECT COALESCE(SUM(b.outstanding_minor), 0) FROM balances b JOIN transactions t ON t.user_id=b.user_id AND t.id=b.transaction_id
+            WHERE b.user_id = :userId AND b.card_id = :cardId AND t.statement_historical = 0""")
     fun observeOutstandingBalanceForCard(userId: String, cardId: String): kotlinx.coroutines.flow.Flow<Long>
 
     fun observeOutstandingPrincipalForCard(userId: String, cardId: String): kotlinx.coroutines.flow.Flow<Long> =
         observeOutstandingBalanceForCard(userId, cardId)
 
     @androidx.room.Query(CREDIT_INSTALLMENT_BALANCES_SQL +
-        "SELECT COALESCE(SUM(outstanding_minor), 0) FROM balances WHERE user_id = :userId AND card_id = :cardId")
+        """SELECT COALESCE(SUM(b.outstanding_minor), 0) FROM balances b JOIN transactions t ON t.user_id=b.user_id AND t.id=b.transaction_id
+            WHERE b.user_id = :userId AND b.card_id = :cardId AND t.statement_historical = 0""")
     suspend fun getOutstandingBalanceForCard(userId: String, cardId: String): Long
 
     suspend fun getOutstandingPrincipalForCard(userId: String, cardId: String): Long =
@@ -194,7 +201,9 @@ interface CreditDao {
     suspend fun getLedgerOutstandingPrincipalForCard(userId: String, cardId: String): Long
 
     @androidx.room.Query(CREDIT_INSTALLMENT_BALANCES_SQL +
-        "SELECT * FROM balances WHERE user_id = :userId AND card_id = :cardId AND outstanding_minor > 0 ORDER BY due_date, purchase_occurred_at, installment_number, id")
+        """SELECT b.* FROM balances b JOIN transactions t ON t.user_id=b.user_id AND t.id=b.transaction_id
+            WHERE b.user_id = :userId AND b.card_id = :cardId AND t.statement_historical = 0 AND b.outstanding_minor > 0
+            ORDER BY b.due_date, b.purchase_occurred_at, b.installment_number, b.id""")
     suspend fun getOutstandingInstallmentsForCard(userId: String, cardId: String): List<CreditInstallmentOutstanding>
 
     @androidx.room.Query(
@@ -216,6 +225,9 @@ interface CreditDao {
 
     @androidx.room.Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
     suspend fun insertInstallments(installments: List<CreditInstallmentEntity>)
+
+    @androidx.room.Update
+    suspend fun updateInstallments(installments: List<CreditInstallmentEntity>)
 
     @androidx.room.Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
     suspend fun insertAllocations(allocations: List<CreditPaymentAllocationEntity>)

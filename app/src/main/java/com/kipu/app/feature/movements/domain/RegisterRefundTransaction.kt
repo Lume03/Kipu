@@ -32,7 +32,7 @@ class RegisterRefundTransaction @Inject constructor(
         if (purchase.userId != command.userId) {
             return RefundTransactionResult.Rejected(RefundTransactionError.OWNER_MISMATCH)
         }
-        if (!purchase.isRefundEligible()) {
+        if (purchase.statementHistorical || !purchase.isRefundEligible()) {
             return RefundTransactionResult.Rejected(RefundTransactionError.PURCHASE_NOT_ELIGIBLE)
         }
         if (!purchase.currency.equals(command.currency, ignoreCase = true)) {

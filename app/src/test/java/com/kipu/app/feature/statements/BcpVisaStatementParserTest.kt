@@ -25,8 +25,11 @@ class BcpVisaStatementParserTest {
             row(155f, 136f to "GASTO MENSUAL POR SEGURO DE DESGRAVAMEN", 490f to "2.00") +
             row(165f, 136f to "MONTO TOTAL FACTURADO", 490f to total, 550f to "7.00") +
             row(185f, 136f to "DETALLE PLAN CUOTAS SOLES") + row(195f, 251f to "Compras", 291f to "Nro.Cuota") +
-            row(210f, 47f to "03Ene", 92f to "29Dic", 136f to "TIENDA LUNA", 251f to "240.00", 291f to "01/03", 336f to "10.00", 390f to "80.00", 445f to "2.00", 490f to "82.00") +
-            row(220f, 47f to "03Ene", 92f to "29Dic", 136f to "TIENDA SOL", 251f to "180.00", 291f to "02/03", 490f to "60.00") + row(230f, 136f to "TOTAL SOLES")),
+            row(210f, 47f to "03Ene", 92f to "29Dic", 136f to "TIENDA LUNA", 251f to "240.00", 291f to "01/03",
+                336f to "91.89", 359f to "%", 390f to "80.00", 445f to "2.00", 490f to "82.00") +
+            row(220f, 47f to "03Ene", 92f to "29Dic", 136f to "TIENDA SOL", 251f to "180.00", 291f to "02/03",
+                336f to "0.00%", 390f to "60.00", 445f to "0.00", 490f to "60.00") +
+            row(230f, 136f to "TOTAL SOLES") + row(240f, 200f to "Saldo Total", 345f to "778.55", 480f to "7.00")),
         StatementPage(2, 595f, 842f, emptyList()),
     )
     private fun parse(pages: List<StatementPage>) = (BcpVisaStatementParser().parse(pages) as StatementParseResult.Parsed).statement
@@ -45,12 +48,38 @@ class BcpVisaStatementParserTest {
         assertEquals("TIENDA NUBE", purchase.description)
         assertTrue(result.lines.filter { it.kind in setOf(StatementLineKind.CARD_PAYMENT, StatementLineKind.POINTS_REDEMPTION) }.all { !it.defaultSelected && it.amountMinor > 0 })
         assertEquals(1, result.lines.count { it.kind == StatementLineKind.REFUND })
-        val installment = result.lines.single { it.kind == StatementLineKind.INSTALLMENT_PURCHASE }
+        val installments = result.lines.filter { it.kind == StatementLineKind.INSTALLMENT_PURCHASE }
+        assertEquals(listOf(1, 2), installments.map { it.installmentNumber })
+        val installment = installments.first()
         assertEquals(24000L, installment.amountMinor)
         assertEquals(3, installment.installmentCount)
         assertEquals(24000L, installment.installmentTotalMinor)
         assertTrue(installment.defaultSelected)
+        assertEquals(9189, installment.installmentTeaBps)
+        assertEquals(8000L, installment.installmentPrincipalMinor)
+        assertEquals(200L, installment.installmentInterestMinor)
+        assertEquals(8200L, installment.installmentBilledMinor)
+        assertEquals(77855L, result.totals.getValue(Currency.PEN).bankTotalMinor)
         assertEquals(2, result.lines.count { it.kind in setOf(StatementLineKind.INTEREST, StatementLineKind.INSURANCE) })
+    }
+
+    @Test fun `parses six consecutive installment bills and a plan starting at its third bill`() {
+        for (number in 1..6) {
+            val month = number.toString().padStart(2, '0')
+            val cycle = pages().take(2).map { page -> page.copy(words = page.words.map { cell ->
+                cell.copy(text = when (cell.text) {
+                    "19/01/26" -> "19/$month/26"
+                    "01/03" -> "${number.toString().padStart(2, '0')}/06"
+                    "02/03" -> "03/06"
+                    else -> cell.text
+                })
+            }) }
+            val result = parse(cycle)
+            val installments = result.lines.filter { it.kind == StatementLineKind.INSTALLMENT_PURCHASE }
+            assertEquals(listOf(number, 3), installments.map { it.installmentNumber })
+            assertEquals(listOf(6, 6), installments.map { it.installmentCount })
+            assertEquals(LocalDate.of(2025, 12, 29), installments.first().occurredDate)
+        }
     }
 
     @Test fun `monthly charge reconciles but is excluded from candidates`() {

@@ -171,7 +171,7 @@ import com.kipu.app.feature.settings.data.local.UserProfileCacheEntity
         com.kipu.app.feature.movements.data.local.MovementLineItemCommand::class,
         com.kipu.app.feature.movements.data.local.MovementReceiptKey::class,
     ],
-    version = 48,
+    version = 49,
     exportSchema = true,
 )
 @TypeConverters(DatabaseConverters::class)

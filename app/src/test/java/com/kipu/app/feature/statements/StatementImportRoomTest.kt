@@ -6,6 +6,7 @@ import androidx.room.util.TableInfo
 import androidx.test.core.app.ApplicationProvider
 import com.kipu.app.core.database.KipuDatabase
 import com.kipu.app.core.database.migrateStatementMerchantChoices
+import com.kipu.app.core.database.migrateStatementReviewHistory
 import com.kipu.app.core.database.MIGRATION_32_33
 import io.mockk.*
 import com.kipu.app.core.database.MIGRATION_29_30
@@ -13,7 +14,6 @@ import com.kipu.app.feature.accounts.domain.model.*
 import com.kipu.app.core.finance.domain.model.*
 import kotlinx.coroutines.flow.flowOf
 import com.kipu.app.feature.accounts.data.local.CardEntity
-import com.kipu.app.feature.accounts.data.local.FinancialMovementEntity
 import com.kipu.app.feature.movements.data.local.TransactionEntity
 import com.kipu.app.feature.statements.data.local.*
 import com.kipu.app.feature.statements.domain.*
@@ -228,12 +228,15 @@ class StatementImportRoomTest {
         assertNull(store.observe(owner, replay.id).first()!!.statement.cardId)
     }
 
-    @Test fun `duplicates include both endpoints of two days and exclude third day foreign cards currencies inactive`() = runBlocking {
+    @Test fun `purchase match uses issuer dates from minus two through plus three and isolates owner card and currency`() = runBlocking {
         val matching = RoomStatementImportMatching(database.cardDao(), database.statementImportMatchingDao(), instruments)
-        for (offset in listOf(-3L, -2L, 0L, 2L, 3L)) {
+        suspend fun find(amount: Long, currency: Currency = Currency.PEN) = matching.findCardMatch(owner, "card",
+            StatementImportLine("line", "import", owner, "fingerprint", 0, StatementLineKind.PURCHASE, statementDate,
+                statementDate, "Cafetería Menta", amount, currency, null, true))
+        for (offset in listOf(-3L, -2L, 0L, 3L, 4L)) {
             val at = statementDate.plusDays(offset).atTime(23, 59).atZone(ZoneId.of("America/Lima")).toInstant().toEpochMilli()
             database.movementDao().insertTransactions(listOf(transaction("tx$offset", at, amount = 1000 + offset)))
-            assertEquals(offset in -2L..2L, matching.hasDuplicate(owner, "card", 1000 + offset, Currency.PEN, statementDate))
+            assertEquals(offset in -2L..3L, find(1000 + offset) != null)
         }
         val at = statementDate.atStartOfDay(ZoneId.of("America/Lima")).toInstant().toEpochMilli()
         database.movementDao().insertTransactions(listOf(
@@ -242,11 +245,8 @@ class StatementImportRoomTest {
             transaction("inactive", at, 2002).copy(status = "DELETED"),
             transaction("usd", at, 2003).copy(currencyCode = "USD"),
         ))
-        for (amount in 2000L..2003L) assertFalse(matching.hasDuplicate(owner, "card", amount, Currency.PEN, statementDate))
-        assertTrue(matching.hasDuplicate(owner, "card", 2003, Currency.USD, statementDate))
-        database.financialMovementDao().insertRaw(FinancialMovementEntity("legacy", "op", 0, owner, "CREDIT_PURCHASE", 3000,
-            "USD", cardId = "card", effectiveAt = at * 1000, createdAt = at * 1000))
-        assertTrue(matching.hasDuplicate(owner, "card", 3000, Currency.USD, statementDate))
+        for (amount in 2000L..2003L) assertNull(find(amount))
+        assertEquals("usd", find(2003, Currency.USD)?.id)
     }
 
     @Test fun `line edits reject invalid description or amount`() {
@@ -268,6 +268,7 @@ class StatementImportRoomTest {
         MIGRATION_29_30.migrate(sql)
         MIGRATION_32_33.migrate(sql)
         migrateStatementMerchantChoices(sql)
+        migrateStatementReviewHistory(sql)
         for (table in tables) assertEquals(expected.getValue(table), TableInfo.read(sql, table))
         sql.query("SELECT COUNT(*) FROM transactions WHERE id='existing'").use {
             it.moveToFirst(); assertEquals(1, it.getInt(0))
@@ -354,7 +355,7 @@ class StatementImportRoomTest {
     }
 
     private fun transaction(id: String, at: Long, amount: Long) = TransactionEntity(id, owner, "EXPENSE", amount,
-        "PEN", occurredAt = at, cardId = "card", operationKind = "CARD_PURCHASE")
+        "PEN", occurredAt = at, cardId = "card", operationKind = "CARD_PURCHASE", merchantProvisionalText = "Cafeteria Menta")
     private fun card(id: String) = CardEntity(id, owner, "op-$id", type = "CREDIT", currency = "PEN", network = "VISA",
         issuer = "BCP", lastFourDigits = "1234", createdAt = now, updatedAt = now)
     private fun edit(kind: StatementLineKind = StatementLineKind.PURCHASE) = StatementImportLineEdit("Edited", 1234, statementDate, "category", kind)

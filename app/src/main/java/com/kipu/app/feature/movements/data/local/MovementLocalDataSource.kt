@@ -1717,7 +1717,7 @@ class MovementLocalDataSource @Inject constructor(
 }
 
 private fun TransactionEntity.isLocallyRefundEligible(): Boolean {
-    if (type != MovementType.EXPENSE.name ||
+    if (statementHistorical || type != MovementType.EXPENSE.name ||
         syncStatus in setOf(MovementSyncStatus.CONFLICT.name, MovementSyncStatus.FAILED_PERMANENT.name) ||
         status !in setOf(TransactionStatus.ACTIVE.name, TransactionStatus.CONFIRMED.name, TransactionStatus.REVISED.name)
     ) return false

@@ -46,6 +46,8 @@ data class StatementImportEntity(
     @ColumnInfo(name = "account_debits_usd_minor") val accountDebitsUsdMinor: Long? = null,
     @ColumnInfo(name = "account_credits_usd_minor") val accountCreditsUsdMinor: Long? = null,
     @ColumnInfo(name = "closing_balance_usd_minor") val closingBalanceUsdMinor: Long? = null,
+    @ColumnInfo(name = "bank_total_pen_minor") val bankTotalPenMinor: Long? = null,
+    @ColumnInfo(name = "bank_total_usd_minor") val bankTotalUsdMinor: Long? = null,
 
 ) {
     fun toDomain() = StatementImport(id, ownerId, statementFingerprint, issuer, cardLastFour,
@@ -54,7 +56,11 @@ data class StatementImportEntity(
         listOf(
             Currency.PEN to StatementAccountTotals(previousBalancePenMinor, accountDebitsPenMinor, accountCreditsPenMinor, closingBalancePenMinor),
             Currency.USD to StatementAccountTotals(previousBalanceUsdMinor, accountDebitsUsdMinor, accountCreditsUsdMinor, closingBalanceUsdMinor),
-        ).filter { (_, totals) -> listOf(totals.previousBalanceMinor, totals.debitsMinor, totals.creditsMinor, totals.closingBalanceMinor).any { it != null } }.toMap())
+        ).filter { (_, totals) -> listOf(totals.previousBalanceMinor, totals.debitsMinor, totals.creditsMinor, totals.closingBalanceMinor).any { it != null } }.toMap(),
+        buildMap {
+            bankTotalPenMinor?.let { put(Currency.PEN, it) }
+            bankTotalUsdMinor?.let { put(Currency.USD, it) }
+        })
 }
 
 @Entity(tableName = "statement_import_lines", foreignKeys = [ForeignKey(
@@ -90,10 +96,24 @@ data class StatementImportLineEntity(
     @ColumnInfo(name = "remember_merchant_category", defaultValue = "1") val rememberMerchantCategory: Boolean = true,
     @ColumnInfo(name = "original_description") val originalDescription: String? = null,
     @ColumnInfo(name = "merchant_reviewed", defaultValue = "0") val merchantReviewed: Boolean = false,
+    @ColumnInfo(name = "installment_number") val installmentNumber: Int? = null,
+    @ColumnInfo(name = "installment_principal_minor") val installmentPrincipalMinor: Long? = null,
+    @ColumnInfo(name = "installment_interest_minor") val installmentInterestMinor: Long? = null,
+    @ColumnInfo(name = "installment_billed_minor") val installmentBilledMinor: Long? = null,
+    @ColumnInfo(name = "installment_tea_bps") val installmentTeaBps: Int? = null,
+    @ColumnInfo(name = "duplicate_decision") val duplicateDecision: String? = null,
+    @ColumnInfo(name = "duplicate_target_id") val duplicateTargetId: String? = null,
+    val resolution: String? = null,
+    @ColumnInfo(name = "installments_marked", defaultValue = "0") val installmentsMarked: Int = 0,
+    @ColumnInfo(name = "installments_scheduled", defaultValue = "0") val installmentsScheduled: Int = 0,
 ) {
     fun toDomain() = StatementImportLine(id, importId, ownerId, lineFingerprint, position,
         StatementLineKind.valueOf(kind), LocalDate.parse(processDate), LocalDate.parse(occurredDate),
         description, amountMinor, Currency.valueOf(currency), installmentCount, selected, categoryId,
         merchantId, sourceAccountId, possibleDuplicate, StatementImportLineStatus.valueOf(status), registeredMovementId, possibleOwnTransfer,
-        suggestedMerchantId, rememberMerchantAlias, rememberMerchantCategory, originalDescription ?: description, merchantReviewed)
+        suggestedMerchantId, rememberMerchantAlias, rememberMerchantCategory, originalDescription ?: description, merchantReviewed,
+        installmentNumber, installmentPrincipalMinor, installmentInterestMinor, installmentBilledMinor, installmentTeaBps,
+        duplicateDecision?.let(StatementDuplicateDecision::valueOf), duplicateTargetId,
+        resolution = resolution?.let(StatementLineResolution::valueOf),
+        installmentsMarked = installmentsMarked, installmentsScheduled = installmentsScheduled)
 }

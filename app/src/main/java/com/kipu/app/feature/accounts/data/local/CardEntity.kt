@@ -4,6 +4,9 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 @Entity(
     tableName = "cards",
@@ -75,3 +78,9 @@ data class CardEntity(
     @ColumnInfo(name = "deleted_at")
     val deletedAt: Long? = null,
 )
+
+internal fun CardEntity.openingDateInLima(): LocalDate? = createdAt.takeIf { it > 0 }?.let {
+    // Local instrument creation stores microseconds. The pull feed hydrates milliseconds.
+    Instant.ofEpochMilli(if (it >= 100_000_000_000_000L) it / 1_000L else it)
+        .atZone(ZoneId.of("America/Lima")).toLocalDate()
+}

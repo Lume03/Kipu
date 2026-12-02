@@ -71,6 +71,7 @@ data class TransactionEntity(
     @ColumnInfo(name = "current_revision_id") val currentRevisionId: String? = null,
     @ColumnInfo(name = "source") val source: String? = null,
     @ColumnInfo(name = "capture_source", defaultValue = "'MANUAL'") val captureSource: String = "MANUAL",
+    @ColumnInfo(name = "statement_historical", defaultValue = "0") val statementHistorical: Boolean = false,
 )
 
 data class MovementHistoryCountRow(

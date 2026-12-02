@@ -22,7 +22,8 @@ class ObserveCardInstallments @Inject constructor(
     operator fun invoke(cardId: CardId): Flow<CardInstallmentsSummary> = combine(
         repository.observeCardInstallments(cardId), repository.observeCardById(cardId), observeLimaCivilDate(clock),
     ) { installments, card, today ->
-        CardInstallmentsSummary.from(installments.map { it.atDate(today) }, installments.firstOrNull()?.principal?.currency ?: card?.currency ?: Currency.PEN)
+        val currency = card?.currency ?: installments.firstOrNull()?.principal?.currency ?: Currency.PEN
+        CardInstallmentsSummary.from(installments.filter { it.principal.currency == currency }.map { it.atDate(today) }, currency)
     }
 }
 

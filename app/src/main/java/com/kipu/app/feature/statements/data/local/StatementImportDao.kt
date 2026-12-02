@@ -91,6 +91,21 @@ interface StatementImportDao {
         (SELECT id FROM statement_imports WHERE owner_id=:ownerId AND status='PENDING')""")
     suspend fun markLineRegistered(ownerId: String, lineId: String, movementId: String): Int
 
+    @Query("""UPDATE statement_import_lines SET status='REGISTERED', registered_movement_id=:movementId, selected=0,
+        resolution=:resolution, installments_marked=:marked, installments_scheduled=:scheduled
+        WHERE owner_id=:ownerId AND id=:lineId AND status='PENDING' AND import_id IN
+        (SELECT id FROM statement_imports WHERE owner_id=:ownerId AND status='PENDING')""")
+    suspend fun markLineResolved(ownerId: String, lineId: String, movementId: String, resolution: String, marked: Int, scheduled: Int): Int
+
+    @Query("""UPDATE statement_import_lines SET duplicate_decision=:decision, duplicate_target_id=:targetId,
+        selected=:selected WHERE owner_id=:ownerId AND id=:lineId AND status='PENDING' AND import_id IN
+        (SELECT id FROM statement_imports WHERE owner_id=:ownerId AND status='PENDING')""")
+    suspend fun setDuplicateDecision(ownerId: String, lineId: String, decision: String?, targetId: String?, selected: Boolean): Int
+
+    @Query("""UPDATE statement_import_lines SET status='EXCLUDED', selected=0 WHERE owner_id=:ownerId AND id=:lineId
+        AND status='PENDING' AND import_id IN (SELECT id FROM statement_imports WHERE owner_id=:ownerId AND status='PENDING')""")
+    suspend fun excludeLine(ownerId: String, lineId: String): Int
+
     @Query("""UPDATE statement_import_lines SET status='EXCLUDED', selected=0
         WHERE owner_id=:ownerId AND import_id=:importId AND status='PENDING' AND selected=0""")
     suspend fun excludeUnselected(ownerId: String, importId: String)

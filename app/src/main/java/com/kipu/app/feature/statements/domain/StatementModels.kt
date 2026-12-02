@@ -43,6 +43,10 @@ data class StatementLine(
     val defaultSelected: Boolean,
     val fingerprint: String,
     val possibleOwnTransfer: Boolean = false,
+    val installmentPrincipalMinor: Long? = null,
+    val installmentInterestMinor: Long? = null,
+    val installmentBilledMinor: Long? = null,
+    val installmentTeaBps: Int? = null,
 ) {
     init {
         require(amountMinor > 0)
@@ -57,6 +61,7 @@ data class StatementCurrencyTotals(
     val accountDebitsMinor: Long? = null,
     val accountCreditsMinor: Long? = null,
     val closingBalanceMinor: Long? = null,
+    val bankTotalMinor: Long? = null,
 )
 
 data class StatementReconciliation(

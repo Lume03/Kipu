@@ -1694,6 +1694,30 @@ val MIGRATION_47_48 = object : Migration(47, 48) {
     }
 }
 
+val MIGRATION_48_49 = object : Migration(48, 49) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE transactions ADD COLUMN statement_historical INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE credit_installments ADD COLUMN statement_billed_at INTEGER")
+        db.execSQL("ALTER TABLE credit_installments ADD COLUMN statement_amount_verified INTEGER NOT NULL DEFAULT 0")
+        migrateStatementReviewHistory(db)
+    }
+}
+
+internal fun migrateStatementReviewHistory(db: SupportSQLiteDatabase) {
+    db.execSQL("ALTER TABLE statement_imports ADD COLUMN bank_total_pen_minor INTEGER")
+    db.execSQL("ALTER TABLE statement_imports ADD COLUMN bank_total_usd_minor INTEGER")
+    db.execSQL("ALTER TABLE statement_import_lines ADD COLUMN installment_number INTEGER")
+    db.execSQL("ALTER TABLE statement_import_lines ADD COLUMN installment_principal_minor INTEGER")
+    db.execSQL("ALTER TABLE statement_import_lines ADD COLUMN installment_interest_minor INTEGER")
+    db.execSQL("ALTER TABLE statement_import_lines ADD COLUMN installment_billed_minor INTEGER")
+    db.execSQL("ALTER TABLE statement_import_lines ADD COLUMN installment_tea_bps INTEGER")
+    db.execSQL("ALTER TABLE statement_import_lines ADD COLUMN duplicate_decision TEXT")
+    db.execSQL("ALTER TABLE statement_import_lines ADD COLUMN duplicate_target_id TEXT")
+    db.execSQL("ALTER TABLE statement_import_lines ADD COLUMN resolution TEXT")
+    db.execSQL("ALTER TABLE statement_import_lines ADD COLUMN installments_marked INTEGER NOT NULL DEFAULT 0")
+    db.execSQL("ALTER TABLE statement_import_lines ADD COLUMN installments_scheduled INTEGER NOT NULL DEFAULT 0")
+}
+
 val MIGRATION_46_47 = object : Migration(46, 47) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE assistant_message ADD COLUMN registeredMovementId TEXT")

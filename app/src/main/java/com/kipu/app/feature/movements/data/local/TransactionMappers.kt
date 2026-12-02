@@ -37,4 +37,5 @@ internal fun TransactionEntity.toDomain(): Transaction = Transaction(
     updatedAt = updatedAt,
     paymentChannel = source,
     captureSource = com.kipu.app.feature.movements.domain.model.MovementSource.valueOf(captureSource),
+    statementHistorical = statementHistorical,
 )

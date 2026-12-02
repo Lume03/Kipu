@@ -53,6 +53,10 @@ class BcpVisaStatementParser @Inject constructor() : StatementParser {
             val layout = columns ?: continue
             for (row in pageRows) {
                 val text = normalizedStatementText(row.text)
+                if (text.startsWith("SALDO TOTAL")) {
+                    val amounts = row.words.filter { moneyPattern.matches(it.text) }.map { parseMinor(it.text) }
+                    if (amounts.size == 2) state.bankTotal = mapOf(Currency.PEN to amounts[0], Currency.USD to amounts[1])
+                }
                 if (text.startsWith("DETALLE PLAN CUOTAS")) {
                     section = Section.INSTALLMENTS
                     installmentCurrency = if (text.contains("DOLAR")) Currency.USD else Currency.PEN
@@ -94,7 +98,8 @@ class BcpVisaStatementParser @Inject constructor() : StatementParser {
         val totals = Currency.entries.associateWith { currency ->
             StatementCurrencyTotals(state.previous?.get(currency) ?: state.previous?.let { 0L },
                 state.subtotal?.get(currency) ?: state.subtotal?.let { 0L }, state.summary.getValue(currency),
-                state.billed?.get(currency) ?: state.billed?.let { 0L })
+                state.billed?.get(currency) ?: state.billed?.let { 0L },
+                bankTotalMinor = state.bankTotal[currency])
         }
         val reconciliation = totals.mapValues { (currency, total) ->
             StatementReconciliation(
@@ -143,16 +148,27 @@ class BcpVisaStatementParser @Inject constructor() : StatementParser {
     }
 
     private fun parseInstallment(row: StatementRow, dates: List<StatementWord>, state: ParseState, currency: Currency) {
-        val installment = row.words.firstOrNull { installmentPattern.matches(it.text) } ?: return
+        val installment = row.words.firstOrNull { it.x0 > dates[1].x1 && installmentPattern.matches(it.text) } ?: return
         val (number, count) = installment.text.split('/').map(String::toInt)
-        if (number != 1 || count < 2) return
+        if (count !in 2..36 || number !in 1..count) return
         val purchase = row.words.lastOrNull { it.x0 < installment.x0 && moneyPattern.matches(it.text) } ?: return
         val amount = abs(parseMinor(purchase.text))
         if (amount == 0L) return
         val description = row.words.filter { it.x0 > dates[1].x0 && it.x0 < purchase.x0 }.joinToString(" ") { it.text }
-        val process = inferDate(dates[0].text, state.start, state.end)
+        val detail = row.words.dropWhile { it != installment }.drop(1)
+        val rateIndex = detail.indexOfFirst { it.text.endsWith('%') }
+        val rateText = if (rateIndex >= 0) detail[rateIndex].text.trimEnd('%').ifEmpty {
+            detail.getOrNull(rateIndex - 1)?.text.orEmpty()
+        } else ""
+        val tea = rateText.replace(',', '.').toBigDecimalOrNull()?.movePointRight(2)?.intValueExact()
+        val amounts = detail.drop(rateIndex + 1).filter { moneyPattern.matches(it.text) }.map { parseMinor(it.text) }
+        val (principal, interest, billed) = if (amounts.size == 3) amounts else listOf(null, null, null)
+        // Later installments can retain a purchase date from another year without printing its year.
+        val latest = if (number <= 12) state.end else state.end.minusMonths(number - 2L).plusDays(7)
+        val process = inferDate(dates[0].text, state.start, state.end, latest)
         val occurred = inferDate(dates[1].text, state.start, state.end, process)
-        state.add(StatementLineKind.INSTALLMENT_PURCHASE, process, occurred, description, amount, currency, count)
+        state.add(StatementLineKind.INSTALLMENT_PURCHASE, process, occurred, description, amount, currency,
+            count, number, principal, interest, billed, tea)
     }
 
     private fun findColumns(rows: List<StatementRow>): Columns? {
@@ -186,7 +202,7 @@ class BcpVisaStatementParser @Inject constructor() : StatementParser {
         val normalized = normalizedStatementText(text)
         val month = months.getValue(normalized.substring(2))
         val day = normalized.take(2).toInt()
-        val candidates = (start.year - 1..end.year + 1).mapNotNull { year ->
+        val candidates = (minOf(start.year, latest.year) - 1..end.year + 1).mapNotNull { year ->
             runCatching { LocalDate.of(year, month, day) }.getOrNull()
         }.filter { !it.isAfter(latest) }
         return candidates.maxOrNull() ?: throw IllegalArgumentException("Invalid statement date")
@@ -212,18 +228,22 @@ class BcpVisaStatementParser @Inject constructor() : StatementParser {
         var previous: Map<Currency, Long>? = null
         var subtotal: Map<Currency, Long>? = null
         var billed: Map<Currency, Long>? = null
+        var bankTotal: Map<Currency, Long> = emptyMap()
         private val repetitions = mutableMapOf<String, Int>()
 
         fun add(kind: StatementLineKind, process: LocalDate, occurred: LocalDate, description: String, amount: Long,
-            currency: Currency, installmentCount: Int? = null) {
+            currency: Currency, installmentCount: Int? = null, installmentNumber: Int? = null,
+            principal: Long? = null, interest: Long? = null, billed: Long? = null, tea: Int? = null) {
             val base = statementFingerprint(ISSUER, lastFour, occurred, amount, currency, kind, normalizedStatementText(description))
             val ordinal = repetitions.getOrDefault(base, 0)
             repetitions[base] = ordinal + 1
             lines += StatementLine(kind, process, occurred, description, amount, currency,
-                installmentNumber = installmentCount?.let { 1 }, installmentCount = installmentCount,
+                installmentNumber = installmentNumber, installmentCount = installmentCount,
                 installmentTotalMinor = installmentCount?.let { amount },
                 defaultSelected = kind !in setOf(StatementLineKind.CARD_PAYMENT, StatementLineKind.POINTS_REDEMPTION, StatementLineKind.UNKNOWN),
-                fingerprint = statementFingerprint(base, ordinal))
+                fingerprint = statementFingerprint(base, ordinal),
+                installmentPrincipalMinor = principal, installmentInterestMinor = interest,
+                installmentBilledMinor = billed, installmentTeaBps = tea)
         }
     }
 
