@@ -62,8 +62,15 @@ object CalendarEventProjector {
             )
         }
 
+    fun fromCardInstallments(items: List<com.kipu.app.feature.accounts.domain.model.CardInstallment>, month: YearMonth): List<CalendarEvent> =
+        items.filter { it.outstanding.minorUnits > 0 && YearMonth.from(it.dueDate) == month && (!it.historical || it.statementBilledAt == null) }.map {
+            CalendarEvent(id = "card-installment:${it.id}", date = it.dueDate, kind = CalendarEventKind.CARD_DUE,
+                status = CalendarEventStatus.PLANNED, title = "${it.merchant ?: it.description ?: it.cardName} ? Cuota ${it.installmentNumber}/${it.installmentsCount}",
+                amount = it.outstanding, source = CalendarEventSource.Card(it.cardId.value), moneyDirection = MovementType.EXPENSE)
+        }
+
     /** Cierre y vencimiento de tarjetas de crédito activas, con el día efectivo del mes. */
-    fun fromCards(cards: List<Card>, month: YearMonth): List<CalendarEvent> =
+    fun fromCards(cards: List<Card>, month: YearMonth, installments: List<com.kipu.app.feature.accounts.domain.model.CardInstallment> = emptyList()): List<CalendarEvent> =
         cards.filterIsInstance<CreditCard>().filterNot { it.isArchived }.flatMap { card ->
             val name = card.alias?.takeIf { it.isNotBlank() } ?: card.issuer
             val label = "$name ••${card.lastFourDigits}"
@@ -88,7 +95,9 @@ object CalendarEventProjector {
                     source = CalendarEventSource.Card(card.id.value),
                     institution = card.issuer,
                 ),
-            )
+            ).filterNot { event -> event.kind == CalendarEventKind.CARD_DUE && installments.any {
+                it.cardId == card.id && it.dueDate == event.date && it.outstanding.minorUnits > 0 && (!it.historical || it.statementBilledAt == null)
+            } }
         }
 
     /**

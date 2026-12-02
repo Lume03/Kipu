@@ -112,7 +112,7 @@ interface FinancialInstrumentsRepository {
     ): Result<Int> = Result.failure(UnsupportedOperationException("Statement installments are unavailable"))
 
     suspend fun recordHistoricalStatementRefund(
-        cardId: CardId, purchaseId: String, amount: Money, effectiveAt: Instant, operationId: OperationId,
+        cardId: CardId, purchaseId: String?, amount: Money, effectiveAt: Instant, operationId: OperationId,
     ): Result<Unit> = Result.failure(UnsupportedOperationException("Historical statement refunds are unavailable"))
 
     fun observeCardInstallments(cardId: CardId): Flow<List<CardInstallment>> = flowOf(emptyList())

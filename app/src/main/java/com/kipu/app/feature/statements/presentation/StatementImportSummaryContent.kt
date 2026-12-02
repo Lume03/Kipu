@@ -33,7 +33,7 @@ internal fun StatementImportSummary.debtDifference(currency: Currency): BigDecim
 }
 
 @Composable
-internal fun StatementQueuePanel(queue: StatementImportQueue, onResume: () -> Unit, onDismiss: () -> Unit) {
+internal fun StatementQueuePanel(queue: StatementImportQueue, onResume: () -> Unit, onDismiss: () -> Unit, onAdjust: () -> Unit = {}) {
     val palette = rememberCalmEmeraldColors()
     val current = queue.current
     Surface(color = palette.surfaceCard, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, palette.borderSubtle)) {
@@ -43,6 +43,12 @@ internal fun StatementQueuePanel(queue: StatementImportQueue, onResume: () -> Un
             if (current == null) {
                 Text("${queue.confirmed} de ${queue.total} estados confirmados", color = palette.secondaryMuted)
                 StatementCounts(queue.summaries)
+                queue.summaries.lastOrNull()?.let { summary ->
+                    if (summary.bankTotals.isNotEmpty() || summary.kipuDebt.isNotEmpty()) StatementDebtComparison(summary)
+                    if (summary.canAdjustOpeningDebt) TextButton(onClick = onAdjust) {
+                        Text("Ajustar deuda inicial al saldo del banco")
+                    }
+                }
             }
             queue.issues.forEach { issue ->
                 Text(issue, style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)

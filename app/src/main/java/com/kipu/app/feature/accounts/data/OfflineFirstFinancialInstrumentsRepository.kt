@@ -1752,7 +1752,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
     }
 
     override suspend fun recordHistoricalStatementRefund(
-        cardId: CardId, purchaseId: String, amount: Money, effectiveAt: Instant, operationId: OperationId,
+        cardId: CardId, purchaseId: String?, amount: Money, effectiveAt: Instant, operationId: OperationId,
     ): Result<Unit> {
         val owner = currentUserId() ?: return Result.failure(IllegalStateException("No active owner session"))
         val now = System.currentTimeMillis()
@@ -1760,7 +1760,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         val tx = CreditTransactionCommandDto(
             id = id, type = "INCOME", amountMinor = amount.minorUnits, currencyCode = amount.currency.name,
             occurredAt = effectiveAt.toString(), cardId = cardId.value, operationKind = "REFUND", installmentCount = 1,
-            statementHistorical = true, refundPurchaseId = purchaseId,
+            statementHistorical = true, refundPurchaseId = purchaseId, note = if (purchaseId == null) "Devoluci?n hist?rica sin compra original" else null,
         )
         val result = runCatching {
             database.withTransaction {
@@ -1773,20 +1773,22 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 val card = requireNotNull(cardDao.getById(owner, cardId.value))
                 val date = effectiveAt.atZone(ZoneId.of("America/Lima")).toLocalDate()
                 require(card.deletedAt == null && !card.isArchived && card.openingDateInLima()?.let { date < it } == true)
-                val purchase = requireNotNull(movements.getTransactionById(owner, purchaseId))
                 val links = database.transactionLinkDao()
-                val refunded = links.getValidRefundAmounts(owner, listOf(purchaseId)).singleOrNull()?.amountMinor ?: 0L
-                require(purchase.statementHistorical && purchase.cardId == cardId.value && purchase.operationKind == "CARD_PURCHASE" &&
-                    purchase.status == "ACTIVE" && purchase.syncStatus !in setOf("CONFLICT", "FAILED_PERMANENT") &&
-                    purchase.currencyCode == amount.currency.name && effectiveAt.toEpochMilli() >= purchase.occurredAt &&
-                    amount.minorUnits in 1..(purchase.amountMinor - refunded))
+                val purchase = purchaseId?.let { requireNotNull(movements.getTransactionById(owner, it)) }
+                if (purchase != null) {
+                    val refunded = links.getValidRefundAmounts(owner, listOf(purchase.id)).singleOrNull()?.amountMinor ?: 0L
+                    require(purchase.statementHistorical && purchase.cardId == cardId.value && purchase.operationKind == "CARD_PURCHASE" &&
+                        purchase.status == "ACTIVE" && purchase.syncStatus !in setOf("CONFLICT", "FAILED_PERMANENT") &&
+                        purchase.currencyCode == amount.currency.name && effectiveAt.toEpochMilli() >= purchase.occurredAt &&
+                        amount.minorUnits in 1..(purchase.amountMinor - refunded))
+                } else require(amount.minorUnits > 0)
                 movements.insertTransaction(com.kipu.app.feature.movements.data.local.TransactionEntity(
                     id = id, userId = owner, type = "INCOME", amountMinor = amount.minorUnits, currencyCode = amount.currency.name,
-                    merchantId = purchase.merchantId, merchantProvisionalText = purchase.merchantProvisionalText,
+                    merchantId = purchase?.merchantId, merchantProvisionalText = purchase?.merchantProvisionalText,
                     occurredAt = effectiveAt.toEpochMilli(), createdAt = now, updatedAt = now, cardId = cardId.value,
-                    operationKind = "REFUND", statementHistorical = true,
+                    operationKind = "REFUND", statementHistorical = true, note = tx.note,
                 ))
-                links.insert(com.kipu.app.feature.movements.data.local.TransactionLinkEntity(owner, purchaseId, id, "REFUND", now))
+                if (purchase != null) links.insert(com.kipu.app.feature.movements.data.local.TransactionLinkEntity(owner, purchase.id, id, "REFUND", now))
                 movements.insertOrUpdateReceipt(com.kipu.app.feature.movements.data.local.LocalCommandReceiptEntity(
                     userId = owner, idempotencyKey = operationId.value, requestHash = hash, transactionId = id,
                     status = "APPLIED", createdAt = now, updatedAt = now,

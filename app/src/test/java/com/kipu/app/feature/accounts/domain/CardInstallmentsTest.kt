@@ -32,6 +32,13 @@ class CardInstallmentsTest {
         assertEquals(listOf("next"), summary.upcoming.map { it.id })
         assertEquals(listOf("paid"), summary.paid.map { it.id })
     }
+    @Test fun `billed historical installments are excluded from overdue summary`() {
+        val billed = cardInstallmentFixture("billed", today.minusDays(30)).copy(historical = true, statementBilledAt = today.minusDays(31)).atDate(today)
+        val pending = cardInstallmentFixture("pending", today.minusDays(1)).atDate(today)
+        val summary = CardInstallmentsSummary.from(listOf(billed, pending), Currency.PEN)
+        assertEquals(listOf("pending"), summary.overdue.map { it.id })
+        assertEquals(pending.outstanding.minorUnits, summary.overdueTotal.minorUnits)
+    }
     @Test fun `summary rejects mixed currencies and supports an empty card`() {
         assertThrows(IllegalArgumentException::class.java) {
             CardInstallmentsSummary.from(listOf(cardInstallmentFixture(currency = Currency.USD)), Currency.PEN)

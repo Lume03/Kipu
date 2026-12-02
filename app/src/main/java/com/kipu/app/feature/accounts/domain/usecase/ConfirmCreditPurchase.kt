@@ -51,6 +51,6 @@ class ConfirmCreditPurchase @Inject constructor(
     ) = repository.reconcileStatementInstallment(cardId, purchaseId, amount, bill, operationId)
 
     suspend fun historicalRefund(
-        cardId: CardId, purchaseId: String, amount: Money, effectiveAt: Instant, operationId: OperationId,
+        cardId: CardId, purchaseId: String?, amount: Money, effectiveAt: Instant, operationId: OperationId,
     ) = repository.recordHistoricalStatementRefund(cardId, purchaseId, amount, effectiveAt, operationId)
 }

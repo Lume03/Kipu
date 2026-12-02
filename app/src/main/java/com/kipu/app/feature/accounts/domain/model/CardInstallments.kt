@@ -58,12 +58,13 @@ data class CardInstallmentsSummary(
                 require(row.outstanding.currency == currency) { "Card summary cannot mix currencies" }
                 Math.addExact(sum, row.outstanding.minorUnits)
             }, currency)
+            val visible = installments.filterNot { it.historical && it.statementBilledAt != null }
             return CardInstallmentsSummary(
-                installments = installments,
-                outstandingTotal = total(installments.filterNot { it.historical }),
-                upcomingTotal = total(installments.filter { it.status == CardInstallmentStatus.UPCOMING }),
-                overdueTotal = total(installments.filter { it.status == CardInstallmentStatus.OVERDUE }),
-                paidTotal = Money(installments.fold(0L) { sum, row -> Math.addExact(sum, row.paid.minorUnits) }, currency),
+                installments = visible,
+                outstandingTotal = total(visible.filterNot { it.historical }),
+                upcomingTotal = total(visible.filter { it.status == CardInstallmentStatus.UPCOMING }),
+                overdueTotal = total(visible.filter { it.status == CardInstallmentStatus.OVERDUE }),
+                paidTotal = Money(visible.fold(0L) { sum, row -> Math.addExact(sum, row.paid.minorUnits) }, currency),
             )
         }
     }

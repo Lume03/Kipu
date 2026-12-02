@@ -12,6 +12,7 @@ data class StatementImportQueue(
     val position: Int = 0,
     val confirmed: Int = 0,
     val summaries: List<StatementImportSummary> = emptyList(),
+    val lastSummaryImportId: String? = null,
 ) {
     val current: StatementImport? get() = statements.getOrNull(position)
     val hasNext: Boolean get() = position < statements.lastIndex
@@ -50,6 +51,7 @@ data class StatementImportQueue(
             position = position + 1,
             confirmed = confirmed + if (completed) 1 else 0,
             summaries = summaries + listOfNotNull(summary),
+            lastSummaryImportId = if (summary != null) statement.id else lastSummaryImportId,
             issues = if (completed) issues else issues + "${statement.cycleEnd.statementMonth()} · Revisión sin confirmar",
         )
     }

@@ -321,12 +321,13 @@ class ConfirmStatementImport @Inject constructor(
                 StatementResolutionKey.transactionId(ownerId, key, "payment")
             }
             StatementLineKind.REFUND -> {
-                val purchaseId = refundPurchase(ownerId, cardId, line, historical) ?: reject(StatementLineFailureReason.RefundPurchaseRequired)
+                val purchaseId = refundPurchase(ownerId, cardId, line, historical)
+                if (!historical && purchaseId == null) reject(StatementLineFailureReason.RefundPurchaseRequired)
                 if (!access.canImport(ownerId)) reject(StatementLineFailureReason.PremiumRequired)
                 if (historical) {
                     registerCredit.historicalRefund(CardId(cardId), purchaseId, money, effectiveAt, OperationId(key)).getOrThrow()
                     StatementResolutionKey.transactionId(ownerId, key, "refund")
-                } else when (val result = registerRefund(RefundTransactionCommand(key, ownerId, purchaseId,
+                } else when (val result = registerRefund(RefundTransactionCommand(key, ownerId, requireNotNull(purchaseId),
                     StatementResolutionKey.transactionId(ownerId, key, "refund"), line.amountMinor, line.currency.name, effectiveAt.toEpochMilli()))) {
                     is RefundTransactionResult.Success -> result.transaction.id
                     is RefundTransactionResult.Rejected -> reject(when (result.error) {

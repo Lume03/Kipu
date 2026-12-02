@@ -46,11 +46,13 @@ class ObserveCalendarMonth @Inject constructor(
         instruments.observeCards(activeOnly = false),
         debtsWithInstallments(userId),
         recurrenceEvents(userId, month),
-    ) { movements, cards, (debts, installments), recurrences ->
+        instruments.observeUpcomingCardInstallments(userId),
+    ) { movements, cards, (debts, installments), recurrences, cardInstallments ->
         CalendarEventProjector.buildMonth(
             month,
             CalendarEventProjector.fromMovements(movements.first, month, zone) +
-                CalendarEventProjector.fromCards(cards, month) +
+                CalendarEventProjector.fromCards(cards, month, cardInstallments) +
+                CalendarEventProjector.fromCardInstallments(cardInstallments, month) +
                 CalendarEventProjector.fromDebts(debts, installments, month) +
                 recurrences,
         ).copy(movementsTruncated = movements.second)
@@ -106,3 +108,4 @@ class ObserveCalendarMonth @Inject constructor(
         const val MAX_PAGES = 25
     }
 }
+

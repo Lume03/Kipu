@@ -124,7 +124,7 @@ fun ImportMovementsScreen(
         onPick = viewModel::requestImport, onResume = viewModel::resumeImport, onAcceptConsent = viewModel::acceptConsent, onCancelConsent = viewModel::cancelConsent,
         onPassword = viewModel::passwordChanged, onSubmitPassword = viewModel::submitPassword, onCancelPassword = viewModel::cancelPassword,
         onDismissNotice = viewModel::dismissNotice, onDismissPremium = viewModel::dismissPremium,
-        onDismissMessage = viewModel::dismissMessage, onResumeQueue = viewModel::resumeQueue, onDismissQueue = viewModel::dismissQueue,
+        onDismissMessage = viewModel::dismissMessage, onResumeQueue = viewModel::resumeQueue, onDismissQueue = viewModel::dismissQueue, onAdjustQueue = viewModel::adjustQueueOpeningDebt,
         onScanFinished = {
             val id = state.openImportId
             viewModel.clearScan()
@@ -153,6 +153,7 @@ internal fun ImportMovementsContent(
     onDismissMessage: () -> Unit,
     onResumeQueue: () -> Unit = {},
     onDismissQueue: () -> Unit = {},
+    onAdjustQueue: () -> Unit = {},
 ) {
     val palette = rememberCalmEmeraldColors()
     val snackbar = remember { SnackbarHostState() }
@@ -170,7 +171,7 @@ internal fun ImportMovementsContent(
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (!state.busy && !state.showPassword) state.queue?.let {
-                StatementQueuePanel(it, onResumeQueue, onDismissQueue)
+                StatementQueuePanel(it, onResumeQueue, onDismissQueue, onAdjustQueue)
             }
             Text("Elige qué quieres traer a Kipu. Todo se lee en tu teléfono.", style = MaterialTheme.typography.bodyLarge, color = palette.secondaryMuted)
             ImportOption(onClick = onYape, icon = Icons.Filled.ReceiptLong, tile = "violet", title = "Comprobante de Yape", badge = "Gratis" to "teal",

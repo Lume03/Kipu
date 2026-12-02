@@ -386,21 +386,29 @@ BEGIN
             AND occurred_at=v_occurred FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'STATEMENT_PURCHASE_NOT_FOUND' USING ERRCODE='22023'; END IF;
     ELSIF v_refund THEN
-        SELECT * INTO v_original FROM public.transactions
-        WHERE user_id=v_owner AND id=(v_tx->>'refund_purchase_id')::uuid AND card_id=v_card.id AND statement_historical
-            AND operation_kind='CARD_PURCHASE' AND status IN ('CONFIRMED','REVISED') AND deleted_at IS NULL
-            AND currency_code=v_currency AND occurred_at<=v_occurred FOR UPDATE;
-        IF NOT FOUND OR (v_occurred AT TIME ZONE 'America/Lima')::date >= (v_card.created_at AT TIME ZONE 'America/Lima')::date
-            OR v_amount > v_original.amount_minor - (SELECT coalesce(sum(amount_minor),0) FROM public.transactions
-                WHERE user_id=v_owner AND refund_of_transaction_id=v_original.id AND status IN ('CONFIRMED','REVISED') AND deleted_at IS NULL)
-        THEN RAISE EXCEPTION 'INVALID_STATEMENT_REFUND' USING ERRCODE='22023'; END IF;
+        IF (v_occurred AT TIME ZONE 'America/Lima')::date >= (v_card.created_at AT TIME ZONE 'America/Lima')::date THEN
+            RAISE EXCEPTION 'INVALID_STATEMENT_REFUND' USING ERRCODE='22023';
+        END IF;
+        IF v_tx->>'refund_purchase_id' IS NOT NULL THEN
+            SELECT * INTO v_original FROM public.transactions
+            WHERE user_id=v_owner AND id=(v_tx->>'refund_purchase_id')::uuid AND card_id=v_card.id AND statement_historical
+                AND operation_kind='CARD_PURCHASE' AND status IN ('CONFIRMED','REVISED') AND deleted_at IS NULL
+                AND currency_code=v_currency AND occurred_at<=v_occurred FOR UPDATE;
+            IF NOT FOUND OR v_amount > v_original.amount_minor - (SELECT coalesce(sum(amount_minor),0) FROM public.transactions
+                    WHERE user_id=v_owner AND refund_of_transaction_id=v_original.id AND status IN ('CONFIRMED','REVISED') AND deleted_at IS NULL)
+            THEN RAISE EXCEPTION 'INVALID_STATEMENT_REFUND' USING ERRCODE='22023'; END IF;
+        ELSIF nullif(btrim(v_tx->>'note'),'') IS NULL THEN
+            RAISE EXCEPTION 'INVALID_STATEMENT_REFUND' USING ERRCODE='22023';
+        END IF;
         INSERT INTO public.transactions (
             id,user_id,card_id,merchant_service_id,merchant_provisional_text,transaction_type,operation_kind,
-            amount_minor,currency_code,occurred_at,status,statement_historical,refund_of_transaction_id
+            amount_minor,currency_code,occurred_at,status,statement_historical,refund_of_transaction_id,notes
         ) VALUES (v_id,v_owner,v_card.id,v_original.merchant_service_id,v_original.merchant_provisional_text,
-            'INCOME','REFUND',v_amount,v_currency,v_occurred,'CONFIRMED',true,v_original.id) RETURNING * INTO v_purchase;
-        INSERT INTO public.transaction_links (user_id,source_transaction_id,target_transaction_id,link_type)
-            VALUES (v_owner,v_original.id,v_id,'REFUND');
+            'INCOME','REFUND',v_amount,v_currency,v_occurred,'CONFIRMED',true,v_original.id,v_tx->>'note') RETURNING * INTO v_purchase;
+        IF v_original.id IS NOT NULL THEN
+            INSERT INTO public.transaction_links (user_id,source_transaction_id,target_transaction_id,link_type)
+                VALUES (v_owner,v_original.id,v_id,'REFUND');
+        END IF;
     ELSIF v_historical THEN
         IF (v_occurred AT TIME ZONE 'America/Lima')::date >= (v_card.created_at AT TIME ZONE 'America/Lima')::date
             OR NOT EXISTS (SELECT 1 FROM public.categories c WHERE c.id=v_category AND c.is_active

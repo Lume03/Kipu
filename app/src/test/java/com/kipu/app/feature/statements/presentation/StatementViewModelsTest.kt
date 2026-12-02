@@ -65,7 +65,7 @@ class StatementViewModelsTest {
         snapshot.value = StatementImportSnapshot(storedStatement().copy(ownerId = TEST_OWNER, cardId = TEST_CARD), listOf(line))
     }
     @After fun tearDown() { Dispatchers.resetMain() }
-    private fun flowVm() = StatementImportViewModel(importer, store, premium, session)
+    private fun flowVm() = StatementImportViewModel(importer, store, premium, session, confirm)
     private fun reviewVm() = StatementReviewViewModel(SavedStateHandle(mapOf("importId" to "import")),
         store, prepare, confirm, instruments, categories, session, merchantRepository)
 
@@ -299,3 +299,4 @@ class StatementViewModelsTest {
         StatementLineFailureReason.entries.forEach { assertTrue(it.message().length > 12) }
     }
 }
+

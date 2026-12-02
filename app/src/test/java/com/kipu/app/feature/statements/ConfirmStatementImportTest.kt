@@ -436,6 +436,17 @@ class ConfirmStatementImportTest {
         coVerify(exactly = 0) { matching.findCardMatch(any(), any(), any()) }
     }
 
+    @Test fun `historical refund without purchase is recorded without a link`() = runTest {
+        val card = StatementImportCard("61000000-0000-4000-8000-000000000010", "BCP", "1234", Currency.PEN, openedAt = statementDate.plusDays(1))
+        coEvery { matching.activeCreditCards(owner) } returns listOf(card)
+        coEvery { credit.historicalRefund(any(), null, any(), any(), any()) } returns Result.success(Unit)
+        coEvery { store.markLineResolved(owner, any(), any(), StatementLineResolution.HISTORICAL, any(), any()) } returns true
+        use(line(kind = StatementLineKind.REFUND))
+        confirm(owner, "import")
+        coVerify(exactly = 1) { credit.historicalRefund(any(), null, any(), any(), any()) }
+        assertTrue(refundCommands.isEmpty())
+    }
+
     @Test fun `refund matches same batch purchase even when refund was listed first`() = runTest {
         use(line("refund", StatementLineKind.REFUND), line("purchase"))
         val result = confirm(owner, "import")

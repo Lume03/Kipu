@@ -78,6 +78,19 @@ class CalendarEventProjectorTest {
     )
 
     @Test
+    fun `pending card installment replaces generic due event`() {
+        val card = card(dueDay = 5)
+        val item = com.kipu.app.testing.cardInstallmentFixture(due = october.atDay(5)).copy(
+            cardId = card.id, merchant = "Comercio", installmentNumber = 2, installmentsCount = 6, historical = true)
+        val events = CalendarEventProjector.fromCards(listOf(card), october, listOf(item)) +
+            CalendarEventProjector.fromCardInstallments(listOf(item), october)
+        val due = events.filter { it.date == october.atDay(5) }
+        assertEquals(1, due.size)
+        assertEquals("Comercio ? Cuota 2/6", due.single().title)
+        assertEquals(item.outstanding, due.single().amount)
+    }
+
+    @Test
     fun `dos eventos el mismo dia se listan por separado`() {
         val events = CalendarEventProjector.fromMovements(listOf(movement("m1", 15), movement("m2", 15)), october, zone) +
             CalendarEventProjector.fromCards(listOf(card(billingDay = 15)), october)

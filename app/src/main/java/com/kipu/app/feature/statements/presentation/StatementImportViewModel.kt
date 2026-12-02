@@ -62,6 +62,7 @@ class StatementImportViewModel @Inject constructor(
     private val store: StatementImportStore,
     private val premium: StatementImportAccess,
     private val session: SessionCoordinator,
+    private val confirmer: ConfirmStatementImport,
     private val clock: Clock = Clock.systemUTC(),
 ) : ViewModel() {
     companion object { const val MAX_PASSWORD_ATTEMPTS = 3 }
@@ -187,6 +188,18 @@ class StatementImportViewModel @Inject constructor(
     fun resumeQueue() {
         if (!hasAccess() || _state.value.busy || source != null) return
         _state.update { it.copy(openImportId = it.queue?.current?.id) }
+    }
+
+    fun adjustQueueOpeningDebt() = work {
+        val id = _state.value.queue?.lastSummaryImportId ?: return@work
+        confirmer.adjustOpeningDebt(requireNotNull(owner), id).fold(
+            onSuccess = { summary -> if (hasAccess()) _state.update { state ->
+                val queue = state.queue ?: return@update state
+                if (queue.lastSummaryImportId != id || queue.summaries.isEmpty()) state
+                else state.copy(queue = queue.copy(summaries = queue.summaries.dropLast(1) + summary))
+            } },
+            onFailure = { if (hasAccess()) _state.update { it.copy(message = "No pudimos ajustar la deuda inicial.") } },
+        )
     }
 
     fun advanceQueue(id: String, completed: Boolean, summary: StatementImportSummary?) {
