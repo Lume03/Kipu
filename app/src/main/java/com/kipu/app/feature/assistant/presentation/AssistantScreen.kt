@@ -27,8 +27,11 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringArrayResource
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,6 +97,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -624,14 +628,27 @@ private fun UserBubble(message: AssistantMessage, receipt: Boolean) {
     val colors = rememberCalmEmeraldColors()
     val text = assistantDisplayText(message.text)
     val description = stringResource(R.string.assistant_you_said, text)
-    val receiptLabel = stringResource(R.string.assistant_receipt_attached)
+    val receiptLabel = text.substringBefore(" · ")
+    val available by produceState(emptyList(), message.attachments) {
+        value = withContext(Dispatchers.IO) {
+            message.attachments.withIndex().filter { it.value.isAvailable() }
+        }
+    }
+    var selected by rememberSaveable(message.id) { mutableStateOf<Int?>(null) }
+    val openPreview = stringResource(R.string.assistant_receipt_open_preview)
+    val first = available.firstOrNull()
+    val semantics = if (first == null) Modifier.clearAndSetSemantics { contentDescription = description }
+    else Modifier.clickable(onClickLabel = openPreview) {
+        if (first.value.isAvailable()) selected = first.index
+        else selected = available.firstOrNull { it.value.isAvailable() }?.index
+    }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
         Box(Modifier.fillMaxWidth(0.85f), contentAlignment = Alignment.TopEnd) {
             Surface(
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
                 color = colors.primaryDeep,
                 contentColor = colors.onPrimaryDeep,
-                modifier = Modifier.clearAndSetSemantics { contentDescription = description },
+                modifier = semantics,
             ) {
                 if (receipt) {
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -643,6 +660,20 @@ private fun UserBubble(message: AssistantMessage, receipt: Boolean) {
                                 Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(22.dp))
                             }
                             Text(receiptLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (available.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                available.forEach { (index, attachment) ->
+                                    key(attachment) {
+                                        val label = stringResource(R.string.assistant_receipt_preview_number, index + 1)
+                                        ReceiptAttachmentThumbnail(attachment, label,
+                                            Modifier.size(40.dp).clickable(onClickLabel = label) {
+                                                if (attachment.isAvailable()) selected = index
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
                         text.removePrefix(receiptLabel).removePrefix(" · ").takeIf(String::isNotBlank)?.let {
                             Text(it, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 4.dp))
@@ -656,6 +687,11 @@ private fun UserBubble(message: AssistantMessage, receipt: Boolean) {
                 }
             }
         }
+    }
+    val index = selected
+    val attachment = index?.let(message.attachments::getOrNull)
+    if (index != null && attachment != null) {
+        ReceiptAttachmentPreview(attachment, index + 1) { selected = null }
     }
 }
 

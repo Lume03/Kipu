@@ -13,6 +13,7 @@ import com.kipu.app.feature.assistant.presentation.*
 import io.mockk.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -21,9 +22,110 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AssistantViewModelTest {
+    @Test fun receiptSendMovesAttachmentsFromDraftToBubbleAndRestoresOnlyBeforeRequest() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        mockkStatic(::prepareReceiptAttachment)
+        try {
+            val owner = "owner"
+            val chat = AssistantConversation("chat", owner, "Boletas", 1, System.currentTimeMillis(), "movimientos")
+            val session = mockk<SessionCoordinator> {
+                every { localAccess } returns MutableStateFlow(LocalAccess.Available(owner, RemoteSession.Absent))
+            }
+            val files = List(2) { mockk<Uri>() }
+            val payload = AgentReceiptImage("image/jpeg", "image", null)
+            val attachments = files.map { uri ->
+                mockk<ReceiptAttachment> {
+                    every { payload() } returns payload
+                    every { isAvailable() } returns true
+                }.also { attachment -> every { prepareReceiptAttachment(any(), uri, any()) } returns attachment }
+            }
+            val context = mockk<Context> {
+                every { cacheDir } returns File("cache")
+                every { contentResolver } returns mockk()
+                every { getString(R.string.assistant_receipts_attached, 2) } returns "2 boletas adjuntas"
+            }
+            val records = MutableStateFlow<List<AssistantMessageEntity>>(emptyList())
+            val history = mockk<AssistantHistory> {
+                every { list(owner) } returns flowOf(listOf(chat))
+                every { open(owner, chat.id) } returns records
+                coEvery { get(owner, chat.id) } returns chat
+                coEvery { append(owner, any()) } coAnswers { records.value += secondArg<AssistantMessageEntity>() }
+                coEvery { recentContext(owner, chat.id, any()) } returns emptyList()
+                coEvery { status(owner, any(), any()) } coAnswers {
+                    val id = secondArg<String>()
+                    records.value = records.value.map { if (it.id == id) it.copy(status = thirdArg()) else it }
+                }
+                coEvery { finishReceiptBatch(owner, any(), any()) } coAnswers {
+                    val id = secondArg<String>()
+                    records.value = records.value.map { if (it.id == id) it.copy(status = "ready") else it } +
+                        thirdArg<List<AssistantMessageEntity>>()
+                }
+            }
+            val entered = Channel<Unit>(Channel.UNLIMITED)
+            val replies = Channel<AssistantTurn>()
+            val quota = AssistantQuota(0, 20)
+            val agent = mockk<KipuAgentSession> {
+                every { observeConsent(owner) } returns flowOf(true)
+                coEvery { quota(owner) } returns QuotaCheck(quota)
+                coEvery { turn(owner, any(), any(), null, listOf(payload, payload), any()) } coAnswers {
+                    entered.send(Unit)
+                    replies.receive()
+                }
+            }
+            fun openChat() = AssistantViewModel(SavedStateHandle(), context, session, agent, history, mockk())
+            val vm = openChat()
+            runCurrent()
+            suspend fun selectFiles() {
+                vm.addReceiptAttachments(files)
+                assertEquals(attachments, vm.receiptDraft.first { !it.preparing }.attachments)
+            }
+            suspend fun sendFiles() {
+                vm.sendReceipt("Almuerzo")
+                assertTrue(vm.receiptDraft.value.attachments.isEmpty())
+                entered.receive()
+                runCurrent()
+                val bubble = vm.state.value.messages.last()
+                assertEquals("2 boletas adjuntas · Almuerzo", bubble.text)
+                assertEquals(attachments, bubble.attachments)
+            }
+
+            selectFiles()
+            sendFiles()
+            replies.send(AssistantTurn.Failed(AssistantError.OFFLINE, null, null, failedBeforeRequest = true))
+            runCurrent()
+            assertEquals(attachments, vm.receiptDraft.value.attachments)
+            assertTrue(vm.state.value.messages.last().attachments.isEmpty())
+
+            sendFiles()
+            replies.send(AssistantTurn.Failed(AssistantError.TIMEOUT, null, null))
+            runCurrent()
+            assertTrue(vm.receiptDraft.value.attachments.isEmpty())
+            assertEquals(attachments, vm.state.value.messages.last().attachments)
+
+            selectFiles()
+            sendFiles()
+            replies.send(AssistantTurn.Answer(emptyList(), emptyList(), quota))
+            runCurrent()
+            assertTrue(vm.receiptDraft.value.attachments.isEmpty())
+            assertEquals(attachments, vm.state.value.messages.last().attachments)
+            vm.openConversation(chat.id)
+            runCurrent()
+            assertEquals(attachments, vm.state.value.messages.last().attachments)
+
+            val reopened = openChat()
+            runCurrent()
+            assertEquals("2 boletas adjuntas · Almuerzo", reopened.state.value.messages.last().text)
+            assertTrue(reopened.state.value.messages.last().attachments.isEmpty())
+        } finally {
+            unmockkStatic(::prepareReceiptAttachment)
+            Dispatchers.resetMain()
+        }
+    }
+
     @Test fun receiptSelectionAboveFiveIsRejectedBeforeOpeningFiles() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {

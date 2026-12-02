@@ -7,7 +7,7 @@ import {
   labelWords,
   record,
 } from "../_shared/movement-ai.ts";
-import { responseBlocks } from "./blocks.ts";
+import { proposalReviewText, responseBlocks } from "./blocks.ts";
 import {
   type AgentRequest,
   includes,
@@ -264,7 +264,7 @@ export async function receiptBatchBlocks(
       blocks.push({
         tipo: "texto",
         texto:
-          `No pude leer el comprobante ${number}. Prueba con una copia más clara.`,
+          `No pude leer la boleta ${number}. Si quieres, toma otra foto más nítida.`,
       });
       continue;
     }
@@ -280,26 +280,34 @@ export async function receiptBatchBlocks(
       repeated++;
       blocks.push({
         tipo: "texto",
-        texto: `Comprobante ${number} · Repetido de la boleta ${
-          first.index + 1
-        }`,
+        texto: `La boleta ${number} es igual a la boleta ${first.index + 1}.`,
       });
     } else {
       seen.push({ index, identity });
       blocks.push(
-        { tipo: "texto", texto: `Comprobante ${number}` },
-        ...receipt.blocks,
+        { tipo: "texto", texto: `Boleta ${number} de ${attachments.length}` },
+        ...receipt.blocks.filter(({ texto }) =>
+          texto !== proposalReviewText
+        ),
       );
     }
   }
-  const count = (n: number, singular: string, plural: string) =>
-    `${n} ${n === 1 ? singular : plural}`;
-  return [{
-    tipo: "texto",
-    texto: [
-      count(attachments.length, "comprobante", "comprobantes"),
-      count(seen.length, "movimiento distinto", "movimientos distintos"),
-      count(repeated, "repetido", "repetidos"),
-    ].join(" · "),
-  }, ...blocks];
+  if (seen.length === 0) return blocks;
+  const distinct = seen.length === 1
+    ? "1 gasto distinto"
+    : `${seen.length} gastos distintos`;
+  const summary = repeated
+    ? `Revisé tus ${attachments.length} boletas. Encontré ${distinct} y ${repeated} ${
+      repeated === 1
+        ? "está repetida, así que la conté"
+        : "están repetidas, así que las conté"
+    } una sola vez.`
+    : seen.length === attachments.length
+    ? `¡Listo! Revisé tus ${attachments.length} boletas y son ${distinct}. Échales un vistazo y confirma los que estén bien 👇`
+    : `Revisé tus ${attachments.length} boletas y encontré ${distinct}. ${
+      seen.length === 1
+        ? "Échale un vistazo y confírmalo si está bien"
+        : "Échales un vistazo y confirma los que estén bien"
+    } 👇`;
+  return [{ tipo: "texto", texto: summary }, ...blocks];
 }

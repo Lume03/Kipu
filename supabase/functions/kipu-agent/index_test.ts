@@ -1954,7 +1954,7 @@ Deno.test("batch sends each attachment separately and numbers distinct, repeated
   });
   equals(
     body.bloques[0].texto,
-    "5 comprobantes · 2 movimientos distintos · 2 repetidos",
+    "Revisé tus 5 boletas. Encontré 2 gastos distintos y 2 están repetidas, así que las conté una sola vez.",
   );
   equals(
     body.bloques.filter((block: Part) => block.tipo === "propuesta_accion")
@@ -1963,17 +1963,29 @@ Deno.test("batch sends each attachment separately and numbers distinct, repeated
   );
   assert(
     body.bloques.some((block: Part) =>
-      block.texto === "Comprobante 2 · Repetido de la boleta 1"
+      block.texto === "La boleta 2 es igual a la boleta 1."
     ),
   );
   assert(
     body.bloques.some((block: Part) =>
-      block.texto === "Comprobante 4 · Repetido de la boleta 3"
+      block.texto === "La boleta 4 es igual a la boleta 3."
     ),
   );
   assert(
     body.bloques.some((block: Part) =>
-      String(block.texto).includes("No pude leer el comprobante 5")
+      block.texto ===
+        "No pude leer la boleta 5. Si quieres, toma otra foto más nítida."
+    ),
+  );
+  equals(
+    body.bloques.filter((block: Part) =>
+      String(block.texto).startsWith("Boleta ")
+    ).map((block: Part) => block.texto),
+    ["Boleta 1 de 5", "Boleta 3 de 5"],
+  );
+  assert(
+    !body.bloques.some((block: Part) =>
+      block.texto === "Revisa la propuesta en Kipu antes de continuar."
     ),
   );
 });
@@ -2006,5 +2018,19 @@ Deno.test("an unkeyed copy does not merge two different SUNAT receipts", async (
     }],
   });
   equals(status, 200);
-  equals(body.bloques[0].texto, "3 comprobantes · 2 movimientos distintos · 1 repetido");
+  equals(
+    body.bloques[0].texto,
+    "Revisé tus 3 boletas. Encontré 2 gastos distintos y 1 está repetida, así que la conté una sola vez.",
+  );
+
+  const distinct = await mock([read, read]).post("Boleta adjunta", {
+    adjuntos: [{ ...receiptImage, qr }, {
+      ...receiptImage,
+      qr: { ...qr, numero: "124" },
+    }],
+  });
+  equals(
+    distinct.body.bloques[0].texto,
+    "¡Listo! Revisé tus 2 boletas y son 2 gastos distintos. Échales un vistazo y confirma los que estén bien 👇",
+  );
 });

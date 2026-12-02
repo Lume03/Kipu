@@ -17,6 +17,7 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -40,16 +41,21 @@ import kotlinx.serialization.json.jsonObject
 enum class AssistantRole { USER, ASSISTANT }
 enum class AssistantMessageStatus { PENDING, READY, FAILED }
 
-internal fun isReceiptMessage(text: String, label: String) =
-    text == label || text.startsWith("$label · ")
+private val receiptBatchLabel = Regex("[2-$MAX_RECEIPT_ATTACHMENTS] boletas adjuntas")
 
-data class AssistantMessage(
+internal fun isReceiptMessage(text: String, label: String): Boolean {
+    val heading = text.substringBefore(" · ")
+    return heading == label || receiptBatchLabel.matches(heading)
+}
+
+internal data class AssistantMessage(
     val id: String,
     val role: AssistantRole,
     val text: String,
     val blocks: List<AssistantBlock>,
     val createdAt: Long,
     val status: AssistantMessageStatus,
+    val attachments: List<ReceiptAttachment> = emptyList(),
 )
 
 data class AssistantProposalId(val messageId: String, val blockIndex: Int)
@@ -63,7 +69,7 @@ sealed interface AssistantProposalState {
     data class Failed(val error: AssistantActionError) : AssistantProposalState
 }
 
-data class AssistantUiState(
+internal data class AssistantUiState(
     val origin: AssistantOrigin,
     val conversationId: String? = null,
     val historyReady: Boolean = false,
@@ -117,7 +123,7 @@ class AssistantViewModel @Inject constructor(
     private val initialOrigin = AssistantOrigin.fromWire(savedStateHandle[ARG_ORIGIN])
     internal val noticeQuestion: String? = savedStateHandle[ARG_NOTICE_QUESTION]
     private val _state = MutableStateFlow(AssistantUiState(initialOrigin))
-    val state = _state.asStateFlow()
+    internal val state = _state.asStateFlow()
 
     private val _events = Channel<AssistantEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
@@ -127,6 +133,7 @@ class AssistantViewModel @Inject constructor(
     private var quotaJob: Job? = null
     private val _receiptDraft = MutableStateFlow(ReceiptDraft())
     internal val receiptDraft = _receiptDraft.asStateFlow()
+    private val sentAttachments = mutableMapOf<String, List<ReceiptAttachment>>()
     private var attachmentJob: Job? = null
     private var turnJob: Job? = null
     private var actionJob: Job? = null
@@ -139,6 +146,7 @@ class AssistantViewModel @Inject constructor(
             session.localAccess.map { (it as? LocalAccess.Available)?.userId }
                 .distinctUntilChanged().collectLatest { userId ->
                     resetConversation()
+                    clearSentAttachments()
                     quotaJob?.cancel()
                     actionJob?.cancel()
                     while (_events.tryReceive().isSuccess) {
@@ -310,7 +318,13 @@ class AssistantViewModel @Inject constructor(
 
     override fun onCleared() {
         clearReceiptDraft()
+        clearSentAttachments()
         super.onCleared()
+    }
+
+    private fun clearSentAttachments() {
+        sentAttachments.values.flatten().forEach(ReceiptAttachment::delete)
+        sentAttachments.clear()
     }
 
     internal fun sendReceipt(text: String) {
@@ -320,14 +334,14 @@ class AssistantViewModel @Inject constructor(
             receiptError(R.string.assistant_receipt_quota)
             return
         }
-        val label = context.getString(R.string.assistant_receipt_attached)
+        val label = if (draft.attachments.size == 1) context.getString(R.string.assistant_receipt_attached)
+        else context.getString(R.string.assistant_receipts_attached, draft.attachments.size)
         val caption = text.trim()
         val message = if (caption.isEmpty()) label else "$label · $caption"
         if (!validAgentText(message, 1200)) {
             _state.update { it.copy(error = AssistantError.INVALID_MESSAGE) }
             return
         }
-        _receiptDraft.update { it.copy(errorRes = null) }
         send(message, null, draft.attachments)
     }
 
@@ -353,8 +367,12 @@ class AssistantViewModel @Inject constructor(
         val retry = continuation
         val generation = ++turnGeneration
         _state.update { it.copy(progress = AssistantProgress.SENDING, error = null, canResumeTurn = false) }
-        turnJob = viewModelScope.launch {
+        if (attachments != null) _receiptDraft.value = ReceiptDraft()
+        val start = if (attachments == null) CoroutineStart.DEFAULT else CoroutineStart.UNDISPATCHED
+        turnJob = viewModelScope.launch(start = start) {
             var messageId = replacingId
+            var restoreDraft = true
+            var appended = false
             try {
                 val payloads = attachments?.let { files ->
                     withContext(Dispatchers.IO) { files.map(ReceiptAttachment::payload) }
@@ -363,9 +381,12 @@ class AssistantViewModel @Inject constructor(
                     ?: history.create(user, text.title(), current.origin.wireName).id.also { watch(user, it, current.origin) }
                 val id = messageId ?: UUID.randomUUID().toString().also { messageId = it }
                 if (replacingId == null) {
+                    if (attachments != null) sentAttachments[id] = attachments
                     history.append(user, message(id, conversationId, USER, text, PENDING))
+                    appended = true
                 } else history.status(user, id, PENDING)
                 val context = history.recentContext(user, conversationId, id).mapNotNull(::toAgentMessage) + AgentMessage(USER, text)
+                restoreDraft = false
                 when (val response = agent.turn(user, current.origin, context, retry, payloads) { progress ->
                     _state.update { it.copy(progress = progress) }
                 }) {
@@ -415,15 +436,13 @@ class AssistantViewModel @Inject constructor(
                             )
                         }
                         if (attachments == null) history.finishTurn(user, id, replies.single())
-                        else {
-                            history.finishReceiptBatch(user, id, replies)
-                            clearReceiptDraft()
-                        }
+                        else history.finishReceiptBatch(user, id, replies)
                         continuation = null
                         retryMessageId = null
                         _state.update { it.copy(quota = response.quota, availabilityError = null) }
                     }
                     is AssistantTurn.Failed -> {
+                        restoreDraft = response.failedBeforeRequest
                         history.status(user, id, FAILED)
                         retryMessageId = id
                         continuation = response.continuation
@@ -443,6 +462,20 @@ class AssistantViewModel @Inject constructor(
                     _state.update { it.copy(error = AssistantError.UNAVAILABLE) }
                 }
             } finally {
+                if (attachments != null) {
+                    if (restoreDraft && owner == user && turnGeneration == generation) {
+                        sentAttachments.remove(messageId)
+                        _receiptDraft.value = ReceiptDraft(attachments)
+                        _state.update { state ->
+                            state.copy(messages = state.messages.map {
+                                if (it.id == messageId) it.copy(attachments = emptyList()) else it
+                            })
+                        }
+                    } else if (!appended) {
+                        sentAttachments.remove(messageId)
+                        attachments.forEach(ReceiptAttachment::delete)
+                    }
+                }
                 if (owner == user && turnGeneration == generation) _state.update { it.copy(progress = AssistantProgress.IDLE) }
             }
         }
@@ -660,6 +693,7 @@ class AssistantViewModel @Inject constructor(
                 PENDING -> if (_state.value.sending) AssistantMessageStatus.PENDING else AssistantMessageStatus.FAILED
                 else -> AssistantMessageStatus.READY
             },
+            sentAttachments[row.id].orEmpty(),
         )
     }
 

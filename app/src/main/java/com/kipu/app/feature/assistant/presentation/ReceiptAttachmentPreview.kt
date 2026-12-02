@@ -47,24 +47,12 @@ internal fun ReceiptAttachmentStrip(
     ) {
         attachments.forEachIndexed { index, attachment ->
             key(attachment) {
-                val bitmap = receiptBitmap(attachment, 0, 256)?.getOrNull()
                 val label = stringResource(R.string.assistant_receipt_preview_number, index + 1)
                 Surface(shape = RoundedCornerShape(12.dp), color = colors.surfaceCard) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(64.dp).clickable(onClickLabel = label) { selected = index },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (bitmap != null) {
-                                Image(bitmap.asImageBitmap(), label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            } else {
-                                Icon(Icons.AutoMirrored.Rounded.ReceiptLong, label, tint = colors.primaryDeep)
-                            }
-                            if (attachment.isPdf) {
-                                Surface(Modifier.align(Alignment.BottomStart), color = colors.surfaceCard) {
-                                    Text("PDF", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
+                        ReceiptAttachmentThumbnail(attachment, label,
+                            Modifier.size(64.dp).clickable(onClickLabel = label) { selected = index },
+                        )
                         IconButton(onClick = { onRemove(attachment) }, enabled = canRemove) {
                             Icon(Icons.Rounded.Close, stringResource(R.string.assistant_receipt_remove_number, index + 1))
                         }
@@ -81,6 +69,24 @@ internal fun ReceiptAttachmentStrip(
 }
 
 @Composable
+internal fun ReceiptAttachmentThumbnail(attachment: ReceiptAttachment, label: String, modifier: Modifier) {
+    val colors = rememberCalmEmeraldColors()
+    val bitmap = receiptBitmap(attachment, 0, 256)?.getOrNull()
+    Box(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
+        if (bitmap != null) {
+            Image(bitmap.asImageBitmap(), label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else {
+            Icon(Icons.AutoMirrored.Rounded.ReceiptLong, label)
+        }
+        if (attachment.isPdf) {
+            Surface(Modifier.align(Alignment.BottomStart), color = colors.surfaceCard) {
+                Text("PDF", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@Composable
 private fun receiptBitmap(attachment: ReceiptAttachment, page: Int, maxSide: Int): Result<Bitmap?>? {
     val bitmap by produceState<Result<Bitmap?>?>(null, attachment, page, maxSide) {
         value = withContext(Dispatchers.IO) { runCatching { attachment.bitmap(page, maxSide) } }
@@ -89,7 +95,7 @@ private fun receiptBitmap(attachment: ReceiptAttachment, page: Int, maxSide: Int
 }
 
 @Composable
-private fun ReceiptAttachmentPreview(attachment: ReceiptAttachment, number: Int, onClose: () -> Unit) {
+internal fun ReceiptAttachmentPreview(attachment: ReceiptAttachment, number: Int, onClose: () -> Unit) {
     val colors = rememberCalmEmeraldColors()
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = colors.background) {

@@ -28,8 +28,8 @@ class KipuAgentApi @Inject constructor(
         agentJson.decodeFromJsonElement<AgentStatus>(it).quota ?: throw AgentFailure("AI_UNAVAILABLE")
     }
 
-    internal suspend fun turn(owner: String, request: AgentRequest): AgentReply {
-        val payload = exchange(owner, request)
+    internal suspend fun turn(owner: String, request: AgentRequest, onRequestStarted: () -> Unit = {}): AgentReply {
+        val payload = exchange(owner, request, onRequestStarted)
         return when (payload.string("tipo")) {
             "herramientas" -> agentJson.decodeFromJsonElement<AgentReply.Tools>(payload)
             "respuesta" -> agentJson.decodeFromJsonElement<AgentReply.Answer>(payload)
@@ -37,7 +37,7 @@ class KipuAgentApi @Inject constructor(
         }
     }
 
-    private suspend fun exchange(owner: String, request: AgentRequest?): JsonObject =
+    private suspend fun exchange(owner: String, request: AgentRequest?, onRequestStarted: () -> Unit = {}): JsonObject =
         withTimeoutOrNull(if (request?.adjuntos == null) 20_000 else 60_000) {
             val session = (sessions.currentSession() ?: sessions.refreshSession())
                 ?.takeIf { it.userId.toString() == owner }
@@ -49,11 +49,15 @@ class KipuAgentApi @Inject constructor(
             val response = if (request == null) http.get(endpoint) {
                 header(HttpHeaders.Authorization, "Bearer ${session.accessToken}")
                 header("X-Kipu-AI-Consent", "true")
-            } else http.post(endpoint) {
-                header(HttpHeaders.Authorization, "Bearer ${session.accessToken}")
-                header("X-Kipu-AI-Consent", "true")
-                contentType(ContentType.Application.Json)
-                setBody(agentJson.encodeToString(request))
+            } else {
+                val body = agentJson.encodeToString(request)
+                onRequestStarted()
+                http.post(endpoint) {
+                    header(HttpHeaders.Authorization, "Bearer ${session.accessToken}")
+                    header("X-Kipu-AI-Consent", "true")
+                    contentType(ContentType.Application.Json)
+                    setBody(body)
+                }
             }
             val body = response.bodyAsText()
             if (response.status.value !in 200..299) {

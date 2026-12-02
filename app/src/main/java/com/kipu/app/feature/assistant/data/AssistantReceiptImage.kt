@@ -33,6 +33,8 @@ internal class ReceiptAttachment(
     private val qr: SunatQr?,
     val pageCount: Int = 1,
 ) {
+    fun isAvailable() = file.isFile
+
     fun payload() = AgentReceiptImage(
         if (isPdf) "application/pdf" else "image/jpeg",
         Base64.encodeToString(file.readBytes(), Base64.NO_WRAP),

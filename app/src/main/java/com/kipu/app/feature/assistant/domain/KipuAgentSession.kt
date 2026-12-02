@@ -11,6 +11,9 @@ import com.kipu.app.feature.auth.data.AuthSessionVerifier
 import com.kipu.app.feature.movements.data.MovementAiConsent
 import com.kipu.app.feature.movements.domain.LocalRuleParser
 import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.network.sockets.ConnectTimeoutException
+import java.net.ConnectException
+import java.net.UnknownHostException
 import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
@@ -38,7 +41,12 @@ enum class AssistantProgress { IDLE, SENDING, QUERYING, CONTINUING }
 
 internal sealed interface AssistantTurn {
     data class Answer(val blocks: List<JsonObject>, val results: List<ToolSnapshot>, val quota: AssistantQuota) : AssistantTurn
-    data class Failed(val error: AssistantError, val quota: AssistantQuota?, val continuation: PendingContinuation?) : AssistantTurn
+    data class Failed(
+        val error: AssistantError,
+        val quota: AssistantQuota?,
+        val continuation: PendingContinuation?,
+        val failedBeforeRequest: Boolean = false,
+    ) : AssistantTurn
 }
 
 /** Never persist this object. It contains the server token and the exact request bound to it. */
@@ -84,6 +92,7 @@ class KipuAgentSession @Inject constructor(
         onProgress: (AssistantProgress) -> Unit,
     ): AssistantTurn {
         var pending = continuation
+        var requestStarted = false
         return try {
             checkAccess(owner)
             val request = if (pending != null) {
@@ -109,7 +118,7 @@ class KipuAgentSession @Inject constructor(
                 checkAccess(owner)
                 if (pending?.expired() == true) throw AgentFailure("INVALID_TURN_TOKEN")
                 onProgress(if (current.ronda == null) AssistantProgress.SENDING else AssistantProgress.CONTINUING)
-                val reply = api.turn(owner, current)
+                val reply = api.turn(owner, current) { requestStarted = true }
                 pending = null
                 checkAccess(owner, requireInternet = false)
                 when (reply) {
@@ -141,7 +150,11 @@ class KipuAgentSession @Inject constructor(
             val failure = error as? AgentFailure
             val status = mapError(error)
             val recoverable = status == AssistantError.OFFLINE || status == AssistantError.TIMEOUT || failure?.retryable == true
-            AssistantTurn.Failed(status, failure?.quota, pending?.takeIf { recoverable && !it.expired() })
+            val failedToConnect = error is UnknownHostException || error is ConnectException || error is ConnectTimeoutException
+            AssistantTurn.Failed(
+                status, failure?.quota, pending?.takeIf { recoverable && !it.expired() },
+                failedBeforeRequest = attachments != null && (!requestStarted || failedToConnect),
+            )
         }
     }
 

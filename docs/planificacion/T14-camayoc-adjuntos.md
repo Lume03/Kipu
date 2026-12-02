@@ -20,9 +20,13 @@ una propuesta de gasto. Se amplía a:
 - El modelo lee cada comprobante por separado (misma instrucción y validación que la foto actual);
   el PDF se envía a Gemini como `application/pdf` en `inlineData`.
 - Repetido dentro del envío: mismo QR SUNAT (RUC + serie + número) o, sin QR, mismo comercio normalizado +
-  total + fecha. Se muestra una sola propuesta y el resto como "Repetido de la boleta N".
+  total + fecha. Se muestra una sola propuesta y el resto se indica con "La boleta 3 es igual a la boleta 1".
 - Repetido contra lo registrado: la app compara cada propuesta con movimientos existentes (mismo monto y
   moneda, misma fecha y mismo comercio o sin comercio) y la marca "Posible duplicado: ya registrado" con
   enlace al movimiento; el usuario igual puede confirmarla.
-- Resumen arriba de las propuestas: "3 comprobantes · 2 movimientos distintos · 1 repetido".
+- Con varios adjuntos, Camayoc resume en lenguaje conversacional cuántos gastos distintos encontró y
+  cuántas boletas se repiten. Las propuestas se identifican con "Boleta N de M". Si una boleta no se
+  lee, Camayoc indica cuál fue. Con un solo adjunto se conserva la respuesta habitual.
+- Al enviar, la tira se limpia y solo se restaura si el envío falla antes de llegar al servidor.
+  Durante la sesión, el mensaje enviado abre la vista previa de los adjuntos que sigan en caché.
 - El QR SUNAT se sigue leyendo en imágenes; en PDF se intenta sobre la página renderizada.

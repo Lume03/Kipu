@@ -53,7 +53,7 @@ class KipuAgentSessionTest {
         val history = (1..14).map { AgentMessage("asistente", "Mensaje $it", listOf("Resumen $it")) }
         val latest = AgentMessage("usuario", "Cuánto en dólares")
         val replies = ArrayDeque(listOf(tool("1"), tool("2"), tool("3"), AgentReply.Answer(emptyList(), quota)))
-        coEvery { api.turn(owner, capture(requests)) } answers { replies.removeFirst() }
+        coEvery { api.turn(owner, capture(requests), any()) } answers { replies.removeFirst() }
         val turn = session.turn(owner, AssistantOrigin.ANALISIS,
             history + AgentMessage("asistente", "private@example.test") + latest, null, onProgress = progress::add)
         assertEquals(AssistantTurn.Answer(emptyList(), List(3) { snapshot }, quota), turn)
@@ -72,17 +72,17 @@ class KipuAgentSessionTest {
 
     @Test fun rejectsFourthRoundWithoutExecutingIt() = runTest {
         val replies = ArrayDeque((1..4).map { tool(it.toString()) })
-        coEvery { api.turn(owner, capture(requests)) } answers { replies.removeFirst() }
+        coEvery { api.turn(owner, capture(requests), any()) } answers { replies.removeFirst() }
         assertEquals(AssistantTurn.Failed(AssistantError.UNAVAILABLE, null, null), turn())
         coVerify(exactly = 3) { tools.execute(owner, call, any(), any()) }
     }
 
     @Test fun retryReusesTokenAndExactRequestUntilExpiryThenCanStartFresh() = runTest {
-        coEvery { api.turn(owner, capture(requests)) } returnsMany listOf(
+        coEvery { api.turn(owner, capture(requests), any()) } returnsMany listOf(
             tool("token"), AgentReply.Answer(emptyList(), quota)
         )
         var failContinuation = true
-        coEvery { api.turn(owner, match { it.ronda != null }) } answers {
+        coEvery { api.turn(owner, match { it.ronda != null }, any()) } answers {
             requests.add(secondArg())
             if (failContinuation) throw AgentFailure("TIMEOUT", quota, true)
             AgentReply.Answer(emptyList(), quota)
@@ -105,9 +105,9 @@ class KipuAgentSessionTest {
     @Test fun mapsQuotaAndStopsWhenConsentOrOwnerChanges() = runTest {
         coEvery { api.quota(owner) } returns quota
         assertEquals(QuotaCheck(quota), session.quota(owner))
-        coEvery { api.turn(owner, any()) } throws AgentFailure("QUOTA_EXHAUSTED", quota)
+        coEvery { api.turn(owner, any(), any()) } throws AgentFailure("QUOTA_EXHAUSTED", quota)
         assertEquals(AssistantTurn.Failed(AssistantError.QUOTA, quota, null), turn())
-        coEvery { api.turn(owner, any()) } answers {
+        coEvery { api.turn(owner, any(), any()) } answers {
             every { consent.enabled(owner) } returns false
             tool("token")
         }
@@ -118,14 +118,14 @@ class KipuAgentSessionTest {
     }
 
     @Test fun acceptsAResponseWhenConnectivityDropsAndKeepsAnUnsentContinuation() = runTest {
-        coEvery { api.turn(owner, any()) } answers {
+        coEvery { api.turn(owner, any(), any()) } answers {
             every { network.isOnline() } returns false
             AgentReply.Answer(emptyList(), quota)
         }
         assertEquals(AssistantTurn.Answer(emptyList(), emptyList(), quota), turn())
 
         every { network.isOnline() } returns true
-        coEvery { api.turn(owner, any()) } answers {
+        coEvery { api.turn(owner, any(), any()) } answers {
             every { network.isOnline() } returns false
             tool("token")
         }
@@ -133,8 +133,25 @@ class KipuAgentSessionTest {
         assertEquals(AssistantError.OFFLINE, failure.error)
         assertEquals("token", failure.continuation?.request?.ronda?.turn_token)
         every { network.isOnline() } returns true
-        coEvery { api.turn(owner, any()) } throws AgentFailure("TURN_ALREADY_USED")
+        coEvery { api.turn(owner, any(), any()) } throws AgentFailure("TURN_ALREADY_USED")
         assertEquals(AssistantTurn.Failed(AssistantError.TURN_ALREADY_USED, null, null), turn(failure.continuation))
+    }
+
+    @Test fun receiptFailureCanRestoreDraftOnlyBeforeTheRequestStarts() = runTest {
+        val attachments = listOf(AgentReceiptImage("image/jpeg", "image", null))
+        suspend fun sendReceipt() = session.turn(
+            owner, AssistantOrigin.OTHER, listOf(AgentMessage("usuario", "Boleta adjunta")),
+            null, attachments, progress::add,
+        ) as AssistantTurn.Failed
+
+        coEvery { api.turn(owner, any(), any()) } throws AgentFailure("UNAUTHENTICATED")
+        assertTrue(sendReceipt().failedBeforeRequest)
+
+        coEvery { api.turn(owner, any(), any()) } answers {
+            thirdArg<() -> Unit>().invoke()
+            throw AgentFailure("QUOTA_EXHAUSTED", quota)
+        }
+        assertFalse(sendReceipt().failedBeforeRequest)
     }
 
     private fun tool(token: String) = AgentReply.Tools(token, listOf(call))
