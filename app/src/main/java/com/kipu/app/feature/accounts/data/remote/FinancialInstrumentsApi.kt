@@ -37,8 +37,9 @@ class FinancialInstrumentsApi @Inject constructor(
     }
 
     suspend fun registerCard(request: RegisterCardRequestDto, expectedOwner: String? = null): FinancialApiResponse<CommandResponseDto> {
-        val rpc = if (request.openingDebtMinor == null) "register_card_v1" else "register_card_with_opening_v1"
-        return callRpc(rpc, request, expectedOwner)
+        return callRpc({
+            if (request.openingDebtMinor == null) "register_card_v1" else "register_card_with_opening_v1"
+        }, request, expectedOwner)
     }
 
     suspend fun updateAppearance(request: UpdateAppearanceRequestDto, expectedOwner: String? = null): FinancialApiResponse<CommandResponseDto> {
@@ -184,13 +185,13 @@ class FinancialInstrumentsApi @Inject constructor(
     }
 
     private suspend inline fun <reified T, reified R> callRpc(
-        rpcName: String,
+        rpcName: () -> String,
         request: T,
         expectedOwner: String?,
     ): FinancialApiResponse<R> {
         return try {
             val auth = getAuthHeader(expectedOwner) ?: return FinancialApiResponse.Error(401, "No active session")
-            val response = httpClient.post("rest/v1/rpc/$rpcName") {
+            val response = httpClient.post("rest/v1/rpc/${rpcName()}") {
                 contentType(ContentType.Application.Json)
                 header(HttpHeaders.Authorization, auth)
                 setBody(mapOf("p_command" to request))
@@ -205,4 +206,10 @@ class FinancialInstrumentsApi @Inject constructor(
             FinancialApiResponse.NetworkFailure(e)
         }
     }
+
+    private suspend inline fun <reified T, reified R> callRpc(
+        rpcName: String,
+        request: T,
+        expectedOwner: String?,
+    ): FinancialApiResponse<R> = callRpc({ rpcName }, request, expectedOwner)
 }
