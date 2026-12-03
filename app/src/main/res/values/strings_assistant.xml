@@ -1,27 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="assistant_quota_exhausted">Alcanzaste el límite mensual de IA.</string>
-    <string name="assistant_daily_limit">Se alcanzó el límite de IA de hoy. Inténtalo mañana.</string>
-    <string name="assistant_offline">Sin conexión. Conéctate a Internet para usar Camayoc AI.</string>
-    <string name="assistant_disabled">La IA aún no está disponible para esta cuenta.</string>
-    <string name="assistant_timeout">Camayoc AI tardó demasiado en responder. Inténtalo de nuevo.</string>
-    <string name="assistant_token_expired">La consulta venció. Envíala de nuevo para iniciar otro turno.</string>
-    <string name="assistant_turn_already_used">La consulta anterior ya se procesó. Puedes enviarla de nuevo.</string>
+    <string name="assistant_quota_exhausted">Ya usaste todas tus consultas de Camayoc de este mes.</string>
+    <string name="assistant_daily_limit">Por hoy ya usaste todas tus consultas. ¡Seguimos mañana!</string>
+    <string name="assistant_offline">Parece que te quedaste sin internet. Conéctate y seguimos.</string>
+    <string name="assistant_disabled">Camayoc aún no está disponible en tu cuenta.</string>
+    <string name="assistant_timeout">Me demoré un poco en responder. ¿Lo intentamos de nuevo?</string>
+    <string name="assistant_token_expired">Se acabó el tiempo para responder. ¿Me mandas tu mensaje otra vez?</string>
+    <string name="assistant_turn_already_used">Ya procesé ese mensaje. Si quieres, mándamelo otra vez.</string>
     <string name="assistant_sign_in">Inicia sesión para usar Camayoc AI.</string>
     <string name="assistant_invalid_message">Escribe un mensaje de hasta 1200 caracteres y evita incluir datos personales como correos o números de cuenta.</string>
-    <string name="assistant_unavailable">Camayoc AI no pudo completar la consulta. Inténtalo de nuevo.</string>
-    <string name="assistant_action_changed">Los datos cambiaron. Consulta de nuevo antes de confirmar.</string>
-    <string name="assistant_action_incomplete">Completa los datos en el formulario para continuar.</string>
+    <string name="assistant_unavailable">Me costó responderte esta vez. ¿Probamos de nuevo?</string>
+    <string name="assistant_action_changed">Tus datos cambiaron. Vuelve a pedirme la propuesta antes de confirmar.</string>
+    <string name="assistant_action_incomplete">Faltan algunos datos. Puedes completarlos en el formulario.</string>
     <string name="assistant_missing_movement_type">¿Es un gasto o un ingreso?</string>
-    <string name="assistant_missing_movement_amount">¿Cuál es el monto del movimiento?</string>
-    <string name="assistant_missing_movement_category">¿En qué categoría quieres registrar el movimiento?</string>
-    <string name="assistant_missing_movement_account">¿Qué cuenta quieres usar para el movimiento?</string>
-    <string name="assistant_action_currency">La moneda del importe no coincide con la del destino. Revísala en el formulario.</string>
-    <string name="assistant_action_target_missing">Kipu no pudo verificar el destino. Revísalo en el formulario.</string>
+    <string name="assistant_missing_movement_amount">¿De cuánto fue?</string>
+    <string name="assistant_missing_movement_category">¿En qué categoría lo ponemos?</string>
+    <string name="assistant_missing_movement_account">¿Con qué cuenta lo registramos?</string>
+    <string name="assistant_action_currency">La moneda del monto y la del destino son distintas. Puedes revisarlas en el formulario.</string>
+    <string name="assistant_action_target_missing">No pude verificar el destino. ¿Lo revisas en el formulario?</string>
     <string name="assistant_action_duplicate">Ya hay un movimiento parecido. Revisa el gasto antes de registrarlo.</string>
-    <string name="assistant_action_plan_limit">Esta acción está limitada por tu plan.</string>
-    <string name="assistant_action_interrupted">La confirmación se interrumpió. Revisa su estado en el formulario antes de repetirla.</string>
-    <string name="assistant_action_rejected">No se pudo completar la acción. Revisa los datos e inténtalo de nuevo.</string>
+    <string name="assistant_action_plan_limit">Tu plan actual tiene un límite para esto.</string>
+    <string name="assistant_action_interrupted">Se interrumpió la confirmación. Revisa en el formulario si quedó guardado antes de volver a intentarlo.</string>
+    <string name="assistant_action_rejected">No pude completar el registro. Dale una mirada a los datos y vuelve a intentar.</string>
     <string name="assistant_dinero_1_title">¿Cuánto dinero tengo disponible?</string>
     <string name="assistant_dinero_1_subtitle">Consulta el saldo de tus cuentas.</string>
     <string name="assistant_dinero_2_title">¿Cómo está distribuido mi dinero?</string>
@@ -41,7 +41,7 @@
     <string name="assistant_planificacion_1_title">Quiero crear una meta de ahorro</string>
     <string name="assistant_planificacion_1_subtitle">Describe cuánto quieres ahorrar y para qué.</string>
     <string name="assistant_planificacion_2_title">¿Cómo van mis presupuestos?</string>
-    <string name="assistant_planificacion_2_subtitle">Revisa cuánto has consumido.</string>
+    <string name="assistant_planificacion_2_subtitle">Mira cuánto te queda en cada presupuesto.</string>
     <string name="assistant_planificacion_3_title">¿Qué deudas tengo?</string>
     <string name="assistant_planificacion_3_subtitle">Consulta tus saldos pendientes.</string>
     <string name="assistant_planificacion_4_title">¿Qué suscripciones pago?</string>
@@ -73,7 +73,7 @@
     <string name="assistant_receipt_limit">Puedes adjuntar hasta 5 comprobantes por mensaje.</string>
     <string name="assistant_receipt_pdf_size">El PDF supera los 2 MB. Elige un archivo más liviano.</string>
     <string name="assistant_receipt_pdf_pages">El PDF tiene más de 5 páginas. Elige un archivo más corto.</string>
-    <string name="assistant_receipt_quota">Tu cuota no alcanza para todos los adjuntos. Quita algunos para enviar.</string>
+    <string name="assistant_receipt_quota">Te quedan pocas consultas para todos esos archivos. Quita algunos para poder enviarlos.</string>
     <string name="assistant_receipt_preview_number">Boleta %1$d</string>
     <string name="assistant_receipt_remove_number">Quitar boleta %1$d</string>
     <string name="assistant_receipt_preview_close">Cerrar vista previa</string>
@@ -293,8 +293,8 @@
         <item quantity="one">%d compra pequeña</item>
         <item quantity="other">%d compras pequeñas</item>
     </plurals>
-    <string name="assistant_insight_budget_history_needed">Se necesitan tres meses cerrados de historial para sugerir un monto.</string>
-    <string name="assistant_insight_budget_no_categories">No hay categorías de gasto sin presupuesto activo para este historial.</string>
+    <string name="assistant_insight_budget_history_needed">Aún me faltan gastos de tres meses completos para sugerirte un límite.</string>
+    <string name="assistant_insight_budget_no_categories">Por ahora no encontré otra categoría para sugerirte un límite.</string>
     <string name="assistant_insight_budget_period">Basados en los últimos tres meses cerrados.</string>
     <string name="assistant_insight_budget_average">Promedio mensual</string>
     <string name="assistant_insight_budget_limit">Límite mensual sugerido</string>

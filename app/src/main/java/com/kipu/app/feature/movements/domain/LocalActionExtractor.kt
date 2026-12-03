@@ -166,6 +166,10 @@ internal object LocalActionExtractor {
         val expenses = context.categories.filter { it.type == null || it.type == MovementType.EXPENSE }
         val exact = expenses.filter { MerchantAliasRules.normalize(it.name) == text }
         if (exact.isNotEmpty()) return exact.singleOrNull()
+        if (text == "taxi") {
+            expenses.singleOrNull { MerchantAliasRules.normalize(it.name) == "taxi y movilidad por aplicativo" }
+                ?.let { return it }
+        }
         val names = when (text) {
             "comida" -> setOf("alimentacion")
             "taxi" -> setOf("transporte")

@@ -7,7 +7,7 @@ import {
   labelWords,
   record,
 } from "../_shared/movement-ai.ts";
-import { proposalReviewText, responseBlocks } from "./blocks.ts";
+import { responseBlocks } from "./blocks.ts";
 import {
   type AgentRequest,
   includes,
@@ -58,7 +58,7 @@ type Attachment = NonNullable<AgentRequest["adjuntos"]>[number];
 const unreadable = [{
   tipo: "texto",
   texto:
-    "No pude leer una boleta en esa imagen. ¿Puedes adjuntar otra foto con el comprobante completo y bien enfocado?",
+    "No alcancé a leer tu boleta. ¿Me mandas otra foto donde se vea completa y clarita?",
 }];
 
 function receiptOutput(parts: Record<string, unknown>[]) {
@@ -212,8 +212,8 @@ async function readReceipt(
         ? [{
           tipo: "texto",
           texto: qr
-            ? "Los productos no suman el total del QR. Usé el importe del QR."
-            : "La suma de los ítems leídos no coincide con el total impreso. Usé el total impreso.",
+            ? "Los productos no suman lo mismo que el QR. En el borrador usé el total del QR."
+            : "Los productos que pude leer no suman lo mismo que la boleta. En el borrador usé el total impreso.",
         }]
         : []),
       {
@@ -286,9 +286,7 @@ export async function receiptBatchBlocks(
       seen.push({ index, identity });
       blocks.push(
         { tipo: "texto", texto: `Boleta ${number} de ${attachments.length}` },
-        ...receipt.blocks.filter(({ texto }) =>
-          texto !== proposalReviewText
-        ),
+        ...receipt.blocks.slice(1),
       );
     }
   }

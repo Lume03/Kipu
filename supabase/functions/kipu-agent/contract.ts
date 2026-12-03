@@ -68,11 +68,12 @@ const nullable = (check: Validator): Validator => (value) =>
 type Currency = typeof currencies[number];
 type AccountType = typeof accountTypes[number];
 type Catalog = { id: string; nombre: string };
-type Account = Catalog & { tipo: AccountType };
+type Account = Catalog & { tipo: AccountType; alias_canal?: string };
+type Merchant = Catalog & { categoria_id?: string };
 type Catalogs = {
   cuentas: Account[];
   categorias: Catalog[];
-  comercios: Catalog[];
+  comercios: Merchant[];
   monedas: Currency[];
   moneda: Currency;
 };
@@ -240,15 +241,16 @@ export function productQuestion(input: Input) {
 export function namedBalanceQuestion(input: Input) {
   const question = labelWords(input.conversacion.at(-1)!.texto);
   const debt = /^(?:cuanto debo|cuanta deuda tengo|cual es (?:la|mi) deuda)\b/;
-  const balance = /^(?:cuanto tengo|cual es (?:el|mi) saldo|que saldo tengo)\b/;
-  const matches = input.catalogos.cuentas.filter(({ nombre, tipo }) =>
-    (debt.test(question)
-      ? tipo === "tarjeta_credito"
-      : balance.test(question)) &&
-    ` ${question} `.includes(` ${labelWords(nombre)} `)
-  ).sort((a, b) => b.nombre.length - a.nombre.length);
+  const balance = /^(?:cuanto (?:dinero )?tengo|cual es (?:(?:el|mi) )?saldo|que saldo tengo)\b/;
+  const matches = input.catalogos.cuentas.flatMap(({ id, nombre, tipo, alias_canal }) => {
+    if (debt.test(question) ? tipo !== "tarjeta_credito" : !balance.test(question)) return [];
+    const names = [nombre, alias_canal].filter((name): name is string =>
+      Boolean(name && ` ${question} `.includes(` ${labelWords(name)} `))
+    );
+    return names.length ? [{ id, length: Math.max(...names.map((name) => name.length)) }] : [];
+  }).sort((a, b) => b.length - a.length);
   const [first, second] = matches;
-  if (first && first.nombre.length !== second?.nombre.length) {
+  if (first && first.length !== second?.length) {
     return { cuenta_id: first.id };
   }
   if (
@@ -539,13 +541,19 @@ export function parseRequest(value: unknown): AgentRequest | null {
   const cuentas = catalog(
     catalogs.cuentas,
     (entry, base) =>
-      allowedKeys(entry, ["id", "nombre", "tipo"]) &&
+      allowedKeys(entry, ["id", "nombre", "tipo", "alias_canal"]) &&
+        (entry.alias_canal === undefined || text(entry.alias_canal, 120)) &&
         includes(accountTypes, entry.tipo)
-        ? { ...base, tipo: entry.tipo }
+        ? { ...base, tipo: entry.tipo, ...(typeof entry.alias_canal === "string" && { alias_canal: entry.alias_canal }) }
         : null,
   );
   const categorias = catalog(catalogs.categorias, plainCatalog);
-  const comercios = catalog(catalogs.comercios, plainCatalog);
+  const comercios = catalog(catalogs.comercios, (entry, base) =>
+    allowedKeys(entry, ["id", "nombre", "categoria_id"]) &&
+      (entry.categoria_id === undefined || id(entry.categoria_id))
+      ? { ...base, ...(typeof entry.categoria_id === "string" && { categoria_id: entry.categoria_id }) }
+      : null
+  );
   const monedas: unknown = catalogs.monedas;
   if (
     !allowedKeys(catalogs, [
@@ -1082,6 +1090,14 @@ export function parseResults(
         if (!Array.isArray(rows) || rows.length > limit) return null;
         const projected = rows.map((row) => projectRow(row, shape));
         if (projected.some((row) => row === null)) return null;
+        if (call.herramienta === "saldos" && key === "cuentas") {
+          for (const [index, row] of rows.entries()) {
+            const names: unknown = row.afiliadas;
+            if (Array.isArray(names)) {
+              projected[index]!.afiliadas = names.filter((name) => text(name, 120)).slice(0, 20);
+            }
+          }
+        }
         if (key === "filas" && call.argumentos.subcategorias === true) {
           for (const [index, row] of rows.entries()) {
             if (row.subcategorias === undefined) continue;

@@ -380,6 +380,36 @@ class AssistantActionExecutorTest {
         }
     }
 
+    @Test fun spokenTaxiBudgetKeepsTheSubcategoryInTheForm() = runTest {
+        val taxi = "Taxi y movilidad por aplicativo"
+        every { budgetCategories.observe(owner) } returns flowOf(listOf(
+            BudgetCategoryOption("transport", "Transporte", null, null, "category", null),
+            BudgetCategoryOption("taxi", taxi, "transport", "Transporte", "category", null),
+        ))
+        coEvery { drafts.loadContext(owner) } returns MovementDraftContext(LocalDate.of(2026, 12, 2), emptyList(), emptyList())
+        val forwarded = slot<com.kipu.app.core.navigation.ActionDraft>()
+        every { handoff.put(capture(forwarded), owner) } returns "fixture"
+        val budget = creation("presupuesto",
+            """{"nombre":"$taxi","limite":100,"periodo":"mensual","categorias":["$taxi"]}""")
+
+        mockkStatic(Uri::class)
+        try {
+            every { Uri.encode(any()) } answers { firstArg() }
+            assertEquals(
+                AssistantActionResult.Navigate("budgets/new?draft=fixture"),
+                executor.editRoute(owner, budget, "No debo gastar más de 100 soles en taxi", operation),
+            )
+        } finally {
+            unmockkStatic(Uri::class)
+        }
+
+        val draft = (forwarded.captured as com.kipu.app.feature.movements.domain.AssistantFinancialDraft)
+            .draft as ActionProposal.Budget
+        assertEquals(listOf("taxi"), draft.categoryIds)
+        assertEquals(10_000L, draft.amountMinor)
+        assertEquals(BudgetPeriodType.MONTHLY, draft.period)
+    }
+
     @Test fun suggestedBudgetConfirmsDirectlyHandlesQuotaAndDuplicateAndHandsOffProposalOnEdit() = runTest {
         val suggestion = AssistantInsightBudget("food", "Alimentación", "PEN", AssistantMoney(14_000), AssistantMoney(14_500))
         val action = (suggestion.proposalBlock("Alimentación").toBlock(emptyMap()) as AssistantBlock.Proposal).action

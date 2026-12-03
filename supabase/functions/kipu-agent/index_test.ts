@@ -186,10 +186,90 @@ Deno.test("a merchant's budget follow-up names its top category and proposes tha
   equals(body.bloques.at(-1).opciones, [`Crear presupuesto para ${category}`, "¿Y el mes pasado?"]);
 
   const proposal = (await agent.post(body.bloques.at(-1).opciones[0], context)).body.bloques;
-  assert(proposal[0].texto.includes("todos los gastos de la categoría, en cualquier comercio"));
+  assert(proposal[0].texto.includes("El límite cubre toda la categoría, en cualquier comercio."));
   equals(proposal[1].presupuesto.categorias, [category]);
   equals(proposal[1].presupuesto.nombre, category);
   equals(agent.requests.length, 2);
+});
+
+Deno.test("spoken budget limits route straight to the proposal and keep the category scope", async () => {
+  const taxi = "Taxi y movilidad por aplicativo";
+  const catalogos = {
+    ...base.catalogos,
+    categorias: [{ id: "taxi", nombre: taxi }, { id: "delivery", nombre: "Delivery" }],
+    comercios: [{ id: "rappi", nombre: "Rappi", categoria_id: "delivery" }],
+  };
+  const agent = mock([]);
+  for (const [question, limit, category, period] of [
+    ["Quisiera no gastar más de 300 en rappi", 300, "Delivery", "mensual"],
+    ["No debo gastar más de 100 soles en taxi", 100, taxi, "mensual"],
+    ["No quiero gastar más de 75 en taxi", 75, taxi, "mensual"],
+    ["Ponme un límite de 100 para taxi", 100, taxi, "mensual"],
+    ["Quiero gastar máximo 120 en taxi al mes", 120, taxi, "mensual"],
+    ["Quiero gastar máximo 120 en taxi a la semana", 120, taxi, "semanal"],
+    ["Presupuesto de S/ 125,50 para taxi", 125.50, taxi, "mensual"],
+    ["Limita mis gastos de Rappi a 300", 300, "Delivery", "mensual"],
+  ] as const) {
+    const { status, body } = await agent.post(question, { catalogos });
+    equals(status, 200);
+    const [text, card] = body.bloques;
+    equals(card.accion, "presupuesto");
+    equals(card.presupuesto.limite, limit);
+    equals(card.presupuesto.periodo, period);
+    equals(card.presupuesto.categorias, [category]);
+    assert(text.texto.includes("Revísalo y confirma"));
+    if (category === "Delivery") assert(text.texto.startsWith(
+      "Rappi está en Delivery, así que el límite será para toda esa categoría.",
+    ));
+  }
+  equals(agent.requests.length, 0);
+  const legacy = await agent.post("Quisiera no gastar más de 300 en rappi", {
+    catalogos: {
+      ...catalogos,
+      categorias: [{ id: "00000000-0000-0000-0000-000000000106", nombre: "Delivery y agregadores" }],
+      comercios: [{ id: "00000000-0000-0000-0001-000000000015", nombre: "Rappi" }],
+    },
+  });
+  equals(legacy.body.bloques[1].presupuesto.categorias, ["Delivery y agregadores"]);
+});
+
+Deno.test("spoken budget paraphrases can reach the model with a concrete proposal contract", async () => {
+  const agent = mock([say(proposal("presupuesto", {
+    presupuesto: { nombre: "Comida", categorias: ["Comida"], limite: 100, confianza: 0.9 },
+  }))]);
+  const { body } = await agent.post("Quisiera no gastar más de 100 en almuerzos");
+  const prompt = promptText(agent.requests[0]);
+  assert(prompt.includes("Puedes preparar propuestas para presupuestos, metas y suscripciones"));
+  assert(prompt.includes("Esquemas de creación"));
+  equals(body.bloques[1].accion, "presupuesto");
+  equals(body.bloques[1].presupuesto.periodo, "mensual");
+});
+
+Deno.test("an ambiguous merchant budget asks for the category without making up its scope", async () => {
+  const agent = mock([]);
+  const { body } = await agent.post("Ponme un límite de 100 para Starbucks");
+  equals(body.bloques, [txt("¿En qué categoría quieres poner el límite para Starbucks?")]);
+  equals(agent.requests.length, 0);
+});
+
+Deno.test("a Yape balance question leads with the balance of the affiliated account", async () => {
+  const agent = mock([]);
+  const question = "¿Cuál es mi saldo en Yape?";
+  const catalogos = {
+    ...base.catalogos,
+    cuentas: [...base.catalogos.cuentas.filter(({ id }) => id !== "yape"),
+      { id: "yape", nombre: "Mi billetera", tipo: "billetera", alias_canal: "Yape" }],
+  };
+  const initial = (await agent.post(question, { catalogos })).body;
+  equals(initial.llamadas[0].argumentos, { cuenta_id: "yape" });
+  const { body } = await agent.post(question, { catalogos, ...round(initial, result(initial, {
+    cuentas: [{ id: "bcp", nombre: "BCP", moneda: "PEN", saldo: 1980.43, afiliadas: ["Yape"] }],
+    tarjetas: [],
+    patrimonio: [],
+  })) });
+  equals(body.bloques[0], txt("Tu Yape está afiliado a BCP, que tiene S/ 1,980.43 💜"));
+  equals(body.bloques[1].tipo, "saldos");
+  equals(agent.requests.length, 0);
 });
 
 Deno.test("a compound merchant ranking and savings question returns both phone cards", async () => {
@@ -825,7 +905,7 @@ Deno.test("mark this month's Internet payment resolves a unique pending occurren
     ),
   );
   equals(ambiguous.bloques.length, 1);
-  assert(ambiguous.bloques[0].texto.includes("fecha de vencimiento"));
+  assert(ambiguous.bloques[0].texto.includes("cuándo vence"));
 });
 
 Deno.test("off-topic requests receive the fixed refusal and a single monthly charge", async () => {
@@ -1233,7 +1313,7 @@ Deno.test("does not relay a claimed write when no valid proposal was returned", 
   ]);
   const first = await agent.post("Gasté 12 soles en comida con Cuenta BCP");
   equals(first.body.bloques, [
-    txt("No pude completar la consulta. ¿Puedes darme más detalles?"),
+    txt("¿Me cuentas un poquito más para poder ayudarte?"),
   ]);
   const second = await agent.post("Gasté 12 soles en comida");
   equals(second.body.bloques, [txt("¿En qué cuenta fue?")]);
@@ -1614,7 +1694,7 @@ const creationCases = [
     cuenta: null,
     ...common,
   }],
-  ["presupuesto", "Crea un presupuesto de 600 en Comida", {
+  ["presupuesto", "Crea un presupuesto para Comida de 600", {
     nombre: "Comida",
     categorias: ["Comida", "Falsa"],
     limite: 600,
@@ -1622,7 +1702,7 @@ const creationCases = [
     fecha_inicio: null,
     ...common,
   }],
-  ["presupuesto", "presupuesto de 200 para comida mensual", {
+  ["presupuesto", "presupuesto de 200 para comida mensual llamado Comida", {
     nombre: "Comida",
     categorias: ["Comida"],
     limite: 200,
@@ -1679,10 +1759,8 @@ for (const [kind, utterance, draft] of creationCases) {
       ]);
       const { body } = await model.post(utterance);
       assert(promptText(model.requests[0]).includes("Esquemas de creación"));
-      equals(
-        body.bloques[0],
-        txt("Revisa la propuesta en Kipu antes de continuar."),
-      );
+      equals(body.bloques[0].tipo, "texto");
+      assert(body.bloques[0].texto.includes("confirm"));
       const card = body.bloques[1];
       equals(card.accion, kind);
       equals(card.motivo, null);
@@ -2050,7 +2128,7 @@ Deno.test("batch sends each attachment separately and numbers distinct, repeated
   );
   assert(
     !body.bloques.some((block: Part) =>
-      block.texto === "Revisa la propuesta en Kipu antes de continuar."
+      String(block.texto).includes("antes de confirmar")
     ),
   );
 });

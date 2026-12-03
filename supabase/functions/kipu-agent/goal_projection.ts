@@ -14,7 +14,7 @@ const numericDate =
 const installment =
   /(?:^|\s)(?:(s\/\.?|pen|usd|us\$|\$)\s*)?([+-]?\d+(?:[.,]\d+)*)(?:\s*(soles?|dolares?|pen|usd))?\s+(?:al mes|por mes|cada mes|mensuales?\b|mensualmente\b)/;
 
-function minorAmount(raw: string): number | undefined {
+export function minorAmount(raw: string): number | undefined {
   // Accept decimal comma or point and consistent thousands grouping.
   const normalized = /^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(raw)
     ? raw.replaceAll(",", "")

@@ -1,6 +1,7 @@
 package com.kipu.app.feature.assistant.data
 
 import com.kipu.app.feature.categories.domain.CategoryRules
+import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.data.TextMovementStore
 import com.kipu.app.feature.movements.data.toActionAiAccount
 import javax.inject.Inject
@@ -9,16 +10,22 @@ class AssistantCatalogs @Inject constructor(private val store: TextMovementStore
     internal suspend fun load(owner: String, currency: String, latest: String): AgentCatalogs {
         val context = store.loadContext(owner)
         val accounts = context.accounts.mapNotNull { account ->
-            entry(account.id, account.name, account.toActionAiAccount().tipo)
+            val type = account.toActionAiAccount().tipo
+            val channel = account.aliases.firstOrNull()?.takeIf { type == "billetera" && validAgentText(it, 120) }
+            entry(account.id, account.name, type)?.copy(alias_canal = channel)
         }
         val categories = context.categories.mapNotNull { entry(it.id, it.name) }
         val phrase = " ${CategoryRules.normalizeText(latest)} "
-        val merchants = context.merchantCatalog.filter { it.isActive }
-            .sortedByDescending {
-                val name = CategoryRules.normalizeText(it.name)
-                name.length > 2 && " $name " in phrase
+        val merchants = context.merchantCatalog.filter { it.isActive }.map { merchant ->
+            val name = CategoryRules.normalizeText(merchant.name)
+            merchant to (name.length > 2 && " $name " in phrase)
+        }.sortedByDescending { (_, mentioned) -> mentioned }
+            .mapNotNull { (merchant, mentioned) ->
+                val resolved = if (mentioned) context.resolveMerchant("en ${merchant.name}", MovementType.EXPENSE)
+                    ?.takeIf { it.id == merchant.id.value } else null
+                val category = if (resolved != null) resolved.categoryId else merchant.defaultCategoryId?.value
+                entry(merchant.id.value, merchant.name)?.copy(categoria_id = category?.takeIf(::validAgentId))
             }
-            .mapNotNull { entry(it.id.value, it.name) }
         return AgentCatalogs(
             accounts.distinctBy { it.id }.take(100),
             categories.distinctBy { it.id }.take(100),

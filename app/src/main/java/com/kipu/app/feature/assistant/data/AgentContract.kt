@@ -50,7 +50,13 @@ internal data class AgentCatalogs(
 )
 
 @Serializable
-internal data class AgentCatalogEntry(val id: String, val nombre: String, val tipo: String? = null)
+internal data class AgentCatalogEntry(
+    val id: String,
+    val nombre: String,
+    val tipo: String? = null,
+    val categoria_id: String? = null,
+    val alias_canal: String? = null,
+)
 
 @Serializable
 internal data class AgentRound(val turn_token: String, val resultados: List<AgentToolResult>)

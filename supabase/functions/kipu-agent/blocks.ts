@@ -24,6 +24,7 @@ import {
   text,
   type ToolResult,
 } from "./contract.ts";
+import { budgetIntent, budgetMerchantScope, budgetRequest } from "./budget.ts";
 import { type Article } from "./help.ts";
 import {
   insightBlocks,
@@ -82,7 +83,7 @@ const proposalLabels: Record<
 type Block = Record<string, unknown> & { tipo: string };
 const segmenter = new Intl.Segmenter("es-PE", { granularity: "sentence" });
 export const proposalReviewText =
-  "Revisa la propuesta en Kipu antes de continuar.";
+  "Ya te dejé la propuesta lista. Dale una mirada y confirma si todo está bien.";
 
 function plainText(value: unknown) {
   return typeof value === "string"
@@ -189,7 +190,9 @@ function actionProposal(block: Block, input: Input, results: ToolResult[]) {
       );
       return { ...defaults, ...value };
     };
-    const draft = block[accion];
+    const draft = accion === "presupuesto" && record(block[accion])
+      ? { ...block[accion], periodo: block[accion].periodo ?? "mensual" }
+      : block[accion];
     const projected = accion === "movimientos"
       ? Array.isArray(draft)
         ? draft.map((row) =>
@@ -365,6 +368,68 @@ function amounts(rows: Record<string, unknown>[], field: string) {
   });
 }
 
+function proposalText(proposal: Block, input: Input) {
+  const question = input.conversacion.at(-1)!.texto;
+  switch (proposal.accion) {
+    case "presupuesto": {
+      if (!record(proposal.presupuesto)) break;
+      const budget = proposal.presupuesto;
+      const category = Array.isArray(budget.categorias)
+        ? currencyList.format(budget.categorias)
+        : "";
+      const request = budgetRequest(input);
+      const merchant = request ? (request.category === category ? request.merchant : undefined)
+        : budgetMerchantScope(input, category);
+      const scope = merchant
+        ? `${merchant} está en ${category}, así que el límite será para toda esa categoría. `
+        : budgetChipCategory(input)
+        ? "El límite cubre toda la categoría, en cualquier comercio. "
+        : "";
+      const amount = amounts([{ ...budget, moneda: request?.currency ?? input.catalogos.moneda }], "limite")[0];
+      const cadence: Record<string, string> = {
+        diario: "al día", semanal: "a la semana", quincenal: "cada quincena", mensual: "al mes",
+      };
+      const period = cadence[String(budget.periodo)] ?? "";
+      return amount
+        ? `${scope}Listo, te armé un límite de ${amount}${period ? " " + period : ""}${category ? " para " + category : ""}. Revísalo y confirma 👇`
+        : `${scope}Te dejé el presupuesto listo para que le pongas un monto.`;
+    }
+    case "meta": {
+      if (!record(proposal.meta)) break;
+      const goal = proposal.meta;
+      const amount = amounts([{ ...goal, moneda: input.catalogos.moneda }], "monto_objetivo")[0];
+      const deadline = typeof goal.fecha_limite === "string"
+        ? ` para el ${new Intl.DateTimeFormat("es-PE", { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(goal.fecha_limite))}`
+        : "";
+      return amount
+        ? `¡Buen plan! Te dejé lista tu meta de ${amount}${deadline}. Dale una mirada y confirma 👇`
+        : "¡Buen plan! Completa lo que falta en tu meta y revísala antes de confirmar.";
+    }
+    case "movimientos": {
+      if (!Array.isArray(proposal.movimientos)) break;
+      if (proposal.movimientos.length > 1) {
+        return "Te dejé tus movimientos listos. Revísalos y confirma si todo cuadra 👇";
+      }
+      const [movement] = proposal.movimientos;
+      if (!record(movement)) break;
+      const amount = amounts([{ ...movement, moneda: movement.moneda ?? input.catalogos.moneda }], "monto")[0];
+      const merchant = movement.comercio_dicho ?? movement.comercio;
+      const kind = movement.tipo === "ingreso" ? "ingreso" : "gasto";
+      if (amount) return `Te dejé listo tu ${kind} de ${amount}${merchant ? " en " + merchant : ""}. Dale una mirada antes de confirmar 👇`;
+      break;
+    }
+    case "suscripcion":
+      return "Te dejé listo el borrador de tu suscripción. Dale una mirada y confirma si todo cuadra.";
+    case "transferencia":
+      return "Te dejé lista la transferencia para que revises las cuentas y el monto antes de confirmar.";
+    case "deuda":
+      return "Te dejé lista la propuesta de deuda. Dale una mirada y confirma si todo cuadra.";
+    case "compra_en_cuotas":
+      return "Te dejé lista la compra en cuotas. Revisa los datos y confirma si todo cuadra.";
+  }
+  return proposalReviewText;
+}
+
 function summary(result: ToolResult, availableMoney: boolean, input: Input) {
   if (result.herramienta === "productos" && !result.datos.error) {
     return withRows(result, "productos").length
@@ -489,11 +554,23 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
         row.id === filter.cuenta_id
       );
       if (account) {
-        return `El saldo de ${account.nombre} es de ${
-          amounts([account], "saldo")[0]
-        }.`;
+        return `Tienes ${amounts([account], "saldo")[0]} en ${account.nombre}.`;
       }
-      return "No pude obtener el saldo de la cuenta o tarjeta solicitada.";
+      const requested = input.catalogos.cuentas.find(({ id }) => id === filter.cuenta_id);
+      const channel = requested?.alias_canal ?? requested?.nombre;
+      if (requested?.tipo === "billetera" && channel) {
+        const parents = withRows(result, "cuentas").filter((row) =>
+          Array.isArray(row.afiliadas) && row.afiliadas.some((name) =>
+            typeof name === "string" && labelWords(name) === labelWords(channel)
+          )
+        );
+        if (parents.length === 1) {
+          const [parent] = parents;
+          const emoji = labelWords(channel) === "yape" ? " 💜" : ".";
+          return `Tu ${channel} está afiliado a ${parent.nombre}, que tiene ${amounts([parent], "saldo")[0]}${emoji}`;
+        }
+      }
+      return "No encontré el saldo de esa cuenta o tarjeta. ¿Puedes confirmar el nombre?";
     }
     if (filter?.solo_tarjetas) {
       const cards = withRows(result, "tarjetas");
@@ -505,6 +582,8 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
         }.`
         : "No encontré tarjetas activas.";
     }
+    const totals = amounts(withRows(result, "disponible"), "monto");
+    if (totals.length) return `Tienes ${currencyList.format(totals)} disponibles. Aquí van tus saldos 👇`;
   }
   if (result.herramienta === "presupuestos") {
     const name = namedBudgetQuestion(input.conversacion.at(-1)!.texto);
@@ -557,7 +636,7 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
       : values[0];
     return `${prefix} ${figure}.`;
   }
-  return "La consulta no devolvió cifras para mostrar.";
+  return "Por ahora no tengo montos para mostrarte.";
 }
 
 export function responseBlocks(
@@ -653,7 +732,7 @@ export function responseBlocks(
   if (namedGoalRemaining(question)) {
     const result = results.find(({ herramienta }) => herramienta === "metas");
     if (!result || result.datos.error) {
-      return [{ tipo: "texto", texto: "No pude consultar tus metas. Inténtalo de nuevo en un momento." }];
+      return [{ tipo: "texto", texto: "Me costó cargar tus metas. ¿Probamos de nuevo en un ratito?" }];
     }
     const rows = withRows(result, "metas");
     const [goal] = rows;
@@ -709,8 +788,8 @@ export function responseBlocks(
     return [{
       tipo: "texto",
       texto: matches.length > 1
-        ? "Encontré varios pagos esperados con ese nombre. ¿Cuál es el nombre completo o la fecha de vencimiento?"
-        : "No encontré un pago esperado pendiente con ese nombre y periodo. ¿Cuál es el nombre de la recurrencia?",
+        ? "Encontré varios pagos con ese nombre. ¿Me dices el nombre completo o cuándo vence?"
+        : "No encontré ese pago pendiente en esas fechas. ¿Con qué nombre lo registraste?",
     }];
   }
   const grounded = grounding(input, results);
@@ -827,25 +906,23 @@ export function responseBlocks(
     const candidate = candidates.find(({ tipo }) =>
       tipo === "propuesta_accion"
     );
-    const fields: Record<string, string> = {
-      movimientos:
-        "el monto, la cuenta, la categoría y la fecha del movimiento",
-      transferencia: "el monto, la cuenta de origen y la de destino",
-      deuda: "quién debe a quién y por qué monto",
-      presupuesto: "el nombre, el límite y la categoría del presupuesto",
-      suscripcion: "el nombre, el monto y la frecuencia de la recurrencia",
-      compra_en_cuotas: "el monto, la tarjeta y el número de cuotas",
+    const questions: Record<string, string> = {
+      movimientos: "¿Cuánto fue y qué compraste o recibiste?",
+      transferencia: "¿Cuánto quieres registrar y entre qué cuentas?",
+      meta: "¿Para qué quieres ahorrar y cuánto te gustaría juntar?",
+      deuda: "¿Quién le debe a quién y cuánto es?",
+      presupuesto: budgetRequest(input)
+        ? "¿En qué categoría quieres que ponga ese límite?"
+        : "¿Cuánto quieres gastar como máximo y en qué categoría?",
+      suscripcion: "¿Qué servicio pagas, cuánto cuesta y cada cuánto te cobran?",
+      compra_en_cuotas: "¿Cuánto costó la compra, con qué tarjeta y en cuántas cuotas?",
     };
-    const missing = fields[String(candidate?.accion)] ??
-      "el nombre y los datos de la operación";
-    const scope = candidate?.accion === "presupuesto" && budgetChipCategory(input)
-      ? " Este presupuesto cubre todos los gastos de la categoría, en cualquier comercio."
-      : "";
+    const prepared = output.find(({ tipo }) => tipo === "propuesta_accion");
     return [
       {
         tipo: "texto",
-        texto: hasProposal ? proposalReviewText + scope : clarification ??
-          `No pude preparar la propuesta. ¿Puedes indicar ${missing}?`,
+        texto: prepared ? proposalText(prepared, input) : clarification ??
+          questions[String(candidate?.accion)] ?? "¿Qué quieres registrar? Cuéntame un poquito más.",
       },
       ...output.filter(({ tipo }) => tipo !== "texto"),
     ];
@@ -912,8 +989,10 @@ export function responseBlocks(
     output.unshift({
       tipo: "texto",
       texto: output.length
-        ? "Puedes revisar el detalle a continuación."
-        : "No pude completar la consulta. ¿Puedes darme más detalles?",
+        ? "Aquí tienes el detalle 👇"
+        : budgetIntent(labelWords(input.conversacion.at(-1)!.texto))
+        ? "¿Cuánto quieres gastar como máximo y en qué categoría?"
+        : "¿Me cuentas un poquito más para poder ayudarte?",
     });
   }
   return output;

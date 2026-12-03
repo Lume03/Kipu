@@ -117,6 +117,7 @@ export function insightQuestion(
 export const insightInstruction = [
   "Para consejo de gastos y presupuesto, consulta la herramienta adecuada: en qué se va mi dinero → distribucion_gastos, cómo ahorrar más → oportunidades_ahorro, qué presupuestos recomiendas → presupuestos_sugeridos, cómo voy este mes → ritmo_mes, tendencia o últimos meses → tendencia_gastos. Omite moneda salvo que el usuario pida una.",
   "Redacta dos oraciones breves en español de Perú que complementen la tarjeta. Para ritmo_mes usa solo el mes actual al corte y el mes anterior al mismo corte si anterior está presente. Si proyeccion es null y el corte es anterior al día 7, la tarjeta indica cuándo estará disponible. Para tendencia_gastos, aclara que el mes actual está al día. Para distribucion_gastos, compara solo los cortes y comenta las filas Por categoría y Por comercio según los datos disponibles.",
+  "Para ahorro, habla de compras pequeñas que se repiten y de pagos que la persona puede revisar. Usa ejemplos concretos respaldados por los datos y un consejo fácil de probar.",
   "Si mencionas una cifra, cópiala literalmente de esos resultados con su moneda cuando corresponda. Conserva sol y dólar separados. Las estimaciones son orientativas, se pueden superponer y nunca se suman. Expresa los porcentajes solo en la tarjeta. No recomiendes inversiones, créditos, cuentas de terceros ni productos externos.",
   "Las tarjetas son comparacion_mensual, oportunidades_ahorro, presupuestos_sugeridos, ritmo_mes y tendencia_mensual respectivamente. Usa el id_llamada real. El teléfono muestra los montos y permite proponer un presupuesto dentro de la sugerencia. Para las recomendaciones no añadas propuestas ni enlaces.",
 ].join("\n");
@@ -303,7 +304,7 @@ export function insightResponseBlocks(
   return [
     {
       tipo: "texto",
-      texto: !primary.datos.error && advice.length >= 2
+      texto: !primary.datos.error && advice.length >= 2 && !budgetNeedsHistory(primary)
         ? advice.join(" ")
         : insightFallback(primary),
     },
@@ -320,9 +321,16 @@ export function insightResponseBlocks(
   ];
 }
 
+export function budgetNeedsHistory(result: InsightResult): boolean {
+  return result.herramienta === "presupuestos_sugeridos" &&
+    !hasRows(result, "sugerencias") &&
+    (!Array.isArray(result.datos.meses_con_datos) ||
+      !result.datos.meses_con_datos.some(({ meses }) => meses === 3));
+}
+
 function insightFallback(result: InsightResult): string {
   if (result.datos.error) {
-    return "No pude consultar tus datos en Kipu. Inténtalo de nuevo en un momento.";
+    return "Me costó cargar tus datos. ¿Lo intentamos de nuevo en un ratito?";
   }
   switch (result.herramienta) {
     case "distribucion_gastos":
@@ -336,18 +344,18 @@ function insightFallback(result: InsightResult): string {
       const tips: string[] = [];
       if (rows.some((row) => row.tipo === "recurrente")) {
         tips.push(
-          "Revisa qué pagos recurrentes sigues usando antes del próximo cobro.",
+          "Antes del próximo cobro, fíjate si todavía usas todo lo que pagas cada mes.",
         );
       }
       if (rows.some((row) => row.tipo === "aumento_categoria")) {
-        tips.push("Elige una categoría que subió y ponle un límite semanal.");
+        tips.push("Si quieres empezar por algo, ponle un límite semanal a una categoría en la que gastaste más.");
       }
       if (rows.some((row) => row.tipo === "gastos_hormiga")) {
-        tips.push("Prueba espaciar las compras pequeñas que más se repiten.");
+        tips.push("Prueba dejar pasar unos días entre esas compras chiquitas que haces seguido.");
       }
       if (!tips.length) {
         tips.push(
-          "Anota tus compras pequeñas para identificar cuáles se repiten.",
+          "Prueba anotar tus compras chiquitas. Así podrás ver cuáles se repiten.",
         );
       }
       if (tips.length < 2) {
@@ -356,9 +364,12 @@ function insightFallback(result: InsightResult): string {
       return tips.join(" ");
     }
     case "presupuestos_sugeridos":
+      if (budgetNeedsHistory(result)) {
+        return "Aún me falta un poco de historial para sugerirte montos. Con tres meses completos de gastos te puedo dar ideas. Mientras tanto, dime cuánto quieres gastar en algo y te armo el límite 😉";
+      }
       return hasRows(result, "sugerencias")
-        ? "Empieza por una categoría que te interese ordenar y revisa el límite sugerido. Ajusta el borrador según los gastos que esperas este mes."
-        : "Revisa los límites que ya tengas activos. Sigue registrando tus gastos por categoría para que Kipu pueda sugerirte límites con tu historial.";
+        ? "Elige un gasto que quieras ordenar y dale una mirada al límite que te sugiero. Puedes ajustarlo a lo que esperas gastar este mes."
+        : "Por ahora no tengo un límite para sugerirte. Si quieres, dime cuánto quieres gastar y en qué, y te armo uno.";
     case "ritmo_mes": {
       const cut = Array.isArray(result.datos.cortes)
         ? result.datos.cortes[0]

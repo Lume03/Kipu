@@ -19,6 +19,7 @@ import {
   reserveAiQuota,
 } from "../_shared/movement-ai.ts";
 import { proposalReviewText, responseBlocks } from "./blocks.ts";
+import { budgetIntent, budgetRequest } from "./budget.ts";
 import {
   availableMoneyQuestion,
   balanceInventory,
@@ -63,6 +64,7 @@ const actionProperties = Object.fromEntries(
 );
 const baseInstruction = [
   "Eres Camayoc AI, asistente de finanzas personales de Kipu. Responde en español de Perú y usa soles (PEN) por defecto.",
+  "Habla de tú, con frases cortas, cálidas y naturales. Usa palabras cotidianas y de vez en cuando un emoji que venga al caso.",
   "Solo ayuda con el dinero del usuario y el uso de la app. Rechaza código, tareas escolares, charla general, recomendaciones de valores específicos y temas ajenos.",
   'Para solicitudes fuera de alcance responde solamente {"fuera_de_alcance":true}. Nunca solicites herramientas para ellas.',
   "La última pregunta en conversacion es la petición del usuario. Usa el historial solo como contexto.",
@@ -75,6 +77,7 @@ const baseInstruction = [
   "Para «¿Cuánto dinero tengo disponible?» o «¿Cuánta plata me queda?», llama a saldos. Usa los totales literales de saldos.datos.disponible (lista de {moneda,monto}) con un monto por moneda y omite el filtro moneda salvo que se pida una. Si falta la lista, indica que el total no está disponible. El patrimonio, crédito y los saldos individuales representan cifras distintas.",
   "En seguimientos elípticos como «¿Y el mes pasado?» o «¿Y por categoría?», identifica el último tipo de consulta a partir de las preguntas anteriores y la respuesta y bloques del asistente. Repite la misma herramienta y conserva los filtros, la agrupación y el periodo previos salvo lo que el usuario cambie. Para una consulta inicial de gastos agrupados, ambos ejemplos mantienen resumen_gastos. Si hay varias consultas posibles y no queda claro cuál retomar, pregunta.",
   "No ejecutes cambios ni digas que una acción se completó. Si identificas una acción, emite un bloque propuesta_accion. El texto solo no muestra una propuesta. La app solicita confirmación.",
+  "Puedes preparar propuestas para presupuestos, metas y suscripciones. Si faltan datos, pregunta por el dato concreto. Cuando tengas los datos, ofrece la propuesta para revisar y confirmar en Kipu.",
   'Devuelve JSON con un arreglo "bloques". Un bloque puede ser {"tipo":"texto","texto":"..."}, una tarjeta o una propuesta. El texto suma máximo tres oraciones, sin listas ni Markdown.',
   "Usa cifras solo si aparecen literalmente en datos de herramientas o en la última pregunta. Escríbelas con dígitos. No calcules, redondees, estimes, conviertas ni inventes montos.",
   "Una tarjeta de datos lleva tipo resumen_gastos, saldos, lista_movimientos, proximos_pagos, suscripciones, metas, presupuestos, deudas o flujo; usa id_llamada del resultado correspondiente y, si sirve, titulo y enlace (ruta). El servidor genera el resumen numérico desde la tarjeta.",
@@ -99,6 +102,7 @@ const proposalInstruction = [
   "Cuando te pidan una operación sobre una entidad existente, consulta la herramienta en este turno. Si el nombre identifica una sola fila y tienes los argumentos obligatorios, emite la propuesta en este mismo turno. Pregunta solo si faltan datos o hay varias coincidencias.",
   "«Aporta 10 soles a mi meta QA Viaje con Cuenta BCP» → metas, luego aportar_meta con el id de QA Viaje y el id de Cuenta BCP. «Cierra mi presupuesto QA Comida» → presupuestos, luego cerrar_presupuesto con el id de QA Comida.",
   "Para un presupuesto para comida, usa el nombre exacto de la categoría de gasto (por ejemplo Alimentación). En una suscripción conserva el nombre completo dictado en comercio_dicho, incluidos sus prefijos, y completa cuenta con el nombre exacto de la cuenta mencionada.",
+  "Interpreta como presupuesto los límites de gasto futuros: «no quiero/no debo/quisiera no gastar más de X en Y», «ponme un límite de X para Y», «quiero gastar máximo X en Y», «presupuesto de X para Y» y «limita mis gastos de Y a X». Usa periodo mensual si no indican otro. Para taxi busca Taxi y movilidad por aplicativo. Para un comercio usa la categoría que indica su categoria_id y aclara que el límite cubre toda esa categoría. Si no puedes identificar la categoría del comercio, pregunta cuál quiere limitar.",
   "Conserva el nombre que sigue a llamado o llamada en un presupuesto, separado de su categoría. En una compra en cuotas, copia literalmente la descripción que sigue a nota. «Le presté 150 soles a Ana» es una deuda me_deben. Resuelve «el lunes pasado» como el lunes estrictamente anterior a fecha_local. Omite muletillas iniciales de dictado y, si falta un dato, pide el campo concreto con una pregunta breve.",
   "Esquemas de creación: " + JSON.stringify(actionProperties),
   "Aplica las siguientes reglas únicamente para decidir el contenido del borrador de creación. Para el formato final manda la estructura de bloques anterior. En sus reglas fecha_hoy significa fecha_local y cuentas_detalle significa catalogos.cuentas. " +
@@ -111,13 +115,15 @@ const explicitAction =
   /\b(?:crea(?:r|me)?|registra(?:r|me)?|anota(?:r|me)?|apunta(?:r|me)?|agrega(?:r|me)?|anad(?:e|eme|ir)|guarda(?:r|me)?|edita(?:r|me)?|modifica(?:r|me)?|actualiza(?:r|me)?|cambia(?:r|me)?|recategoriza(?:r|me)?|anula(?:r|me)?|elimina(?:r|me)?|borra(?:r|me)?|archiva(?:r|me)?|cierr[ae]|cerrar|resuelve|resolver|marca(?:r|me)?|paga(?:r|me)?|aporta(?:r|me)?|transfiere|transferir|ahorra(?:r|me)?)\b/;
 const dictation =
   /^(?:(?:e+h|um+|este) )*(?:(?:hoy|ayer|anoche|el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo) (?:pasad[oa]|\d{1,2} de [a-z]+)) )?(?:gaste|compre|pague|pagare|cobre|recibi|me (?:ingresaron|pagaron|depositaron|cobraron|deben)|(?:le )?preste|le debo|transferi|pase|abone|aporte|(?:(?:debo |(?:gasto|ingreso) (?:de )?))?(?:s |pen |usd )?\d+)\b/;
-const budgetDictation = /^(?:un )?presupuesto de (?:s |pen |usd )?\d+\b/;
 
 function needsProposalInstructions(input: Input, words: string) {
   const previous = input.conversacion.findLast(({ rol }) =>
     rol === "asistente"
   );
-  if (previous?.texto.startsWith(proposalReviewText)) return true;
+  if (previous?.texto.startsWith(proposalReviewText) ||
+    previous?.texto.startsWith("¿En qué categoría quieres poner el límite para ") ||
+    previous?.texto.startsWith("Revisa la propuesta en Kipu antes de continuar.") ||
+    previous?.bloques_resumen?.some((summary) => /^(?:Registrar|Revisar|Crear|Anular|Cambiar|Aportar|Pagar|Marcar|Archivar|Eliminar|Cerrar)\b/.test(summary))) return true;
 
   const dictationWords = words.replace(
     /^[a-z]+(?= \d)/,
@@ -129,7 +135,7 @@ function needsProposalInstructions(input: Input, words: string) {
   return explicitAction.test(words) || dictation.test(dictationWords) ||
     (currency !== undefined &&
       moneyWords.includes(normalizeDictationWord(currency, moneyWords))) ||
-    budgetDictation.test(words);
+    budgetIntent(words);
 }
 
 function existingActionTool(question: string): ToolName | undefined {
@@ -289,8 +295,10 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const projection = !hasReceipt ? goalProjectionRoute(question, input.fecha_local) : null;
     const goalName = namedGoalRemaining(question);
     const budgetCategory = !hasReceipt ? budgetChipCategory(input) : undefined;
+    const budgetAsk = !hasReceipt && budgetIntent(words);
+    const budget = budgetAsk ? budgetRequest(input) : undefined;
     const inventory = balanceInventory(question);
-    const help = subscriptions || product || projection || goalName || budgetCategory || insight || ranking || inventory
+    const help = subscriptions || product || projection || goalName || budgetAsk || budgetCategory || insight || ranking || inventory
       ? null
       : appHelpArticles(deps.articles, question);
     const allowProposals = help === null && !product && !projection && !insight &&
@@ -306,7 +314,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const installments =
       /^(?:como (?:van|estan) mis cuotas|que cuotas tengo pendientes|(?:muestrame|ver) mis cuotas(?: pendientes)?)$/
         .test(words);
-    const direct = subscriptions ? { name: "suscripciones", args: {} } : !hasReceipt && help === null &&
+    const direct = subscriptions ? { name: "suscripciones", args: {} } : !hasReceipt && !budgetAsk && help === null &&
       (product ?? projection ??
         (goalName ? { name: "metas", args: { texto: goalName, solo_faltante: true } } : null) ??
         insight ?? ranking ??
@@ -377,14 +385,20 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     );
     if (initialQuota instanceof Response) return initialQuota;
     let quota = initialQuota;
-    if (budgetCategory && !ronda) {
+    if (budget?.merchant && !budget.draft && !ronda) {
+      return json({ tipo: "respuesta", bloques: [{
+        tipo: "texto",
+        texto: `¿En qué categoría quieres poner el límite para ${budget.merchant}?`,
+      }], cuota: quota });
+    }
+    if ((budget?.draft || budgetCategory) && !ronda) {
       const blocks = responseBlocks({
         bloques: [{
           tipo: "propuesta_accion",
           accion: "presupuesto",
-          presupuesto: {
-            nombre: [...budgetCategory.nombre].slice(0, 60).join(""),
-            categorias: [budgetCategory.nombre],
+          presupuesto: budget?.draft ?? {
+            nombre: [...budgetCategory!.nombre].slice(0, 60).join(""),
+            categorias: [budgetCategory!.nombre],
             limite: null,
             periodo: "mensual",
             fecha_inicio: null,
