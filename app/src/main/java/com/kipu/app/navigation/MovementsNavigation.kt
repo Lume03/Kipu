@@ -108,16 +108,30 @@ fun NavController.navigateToMovementHistory(
     toExclusive: Long? = null,
     currency: String? = null,
 ) {
+    navigate(movementHistoryRoute(accountId, categoryId, query, paymentChannel, fromInclusive, toExclusive, currency))
+}
+
+internal fun movementHistoryRoute(
+    accountId: String? = null,
+    categoryId: String? = null,
+    query: String? = null,
+    paymentChannel: String? = null,
+    fromInclusive: Long? = null,
+    toExclusive: Long? = null,
+    currency: String? = null,
+): String {
     val params = mutableListOf<String>()
     if (!accountId.isNullOrBlank()) params.add("accountId=${Uri.encode(accountId)}")
     if (!categoryId.isNullOrBlank()) params.add("categoryId=${Uri.encode(categoryId)}")
     if (!query.isNullOrBlank()) params.add("query=${Uri.encode(query)}")
-    if (!paymentChannel.isNullOrBlank()) params.add("paymentChannel=${Uri.encode(paymentChannel)}")
+    if (!paymentChannel.isNullOrBlank()) {
+        val channel = paymentChannel.takeIf { it == "YAPE" || it == "PLIN" } ?: Uri.encode(paymentChannel)
+        params.add("paymentChannel=$channel")
+    }
     fromInclusive?.let { params.add("fromInclusive=$it") }
     toExclusive?.let { params.add("toExclusive=$it") }
     if (!currency.isNullOrBlank()) params.add("currency=${Uri.encode(currency)}")
-    val route = if (params.isEmpty()) MOVEMENTS_HISTORY_ROUTE else "$MOVEMENTS_HISTORY_ROUTE?${params.joinToString("&")}"
-    navigate(route)
+    return if (params.isEmpty()) MOVEMENTS_HISTORY_ROUTE else "$MOVEMENTS_HISTORY_ROUTE?${params.joinToString("&")}"
 }
 
 fun NavController.navigateToMovementEditor(transactionId: String, merchantName: String? = null) {

@@ -320,6 +320,53 @@ class AssistantToolExecutorTest {
         }
     }
 
+    @Test fun movementSearchFiltersChannelAndCreditAndCountsBeforeLimiting() = runTest {
+        val date = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val purchase = Transaction("purchase", "owner", MovementType.EXPENSE, 6350, "PEN",
+            sourceAccountId = "bcp", categoryId = "food", occurredAt = date, paymentChannel = "YAPE")
+        val transfer = Transaction("transfer", "owner", MovementType.TRANSFER, 2000, "PEN",
+            sourceAccountId = "bcp", destinationAccountId = "lemon", occurredAt = date + 1, paymentChannel = "YAPE")
+        val income = Transaction("income", "owner", MovementType.INCOME, 15600, "USD",
+            sourceAccountId = "bcp", occurredAt = date + 2, paymentChannel = "YAPE")
+        val credit = purchase.copy(id = "credit", sourceAccountId = null, cardId = "visa",
+            operationKind = "CARD_PURCHASE", installmentCount = 1, paymentChannel = null)
+        val movements = mockk<MovementRepository>()
+        every { movements.observeTransactions("owner") } returns flowOf(listOf(
+            TransactionItem(transfer, sourceAccountAlias = "BCP", destinationAccountAlias = "Lemon Cash"),
+            TransactionItem(income, sourceAccountAlias = "BCP", categoryName = "Otros ingresos"),
+            TransactionItem(purchase.copy(id = "plin", paymentChannel = "PLIN"), sourceAccountAlias = "BCP"),
+            TransactionItem(purchase.copy(id = "last-month", occurredAt = date - 1L)),
+            TransactionItem(credit, merchantName = "Tambo", merchantLogoKey = "tambo", cardAlias = "Visa Clásica Qore"),
+        ) + (1..20).map {
+            TransactionItem(purchase.copy(id = "yape-$it"), sourceAccountAlias = "BCP", categoryName = "Comida", categoryIcon = "restaurant")
+        })
+        val executor = AssistantToolExecutor(mockk(), movements, mockk(), mockk(), mockk(), mockk(), mockk(),
+            mockk(), mockk(), mockk(), mockk(), mockk())
+        val args = ToolArguments(periodo = AgentPeriod(today.toString(), today.toString()), tipo = "todos", limite = 20)
+        suspend fun search(filters: ToolArguments) =
+            executor.execute("owner", AgentCall("call", "buscar_movimientos", filters), today, zone).data as AssistantToolData.Movements
+
+        val yape = search(args.copy(canal_pago = "yape"))
+        assertEquals(22, yape.total_movimientos)
+        assertEquals(20, yape.movimientos.size)
+        assertEquals(mapOf("ingreso" to (1 to 15600L), "transferencia" to (1 to 2000L), "gasto" to (20 to 127000L)),
+            yape.totales_por_tipo.associate { it.tipo to (it.cantidad to it.total.minorUnits) })
+        assertEquals("USD", yape.totales_por_tipo.single { it.tipo == "ingreso" }.moneda)
+        assertEquals("BCP → Lemon Cash", yape.movimientos[1].nombre)
+        assertEquals("Yape · BCP", yape.movimientos[1].subtitle)
+        assertEquals("restaurant", yape.movimientos[2].avatar?.categoryIcon)
+        assertEquals("Comida", yape.movimientos[2].nombre)
+        assertEquals("movements/history?paymentChannel=YAPE&fromInclusive=$date&toExclusive=${date + 86_400_000}", yape.historyRoute)
+        assertEquals(1, search(args.copy(canal_pago = "yape", tipo = "ingreso")).total_movimientos)
+
+        val card = search(args.copy(instrumento = "tarjeta_credito"))
+        assertEquals(1, card.total_movimientos)
+        assertEquals("Visa Clásica Qore", card.instrumento_nombre)
+        assertEquals("Visa Clásica Qore", card.movimientos.single().subtitle)
+        assertEquals("Tambo", card.movimientos.single().nombre)
+        assertEquals("tambo", card.movimientos.single().avatar?.logoKey)
+    }
+
     @Test fun largestExpenseOrdersBeforeLimitingAndKeepsOneCurrency() = runTest {
         val date = today.atStartOfDay(zone).toInstant().toEpochMilli()
         val older = Transaction("older", "owner", MovementType.EXPENSE, 4800, "PEN",

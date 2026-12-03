@@ -44,10 +44,18 @@ sealed interface AssistantToolData {
         val total_periodo: List<ExpenseTotal> = emptyList(),
         val otros: List<ExpenseTotal> = emptyList(),
         val categorias_comercio: List<String> = emptyList(),
+        val instrumento: String? = null,
     ) : AssistantToolData
 
     @Serializable
-    data class Movements(val movimientos: List<Movement>, val orden: String? = null) : AssistantToolData
+    data class Movements(
+        val movimientos: List<Movement>,
+        val orden: String? = null,
+        val total_movimientos: Int? = null,
+        val totales_por_tipo: List<MovementTotal> = emptyList(),
+        val instrumento_nombre: String? = null,
+        val historyRoute: String? = null,
+    ) : AssistantToolData
 
     @Serializable
     data class Balances(
@@ -126,7 +134,11 @@ data class Movement(
     val moneda: String,
     val monto: AssistantMoney,
     val avatar: AssistantAvatar? = null,
+    val subtitle: String? = null,
 )
+
+@Serializable
+data class MovementTotal(val tipo: String, val moneda: String, val cantidad: Int, val total: AssistantMoney)
 
 @Serializable
 data class AccountBalance(
@@ -237,6 +249,7 @@ internal data class ToolSnapshot(val id: String, val tool: String, val data: Ass
                 ("productos" to encoded.rowsWithoutDisplayFields("productos", "avatar")) +
                 ("comercios" to encoded.rowsWithoutDisplayFields("comercios", "avatar"))
             is AssistantToolData.Expenses -> fields - "agrupacion" - "sin_comercio" - "rankingLimit" - "otros" -
+                (if (data.instrumento == null) setOf("instrumento") else emptySet()) -
                 (if (data.categorias_comercio.isEmpty()) setOf("categorias_comercio") else emptySet()) +
                 ("filas" to JsonArray((encoded.getValue("filas") as JsonArray).map { row ->
                     val parent = row as JsonObject
@@ -247,8 +260,14 @@ internal data class ToolSnapshot(val id: String, val tool: String, val data: Ass
             is AssistantToolData.Balances -> fields +
                 ("cuentas" to encoded.rowsWithoutDisplayFields("cuentas", "tipo", "banco", "preset")) +
                 ("tarjetas" to encoded.rowsWithoutDisplayFields("tarjetas", "tipo", "banco", "preset"))
-            is AssistantToolData.Movements -> (if (data.orden == null) fields - "orden" else fields) +
-                ("movimientos" to encoded.rowsWithoutDisplayFields("movimientos", "avatar"))
+            is AssistantToolData.Movements -> fields - "historyRoute" -
+                (if (data.orden == null) setOf("orden") else emptySet()) -
+                (if (data.instrumento_nombre == null) setOf("instrumento_nombre") else emptySet()) -
+                (if (data.total_movimientos == null) setOf("total_movimientos", "totales_por_tipo") else emptySet()) +
+                ("movimientos" to JsonArray(encoded.rowsWithoutDisplayFields("movimientos", "avatar", "subtitle").mapIndexed { index, row ->
+                    val title = safeAgentLabel(data.movimientos[index].nombre, "Movimiento")
+                    JsonObject((row as JsonObject) + ("nombre" to kotlinx.serialization.json.JsonPrimitive(title)))
+                }))
             is AssistantToolData.Payments -> (if (data.solo_cuotas) fields else fields - "solo_cuotas") +
                 ("pagos" to encoded.rowsWithoutDisplayFields("pagos", "avatar", "numero_cuota", "total_cuotas"))
             is AssistantToolData.Subscriptions -> fields +

@@ -811,7 +811,8 @@ private fun MovementsContent(data: AssistantToolData.Movements) {
             ChatAvatar(movement.avatar.takeUnless { type == FlowType.TRANSFER }, type.icon(), tone.background, tone.tint)
             Column(Modifier.weight(1f)) {
                 RowName(movement.nombre)
-                relativeDate(movement.fecha)?.let { Muted(it) }
+                val details = listOfNotNull(movement.subtitle, relativeDate(movement.fecha))
+                if (details.isNotEmpty()) Muted(details.joinToString(" · "))
             }
             Amount(abs(movement.monto.minorUnits), movement.moneda, color = tone.amount, prefix = type.prefix())
         }

@@ -40,6 +40,9 @@ import com.kipu.app.feature.movements.domain.MovementRepository
 import com.kipu.app.feature.movements.domain.model.TransactionItem
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.model.TransactionStatus
+import com.kipu.app.feature.movements.domain.model.rowSubtitle
+import com.kipu.app.feature.movements.domain.model.rowTitle
+import com.kipu.app.navigation.movementHistoryRoute
 import com.kipu.app.feature.recurrences.domain.RecurrenceRepository
 import com.kipu.app.feature.recurrences.domain.model.RecurrenceStatus
 import com.kipu.app.feature.recurrences.domain.paymentTemplateValue
@@ -124,6 +127,7 @@ class AssistantToolExecutor @Inject constructor(
                 (args.categoria_id == null || it.categoryId == args.categoria_id ||
                     parents[it.categoryId] == args.categoria_id) &&
                 (args.comercio_id == null || it.merchantId == args.comercio_id) &&
+                (args.instrumento != "tarjeta_credito" || it.cardId != null) &&
                 (args.cuenta_id == null || args.cuenta_id == (it.cardId ?: it.accountId))
         }
         val byMerchant = args.agrupar_por == "comercio"
@@ -190,6 +194,7 @@ class AssistantToolExecutor @Inject constructor(
         } else emptyList()
         return AssistantToolData.Expenses(
             displayed, rowsForCard, args.agrupar_por, missingMerchants, args.limite, totals, others, merchantCategories,
+            args.instrumento,
         )
     }
 
@@ -209,6 +214,15 @@ class AssistantToolExecutor @Inject constructor(
 
     private suspend fun search(owner: String, args: ToolArguments, zone: ZoneId): AssistantToolData.Movements {
         val period = args.periodo?.inZone(zone)
+        val channel = args.canal_pago?.uppercase(java.util.Locale.ROOT)
+        val instrumentAccounts = when (args.instrumento) {
+            "efectivo" -> database.accountDao().observeAll(owner).first()
+                .filter { it.type == AccountType.CASH.name }.map { it.id }.toSet()
+            // Debit payments use the linked account as their ledger source.
+            "tarjeta_debito" -> database.cardDao().observeAll(owner).first()
+                .filter { it.type == "DEBIT" }.mapNotNull { it.accountId }.toSet()
+            else -> emptySet()
+        }
         val largest = args.orden == "monto_desc"
         val byDate = compareByDescending<TransactionItem> { it.transaction.occurredAt }.thenBy { it.transaction.id }
         val order = if (largest) compareByDescending<TransactionItem> { it.transaction.amountMinor }.then(byDate) else byDate
@@ -220,20 +234,42 @@ class AssistantToolExecutor @Inject constructor(
                 (!largest || OperatingExpenseClassification.includes(
                     tx.type.name, tx.status.name, tx.syncStatus.name, tx.operationKind, tx.legacyKind,
                 )) &&
-                (args.tipo == null || tx.type.wireType() == args.tipo) &&
+                (args.tipo == null || args.tipo == "todos" || tx.type.wireType() == args.tipo) &&
+                (channel == null || channel.equals(tx.paymentChannel, ignoreCase = true)) &&
+                when (args.instrumento) {
+                    "tarjeta_credito" -> tx.cardId != null && tx.type != MovementType.TRANSFER
+                    "tarjeta_debito" -> tx.type == MovementType.EXPENSE && tx.cardId == null &&
+                        tx.paymentChannel == null && tx.sourceAccountId in instrumentAccounts
+                    "efectivo" -> tx.sourceAccountId in instrumentAccounts || tx.destinationAccountId in instrumentAccounts
+                    else -> true
+                } &&
                 (args.categoria_id == null || tx.categoryId == args.categoria_id) &&
                 (args.comercio_id == null || tx.merchantId == args.comercio_id) &&
                 (args.cuenta_id == null || args.cuenta_id in listOf(tx.sourceAccountId, tx.destinationAccountId, tx.cardId)) &&
                 (args.texto == null || listOf(item.merchantName, item.categoryName, item.sourceAccountAlias,
                     item.destinationAccountAlias, item.cardAlias, tx.merchantProvisionalText, tx.note)
                     .any { it?.contains(args.texto, ignoreCase = true) == true })
-        }.sortedWith(order).take(requireNotNull(args.limite)).map { item ->
+        }.toList()
+        val visible = rows.sortedWith(order).take(requireNotNull(args.limite)).map { item ->
             val tx = item.transaction
             val date = Instant.ofEpochMilli(tx.occurredAt).atZone(zone).toLocalDate()
-            Movement(tx.id, safeAgentLabel(item.merchantName ?: item.categoryName, "Movimiento"),
-                date.toString(), tx.type.wireType(), tx.currency, tx.amountMinor.minor(), item.avatar())
-        }.toList()
-        return AssistantToolData.Movements(rows, args.orden)
+            Movement(tx.id, item.rowTitle, date.toString(), tx.type.wireType(),
+                tx.currency, tx.amountMinor.minor(), item.avatar(), item.rowSubtitle)
+        }
+        val totals = rows.groupBy { it.transaction.type to it.transaction.currency }.map { (key, items) ->
+            MovementTotal(key.first.wireType(), key.second, items.size, items.sumOf { it.transaction.amountMinor }.minor())
+        }
+        val cardName = if (args.instrumento == "tarjeta_credito" &&
+            rows.map { it.transaction.cardId }.distinct().size == 1
+        ) rows.firstNotNullOfOrNull { it.cardAlias?.trim()?.takeIf { name -> validAgentText(name, 120) } } else null
+        val historyRoute = if (!largest && args.instrumento == null && args.comercio_id == null && args.texto == null &&
+            (args.tipo == null || args.tipo == "todos") && (channel == null || args.cuenta_id == null) &&
+            rows.none { args.cuenta_id != null && it.transaction.cardId == args.cuenta_id }
+        ) movementHistoryRoute(
+            accountId = args.cuenta_id, categoryId = args.categoria_id, paymentChannel = channel,
+            fromInclusive = period?.fromMillis, toExclusive = period?.toExclusiveMillis, currency = args.moneda,
+        ) else null
+        return AssistantToolData.Movements(visible, args.orden, rows.size, totals, cardName, historyRoute)
     }
 
     private suspend fun balances(owner: String, args: ToolArguments): AssistantToolData.Balances {

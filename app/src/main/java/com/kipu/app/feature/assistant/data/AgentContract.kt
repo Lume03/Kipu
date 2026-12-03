@@ -75,6 +75,8 @@ internal data class ToolArguments(
     val categoria_id: String? = null,
     val comercio_id: String? = null,
     val cuenta_id: String? = null,
+    val canal_pago: String? = null,
+    val instrumento: String? = null,
     val texto: String? = null,
     val tipo: String? = null,
     val limite: Int? = null,
@@ -247,7 +249,8 @@ internal fun JsonObject.toBlock(results: Map<String, ToolSnapshot>): AssistantBl
             }?.let {
                 // T10 used the trend reference for every pace answer.
                 val displayKind = if (kind == CardKind.MONTH_TREND && it.tool == PACE_INSIGHT) CardKind.MONTH_PACE else kind
-                AssistantBlock.Card(displayKind, reference.title, reference.route, it.data)
+                val route = (it.data as? AssistantToolData.Movements)?.historyRoute ?: reference.route
+                AssistantBlock.Card(displayKind, reference.title, route, it.data)
             }
         }
     }

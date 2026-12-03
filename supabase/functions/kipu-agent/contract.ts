@@ -29,6 +29,12 @@ const currencies = ["PEN", "USD"] as const;
 const goalStates = ["activa", "completada", "archivada", "bloqueada"] as const;
 const debtDirections = ["debo", "me_deben"] as const;
 const movementTypes = ["gasto", "ingreso", "transferencia"] as const;
+const movementChannels = ["yape", "plin"] as const;
+const movementInstruments = ["tarjeta_credito", "tarjeta_debito", "efectivo"] as const;
+const months = [
+  "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+  "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+];
 const groups = ["categoria", "comercio", "cuenta"] as const;
 const keywords = [
   "hoy",
@@ -385,6 +391,106 @@ export function budgetChipCategory(input: Input) {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+export function movementQuestion(input: Input) {
+  let words = labelWords(input.conversacion.at(-1)!.texto)
+    .replace(/^y /, "")
+    .replace(/^(?:puedes (?:decirme|mostrarme)|dime) /, "")
+    .replace(/^en gaste /, "en que gaste ");
+  const periods = {
+    hoy: "hoy",
+    "esta semana": "esta_semana",
+    "este mes": "este_mes",
+    "mes pasado": "mes_pasado",
+    "este ano": "este_anio",
+    "ultimos 30 dias": "ultimos_30_dias",
+  };
+  const relative = / (hoy|esta semana|este mes|(?:el )?mes pasado|este ano|(?:(?:en )?los )?ultimos 30 dias)$/.exec(words);
+  const named = new RegExp(` (?:en|de) (${months.join("|")})(?: (?:de )?(\\d{4}))?$`).exec(words);
+  let periodo: string | { desde: string; hasta: string } | undefined;
+  let when = "";
+  if (relative) {
+    const period = relative[1].replace(/^(?:el |(?:en )?los )/, "");
+    periodo = periods[period as keyof typeof periods];
+    when = ({
+      hoy: "hoy", esta_semana: "esta semana", este_mes: "este mes",
+      mes_pasado: `en ${months[(new Date(input.fecha_local).getUTCMonth() + 11) % 12]}`,
+      este_anio: "este año",
+      ultimos_30_dias: "en los últimos 30 días",
+    })[String(periodo)] ?? "";
+    words = words.slice(0, relative.index);
+  } else if (named) {
+    const month = months.indexOf(named[1]);
+    const current = new Date(input.fecha_local);
+    const year = named[2] ? Number(named[2]) :
+      current.getUTCFullYear() - Number(month > current.getUTCMonth());
+    if (year < 1900 || year > 9999) return null;
+    periodo = {
+      desde: new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10),
+      hasta: new Date(Date.UTC(year, month + 1, 0)).toISOString().slice(0, 10),
+    };
+    when = `en ${named[1]}${named[2] ? ` de ${year}` : ""}`;
+    words = words.slice(0, named.index);
+  }
+  const use = /^(cuantas veces) (\S+) (.+)$/.exec(words);
+  const match = /^(.+?) (?:con|en) (.+)$/.exec(words);
+  const intent = use ? use[1] :
+    match?.[1].split(" ").map((word) => normalizeDictationWord(word, [
+      "cuanto", "cuantos", "cuantas", "movimientos", "muestrame", "gastos", "ingresos",
+      "transferencias", "compras", "pagos", "pague", "gaste",
+    ])).join(" ");
+  const scope = (use ? use[3] : match?.[2])?.replace(/^(?:mis?|la|el|una) /, "");
+  if (!scope || !intent || (use && !["use", "utilice"].includes(use[2]))) return null;
+  const list = /^(?:cuant[oa]s|muestrame|dame|lista|ver) (?:todos |todas )?(?:mis |los |las )?(movimientos|gastos|pagos|ingresos|transferencias|compras)(?: hice)?$/.exec(intent);
+  const paid = /^(?:que pague|que compre)$/.test(intent);
+  const spend = /^(?:en que gaste|que gaste|cuanto gaste|cuanto gasto)$/.test(intent);
+  if (!list && !paid && !use && !spend) return null;
+  const channel = includes(movementChannels, scope) ? scope : undefined;
+  const kind = /^(?:tarjeta (?:de )?)?(credito|debito)$/.exec(scope)?.[1];
+  const instrumento = kind ? (kind === "credito" ? "tarjeta_credito" : "tarjeta_debito") :
+    scope === "efectivo" ? "efectivo" : undefined;
+  const name = scope.replace(/^(?:cuenta|tarjeta) (?:de )?/, "");
+  const exactAccounts = input.catalogos.cuentas.filter(({ nombre }) => labelWords(nombre) === scope);
+  const accounts = exactAccounts.length ? exactAccounts :
+    input.catalogos.cuentas.filter(({ nombre }) => labelWords(nombre) === name);
+  const account = !channel && !instrumento && accounts.length === 1 ? accounts[0] : undefined;
+  if (!account && !channel && !instrumento) return null;
+  const filters = {
+    ...(periodo && { periodo }),
+    ...(channel && { canal_pago: channel }),
+    ...(instrumento && { instrumento }),
+    ...(account && { cuenta_id: account.id }),
+  };
+  if (spend) {
+    if (instrumento !== "tarjeta_credito" && account?.tipo !== "tarjeta_credito") return null;
+    const cards = input.catalogos.cuentas.filter(({ tipo }) => tipo === "tarjeta_credito");
+    return {
+      name: "resumen_gastos" as const,
+      args: {
+        ...(account || cards.length === 1
+          ? { cuenta_id: (account ?? cards[0]).id }
+          : { instrumento }),
+        periodo: periodo ?? "este_mes",
+        agrupar_por: "categoria",
+      },
+      card: "resumen_gastos",
+      route: "analysis",
+    };
+  }
+  const type = list?.[1];
+  const tipo = paid || type === "gastos" || type === "compras" || type === "pagos"
+    ? "gasto" : type === "ingresos" ? "ingreso" : type === "transferencias" ? "transferencia" : "todos";
+  return {
+    name: "buscar_movimientos" as const,
+    args: { ...filters, tipo, limite: 20 },
+    card: "lista_movimientos",
+    scope: account?.nombre ?? (channel ? (channel === "yape" ? "Yape" : "Plin") :
+      instrumento === "efectivo" ? "efectivo" :
+      instrumento === "tarjeta_debito" ? "las cuentas vinculadas a tus tarjetas de débito" : "tu tarjeta de crédito"),
+    when,
+    route: "movements/history",
+  };
+}
+
 export function expenseRanking(input: Input) {
   const question = labelWords(input.conversacion.at(-1)!.texto).replace(
     /\b((?:mas|que|donde) )([a-z]+)(?= mas\b| (?:hoy|este|del|el|mes|esta|en)\b|$)/g,
@@ -673,19 +779,22 @@ const tools = {
       ...coin,
       agrupar_por: enumeration(groups),
       ...filters,
+      instrumento: enumeration(["tarjeta_credito"]),
       limite: int(20),
       subcategorias: { type: "BOOLEAN" },
     },
     required: ["periodo", "agrupar_por"],
   },
   buscar_movimientos: {
-    description: "Busca movimientos concretos y devuelve sus identificadores.",
+    description: "Cuenta y lista movimientos por canal de pago, instrumento, cuenta y periodo. Devuelve conteo completo, totales por tipo y moneda y hasta limite filas. Para un mes nombrado usa sus fechas desde y hasta.",
     properties: {
       texto: string,
       ...filters,
       ...coin,
       periodo: periodSchema,
-      tipo: enumeration(movementTypes),
+      tipo: enumeration([...movementTypes, "todos"]),
+      canal_pago: enumeration(movementChannels),
+      instrumento: enumeration(movementInstruments),
       orden: enumeration(["monto_desc"]),
       limite: int(20),
     },
@@ -849,7 +958,11 @@ export function parseCall(
     tipo: () =>
       herramienta === "proximos_pagos"
         ? args.tipo === "cuota" && !Object.hasOwn(args, "texto")
-        : includes(movementTypes, args.tipo),
+        : includes(movementTypes, args.tipo) || args.tipo === "todos",
+    canal_pago: () => includes(movementChannels, args.canal_pago),
+    instrumento: () => herramienta === "resumen_gastos"
+      ? args.instrumento === "tarjeta_credito"
+      : includes(movementInstruments, args.instrumento),
     orden: () =>
       args.orden === "monto_desc" && args.tipo === "gasto" &&
       includes(catalogs.monedas, args.moneda),
@@ -1126,6 +1239,10 @@ export function parseResults(
         datos[key] = projected;
       }
       if (call.herramienta === "resumen_gastos") {
+        if (call.argumentos.instrumento === "tarjeta_credito" &&
+          received.datos.instrumento === call.argumentos.instrumento) {
+          datos.instrumento = received.datos.instrumento;
+        }
         datos.agrupacion = call.argumentos.agrupar_por;
         if (call.argumentos.comercio_id && Array.isArray(received.datos.categorias_comercio)) {
           const categories = received.datos.categorias_comercio;
@@ -1158,6 +1275,34 @@ export function parseResults(
             return null;
           }
           datos[`total_${key}`] = count;
+        }
+      }
+      if (
+        call.herramienta === "buscar_movimientos" &&
+        received.datos.total_movimientos !== undefined
+      ) {
+        const count = received.datos.total_movimientos;
+        const rows = received.datos.totales_por_tipo;
+        const listed = (datos.movimientos as unknown[]).length;
+        if (
+          !integer(count, listed, Number.MAX_SAFE_INTEGER) ||
+          listed !== Math.min(count, Number(call.argumentos.limite)) ||
+          !Array.isArray(rows) || rows.length > movementTypes.length * currencies.length
+        ) return null;
+        const totals = rows.map((row) => projectRow(row, {
+          tipo: (value) => includes(movementTypes, value),
+          moneda: currency,
+          cantidad: (value) => integer(value, 1, count),
+          total: nonnegative,
+        }));
+        if (totals.some((row) => row === null) ||
+          new Set(totals.map((row) => `${row?.tipo}/${row?.moneda}`)).size !== totals.length ||
+          totals.reduce((sum, row) => sum + Number(row?.cantidad), 0) !== count
+        ) return null;
+        datos.total_movimientos = count;
+        datos.totales_por_tipo = totals;
+        if (label(received.datos.instrumento_nombre)) {
+          datos.instrumento_nombre = received.datos.instrumento_nombre;
         }
       }
       if (

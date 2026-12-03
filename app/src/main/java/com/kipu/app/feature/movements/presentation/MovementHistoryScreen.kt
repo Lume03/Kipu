@@ -99,6 +99,8 @@ import com.kipu.app.feature.movements.domain.isRefundEligible
 import com.kipu.app.feature.movements.domain.model.MovementSyncStatus
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.model.TransactionItem
+import com.kipu.app.feature.movements.domain.model.rowSubtitle
+import com.kipu.app.feature.movements.domain.model.rowTitle
 import com.kipu.app.feature.movements.domain.model.TransactionStatus
 import com.kipu.app.feature.movements.domain.model.WalletPaymentChannel
 import com.kipu.app.feature.recurrences.presentation.RecurrenceLifecycleScreen
@@ -769,35 +771,9 @@ fun TransactionRow(
     val isVoided = tx.status == TransactionStatus.VOIDED
     val isPending = tx.syncStatus == MovementSyncStatus.PENDING || tx.syncStatus == MovementSyncStatus.IN_FLIGHT
 
-    val legacyTitle = when (tx.legacyKind) {
-        "OPENING" -> "Saldo inicial"
-        "ADJUSTMENT" -> "Ajuste de saldo"
-        "REVERSAL" -> "Reversión"
-        "CARD_PAYMENT_CASH" -> "Pago de tarjeta"
-        else -> null
-    }
-    val cardLabel = item.cardAlias ?: item.cardLastFourDigits?.let { "•••• $it" } ?: "Tarjeta"
-    val isCardPayment = tx.operationKind.equals("CARD_PAYMENT", ignoreCase = true)
-    val title = when {
-        isCardPayment -> "Pago de tarjeta"
-        legacyTitle != null -> legacyTitle
-        tx.type == MovementType.TRANSFER -> "${item.sourceAccountAlias ?: "Origen"} → ${item.destinationAccountAlias ?: "Destino"}"
-        else -> item.merchantName?.takeIf { it.isNotBlank() }
-            ?: item.categoryName?.takeIf { it.isNotBlank() }
-            ?: when (tx.type) {
-                MovementType.EXPENSE -> "Gasto"
-                MovementType.INCOME -> "Ingreso"
-                MovementType.TRANSFER -> "Transferencia"
-            }
-    }
-
+    val title = item.rowTitle
+    val subtitle = item.rowSubtitle
     val paymentChannel = WalletPaymentChannel.entries.firstOrNull { it.name == tx.paymentChannel }
-    val subtitle = when {
-        tx.operationKind.equals("CARD_PURCHASE", ignoreCase = true) -> cardLabel
-        isCardPayment -> "${item.sourceAccountAlias ?: "Cuenta"} → $cardLabel"
-        tx.type == MovementType.TRANSFER -> "Transferencia"
-        else -> listOfNotNull(paymentChannel?.label, item.sourceAccountAlias ?: "Cuenta").joinToString(" · ")
-    }
 
     val (iconBg, iconTint) = when {
         isVoided -> emeraldColors.pillTrack to emeraldColors.secondaryMuted

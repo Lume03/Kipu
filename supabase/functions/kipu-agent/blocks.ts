@@ -13,6 +13,7 @@ import {
   compoundExpenseQuestion,
   expectedPaymentQuestion,
   expenseRanking,
+  movementQuestion,
   id,
   includes,
   type Input,
@@ -519,6 +520,37 @@ function summary(result: ToolResult, availableMoney: boolean, input: Input) {
       }.`
       : "No encontré gastos en el periodo consultado.";
   }
+  if (result.herramienta === "buscar_movimientos") {
+    const route = movementQuestion(input);
+    const movement = route?.name === "buscar_movimientos" ? route : null;
+    const count = result.datos.total_movimientos;
+    const scope = result.datos.instrumento_nombre ?? movement?.scope;
+    const withInstrument = scope ? ` con ${scope}` : "";
+    const when = movement?.when ? ` ${movement.when}` : "";
+    if (typeof count !== "number" && movement) {
+      return "Actualiza Kipu para consultar el conteo completo de tus movimientos.";
+    }
+    if (count === 0) return `No encontré movimientos${withInstrument}${when}.`;
+    if (typeof count === "number") {
+      const totals = withRows(result, "totales_por_tipo");
+      const purchases = movement?.args.instrumento === "tarjeta_credito" &&
+        totals.every(({ tipo }) => tipo === "gasto");
+      const labels = purchases ? ["compra", "compras"] : ["movimiento", "movimientos"];
+      const breakdown = ["ingreso", "gasto", "transferencia"].flatMap((type) => {
+        const rows = totals.filter(({ tipo }) => tipo === type);
+        if (!rows.length) return [];
+        const quantity = rows.reduce((sum, row) => sum + Number(row.cantidad), 0);
+        const names = type === "ingreso" ? ["ingreso", "ingresos"] :
+          type === "transferencia" ? ["transferencia", "transferencias"] :
+          movement?.args.canal_pago ? ["pago", "pagos"] : ["gasto", "gastos"];
+        const total = currencyList.format(amounts(rows, "total"));
+        return [purchases ? `por ${total}` : `${quantity} ${names[quantity === 1 ? 0 : 1]} por ${total}`];
+      });
+      const extra = count - withRows(result, "movimientos").length;
+      return `Hiciste ${count} ${labels[count === 1 ? 0 : 1]}${withInstrument}${when}${purchases ? " " : ": "}${currencyList.format(breakdown)}.` +
+        (extra > 0 ? ` Mostré ${count - extra} en la lista, y ${extra} más figuran en el conteo.` : "");
+    }
+  }
   if (result.herramienta === "saldos") {
     const inventory = balanceInventory(input.conversacion.at(-1)!.texto);
     if (inventory) {
@@ -954,6 +986,12 @@ export function responseBlocks(
         : "");
     const blocks = output.filter((block) => {
       if (block.tipo === "texto") return false;
+      if (block.tipo === "lista_movimientos") {
+        const result = results.find(({ id_llamada }) => id_llamada === block.id_llamada);
+        return result?.datos.total_movimientos !== 0 &&
+          !(movementQuestion(input)?.name === "buscar_movimientos" &&
+            result?.datos.total_movimientos === undefined);
+      }
       if (block.tipo !== "resumen_gastos") return true;
       const result = results.find(({ id_llamada }) =>
         id_llamada === block.id_llamada

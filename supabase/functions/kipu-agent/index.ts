@@ -28,6 +28,7 @@ import {
   compoundExpenseQuestion,
   expectedPaymentQuestion,
   expenseRanking,
+  movementQuestion,
   functionDeclarations,
   goalProjectionRoute,
   type Input,
@@ -85,6 +86,7 @@ const baseInstruction = [
   "Para rankings de gastos usa resumen_gastos con agrupar_por comercio, categoria o cuenta. Omite limite por defecto, usa el número solicitado para un top N y 20 si se piden todos. Si se piden subcategorías, usa agrupar_por categoria y subcategorias true. Para hoy usa periodo hoy. El total principal está en totales; total_periodo es un dato secundario. No trates la falta de comercio como un comercio.",
   "Para listar las cuentas o tarjetas usa saldos, sin cuenta_id. Si solo piden tarjetas de crédito, usa solo_tarjetas.",
   "Si se pide el gasto individual más grande, usa buscar_movimientos con tipo gasto, orden monto_desc, limite 1 y la moneda solicitada o predeterminada. Adjunta una tarjeta lista_movimientos.",
+  "Para contar o listar movimientos adjunta lista_movimientos. Usa canal_pago para Yape o Plin aunque estén afiliados a un banco, instrumento para crédito, débito o efectivo y cuenta_id para una cuenta o tarjeta nombrada.",
   "Cierra una respuesta con tarjeta de datos con un solo bloque sugerencias de dos o tres opciones breves y relevantes. En gastos, ofrece una comparación de periodo (por ejemplo, «¿Y el mes pasado?») y, si el desglose muestra una categoría con mayor gasto, «Crear presupuesto para [nombre de la categoría]». Adapta las opciones al periodo y agrupación de la consulta.",
   "Bloques adicionales: pasos_ayuda con articulo_id devuelto por ayuda_app; sugerencias con opciones (hasta cuatro frases breves para respuestas sin tarjetas de datos); enlace con ruta y etiqueta. Después de los pasos de ayuda añade como máximo un enlace relacionado distinto del destino del artículo.",
   "Rutas permitidas: " + routes.join(", "),
@@ -290,6 +292,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const subscriptions = !hasReceipt && subscriptionQuestion(question);
     const compound = !hasReceipt && !subscriptions ? compoundExpenseQuestion(input) : null;
     const ranking = compound?.ranking ?? expenseRanking(input);
+    const movement = !hasReceipt ? movementQuestion(input) : null;
     const insight = !hasReceipt && !subscriptions ? compound?.insight ?? insightRoute(question) : null;
     const product = productQuestion(input);
     const projection = !hasReceipt ? goalProjectionRoute(question, input.fecha_local) : null;
@@ -298,11 +301,11 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const budgetAsk = !hasReceipt && budgetIntent(words);
     const budget = budgetAsk ? budgetRequest(input) : undefined;
     const inventory = balanceInventory(question);
-    const help = subscriptions || product || projection || goalName || budgetAsk || budgetCategory || insight || ranking || inventory
+    const help = subscriptions || product || projection || goalName || budgetAsk || budgetCategory || insight || ranking || movement || inventory
       ? null
       : appHelpArticles(deps.articles, question);
     const allowProposals = help === null && !product && !projection && !insight &&
-      !inventory && !ranking && !subscriptions && !readQuestion.test(words);
+      !inventory && !ranking && !movement && !subscriptions && !readQuestion.test(words);
     const instruction =
       allowProposals && needsProposalInstructions(input, words)
         ? baseInstruction + "\n" + proposalInstruction
@@ -317,7 +320,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const direct = subscriptions ? { name: "suscripciones", args: {} } : !hasReceipt && !budgetAsk && help === null &&
       (product ?? projection ??
         (goalName ? { name: "metas", args: { texto: goalName, solo_faltante: true } } : null) ??
-        insight ?? ranking ??
+        movement ?? insight ?? ranking ??
         (installments
           ? { name: "proximos_pagos", args: { dias: 30, tipo: "cuota" } }
           : namedBalance
@@ -436,10 +439,18 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
       const result = results.find(({ herramienta }) =>
         herramienta === direct.name
       );
+      if (movement?.name === "resumen_gastos" && "instrumento" in movement.args &&
+        result && !result.datos.error && result.datos.instrumento !== movement.args.instrumento) {
+        return json({
+          tipo: "respuesta",
+          bloques: [{ tipo: "texto", texto: "Actualiza Kipu para consultar tus gastos con tarjeta de crédito." }],
+          cuota: quota,
+        });
+      }
       if (projection && result && !result.datos.error) {
         return json({ tipo: "respuesta", bloques: [{ tipo: projection.name, id_llamada: result.id_llamada }], cuota: quota });
       }
-      if (insight && result) {
+      if (insight && !movement && result) {
         let output: Record<string, unknown> = {};
         if (!result.datos.error) {
           try {
@@ -469,9 +480,10 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
       }
       const candidates = result && !result.datos.error
         ? [{
-          tipo: ranking?.card ?? direct.name,
+          tipo: movement?.card ?? ranking?.card ?? direct.name,
           id_llamada: result.id_llamada,
           ...(ranking && { enlace: ranking.route }),
+          ...(movement?.name === "resumen_gastos" && { enlace: movement.route }),
           ...(installments &&
             { titulo: "Cuotas próximas", enlace: "calendar" }),
         }]

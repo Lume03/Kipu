@@ -141,6 +141,79 @@ const result = (body: CallResponse, datos: object, i = 0) => ({
   ...body.llamadas[i],
   datos,
 });
+
+Deno.test("movement counts, lists and card spend use the phone before Gemini", async () => {
+  const cases: [string, string, object, object][] = [
+    ["Cuántos movimientos hice con yape el mes pasado ?", "buscar_movimientos", { canal_pago: "yape" }, { desde: "2026-11-01", hasta: "2026-11-30" }],
+    ["Y cuantos movimientos hice con mi tarjeta de crédito el mes pasado?", "buscar_movimientos", { instrumento: "tarjeta_credito" }, { desde: "2026-11-01", hasta: "2026-11-30" }],
+    ["Puedes decirme en gaste con mi tarjeta de crédito el mes pasado ?", "resumen_gastos", { cuenta_id: "visa" }, { desde: "2026-11-01", hasta: "2026-11-30" }],
+    ["Cuánto gasté con mi tarjeta de crédito este mes", "resumen_gastos", { cuenta_id: "visa" }, { desde: "2026-12-01", hasta: "2026-12-31" }],
+    ["Cuantos movimietos hice con mi tarjeta de débito esta semana", "buscar_movimientos", { instrumento: "tarjeta_debito" }, { desde: "2026-11-30", hasta: "2026-12-06" }],
+    ["Cuántos movimientos hice con efectivo hoy", "buscar_movimientos", { instrumento: "efectivo" }, { desde: "2026-12-02", hasta: "2026-12-02" }],
+    ["Muéstrame mis movimientos con Yape en noviembre", "buscar_movimientos", { canal_pago: "yape" }, { desde: "2026-11-01", hasta: "2026-11-30" }],
+    ["Qué pagué con mi tarjeta de crédito este año", "buscar_movimientos", { instrumento: "tarjeta_credito", tipo: "gasto" }, { desde: "2026-01-01", hasta: "2026-12-31" }],
+    ["Cuántas veces usé Plin en los últimos 30 días", "buscar_movimientos", { canal_pago: "plin" }, { desde: "2026-11-03", hasta: "2026-12-02" }],
+    ["Cuántos ingresos hice con mi cuenta BCP en octubre de 2025", "buscar_movimientos", { cuenta_id: "bcp", tipo: "ingreso" }, { desde: "2025-10-01", hasta: "2025-10-31" }],
+  ];
+  for (const [question, tool, filters, period] of cases) {
+    const { post, requests } = mock([]);
+    const { status, body } = await post(question, { fecha_local: "2026-12-02" });
+    if (status !== 200) throw new Error(`${question}: ${JSON.stringify(body)}`);
+    equals(status, 200);
+    equals(body.llamadas[0].herramienta, tool);
+    const { argumentos } = body.llamadas[0];
+    equals(argumentos.periodo, period);
+    for (const [key, value] of Object.entries(filters)) equals(argumentos[key], value);
+    equals(requests.length, 0);
+  }
+});
+
+Deno.test("movement replies use full aggregates and tolerate older phones", async () => {
+  const question = "Cuántos movimientos hice con yape el mes pasado ?";
+  const { post, requests } = mock([]);
+  const rows = Array.from({ length: 20 }, (_, i) => ({
+    id: `row-${i}`, nombre: "Tambo", fecha: "2026-10-10", tipo: "gasto", moneda: "PEN", monto: 2,
+  }));
+  for (const [datos, expected, card] of [
+    [{ movimientos: rows, total_movimientos: 24, totales_por_tipo: [
+      { tipo: "ingreso", moneda: "PEN", cantidad: 4, total: 12 },
+      { tipo: "gasto", moneda: "PEN", cantidad: 20, total: 40 },
+    ] }, /24 movimientos con Yape.*4 ingresos.*20 pagos.*y 4 más/, "lista_movimientos"],
+    [{ movimientos: [], total_movimientos: 0, totales_por_tipo: [] }, /No encontré movimientos con Yape/, undefined],
+    [{ movimientos: rows }, /Actualiza Kipu/, undefined],
+  ] as const) {
+    const first = (await post(question)).body;
+    const { status, body } = await post(question, round(first, result(first, datos)));
+    equals(status, 200);
+    assert(expected.test(body.bloques[0]?.texto));
+    equals(body.bloques.find(({ tipo }: { tipo: string }) => tipo === "lista_movimientos")?.tipo, card);
+  }
+  equals(requests.length, 0);
+});
+Deno.test("credit purchases name the card and preserve the expense summary", async () => {
+  const { post, requests } = mock([]);
+  const countQuestion = "Y cuantos movimientos hice con mi tarjeta de crédito el mes pasado?";
+  const count = (await post(countQuestion)).body;
+  const purchase = { id: "tx", nombre: "Tambo", fecha: "2026-10-10", moneda: "PEN", tipo: "gasto", monto: 231.54 };
+  const answer = (await post(countQuestion, round(count, result(count, {
+    movimientos: [purchase],
+    total_movimientos: 1,
+    totales_por_tipo: [{ moneda: "PEN", tipo: "gasto", cantidad: 1, total: 231.54 }],
+    instrumento_nombre: "Visa Clásica Qore",
+  })))).body;
+  assert(answer.bloques[0].texto.includes("1 compra con Visa Clásica Qore en octubre por S/"));
+  equals(answer.bloques[1].tipo, "lista_movimientos");
+  const spendQuestion = "Puedes decirme en gaste con mi tarjeta de crédito el mes pasado ?";
+  const spend = (await post(spendQuestion)).body;
+  const summary = (await post(spendQuestion, round(spend, result(spend, {
+    totales: [{ moneda: "PEN", total: 231.54 }],
+    filas: [{ id: "comida", nombre: "Comida", color: null, moneda: "PEN", monto: 231.54 }],
+  })))).body;
+  assert(summary.bloques[0].texto.includes("231"));
+  equals(summary.bloques[1].tipo, "resumen_gastos");
+  equals(requests.length, 0);
+});
+
 const round = (
   body: CallResponse,
   ...resultados: Record<string, unknown>[]

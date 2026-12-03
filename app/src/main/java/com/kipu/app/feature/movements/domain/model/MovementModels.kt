@@ -213,6 +213,37 @@ data class TransactionItem(
     val cardLastFourDigits: String? = null,
 )
 
+internal val TransactionItem.rowTitle: String
+    get() = when {
+        transaction.operationKind.equals("CARD_PAYMENT", ignoreCase = true) -> "Pago de tarjeta"
+        transaction.legacyKind == "OPENING" -> "Saldo inicial"
+        transaction.legacyKind == "ADJUSTMENT" -> "Ajuste de saldo"
+        transaction.legacyKind == "REVERSAL" -> "Reversión"
+        transaction.legacyKind == "CARD_PAYMENT_CASH" -> "Pago de tarjeta"
+        transaction.type == MovementType.TRANSFER -> "${sourceAccountAlias ?: "Origen"} → ${destinationAccountAlias ?: "Destino"}"
+        else -> merchantName?.takeIf(String::isNotBlank)
+            ?: transaction.merchantProvisionalText?.takeIf(String::isNotBlank)
+            ?: categoryName?.takeIf(String::isNotBlank)
+            ?: when (transaction.type) {
+                MovementType.EXPENSE -> "Gasto"
+                MovementType.INCOME -> "Ingreso"
+                MovementType.TRANSFER -> "Transferencia"
+            }
+    }
+
+internal val TransactionItem.rowSubtitle: String
+    get() {
+        val card = cardAlias ?: cardLastFourDigits?.let { "•••• $it" } ?: "Tarjeta"
+        val channel = WalletPaymentChannel.entries.firstOrNull { it.name == transaction.paymentChannel }
+        return when {
+            transaction.operationKind.equals("CARD_PURCHASE", ignoreCase = true) -> card
+            transaction.operationKind.equals("CARD_PAYMENT", ignoreCase = true) -> "${sourceAccountAlias ?: "Cuenta"} → $card"
+            channel != null -> "${channel.label} · ${sourceAccountAlias ?: destinationAccountAlias ?: "Cuenta"}"
+            transaction.type == MovementType.TRANSFER -> "Transferencia"
+            else -> sourceAccountAlias ?: destinationAccountAlias ?: "Cuenta"
+        }
+    }
+
 internal fun MovementType.isCardPurchase(operationKind: String?, cardId: String?): Boolean =
     this == MovementType.EXPENSE && operationKind.equals("CARD_PURCHASE", ignoreCase = true) && !cardId.isNullOrBlank()
 
