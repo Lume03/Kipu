@@ -70,6 +70,7 @@ import com.kipu.app.feature.categories.presentation.components.getMerchantVisual
 import com.kipu.app.feature.recurrences.domain.model.RecurrenceRule
 import com.kipu.app.feature.recurrences.domain.model.RecurrenceStatus
 import com.kipu.app.feature.recurrences.domain.paymentTemplateValue
+import com.kipu.app.feature.recurrences.domain.recurrenceFrequencyLabel
 import com.kipu.app.ui.component.EntitySyncNotice
 import com.kipu.app.ui.component.KipuCard
 import com.kipu.app.ui.component.KipuChipTone
@@ -565,20 +566,6 @@ private fun RecurrenceCard(
             EntitySyncNotice(SyncModule.RECURRENCE, rule.id, compact = true)
         }
     }
-}
-
-private fun recurrenceFrequencyLabel(rule: RecurrenceRule): String = when (rule.frequency) {
-    "WEEKLY" -> "Semanal"
-    "BIWEEKLY" -> "Quincenal"
-    "MONTHLY" -> "Mensual"
-    "ANNUALLY" -> "Anual"
-    "CUSTOM" -> when (rule.customIntervalUnit) {
-        "DAY" -> if (rule.intervalCount == 1L) "Cada día" else "Cada ${rule.intervalCount} días"
-        "WEEK" -> if (rule.intervalCount == 1L) "Cada semana" else "Cada ${rule.intervalCount} semanas"
-        "MONTH" -> if (rule.intervalCount == 1L) "Cada mes" else "Cada ${rule.intervalCount} meses"
-        else -> "Personalizada"
-    }
-    else -> rule.frequency
 }
 
 /** "Activa · próximo 3 nov": user-facing state and next date, without internal enums or revisions. */

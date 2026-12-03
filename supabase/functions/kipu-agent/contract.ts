@@ -334,6 +334,24 @@ export function normalizeDictationWord(
 export const insightRoute = (question: string) =>
   insightQuestion(question, normalizeDictationWord);
 
+const subscriptionWords = [
+  "cuales", "cuanto", "muestrame", "tengo", "suscripcion", "suscripciones",
+  "pagos", "recurrentes", "fijos", "recurrencias",
+] as const;
+const subscriptionSubject =
+  "(?:suscripcion(?:es)?|pagos? (?:recurrentes?|fijos?)|recurrencias?)";
+const subscriptionRead = new RegExp(
+  `^(?:(?:que |cuales son )?(?:(?:mi|mis|los|las) )?${subscriptionSubject}(?: (?:tengo|activ[oa]s?))?|(?:muestrame|lista|listar|dame|ver|quiero ver) (?:(?:mi|mis|los|las) )?${subscriptionSubject}|cuanto pago (?:al mes )?en (?:mis )?${subscriptionSubject})(?: al mes)?$`,
+);
+
+export function subscriptionQuestion(question: string): boolean {
+  const words = labelWords(question);
+  return subscriptionRead.test(words) ||
+    subscriptionRead.test(words.split(" ").map((word) =>
+      normalizeDictationWord(word, subscriptionWords)
+    ).join(" "));
+}
+
 export function compoundExpenseQuestion(input: Input) {
   const [first, second, ...rest] = labelWords(input.conversacion.at(-1)!.texto)
     .split(/ y (?=(?:como|en que|cual|que|dame|muestrame|top)\b)/);
@@ -685,6 +703,11 @@ const tools = {
     },
     required: ["dias"],
   },
+  suscripciones: {
+    description: "Lista las suscripciones y pagos recurrentes activos registrados en Kipu, con el costo mensual equivalente por moneda. Úsala para consultas sobre qué pagos fijos tiene el usuario o cuánto paga por ellos.",
+    properties: {},
+    required: [],
+  },
   metas: {
     description: "Consulta las metas de ahorro y su avance.",
     properties: { estado: enumeration(goalStates), texto: string, solo_faltante: { type: "BOOLEAN" } },
@@ -953,6 +976,18 @@ const shapes = {
       monto: nullable(nonnegative),
     },
   },
+  suscripciones: {
+    recurrencias: {
+      ...balance,
+      tipo: nullable((value) => includes(["gasto", "transferencia"], value)),
+      frecuencia: label,
+      fecha: date,
+      monto: nullable(nonnegative),
+      cuenta: nullable(label),
+      aproximado: (value) => typeof value === "boolean",
+    },
+    totales: { moneda: currency, monto: nonnegative },
+  },
   metas: {
     metas: {
       ...balance,
@@ -1091,6 +1126,12 @@ export function parseResults(
         for (const [index, row] of rows.entries()) {
           if (nonnegative(row.faltante)) goals[index].faltante = row.faltante;
         }
+      }
+      if (call.herramienta === "suscripciones") {
+        const count = received.datos.total_recurrencias;
+        const length = (datos.recurrencias as unknown[]).length;
+        if (!integer(count, length, length === 20 ? Number.MAX_SAFE_INTEGER : length)) return null;
+        datos.total_recurrencias = count;
       }
       if (call.herramienta === "saldos") {
         for (const key of ["cuentas", "tarjetas"]) {

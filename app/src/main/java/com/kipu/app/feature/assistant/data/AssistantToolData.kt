@@ -63,6 +63,9 @@ sealed interface AssistantToolData {
     data class Payments(val pagos: List<Payment>, val solo_cuotas: Boolean = false) : AssistantToolData
 
     @Serializable
+    data class Subscriptions(val recurrencias: List<Subscription>, val totales: List<CurrencyAmount>) : AssistantToolData
+
+    @Serializable
     data class Goals(val metas: List<Goal>) : AssistantToolData
 
     @Serializable
@@ -169,6 +172,20 @@ data class Payment(
 )
 
 @Serializable
+data class Subscription(
+    val id: String,
+    val nombre: String,
+    val moneda: String,
+    val tipo: String?,
+    val frecuencia: String,
+    val fecha: String,
+    val monto: AssistantMoney?,
+    val cuenta: String?,
+    val aproximado: Boolean,
+    val avatar: AssistantAvatar,
+)
+
+@Serializable
 data class Goal(
     val id: String,
     val nombre: String,
@@ -234,6 +251,9 @@ internal data class ToolSnapshot(val id: String, val tool: String, val data: Ass
                 ("movimientos" to encoded.rowsWithoutDisplayFields("movimientos", "avatar"))
             is AssistantToolData.Payments -> (if (data.solo_cuotas) fields else fields - "solo_cuotas") +
                 ("pagos" to encoded.rowsWithoutDisplayFields("pagos", "avatar", "numero_cuota", "total_cuotas"))
+            is AssistantToolData.Subscriptions -> fields +
+                ("recurrencias" to JsonArray(encoded.rowsWithoutDisplayFields("recurrencias", "avatar").take(20))) +
+                ("total_recurrencias" to kotlinx.serialization.json.JsonPrimitive(data.recurrencias.size))
             is AssistantToolData.Goals -> if (data.metas.all { it.faltante == null }) {
                 fields + ("metas" to encoded.rowsWithoutDisplayFields("metas", "faltante"))
             } else fields

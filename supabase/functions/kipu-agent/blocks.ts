@@ -40,6 +40,7 @@ export const dataBlocks = {
   saldos: "saldos",
   lista_movimientos: "buscar_movimientos",
   proximos_pagos: "proximos_pagos",
+  suscripciones: "suscripciones",
   metas: "metas",
   presupuestos: "presupuestos",
   deudas: "deudas",
@@ -566,6 +567,31 @@ export function responseBlocks(
   articles: Article[],
   allowProposals: boolean,
 ): Block[] {
+  const subscriptions = results.find(({ herramienta }) =>
+    herramienta === "suscripciones"
+  );
+  if (subscriptions) {
+    if (subscriptions.datos.error) {
+      return [{
+        tipo: "texto",
+        texto: "No pude consultar tus pagos recurrentes. Inténtalo de nuevo en un momento.",
+      }];
+    }
+    const count = subscriptions.datos.total_recurrencias;
+    if (count === 0) {
+      return [
+        { tipo: "texto", texto: "Todavía no tienes suscripciones registradas. ¿Quieres que te ayude a registrar una?" },
+        { tipo: "sugerencias", opciones: ["Quiero registrar una suscripción"] },
+      ];
+    }
+    const totals = amounts(withRows(subscriptions, "totales"), "monto");
+    const label = count === 1 ? "pago recurrente activo" : "pagos recurrentes activos";
+    const monthly = totals.length ? `, por unos ${currencyList.format(totals)} al mes` : "";
+    return [
+      { tipo: "texto", texto: `Tienes ${count} ${label}${monthly}. Esta es tu lista 👇` },
+      { tipo: "suscripciones", id_llamada: subscriptions.id_llamada, enlace: "recurrences" },
+    ];
+  }
   if (value.fuera_de_alcance === true) {
     return [
       {

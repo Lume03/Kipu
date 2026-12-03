@@ -1,5 +1,6 @@
 package com.kipu.app.feature.recurrences.domain
 
+import com.kipu.app.feature.recurrences.domain.model.RecurrenceRule
 import java.time.LocalDate
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -59,3 +60,17 @@ fun buildRecurrenceDraft(
 }
 
 internal fun JsonObject.paymentTemplateValue(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull
+
+internal fun recurrenceFrequencyLabel(rule: RecurrenceRule): String = when (rule.frequency) {
+    "WEEKLY" -> "Semanal"
+    "BIWEEKLY" -> "Quincenal"
+    "MONTHLY" -> "Mensual"
+    "ANNUALLY" -> "Anual"
+    "CUSTOM" -> when (rule.customIntervalUnit) {
+        "DAY" -> if (rule.intervalCount == 1L) "Cada día" else "Cada ${rule.intervalCount} días"
+        "WEEK" -> if (rule.intervalCount == 1L) "Cada semana" else "Cada ${rule.intervalCount} semanas"
+        "MONTH" -> if (rule.intervalCount == 1L) "Cada mes" else "Cada ${rule.intervalCount} meses"
+        else -> "Personalizada"
+    }
+    else -> rule.frequency
+}

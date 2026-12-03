@@ -357,6 +357,7 @@ private fun CardKind.defaultTitle(): Int = when (this) {
     CardKind.BALANCES -> R.string.assistant_card_balances
     CardKind.MOVEMENTS -> R.string.assistant_card_movements
     CardKind.PAYMENTS -> R.string.assistant_card_payments
+    CardKind.SUBSCRIPTIONS -> R.string.assistant_card_subscriptions
     CardKind.GOALS -> R.string.assistant_card_goals
     CardKind.BUDGETS -> R.string.assistant_card_budgets
     CardKind.DEBTS -> R.string.assistant_card_debts
@@ -383,6 +384,7 @@ private fun DataCard(
             is AssistantToolData.Balances -> BalancesContent(data)
             is AssistantToolData.Movements -> MovementsContent(data)
             is AssistantToolData.Payments -> PaymentsContent(data)
+            is AssistantToolData.Subscriptions -> SubscriptionsContent(data)
             is AssistantToolData.Goals -> GoalsContent(data)
             is GoalProjections -> GoalProjectionContent(data, enabled, onOpenRoute)
             is AssistantToolData.Budgets -> BudgetsContent(data)
@@ -843,6 +845,31 @@ private fun PaymentsContent(data: AssistantToolData.Payments) {
             }
             payment.monto?.let { Amount(it.minorUnits, payment.moneda) }
                 ?: Muted(stringResource(R.string.assistant_card_amount_pending), Modifier.width(88.dp))
+        }
+    }
+}
+
+@Composable
+private fun SubscriptionsContent(data: AssistantToolData.Subscriptions) {
+    val colors = rememberCalmEmeraldColors()
+    data.recurrencias.forEach { subscription ->
+        Row(
+            Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ChatAvatar(subscription.avatar, Icons.Rounded.Autorenew, colors.warningBg, colors.warningText)
+            Column(Modifier.weight(1f)) {
+                RowName(subscription.nombre)
+                Muted(listOfNotNull(
+                    subscription.frecuencia,
+                    relativeDate(subscription.fecha)?.let { stringResource(R.string.assistant_card_due, it.lowercase()) },
+                    subscription.cuenta,
+                ).joinToString(" · "))
+            }
+            subscription.monto?.let {
+                Amount(it.minorUnits, subscription.moneda, prefix = if (subscription.aproximado) "≈ " else "")
+            } ?: Muted(stringResource(R.string.assistant_card_amount_pending), Modifier.width(88.dp))
         }
     }
 }

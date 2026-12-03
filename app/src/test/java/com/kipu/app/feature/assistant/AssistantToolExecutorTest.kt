@@ -15,6 +15,8 @@ import com.kipu.app.feature.analytics.data.AnalyticsIncomeEntity
 import com.kipu.app.feature.analytics.data.AnalyticsMerchantRow
 import com.kipu.app.feature.analytics.data.AnalyticsRepository
 import com.kipu.app.feature.analytics.domain.AnalyticsCalculator
+import com.kipu.app.feature.analytics.domain.AnalyticsFilterOption
+import com.kipu.app.feature.analytics.domain.AnalyticsFilterOptions
 import com.kipu.app.feature.analytics.domain.AnalyticsFilters
 import com.kipu.app.feature.analytics.domain.AnalyticsPeriod
 import com.kipu.app.feature.assistant.data.*
@@ -29,6 +31,10 @@ import com.kipu.app.feature.budgets.domain.BudgetSchedule
 import com.kipu.app.feature.budgets.domain.BudgetScope
 import com.kipu.app.feature.budgets.domain.BudgetStatus
 import com.kipu.app.feature.budgets.domain.GetBudgetConsumption
+import com.kipu.app.feature.capture.domain.ExpectedPayment
+import com.kipu.app.feature.capture.domain.ExpectedPaymentStatus
+import com.kipu.app.feature.capture.domain.ExpectedPaymentStore
+import com.kipu.app.feature.categories.domain.CategoriesRepository
 import com.kipu.app.feature.home.domain.NetWorthSummary
 import com.kipu.app.feature.home.domain.ObserveNetWorthSummary
 import com.kipu.app.feature.goals.domain.GoalRepository
@@ -39,6 +45,11 @@ import com.kipu.app.feature.movements.domain.MovementRepository
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.model.Transaction
 import com.kipu.app.feature.movements.domain.model.TransactionItem
+import com.kipu.app.feature.recurrences.domain.RecurrenceRepository
+import com.kipu.app.feature.recurrences.domain.buildRecurrenceDraft
+import com.kipu.app.feature.recurrences.domain.model.RecurrenceRule
+import com.kipu.app.feature.recurrences.domain.model.RecurrenceStatus
+import com.kipu.app.feature.recurrences.domain.model.RecurrenceSyncState
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -48,12 +59,72 @@ import java.time.ZoneId
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class AssistantToolExecutorTest {
     private val today = LocalDate.of(2026, 11, 30)
     private val zone = ZoneId.of("America/Lima")
+
+    @Test fun subscriptionsUseOwnerRulesAndScheduledDatesWithMonthlyTotalsPerCurrency() = runTest {
+        fun rule(id: String, amount: Long, currency: String, frequency: String, type: String = "EXPENSE"): RecurrenceRule {
+            val date = today.minusMonths(1)
+            val draft = buildRecurrenceDraft(
+                id, type, amount, currency, "visa", null, null, null, null,
+                "FIXED", frequency, 1, "MONTH", date, date, 0,
+            )
+            return RecurrenceRule(
+                id, "owner", draft.templateTransaction, "FIXED", frequency, 1, null,
+                date, null, date, 0, RecurrenceStatus.ACTIVE, 1,
+                RecurrenceSyncState.SYNCED, Instant.EPOCH, Instant.EPOCH,
+            )
+        }
+        val monthly = rule("Spotify", 2540, "PEN", "MONTHLY")
+        val annual = rule("Anual", 12000, "USD", "ANNUALLY")
+        val weekly = rule("Semanal", 700, "PEN", "WEEKLY").copy(amountMode = "APPROXIMATE")
+        val recurrences = mockk<RecurrenceRepository>()
+        every { recurrences.observeAll("owner") } returns flowOf(listOf(
+            monthly, annual, weekly,
+            monthly.copy(id = "pausado", status = RecurrenceStatus.PAUSED),
+            monthly.copy(id = "vencido", endDate = today.minusDays(1)),
+            monthly.copy(id = "ajeno", userId = "other"),
+            rule("Ingreso", 2000, "PEN", "MONTHLY", type = "INCOME"),
+        ))
+        val payments = mockk<ExpectedPaymentStore>()
+        every { payments.observeByOwner("owner") } returns flowOf(listOf(
+            ExpectedPayment("spotify-nov", "owner", monthly.id, today, 2540, "PEN",
+                ExpectedPaymentStatus.ATTENDED, null, null, 0, 0),
+        ))
+        val analytics = mockk<AnalyticsRepository>()
+        every { analytics.observeFilterOptions("owner") } returns flowOf(AnalyticsFilterOptions(
+            cards = listOf(AnalyticsFilterOption("visa", "Visa •••• 1234")),
+        ))
+        val catalog = mockk<CategoriesRepository>()
+        every { catalog.observeMerchantCatalog() } returns flowOf(emptyList())
+        val executor = AssistantToolExecutor(analytics, mockk(), mockk(), mockk(), mockk(), payments,
+            recurrences, mockk(), mockk(), mockk(), catalog, mockk())
+        val call = AgentCall("call", "suscripciones", ToolArguments())
+        val snapshot = executor.execute("owner", call, today, zone)
+        val data = snapshot.data as AssistantToolData.Subscriptions
+        assertEquals(listOf("Semanal", "Spotify", "Anual"), data.recurrencias.map { it.nombre })
+        assertEquals(listOf("Semanal", "Mensual", "Anual"), data.recurrencias.map { it.frecuencia })
+        assertEquals(listOf("2026-12-04", "2026-12-30", "2027-10-30"), data.recurrencias.map { it.fecha })
+        assertEquals("Visa •••• 1234", data.recurrencias.first().cuenta)
+        assertEquals(true, data.recurrencias.first().aproximado)
+        assertEquals(listOf(CurrencyAmount("PEN", AssistantMoney(5582)), CurrencyAmount("USD", AssistantMoney(1000))), data.totales)
+        assertEquals(JsonPrimitive(3), snapshot.wireResult().datos["total_recurrencias"])
+    }
+
+    @Test fun subscriptionsReturnEmptyWhenThereAreNoRules() = runTest {
+        val recurrences = mockk<RecurrenceRepository>()
+        every { recurrences.observeAll("owner") } returns flowOf(emptyList())
+        val executor = AssistantToolExecutor(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(),
+            recurrences, mockk(), mockk(), mockk(), mockk(), mockk())
+        val snapshot = executor.execute("owner", AgentCall("call", "suscripciones", ToolArguments()), today, zone)
+        assertEquals(AssistantToolData.Subscriptions(emptyList(), emptyList()), snapshot.data)
+        assertEquals(JsonPrimitive(0), snapshot.wireResult().datos["total_recurrencias"])
+    }
 
     @Test fun expensesAndCashFlowMatchAnalysisWithRefundsAndBothCurrencies() = runTest {
         val period = AnalyticsPeriod(today.withDayOfMonth(1), today, zone)

@@ -1,6 +1,7 @@
 package com.kipu.app.feature.assistant.domain
 
 import com.kipu.app.core.finance.domain.CreditCalculations
+import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.feature.accounts.domain.model.AccountType
@@ -42,6 +43,8 @@ import com.kipu.app.feature.movements.domain.model.TransactionStatus
 import com.kipu.app.feature.recurrences.domain.RecurrenceRepository
 import com.kipu.app.feature.recurrences.domain.model.RecurrenceStatus
 import com.kipu.app.feature.recurrences.domain.paymentTemplateValue
+import com.kipu.app.feature.recurrences.domain.recurrenceFrequencyLabel
+import com.kipu.app.feature.recurrences.domain.schedule.RecurrenceScheduleCalculator
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -79,6 +82,7 @@ class AssistantToolExecutor @Inject constructor(
                     "buscar_movimientos" -> search(owner, arguments, zone)
                     "saldos" -> balances(owner, arguments)
                     "proximos_pagos" -> payments(owner, today, arguments)
+                    "suscripciones" -> subscriptions(owner, today)
                     "metas" -> goals(owner, arguments)
                     "presupuestos" -> budgets(owner, arguments, today, zone)
                     "deudas" -> debts(owner, arguments.direccion, arguments.texto)
@@ -332,6 +336,79 @@ class AssistantToolExecutor @Inject constructor(
                 it.debt.currency.name, "tarjeta", date.toString(), null)
         }
         return AssistantToolData.Payments((installments + expected + cards).filter { validAgentId(it.id) }.sortedBy { it.fecha }.take(20))
+    }
+
+    private suspend fun subscriptions(owner: String, today: LocalDate): AssistantToolData.Subscriptions {
+        val rules = recurrences.observeAll(owner).first().filter {
+            it.userId == owner && it.status == RecurrenceStatus.ACTIVE && validAgentId(it.id) &&
+                it.endDate?.let { end -> end < maxOf(today, it.nextDueDate) } != true &&
+                it.templateTransaction.paymentTemplateValue("type") != "INCOME"
+        }
+        if (rules.isEmpty()) return AssistantToolData.Subscriptions(emptyList(), emptyList())
+
+        val settled = expectedPayments.observeByOwner(owner).first()
+            .filter { it.status != ExpectedPaymentStatus.EXPECTED }
+            .groupBy({ it.recurrenceId }, { it.dueDate })
+            .mapValues { (_, dates) -> dates.toHashSet() }
+        val options = analytics.observeFilterOptions(owner).first()
+        val accounts = (options.accounts + options.cards).associateBy { it.id }
+        val categories = options.categories.associateBy { it.id }
+        val merchants = catalog.observeMerchantCatalog().first().associateBy { it.id.value }
+        val monthly = sortedMapOf<String, Long>()
+        val subscriptions = rules.mapNotNull { rule ->
+            val template = rule.templateTransaction
+            val currency = template.paymentTemplateValue("currency_code")
+                ?.takeIf { code -> Currency.entries.any { it.name == code } } ?: return@mapNotNull null
+            var from = maxOf(today, rule.nextDueDate)
+            val settledDates = settled[rule.id].orEmpty()
+            var date = RecurrenceScheduleCalculator.nextOccurrence(
+                rule.startDate, rule.frequency, rule.intervalCount, rule.customIntervalUnit, true, rule.endDate, from,
+            )
+            while (date != null && date in settledDates) {
+                from = date.plusDays(1)
+                date = RecurrenceScheduleCalculator.nextOccurrence(
+                    rule.startDate, rule.frequency, rule.intervalCount, rule.customIntervalUnit, true, rule.endDate, from,
+                )
+            }
+            if (date == null) return@mapNotNull null
+
+            val merchantId = template.paymentTemplateValue("merchant_id")
+            val merchant = merchants[merchantId]
+            val merchantName = merchant?.name ?: template.paymentTemplateValue("merchant_provisional_text")?.takeIf { it.isNotBlank() }
+            val category = categories[template.paymentTemplateValue("category_id")]
+            val account = accounts[template.paymentTemplateValue("source_account_id")]
+            val amount = template.paymentTemplateValue("amount_minor")?.toLongOrNull()?.takeIf { it >= 0 }
+            if (amount != null) {
+                val estimate = recurrenceMonthlyAmount(amount, rule.frequency, rule.intervalCount, rule.customIntervalUnit) ?: 0
+                monthly.merge(currency, estimate, Math::addExact)
+            }
+            val kind = when (template.paymentTemplateValue("type")) {
+                "EXPENSE" -> "gasto"
+                "TRANSFER" -> "transferencia"
+                else -> null
+            }
+            Subscription(
+                id = rule.id,
+                nombre = safeAgentLabel(merchantName ?: template.paymentTemplateValue("concept"), "Pago recurrente"),
+                moneda = currency,
+                tipo = kind,
+                frecuencia = recurrenceFrequencyLabel(rule),
+                fecha = date.toString(),
+                monto = amount?.minor(),
+                cuenta = account?.name?.let { safeAgentLabel(it, "Cuenta") },
+                aproximado = rule.amountMode == "APPROXIMATE",
+                avatar = AssistantAvatar(
+                    merchantId = merchantId, merchantName = merchantName,
+                    logoKey = merchant?.logoKey, logoUrl = merchant?.logoUrl,
+                    logoDarkUrl = merchant?.logoDarkUrl, brandColor = merchant?.brandColor,
+                    categoryId = category?.id, categoryIcon = category?.icon,
+                ),
+            )
+        }
+        return AssistantToolData.Subscriptions(
+            subscriptions.sortedBy { it.fecha },
+            monthly.map { (currency, amount) -> CurrencyAmount(currency, amount.minor()) },
+        )
     }
 
     private suspend fun goals(owner: String, args: ToolArguments): AssistantToolData.Goals {

@@ -146,6 +146,7 @@
     <string name="assistant_card_balances">Saldos</string>
     <string name="assistant_card_movements">Movimientos</string>
     <string name="assistant_card_payments">Próximos pagos</string>
+    <string name="assistant_card_subscriptions">Suscripciones y pagos recurrentes</string>
     <string name="assistant_card_goals">Metas</string>
     <string name="assistant_card_budgets">Presupuestos</string>
     <string name="assistant_card_debts">Deudas</string>

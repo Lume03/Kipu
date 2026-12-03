@@ -599,6 +599,71 @@ Deno.test("largest expense requests amount order and avoids claiming it on legac
   }
 });
 
+Deno.test("subscription inventory uses the phone before Gemini and renders the recurrence card", async () => {
+  for (const phrase of [
+    "Que suscripciónes tengo ?",
+    "¿Qué suscripciones tengo?",
+    "Mis suscripciones",
+    "Ver mi suscripción",
+    "¿Cuáles son mis pagos recurrentes?",
+    "¿Qué pagos fijos tengo?",
+    "¿Cuánto pago en suscripciones?",
+    "Muéstrame mis recurrencias",
+    "que suscrpciones tenog",
+  ]) {
+    const agent = mock([]);
+    const { body: first } = await agent.post(phrase);
+    equals(first.llamadas[0].herramienta, "suscripciones");
+    equals(first.llamadas[0].argumentos, {});
+    const { body } = await agent.post(phrase, round(first, result(first, {
+      recurrencias: [{
+        id: "spotify",
+        nombre: "Spotify",
+        tipo: "gasto",
+        moneda: "PEN",
+        monto: 25.4,
+        fecha: "2026-12-03",
+        frecuencia: "Mensual",
+        cuenta: "Visa",
+        aproximado: false,
+      }],
+      total_recurrencias: 1,
+      totales: [{ moneda: "PEN", monto: 25.4 }],
+    })));
+    equals(body.bloques, [
+      txt("Tienes 1 pago recurrente activo, por unos S/ 25.40 al mes. Esta es tu lista 👇"),
+      { tipo: "suscripciones", id_llamada: first.llamadas[0].id_llamada, enlace: "recurrences" },
+    ]);
+    equals(agent.requests.length, 0);
+  }
+});
+
+Deno.test("Gemini can request the subscription tool and the empty result offers registration", async () => {
+  const agent = mock([
+    [call("suscripciones")],
+    say({ tipo: "suscripciones", id_llamada: "suscripciones" }),
+  ]);
+  const phrase = "Pon sobre la mesa lo que se me cobra periódicamente";
+  const { body: first } = await agent.post(phrase);
+  equals(first.llamadas[0].herramienta, "suscripciones");
+  const { body } = await agent.post(phrase, round(first, result(first, {
+    recurrencias: [], total_recurrencias: 0, totales: [],
+  })));
+  equals(body.bloques, [
+    txt("Todavía no tienes suscripciones registradas. ¿Quieres que te ayude a registrar una?"),
+    { tipo: "sugerencias", opciones: ["Quiero registrar una suscripción"] },
+  ]);
+});
+
+Deno.test("savings questions still request the savings insights tool", async () => {
+  for (const phrase of ["¿Cómo puedo ahorrar?", "¿En qué gasto de más?"]) {
+    const agent = mock([]);
+    const { body } = await agent.post(phrase);
+    equals(body.llamadas[0].herramienta, "oportunidades_ahorro");
+    equals(agent.requests.length, 0);
+  }
+});
+
 Deno.test("an installment question requests only installment dues and handles older clients", async () => {
   const phrase = "¿Cómo van mis cuotas?";
   const due = {

@@ -38,6 +38,7 @@ import {
   namedBudgetQuestion,
   namedGoalRemaining,
   normalizeDictationWord,
+  subscriptionQuestion,
   parseCall,
   parseRequest,
   parseResults,
@@ -76,7 +77,8 @@ const baseInstruction = [
   "No ejecutes cambios ni digas que una acción se completó. Si identificas una acción, emite un bloque propuesta_accion. El texto solo no muestra una propuesta. La app solicita confirmación.",
   'Devuelve JSON con un arreglo "bloques". Un bloque puede ser {"tipo":"texto","texto":"..."}, una tarjeta o una propuesta. El texto suma máximo tres oraciones, sin listas ni Markdown.',
   "Usa cifras solo si aparecen literalmente en datos de herramientas o en la última pregunta. Escríbelas con dígitos. No calcules, redondees, estimes, conviertas ni inventes montos.",
-  "Una tarjeta de datos lleva tipo resumen_gastos, saldos, lista_movimientos, proximos_pagos, metas, presupuestos, deudas o flujo; usa id_llamada del resultado correspondiente y, si sirve, titulo y enlace (ruta). El servidor genera el resumen numérico desde la tarjeta.",
+  "Una tarjeta de datos lleva tipo resumen_gastos, saldos, lista_movimientos, proximos_pagos, suscripciones, metas, presupuestos, deudas o flujo; usa id_llamada del resultado correspondiente y, si sirve, titulo y enlace (ruta). El servidor genera el resumen numérico desde la tarjeta.",
+  "Para saber qué suscripciones, recurrencias o pagos fijos tiene el usuario, o su costo mensual, usa suscripciones. Reserva oportunidades_ahorro para solicitudes de ahorro.",
   "Para rankings de gastos usa resumen_gastos con agrupar_por comercio, categoria o cuenta. Omite limite por defecto, usa el número solicitado para un top N y 20 si se piden todos. Si se piden subcategorías, usa agrupar_por categoria y subcategorias true. Para hoy usa periodo hoy. El total principal está en totales; total_periodo es un dato secundario. No trates la falta de comercio como un comercio.",
   "Para listar las cuentas o tarjetas usa saldos, sin cuenta_id. Si solo piden tarjetas de crédito, usa solo_tarjetas.",
   "Si se pide el gasto individual más grande, usa buscar_movimientos con tipo gasto, orden monto_desc, limite 1 y la moneda solicitada o predeterminada. Adjunta una tarjeta lista_movimientos.",
@@ -279,19 +281,20 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const hasReceipt = Boolean(imagen || adjuntos);
     const question = input.conversacion.at(-1)!.texto;
     const words = labelWords(question);
-    const compound = !hasReceipt ? compoundExpenseQuestion(input) : null;
+    const subscriptions = !hasReceipt && subscriptionQuestion(question);
+    const compound = !hasReceipt && !subscriptions ? compoundExpenseQuestion(input) : null;
     const ranking = compound?.ranking ?? expenseRanking(input);
-    const insight = !hasReceipt ? compound?.insight ?? insightRoute(question) : null;
+    const insight = !hasReceipt && !subscriptions ? compound?.insight ?? insightRoute(question) : null;
     const product = productQuestion(input);
     const projection = !hasReceipt ? goalProjectionRoute(question, input.fecha_local) : null;
     const goalName = namedGoalRemaining(question);
     const budgetCategory = !hasReceipt ? budgetChipCategory(input) : undefined;
     const inventory = balanceInventory(question);
-    const help = product || projection || goalName || budgetCategory || insight || ranking || inventory
+    const help = subscriptions || product || projection || goalName || budgetCategory || insight || ranking || inventory
       ? null
       : appHelpArticles(deps.articles, question);
     const allowProposals = help === null && !product && !projection && !insight &&
-      !inventory && !ranking && !readQuestion.test(words);
+      !inventory && !ranking && !subscriptions && !readQuestion.test(words);
     const instruction =
       allowProposals && needsProposalInstructions(input, words)
         ? baseInstruction + "\n" + proposalInstruction
@@ -303,7 +306,7 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const installments =
       /^(?:como (?:van|estan) mis cuotas|que cuotas tengo pendientes|(?:muestrame|ver) mis cuotas(?: pendientes)?)$/
         .test(words);
-    const direct = !hasReceipt && help === null &&
+    const direct = subscriptions ? { name: "suscripciones", args: {} } : !hasReceipt && help === null &&
       (product ?? projection ??
         (goalName ? { name: "metas", args: { texto: goalName, solo_faltante: true } } : null) ??
         insight ?? ranking ??

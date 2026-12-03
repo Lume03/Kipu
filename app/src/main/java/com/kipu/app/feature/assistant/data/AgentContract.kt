@@ -142,6 +142,7 @@ enum class CardKind(val wireName: String, val tool: String = wireName) {
     GOAL_SIMULATION(GOAL_PROJECTION),
     PRODUCTS("productos"), EXPENSES("resumen_gastos"), BALANCES("saldos"), MOVEMENTS("lista_movimientos", "buscar_movimientos"),
     PAYMENTS("proximos_pagos"), GOALS("metas"), BUDGETS("presupuestos"), DEBTS("deudas"), CASH_FLOW("flujo"),
+    SUBSCRIPTIONS("suscripciones"),
     MONTH_COMPARISON("comparacion_mensual", SPENDING_INSIGHT), SAVINGS_OPPORTUNITIES(SAVINGS_INSIGHT),
     BUDGET_SUGGESTIONS(BUDGET_INSIGHT), MONTH_PACE(PACE_INSIGHT), MONTH_TREND("tendencia_mensual", TREND_INSIGHT),
 }

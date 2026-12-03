@@ -60,7 +60,7 @@ const questions: Record<InsightTool, RegExp> = {
   distribucion_gastos:
     /^(?:en que se (?:me )?va (?:mi|el) (?:dinero|plata)|en que (?:gasto|estoy gastando) (?:mi )?(?:dinero|plata)|en que se va mi gasto)(?: este mes)?$/,
   oportunidades_ahorro:
-    /^(?:como (?:puedo |podria )?(?:ahorro|ahorrar)(?: mas)?|(?:dame )?consejos? (?:de|para) ahorro|(?:dame )?consejos? para ahorrar)$/,
+    /^(?:como (?:puedo |podria )?(?:ahorro|ahorrar)(?: mas)?|en que gasto de mas|(?:dame )?consejos? (?:de|para) ahorro|(?:dame )?consejos? para ahorrar)$/,
   presupuestos_sugeridos:
     /^(?:que presupuestos? me recomiendas|(?:recomiendame|sugiereme) (?:un |unos |mis )?presupuestos?|(?:ver |dame )?presupuestos? sugeridos?)$/,
   ritmo_mes:
