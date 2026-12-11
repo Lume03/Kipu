@@ -14,6 +14,9 @@ import com.kipu.app.core.session.LocalOwner
 import com.kipu.app.core.session.RemoteSession
 import com.kipu.app.core.session.SessionCoordinator
 import kotlinx.coroutines.flow.MutableStateFlow
+import com.kipu.app.feature.capture.data.local.RoomExpectedPaymentStore
+import com.kipu.app.feature.capture.domain.ExpectedPaymentStatus
+import com.kipu.app.feature.recurrences.domain.GenerateExpectedPayments
 import com.kipu.app.feature.notifications.data.local.ReminderEventReconciler
 import com.kipu.app.feature.notifications.data.local.ReminderReconciliationCoordinator
 import com.kipu.app.feature.recurrences.data.local.*
@@ -22,6 +25,8 @@ import com.kipu.app.feature.recurrences.data.remote.*
 import com.kipu.app.feature.recurrences.data.sync.*
 import com.kipu.app.feature.recurrences.domain.*
 import com.kipu.app.feature.recurrences.domain.model.RecurrenceCommandResult
+import com.kipu.app.feature.recurrences.domain.model.RecurrenceStatus
+import com.kipu.app.feature.recurrences.domain.model.RecurrenceSyncState
 import io.mockk.*
 import java.time.*
 import kotlinx.coroutines.test.runTest
@@ -245,6 +250,109 @@ class RecurrenceSyncTest {
         assertTrue(result is RecurrenceCommandResult.Pending)
         verify(exactly = 3) { scheduler.scheduleSync(OWNER) }
     }
+
+    @Test fun pausingCancellingAndRemoteFeedInactivationDiscardScheduledExpectedPayments() = runTest {
+        val repo = repositoryWithExpected()
+        val created = repo.create(OWNER, draft()) as RecurrenceCommandResult.Pending
+        val historyId = "att-history-1"
+        db.expectedPaymentDao().insertIfAbsent(
+            ExpectedPaymentEntity(
+                id = historyId, ownerId = OWNER, recurrenceId = created.recurrence.id,
+                dueDate = "2026-10-01", expectedAmountMinor = 1200L, currency = "PEN",
+                status = ExpectedPaymentStatus.ATTENDED.name, matchedTransactionId = "tx-1",
+                matchedCandidateId = null, createdAt = 1L, updatedAt = 1L,
+            ),
+        )
+        assertTrue(
+            db.expectedPaymentDao().observeByRecurrence(OWNER, created.recurrence.id).first()
+                .any { it.status == ExpectedPaymentStatus.EXPECTED.name },
+        )
+
+        assertTrue(repo.setStatus(OWNER, created.recurrence.id, 1, "PAUSED") is RecurrenceCommandResult.Pending)
+        val afterPause = db.expectedPaymentDao().observeByRecurrence(OWNER, created.recurrence.id).first()
+        assertTrue(afterPause.none { it.status == ExpectedPaymentStatus.EXPECTED.name })
+        assertTrue(afterPause.any { it.id == historyId && it.status == ExpectedPaymentStatus.ATTENDED.name })
+
+        assertTrue(
+            repo.setStatus(OWNER, created.recurrence.id, 2, "ACTIVE", LocalDate.parse("2026-11-01"))
+                is RecurrenceCommandResult.Pending,
+        )
+        assertTrue(
+            db.expectedPaymentDao().observeByRecurrence(OWNER, created.recurrence.id).first()
+                .any { it.status == ExpectedPaymentStatus.EXPECTED.name },
+        )
+
+        assertTrue(repo.setStatus(OWNER, created.recurrence.id, 3, "CANCELLED") is RecurrenceCommandResult.Pending)
+        val afterCancel = db.expectedPaymentDao().observeByRecurrence(OWNER, created.recurrence.id).first()
+        assertTrue(afterCancel.none { it.status == ExpectedPaymentStatus.EXPECTED.name })
+        assertTrue(afterCancel.any { it.id == historyId && it.status == ExpectedPaymentStatus.ATTENDED.name })
+
+        val remoteActive = created.recurrence.copy(
+            id = "remote-rule-pause",
+            status = RecurrenceStatus.ACTIVE,
+            revision = 1L,
+            syncState = RecurrenceSyncState.SYNCED,
+        )
+        repo.applyChangeFeed(OWNER, 1L, listOf(remoteActive))
+        assertTrue(
+            db.expectedPaymentDao().observeByRecurrence(OWNER, remoteActive.id).first()
+                .any { it.status == ExpectedPaymentStatus.EXPECTED.name },
+        )
+        repo.applyChangeFeed(OWNER, 2L, listOf(remoteActive.copy(status = RecurrenceStatus.PAUSED, revision = 2L)))
+        assertTrue(
+            db.expectedPaymentDao().observeByRecurrence(OWNER, remoteActive.id).first()
+                .none { it.status == ExpectedPaymentStatus.EXPECTED.name },
+        )
+    }
+
+    @Test fun reconcileReminderSchedulesNextDueDateWhenNextDueDateIsAfterToday() = runTest {
+        val created = create()
+        val remoteFutureDue = created.recurrence.copy(
+            id = "remote-future-due",
+            nextDueDate = LocalDate.parse("2026-12-01"),
+            status = RecurrenceStatus.ACTIVE,
+            revision = 1L,
+            syncState = RecurrenceSyncState.SYNCED,
+        )
+        repository.applyChangeFeed(OWNER, 1L, listOf(remoteFutureDue))
+        verify(exactly = 1) {
+            reminders.schedule(
+                match { it.recurrenceId == "remote-future-due" && it.dueDate == LocalDate.parse("2026-12-01") },
+            )
+        }
+    }
+
+    @Test fun updateAndSetStatusCommitExpectedChangesWhenReminderSchedulingThrows() = runTest {
+        val repo = repositoryWithExpected()
+        val created = repo.create(OWNER, draft()) as RecurrenceCommandResult.Pending
+        every { reminders.schedule(any()) } throws IllegalStateException("workmanager unavailable")
+        every { reminders.cancel(any(), any()) } throws IllegalStateException("workmanager unavailable")
+
+        val updated = repo.update(
+            OWNER, created.recurrence.id, 1L,
+            RecurrenceUpdate(
+                created.recurrence.templateTransaction, "FIXED", "MONTHLY", 1L, null, null,
+                LocalDate.parse("2026-12-01"), 3,
+            ),
+        ) as RecurrenceCommandResult.Pending
+        assertEquals(2L, updated.recurrence.revision)
+        assertEquals(3, updated.recurrence.reminderLeadDays)
+        assertEquals(LocalDate.parse("2026-12-01"), updated.recurrence.nextDueDate)
+
+        val paused = repo.setStatus(OWNER, created.recurrence.id, 2L, "PAUSED") as RecurrenceCommandResult.Pending
+        assertEquals(RecurrenceStatus.PAUSED, paused.recurrence.status)
+        assertTrue(
+            db.expectedPaymentDao().observeByRecurrence(OWNER, created.recurrence.id).first()
+                .none { it.status == ExpectedPaymentStatus.EXPECTED.name },
+        )
+    }
+
+    private fun repositoryWithExpected(outbox: RecurrenceOutboxDao = db.recurrenceOutboxDao()) = OfflineFirstRecurrenceRepository(
+        runner, db.recurrenceDao(), outbox, reminders, mockk<ReminderEventReconciler>(relaxed = true),
+        ReminderReconciliationCoordinator(), clock,
+        generateExpected = GenerateExpectedPayments(RoomExpectedPaymentStore(db.expectedPaymentDao()), clock),
+        syncScheduler = scheduler,
+    )
 
     private fun repository(outbox: RecurrenceOutboxDao) = OfflineFirstRecurrenceRepository(
         runner, db.recurrenceDao(), outbox, reminders, mockk<ReminderEventReconciler>(relaxed = true),

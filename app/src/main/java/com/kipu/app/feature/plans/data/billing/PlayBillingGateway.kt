@@ -9,6 +9,7 @@ import com.android.billingclient.api.BillingResult
 import com.android.billingclient.api.PendingPurchasesParams
 import com.android.billingclient.api.ProductDetails
 import com.android.billingclient.api.Purchase
+import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
 import com.kipu.app.feature.plans.domain.model.BillingProduct
@@ -25,20 +26,33 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import java.time.Period
 
 @Singleton
-class PlayBillingGateway @Inject constructor(@ApplicationContext context: Context) {
+class PlayBillingGateway internal constructor(
+    private val connectionTimeoutMillis: Long = DEFAULT_CONNECTION_TIMEOUT_MS,
+    clientFactory: (PurchasesUpdatedListener) -> BillingClient,
+) {
+    @Inject constructor(@ApplicationContext context: Context) : this(
+        DEFAULT_CONNECTION_TIMEOUT_MS,
+        { listener ->
+            BillingClient.newBuilder(context.applicationContext)
+                .setListener(listener)
+                .enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build())
+                .enableAutoServiceReconnection()
+                .build()
+        },
+    )
+
     private val updates = MutableSharedFlow<StorePurchaseUpdate>(extraBufferCapacity = 32)
     val purchaseUpdates = updates.asSharedFlow()
     private val connectionMutex = Mutex()
-    private val client = BillingClient.newBuilder(context.applicationContext)
-        .setListener { billingResult, purchases -> onPurchasesUpdated(billingResult, purchases) }
-        .enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build())
-        .enableAutoServiceReconnection()
-        .build()
+    private val client = clientFactory(
+        PurchasesUpdatedListener { billingResult, purchases -> onPurchasesUpdated(billingResult, purchases) },
+    )
 
     suspend fun queryOffers(products: List<BillingProduct>): List<LocalizedBillingOffer> {
         if (products.isEmpty()) return emptyList()
@@ -56,7 +70,7 @@ class PlayBillingGateway @Inject constructor(@ApplicationContext context: Contex
         ensureConnected()
         val details = queryProductDetails(listOf(offer.product.storeProductId), offer.product.kind)
             .firstOrNull() ?: throw BillingUnavailableException()
-        val currentOfferToken = findOfferToken(details, offer) ?: throw BillingUnavailableException()
+        val currentOfferToken = resolveOfferToken(details, offer)
         val productDetailsParams = BillingFlowParams.ProductDetailsParams.newBuilder()
             .setProductDetails(details)
             .apply { currentOfferToken?.let(::setOfferToken) }
@@ -130,6 +144,7 @@ class PlayBillingGateway @Inject constructor(@ApplicationContext context: Contex
             .build()
         return suspendCancellableCoroutine { continuation ->
             client.queryProductDetailsAsync(params) { result, queryResult ->
+                if (!continuation.isActive) return@queryProductDetailsAsync
                 if (result.responseCode == BillingClient.BillingResponseCode.OK) {
                     continuation.resume(queryResult.productDetailsList)
                 } else {
@@ -143,6 +158,7 @@ class PlayBillingGateway @Inject constructor(@ApplicationContext context: Contex
         val params = QueryPurchasesParams.newBuilder().setProductType(type).build()
         return suspendCancellableCoroutine { continuation ->
             client.queryPurchasesAsync(params) { result, queryResult ->
+                if (!continuation.isActive) return@queryPurchasesAsync
                 if (result.responseCode == BillingClient.BillingResponseCode.OK) {
                     continuation.resume(queryResult)
                 } else {
@@ -156,24 +172,35 @@ class PlayBillingGateway @Inject constructor(@ApplicationContext context: Contex
         if (client.isReady) return
         connectionMutex.withLock {
             if (client.isReady) return
-            suspendCancellableCoroutine { continuation ->
-                client.startConnection(object : BillingClientStateListener {
-                    override fun onBillingSetupFinished(result: BillingResult) {
-                        if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                            continuation.resume(Unit)
-                        } else {
-                            continuation.resumeWithException(BillingUnavailableException())
+            val connected = withTimeoutOrNull(connectionTimeoutMillis) {
+                suspendCancellableCoroutine { continuation ->
+                    client.startConnection(object : BillingClientStateListener {
+                        override fun onBillingSetupFinished(result: BillingResult) {
+                            if (!continuation.isActive) return
+                            if (result.responseCode == BillingClient.BillingResponseCode.OK) {
+                                continuation.resume(Unit)
+                            } else {
+                                continuation.resumeWithException(BillingUnavailableException())
+                            }
                         }
-                    }
-                    override fun onBillingServiceDisconnected() = Unit
-                })
+
+                        override fun onBillingServiceDisconnected() {
+                            if (continuation.isActive) {
+                                continuation.resumeWithException(BillingUnavailableException())
+                            }
+                        }
+                    })
+                }
+                true
             }
+            if (connected != true) throw BillingUnavailableException()
         }
     }
 
     private fun mapLocalizedOffers(product: BillingProduct, details: ProductDetails): List<LocalizedBillingOffer> {
         if (product.kind == BillingProductKind.ONE_TIME) {
-            val offers = details.oneTimePurchaseOfferDetailsList ?: listOfNotNull(details.oneTimePurchaseOfferDetails)
+            val offers = details.oneTimePurchaseOfferDetailsList?.takeIf { it.isNotEmpty() }
+                ?: listOfNotNull(details.oneTimePurchaseOfferDetails)
             return offers.firstOrNull()?.let { offer ->
                 listOf(LocalizedBillingOffer(product, offer.formattedPrice, offer.priceCurrencyCode, offer.offerToken, null, null))
             }.orEmpty()
@@ -192,20 +219,29 @@ class PlayBillingGateway @Inject constructor(@ApplicationContext context: Contex
         }.orEmpty()
     }
 
-    private fun findOfferToken(details: ProductDetails, offer: LocalizedBillingOffer): String? =
+    private fun resolveOfferToken(details: ProductDetails, offer: LocalizedBillingOffer): String? =
         if (offer.product.kind == BillingProductKind.ONE_TIME) {
-            val offers = details.oneTimePurchaseOfferDetailsList ?: listOfNotNull(details.oneTimePurchaseOfferDetails)
-            offers.firstOrNull { it.offerToken == offer.offerToken }?.offerToken
+            val offers = details.oneTimePurchaseOfferDetailsList?.takeIf { it.isNotEmpty() }
+                ?: listOfNotNull(details.oneTimePurchaseOfferDetails)
+            val matched = offers.firstOrNull { it.offerToken == offer.offerToken }
+                ?: throw BillingUnavailableException()
+            matched.offerToken?.takeIf { it.isNotBlank() }
         } else {
             details.subscriptionOfferDetails.orEmpty()
                 .firstOrNull { it.basePlanId == offer.product.basePlanId && it.offerToken == offer.offerToken }
                 ?.offerToken
+                ?.takeIf { it.isNotBlank() }
+                ?: throw BillingUnavailableException()
         }
 
     private fun parsePeriodDays(value: String): Int? = runCatching {
         val period = Period.parse(value)
         period.days + period.months * 30 + period.years * 365
     }.getOrNull()?.takeIf { it > 0 }
+
+    private companion object {
+        const val DEFAULT_CONNECTION_TIMEOUT_MS = 15_000L
+    }
 }
 
 class BillingUnavailableException : IllegalStateException("Google Play Billing is unavailable")

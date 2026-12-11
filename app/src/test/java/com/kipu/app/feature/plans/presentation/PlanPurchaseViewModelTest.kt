@@ -10,10 +10,13 @@ import com.kipu.app.feature.plans.domain.model.GooglePlayPurchaseState
 import com.kipu.app.feature.plans.domain.model.PurchaseLifecycle
 import com.kipu.app.feature.plans.purchase.BillingPurchaseRepository
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -121,6 +124,43 @@ class PlanPurchaseViewModelTest {
         assertEquals(1, repository.launchCount)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `retryVerification exits verifying when Play has no purchases and succeeds when recovered`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val gate = CompletableDeferred<Unit>()
+        val repository = FakeRepository(listOf(annualOffer())).apply {
+            restoreGate = gate
+            restoreResult = BillingVerificationResult.Retryable("NO_RECOVERABLE_PURCHASE")
+        }
+        val viewModel = PlanPurchaseViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.retryVerification()
+        runCurrent()
+        assertEquals(PlanPurchaseStatus.VERIFYING, viewModel.uiState.value.status)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(PlanPurchaseStatus.RETRYABLE, viewModel.uiState.value.status)
+        assertEquals("NO_RECOVERABLE_PURCHASE", viewModel.uiState.value.errorCode)
+
+        repository.restoreGate = null
+        repository.restoreResult = BillingVerificationResult.Verified(
+            productId = "kipu_pro_annual",
+            providerPurchaseState = GooglePlayPurchaseState.PURCHASED,
+            lifecycle = PurchaseLifecycle.ACTIVE,
+            expiresAtEpochMillis = 1_900_000_000_000,
+            effectivePremium = true,
+            acknowledgementPending = false,
+        )
+        viewModel.retryVerification()
+        advanceUntilIdle()
+        assertEquals(PlanPurchaseStatus.VERIFIED, viewModel.uiState.value.status)
+        assertTrue(viewModel.uiState.value.effectivePremium)
+    }
+
     private fun annualOffer() = LocalizedBillingOffer(
         product = BillingProduct("annual", "kipu_pro_annual", "annual", "Kipu Pro Anual", CommercialOption.ANNUAL, BillingProductKind.SUBSCRIPTION),
         formattedPrice = "S/ 27,10 al año",
@@ -134,9 +174,15 @@ class PlanPurchaseViewModelTest {
         val results = MutableSharedFlow<BillingVerificationResult>(extraBufferCapacity = 8)
         private val catalog = offers
         var launchCount = 0
+        var restoreGate: CompletableDeferred<Unit>? = null
+        var restoreResult: BillingVerificationResult = BillingVerificationResult.Retryable("NO_RECOVERABLE_PURCHASE")
         override val purchaseResults = results
         override suspend fun loadOffers() = catalog
         override suspend fun startPurchase(activity: Activity, offer: LocalizedBillingOffer) { launchCount++ }
         override suspend fun refreshPurchases() = Unit
+        override suspend fun restoreAndVerifyAccess(): BillingVerificationResult {
+            restoreGate?.await()
+            return restoreResult
+        }
     }
 }

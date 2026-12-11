@@ -56,10 +56,12 @@ class PlanPurchaseViewModel @Inject constructor(
     }
 
     fun retryVerification() {
+        val current = mutableState.value
+        if (current.status == PlanPurchaseStatus.LAUNCHING || current.status == PlanPurchaseStatus.VERIFYING) return
         mutableState.update { it.copy(status = PlanPurchaseStatus.VERIFYING, errorCode = null) }
         viewModelScope.launch {
             try {
-                repository.refreshPurchases()
+                applyVerificationResult(repository.restoreAndVerifyAccess())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

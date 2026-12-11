@@ -103,12 +103,7 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
         scheduleSync(userId)
         // The rule and its command are durable now. A reminder/expected-payment failure
         // must not report CREATE as failed and invite a second rule on retry.
-        try {
-            reconcileReminder(userId, recurrenceId)
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) {
-            SecureLog.w("OfflineFirstRecurrenceRepository", "Recurrence saved; auxiliary reconciliation will be retried on sync")
-        }
+        reconcileReminderSafely(userId, recurrenceId)
         RecurrenceCommandResult.Pending(entity.toDomain(), operationId)
     } catch (exception: IllegalArgumentException) {
         RecurrenceCommandResult.Rejected("VALIDATION_FAILED", exception.message ?: "Invalid recurrence")
@@ -155,7 +150,7 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
         if (changed != 1) RecurrenceCommandResult.Conflict(recurrenceId, expectedRevision, recurrenceDao.get(userId, recurrenceId)?.revision)
         else {
             scheduleSync(userId)
-            reconcileReminder(userId, recurrenceId)
+            reconcileReminderSafely(userId, recurrenceId)
             RecurrenceCommandResult.Pending(updated.toDomain(), operationId)
         }
     } catch (exception: IllegalArgumentException) {
@@ -193,22 +188,28 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
         }
         val envelope = envelope("SET_RECURRENCE_STATUS", recurrenceId, payload, operationId, expectedRevision)
         val command = outbox(userId, operationId, recurrenceId, "SET_RECURRENCE_STATUS", expectedRevision, envelope, now)
+        val nextRule = current.toDomain().copy(
+            status = RecurrenceStatus.valueOf(target),
+            revision = nextRevision,
+            syncState = RecurrenceSyncState.PENDING,
+            nextDueDate = nextDate,
+            updatedAt = Instant.ofEpochMilli(now),
+        )
         var changed = 0
         transactionRunner {
             changed = recurrenceDao.setStatusIfRevisionMatches(
                 userId, recurrenceId, expectedRevision, target, target == "ACTIVE", nextDate.toString(), nextRevision, "PENDING", now,
             )
-            if (changed == 1) outboxDao.insert(command)
+            if (changed == 1) {
+                outboxDao.insert(command)
+                generateExpected?.invoke(nextRule, replaceScheduled = true)
+            }
         }
         if (changed != 1) RecurrenceCommandResult.Conflict(recurrenceId, expectedRevision, recurrenceDao.get(userId, recurrenceId)?.revision)
         else {
             scheduleSync(userId)
-            reconcileReminder(userId, recurrenceId)
-            generateExpected?.invoke(current.toDomain().copy(status = RecurrenceStatus.valueOf(target), nextDueDate = nextDate), replaceScheduled = target == "ACTIVE")
-            RecurrenceCommandResult.Pending(current.toDomain().copy(
-                status = RecurrenceStatus.valueOf(target), revision = nextRevision, syncState = RecurrenceSyncState.PENDING,
-                nextDueDate = nextDate, updatedAt = Instant.ofEpochMilli(now),
-            ), operationId)
+            reconcileReminderSafely(userId, recurrenceId)
+            RecurrenceCommandResult.Pending(nextRule, operationId)
         }
     } catch (exception: IllegalArgumentException) {
         RecurrenceCommandResult.Rejected("VALIDATION_FAILED", exception.message ?: "Invalid lifecycle transition")
@@ -259,7 +260,7 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
             }
             else -> throw IllegalArgumentException("Unsupported receipt outcome")
         }
-        reconcileReminder(receipt.userId, command.recurrenceId)
+        reconcileReminderSafely(receipt.userId, command.recurrenceId)
     }
 
     override suspend fun applyChangeFeed(userId: String, sequence: Long, changes: List<RecurrenceRule>) = reconciliationMutex.withLock {
@@ -276,16 +277,20 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
                         recurrenceDao.setSyncState(userId, remote.id, current.revision, "CONFLICT", "REMOTE_REVISION_AHEAD", now)
                     } else {
                         recurrenceDao.upsert(remote.toEntity().copy(syncState = "SYNCED", syncError = null))
-                        generateExpected?.invoke(remote, replaceScheduled = current != null && (
-                            current.startDate != remote.startDate.toString() || current.nextDueDate != remote.nextDueDate.toString() ||
-                            current.frequency != remote.frequency || current.intervalCount != remote.intervalCount ||
-                            current.customIntervalUnit != remote.customIntervalUnit))
+                        generateExpected?.invoke(
+                            remote,
+                            replaceScheduled = remote.status != RecurrenceStatus.ACTIVE || (current != null && (
+                                current.status != remote.status.name ||
+                                    current.startDate != remote.startDate.toString() || current.nextDueDate != remote.nextDueDate.toString() ||
+                                    current.frequency != remote.frequency || current.intervalCount != remote.intervalCount ||
+                                    current.customIntervalUnit != remote.customIntervalUnit)),
+                        )
                     }
                 }
             }
             recurrenceDao.saveCheckpoint(com.kipu.app.feature.recurrences.data.local.RecurrenceSyncCheckpointEntity(userId, sequence, now))
         }
-        changes.forEach { recurrence -> reconcileReminder(userId, recurrence.id) }
+        changes.forEach { recurrence -> reconcileReminderSafely(userId, recurrence.id) }
     }
 
     private fun scheduleSync(userId: String) {
@@ -355,6 +360,16 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
 
     private fun confirmedNextDateWithinEnd(date: LocalDate, endDate: String) = date <= LocalDate.parse(endDate)
 
+    private suspend fun reconcileReminderSafely(userId: String, recurrenceId: String) {
+        try {
+            reconcileReminder(userId, recurrenceId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            SecureLog.w("OfflineFirstRecurrenceRepository", "Recurrence saved; auxiliary reconciliation will be retried on sync")
+        }
+    }
+
     private suspend fun reconcileReminder(userId: String, recurrenceId: String) {
         reminderCoordinator.exclusive {
             val current = recurrenceDao.get(userId, recurrenceId)
@@ -363,9 +378,13 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
                 reminderEventReconciler.invalidateSource(userId, recurrenceId, clock.instant())
                 return@exclusive
             }
+            val fromDate = maxOf(
+                LocalDate.parse(current.nextDueDate),
+                LocalDate.now(clock.withZone(businessZone)),
+            )
             val due = RecurrenceScheduleCalculator.nextOccurrence(LocalDate.parse(current.startDate), current.frequency,
                 current.intervalCount, current.customIntervalUnit, true, current.endDate?.let(LocalDate::parse),
-                LocalDate.now(clock.withZone(businessZone)))
+                fromDate)
             if (due == null) {
                 reminderScheduler.cancel(userId, recurrenceId)
                 reminderEventReconciler.invalidateSource(userId, recurrenceId, clock.instant())

@@ -21,7 +21,10 @@ data class PlanSelectionUiState(
     val modeError: Boolean = false,
 ) {
     val isSubmitting get() = isConfirming
-    val canConfirm get() = !isLoadingPreference && !isLoadingEligibility && !isLoadingMode && !modeError && !isConfirming
+    val canConfirm get() = canConfirmOption(selectedOption)
+
+    fun canConfirmOption(option: CommercialOption): Boolean =
+        !isLoadingPreference && !isLoadingEligibility && !isLoadingMode && (!modeError || option == CommercialOption.FREE) && !isConfirming
 
     val premiumNote: Int
         @StringRes get() = when (selectedOption) {

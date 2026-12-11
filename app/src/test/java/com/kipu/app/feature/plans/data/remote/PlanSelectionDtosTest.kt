@@ -2,6 +2,7 @@ package com.kipu.app.feature.plans.data.remote
 
 import com.kipu.app.feature.plans.domain.model.FreePlanLimits
 import com.kipu.app.feature.plans.domain.model.TrialEligibilityStatus
+import java.time.Instant
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import org.junit.Test
@@ -62,6 +63,20 @@ class PlanSelectionDtosTest {
                 "2026-09-21T15:03:12Z",
             ).toDomain()
         }
+    }
+
+    @Test
+    fun eligibilityVariantsAcceptOffsetTimestamps() {
+        val eligible = json.decodeFromString<TrialEligibilityResponseDto>(
+            """{"status":"ELIGIBLE","source":"VERIFIED_ACCOUNT_HISTORY","verified_at":"2026-09-14T15:03:12.123456+00:00","valid_until":"2026-09-21T15:03:12.123456+00:00"}""",
+        ).toDomain()
+        val ineligible = json.decodeFromString<TrialEligibilityResponseDto>(
+            """{"status":"INELIGIBLE","source":"VERIFIED_ACCOUNT_HISTORY","verified_at":"2026-09-14T15:03:12.123456+00:00","valid_until":null}""",
+        ).toDomain()
+
+        assertEquals(Instant.parse("2026-09-14T15:03:12.123456Z"), eligible.verifiedAt)
+        assertEquals(Instant.parse("2026-09-21T15:03:12.123456Z"), eligible.validUntil)
+        assertEquals(Instant.parse("2026-09-14T15:03:12.123456Z"), ineligible.verifiedAt)
     }
 
     @Test

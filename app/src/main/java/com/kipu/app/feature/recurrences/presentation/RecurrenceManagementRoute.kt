@@ -17,12 +17,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -182,13 +184,7 @@ private fun ConfirmExpectedPaymentDialog(
     onDismiss: () -> Unit,
     onConfirm: (Long, LocalDate) -> Unit,
 ) {
-    var amount by remember(payment.id) {
-        mutableStateOf(payment.expectedAmountMinor?.let { BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty())
-    }
     val today = LocalDate.now(LIMA_BUSINESS_ZONE)
-    var date by remember(payment.id) { mutableStateOf(payment.dueDate.toString()) }
-    val parsedAmount = MoneyInputParser.parseMinorUnits(amount)?.takeIf { it > 0 }
-    val parsedDate = runCatching { LocalDate.parse(date) }.getOrNull()?.takeIf { it <= today && it.year in 1..9999 }
     val template = rule.templateTransaction
     val options by hiltViewModel<QuickMovementViewModel>(key = "recurrence-form-options").uiState.collectAsStateWithLifecycle()
     val sourceId = template.paymentTemplateValue("source_account_id")
@@ -199,39 +195,26 @@ private fun ConfirmExpectedPaymentDialog(
         ?: template.paymentTemplateValue("merchant_provisional_text")?.takeIf(String::isNotBlank)
         ?: template.paymentTemplateValue("concept")
         ?: "Pago recurrente"
+    val formState = rememberConfirmExpectedPaymentFormState(payment = payment, today = today)
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         title = { Text("Confirmar pago") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(displayName, fontWeight = FontWeight.SemiBold)
-                listOfNotNull(account, category).takeIf { it.isNotEmpty() }?.let {
-                    Text(it.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                OutlinedTextField(
-                    value = amount,
-                    onValueChange = { amount = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("Monto · ${payment.currency}") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                )
-                OutlinedTextField(
-                    value = date,
-                    onValueChange = { date = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("Fecha del pago (AAAA-MM-DD)") },
-                )
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
+            ConfirmExpectedPaymentFields(
+                currency = payment.currency,
+                displayName = displayName,
+                account = account,
+                category = category,
+                formState = formState,
+                error = error,
+            )
         },
         confirmButton = {
-            TextButton(
-                enabled = !saving && parsedAmount != null && parsedDate != null,
-                onClick = { if (parsedAmount != null && parsedDate != null) onConfirm(parsedAmount, parsedDate) },
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text("Guardar pago") }
+            ConfirmExpectedPaymentSubmitButton(
+                formState = formState,
+                saving = saving,
+                onConfirm = onConfirm,
+            )
         },
         dismissButton = {
             TextButton(
@@ -241,4 +224,110 @@ private fun ConfirmExpectedPaymentDialog(
             ) { Text("Volver") }
         },
     )
+}
+
+internal data class ConfirmPaymentDateValidation(
+    val parsedDate: LocalDate?,
+    val errorMessage: String?,
+)
+
+internal fun defaultConfirmPaymentDate(dueDate: LocalDate, today: LocalDate): LocalDate =
+    minOf(dueDate, today)
+
+internal fun validateConfirmPaymentDate(input: String, today: LocalDate): ConfirmPaymentDateValidation {
+    val parsed = runCatching { LocalDate.parse(input.trim()) }.getOrNull()?.takeIf { it.year in 1..9999 }
+        ?: return ConfirmPaymentDateValidation(
+            parsedDate = null,
+            errorMessage = if (input.isBlank()) null else "Usa una fecha válida con formato AAAA-MM-DD.",
+        )
+    return if (parsed > today) {
+        ConfirmPaymentDateValidation(
+            parsedDate = null,
+            errorMessage = "La fecha del pago no puede ser futura.",
+        )
+    } else {
+        ConfirmPaymentDateValidation(parsedDate = parsed, errorMessage = null)
+    }
+}
+
+@Stable
+internal class ConfirmExpectedPaymentFormState(
+    initialAmount: String,
+    initialDate: String,
+    private val today: LocalDate,
+) {
+    var amount by mutableStateOf(initialAmount)
+    var date by mutableStateOf(initialDate)
+
+    val parsedAmount: Long?
+        get() = MoneyInputParser.parseMinorUnits(amount)?.takeIf { it > 0 }
+
+    val dateValidation: ConfirmPaymentDateValidation
+        get() = validateConfirmPaymentDate(date, today)
+
+    val parsedDate: LocalDate?
+        get() = dateValidation.parsedDate
+}
+
+@Composable
+internal fun rememberConfirmExpectedPaymentFormState(
+    payment: ExpectedPayment,
+    today: LocalDate,
+): ConfirmExpectedPaymentFormState = remember(payment.id) {
+    ConfirmExpectedPaymentFormState(
+        initialAmount = payment.expectedAmountMinor?.let { BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty(),
+        initialDate = defaultConfirmPaymentDate(payment.dueDate, today).toString(),
+        today = today,
+    )
+}
+
+@Composable
+internal fun ConfirmExpectedPaymentFields(
+    currency: String,
+    displayName: String,
+    account: String?,
+    category: String?,
+    formState: ConfirmExpectedPaymentFormState,
+    error: String?,
+) {
+    val dateValidation = formState.dateValidation
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(displayName, fontWeight = FontWeight.SemiBold)
+        listOfNotNull(account, category).takeIf { it.isNotEmpty() }?.let {
+            Text(it.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        OutlinedTextField(
+            value = formState.amount,
+            onValueChange = { formState.amount = it },
+            modifier = Modifier.fillMaxWidth().testTag("confirm_payment_amount"),
+            singleLine = true,
+            label = { Text("Monto · $currency") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        )
+        OutlinedTextField(
+            value = formState.date,
+            onValueChange = { formState.date = it },
+            modifier = Modifier.fillMaxWidth().testTag("confirm_payment_date"),
+            singleLine = true,
+            isError = dateValidation.errorMessage != null,
+            supportingText = dateValidation.errorMessage?.let { message -> { Text(message) } },
+            label = { Text("Fecha del pago (AAAA-MM-DD)") },
+        )
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+internal fun ConfirmExpectedPaymentSubmitButton(
+    formState: ConfirmExpectedPaymentFormState,
+    saving: Boolean,
+    onConfirm: (Long, LocalDate) -> Unit,
+) {
+    val parsedAmount = formState.parsedAmount
+    val parsedDate = formState.parsedDate
+    TextButton(
+        enabled = !saving && parsedAmount != null && parsedDate != null,
+        onClick = { if (parsedAmount != null && parsedDate != null) onConfirm(parsedAmount, parsedDate) },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_payment_submit"),
+    ) { Text("Guardar pago") }
 }

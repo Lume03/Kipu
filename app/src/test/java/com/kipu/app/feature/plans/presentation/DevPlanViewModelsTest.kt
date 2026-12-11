@@ -16,6 +16,7 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import org.junit.After
 import org.junit.Assert.*
@@ -83,6 +84,30 @@ class DevPlanViewModelsTest {
         model.loadMode()
         advanceUntilIdle()
         assertTrue(model.uiState.value.canConfirm)
+    }
+
+    @Test fun `mode lookup failure still allows confirming Free locally`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val preferences = preferences()
+        val dev = mockk<DevPlanOperations>()
+        coEvery { dev.isDevelopmentMode() } throws IllegalStateException("network")
+        val model = PlanSelectionViewModel(preferences, ConfirmPlanSelection(preferences, OperationIdProvider(UUID::randomUUID)), dev)
+        val events = mutableListOf<PlanSelectionEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            model.events.collect(events::add)
+        }
+        advanceUntilIdle()
+        assertTrue(model.uiState.value.modeError)
+        assertFalse(model.uiState.value.canConfirm)
+
+        model.onOptionSelected(CommercialOption.FREE)
+        assertTrue(model.uiState.value.canConfirm)
+        model.confirmSelection()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { preferences.confirmSelection(PlanSelection.FREE, any()) }
+        coVerify(exactly = 0) { dev.activate(any()) }
+        assertEquals(listOf(PlanSelectionEvent.Confirmed), events)
     }
 
     @Test fun `purchase model exposes all development plans and can downgrade after Premium`() = runTest {

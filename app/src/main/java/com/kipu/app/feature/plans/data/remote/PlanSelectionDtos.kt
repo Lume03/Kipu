@@ -6,6 +6,7 @@ import com.kipu.app.feature.plans.domain.model.FreePlanLimits
 import com.kipu.app.feature.plans.domain.model.PlanSelection
 import com.kipu.app.feature.plans.domain.model.TrialEligibilitySnapshot
 import java.time.Instant
+import java.time.OffsetDateTime
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -137,18 +138,20 @@ fun FreeLimitsDto.toDomain() = FreePlanLimits(
     budgets = budgets,
 )
 
+internal fun parseRemoteInstant(value: String): Instant = OffsetDateTime.parse(value).toInstant()
+
 fun TrialEligibilityResponseDto.toDomain(): TrialEligibilitySnapshot = when (status) {
     TrialEligibilityStatusDto.ELIGIBLE -> {
         require(source == TrialEligibilitySourceDto.VERIFIED_ACCOUNT_HISTORY)
         TrialEligibilitySnapshot.eligible(
-            Instant.parse(requireNotNull(verifiedAt)),
-            Instant.parse(requireNotNull(validUntil)),
+            parseRemoteInstant(requireNotNull(verifiedAt)),
+            parseRemoteInstant(requireNotNull(validUntil)),
         )
     }
     TrialEligibilityStatusDto.INELIGIBLE -> {
         require(source == TrialEligibilitySourceDto.VERIFIED_ACCOUNT_HISTORY)
         require(validUntil == null)
-        TrialEligibilitySnapshot.ineligible(Instant.parse(requireNotNull(verifiedAt)))
+        TrialEligibilitySnapshot.ineligible(parseRemoteInstant(requireNotNull(verifiedAt)))
     }
     TrialEligibilityStatusDto.UNKNOWN -> {
         require(source == TrialEligibilitySourceDto.UNAVAILABLE)

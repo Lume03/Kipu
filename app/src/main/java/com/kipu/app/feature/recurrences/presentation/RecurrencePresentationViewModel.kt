@@ -143,6 +143,7 @@ class RecurrencePresentationViewModel @Inject constructor(
     }
 
     fun confirmResume() {
+        if (_state.value.isSaving) return
         val preview = _state.value.resumePreview ?: return
         val rule = _state.value.recurrences.firstOrNull { it.id == preview.recurrenceId } ?: return
         _state.update { it.copy(isSaving = true, errorMessage = null) }
@@ -151,7 +152,9 @@ class RecurrencePresentationViewModel @Inject constructor(
                 val result = lifecycle.resume(rule, preview, confirmed = true)
                 _state.update { it.copy(isSaving = false, resumePreview = null, errorMessage = result.toError()) }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { _state.update { it.copy(isSaving = false, errorMessage = error.message ?: "No se pudo reanudar") } }
+            catch (error: Exception) {
+                _state.update { it.copy(isSaving = false, resumePreview = null, errorMessage = error.message ?: "No se pudo reanudar") }
+            }
         }
     }
 

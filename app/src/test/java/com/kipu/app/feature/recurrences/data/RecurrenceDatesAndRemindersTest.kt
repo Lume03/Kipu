@@ -16,6 +16,7 @@ import io.mockk.*
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -37,6 +38,7 @@ class RecurrenceDatesAndRemindersTest {
     private val dao = mockk<RecurrenceDao>()
     private val events = mockk<LocalReminderEventDao>(relaxed = true)
     private val schedules = mockk<ReminderScheduleDao>(relaxed = true)
+    private val reminderScheduler = mockk<RecurrenceReminderScheduler>(relaxed = true)
     private val session = mockk<SessionCoordinator> { every { currentOwner } returns LocalOwner("owner") }
 
     @Test fun expectedPaymentKeepsLimasCurrentOccurrenceAfterUtcChangesDay() = runTest {
@@ -101,6 +103,23 @@ class RecurrenceDatesAndRemindersTest {
         assertEquals(1, freeGate.evaluations)
     }
 
+    @Test fun staleDueDateSchedulesNextReminderFromNextDueDateWithoutNotifying() = runTest {
+        val futureNextDue = maxOf(
+            LocalDate.parse("2027-01-01"),
+            LocalDate.now(ZoneId.of("America/Lima")).plusMonths(2).withDayOfMonth(1),
+        )
+        coEvery { dao.get("owner", "rule") } returns entity().copy(nextDueDate = futureNextDue.toString())
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+        coVerify(exactly = 1) { dao.get("owner", "rule") }
+        verify(exactly = 1) {
+            reminderScheduler.scheduleNext(
+                RecurrenceReminderRequest("owner", "rule", futureNextDue, 1),
+            )
+        }
+        coVerify(exactly = 0) { events.upsert(any()) }
+        coVerify(exactly = 0) { schedules.upsert(any()) }
+    }
+
     private fun worker() = RecurrenceReminderWorker(
         context, mockk<WorkerParameters> {
             every { inputData } returns workDataOf(
@@ -108,7 +127,7 @@ class RecurrenceDatesAndRemindersTest {
                 RecurrenceReminderWorker.KEY_DUE_DATE to "2026-11-01", RecurrenceReminderWorker.KEY_LEAD_DAYS to 1,
             )
         }, dao, session, object : DebtNotificationPermissionChecker { override fun canPostDebtReminder() = false },
-        schedules, events, ReminderReconciliationCoordinator(), store, mockk(relaxed = true),
+        schedules, events, ReminderReconciliationCoordinator(), store, reminderScheduler,
     )
     private fun entity() = RecurrenceEntity(
         "rule", "owner", "{}", "FIXED", "MONTHLY", 1, null, "2026-10-01", null, "2026-11-01", 1,

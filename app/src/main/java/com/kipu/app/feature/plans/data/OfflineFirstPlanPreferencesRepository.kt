@@ -9,6 +9,7 @@ import com.kipu.app.feature.plans.domain.model.*
 import java.time.Clock
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
 
 class OfflineFirstPlanPreferencesRepository @Inject constructor(private val dao: PlanPreferencesDao, private val sessions: AuthenticatedSessionProvider, private val api: PlanSelectionApi, private val scheduler: PlanSyncScheduler, private val clock: Clock, private val planOnboarding: com.kipu.app.feature.auth.data.PlanOnboardingStore) : PlanPreferencesRepository {
@@ -18,7 +19,16 @@ class OfflineFirstPlanPreferencesRepository @Inject constructor(private val dao:
     override suspend fun getTrialEligibility(): TrialEligibilitySnapshot { refreshEligibility(); return eligibilityState.value }
     override suspend fun refreshEligibility() {
         val session = sessions.currentSession() ?: return
-        eligibilityState.value = when (val result = api.eligibility(session.accessToken)) { is ApiResult.Success -> result.value.toDomain(); is ApiResult.Failure -> TrialEligibilitySnapshot.UNKNOWN }
+        eligibilityState.value = when (val result = api.eligibility(session.accessToken)) {
+            is ApiResult.Success -> try {
+                result.value.toDomain()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                TrialEligibilitySnapshot.UNKNOWN
+            }
+            is ApiResult.Failure -> TrialEligibilitySnapshot.UNKNOWN
+        }
     }
     override suspend fun confirmSelection(selection: PlanSelection, operationId: UUID) {
         val session = requireNotNull(sessions.currentSession())

@@ -60,11 +60,22 @@ class RecurrenceReminderWorker @AssistedInject constructor(
             leadDays !in 1..30 || recurrence.endDate?.let { dueDate > LocalDate.parse(it) } == true
         ) return Result.success()
 
-        if (dueDate < LocalDate.parse(recurrence.nextDueDate)) return Result.success()
+        val nextDueDate = LocalDate.parse(recurrence.nextDueDate)
         val anchor = LocalDate.parse(recurrence.startDate)
         val end = recurrence.endDate?.let(LocalDate::parse)
-        if (RecurrenceScheduleCalculator.nextOccurrence(anchor, recurrence.frequency, recurrence.intervalCount,
-                recurrence.customIntervalUnit, true, end, dueDate) != dueDate) return Result.success()
+        val isDueOnSchedule = RecurrenceScheduleCalculator.nextOccurrence(
+            anchor, recurrence.frequency, recurrence.intervalCount,
+            recurrence.customIntervalUnit, true, end, dueDate,
+        ) == dueDate
+        if (dueDate < nextDueDate || !isDueOnSchedule) {
+            val nextFrom = maxOf(nextDueDate, LocalDate.now(LIMA_BUSINESS_ZONE))
+            val next = RecurrenceScheduleCalculator.nextOccurrence(
+                anchor, recurrence.frequency, recurrence.intervalCount,
+                recurrence.customIntervalUnit, true, end, nextFrom,
+            )
+            if (next != null) scheduler.scheduleNext(RecurrenceReminderRequest(userId, recurrenceId, next, leadDays))
+            return Result.success()
+        }
         if (recurrenceDao.get(userId, recurrenceId) != recurrence) return Result.success()
         val nextFrom = maxOf(dueDate.plusDays(1), LocalDate.now(LIMA_BUSINESS_ZONE))
         val next = RecurrenceScheduleCalculator.nextOccurrence(anchor, recurrence.frequency, recurrence.intervalCount,

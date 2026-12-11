@@ -77,17 +77,17 @@ class PlanSelectionViewModel @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                mutableState.update { it.copy(isLoadingMode = false, modeError = true) }
+                mutableState.update { it.copy(developmentMode = false, isLoadingMode = false, modeError = true) }
             }
         }
     }
     private fun confirm(option: CommercialOption) {
         val confirmation = mutableState.value
-        if (!confirmation.canConfirm) return
+        if (!confirmation.canConfirmOption(option)) return
         mutableState.update { it.copy(isConfirming = true, error = null) }
         viewModelScope.launch {
             try {
-                if (confirmation.developmentMode) {
+                if (confirmation.developmentMode && !confirmation.modeError) {
                     val result = devPlans?.activate(option)
                     if (result !is BillingVerificationResult.DevActivated) {
                         mutableState.update { it.copy(error = PlanSelectionError.CONFIRMATION_FAILED) }
