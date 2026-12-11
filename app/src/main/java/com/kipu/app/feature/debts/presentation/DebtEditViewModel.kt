@@ -17,6 +17,9 @@ import java.time.LocalDate
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
@@ -41,28 +44,32 @@ class DebtEditViewModel @Inject constructor(
     val events = _events.receiveAsFlow()
 
     init {
-        val userId = activeUserId()
-        if (userId == null || debtId.isBlank()) {
+        if (debtId.isBlank()) {
             _state.value = DebtEditUiState(isLoading = false, errorMessage = "No se encontró esta deuda.")
         } else {
             viewModelScope.launch {
-                repository.observeDebt(userId, debtId)
-                    .catch { _state.update { it.copy(isLoading = false, errorMessage = "No se pudo cargar la deuda.") } }
-                    .collect { debt ->
-                        _state.update { current ->
-                            if (debt == null) current.copy(isLoading = false, errorMessage = "No se encontró esta deuda.")
-                            else if (current.revision != 0L) current
-                            else current.copy(
-                                counterpartyName = debt.counterpartyName,
-                                principalAmount = BigDecimal.valueOf(debt.principalMinor, 2).toPlainString(),
-                                currencyCode = debt.currencyCode,
-                                dueDate = debt.dueDate?.toString().orEmpty(),
-                                notes = debt.notes.orEmpty(),
-                                revision = debt.revision,
-                                isLoading = false,
-                                errorMessage = null,
-                            )
-                        }
+                sessionCoordinator.localAccess.map { (it as? LocalAccess.Available)?.userId }
+                    .distinctUntilChanged().collectLatest { userId ->
+                        _state.value = DebtEditUiState()
+                        if (userId == null) return@collectLatest
+                        repository.observeDebt(userId, debtId)
+                            .catch { _state.update { it.copy(isLoading = false, errorMessage = "No se pudo cargar la deuda.") } }
+                            .collect { debt ->
+                                _state.update { current ->
+                                    if (debt == null) current.copy(isLoading = false, errorMessage = "No se encontró esta deuda.")
+                                    else if (current.revision != 0L) current
+                                    else current.copy(
+                                        counterpartyName = debt.counterpartyName,
+                                        principalAmount = BigDecimal.valueOf(debt.principalMinor, 2).toPlainString(),
+                                        currencyCode = debt.currencyCode,
+                                        dueDate = debt.dueDate?.toString().orEmpty(),
+                                        notes = debt.notes.orEmpty(),
+                                        revision = debt.revision,
+                                        isLoading = false,
+                                        errorMessage = null,
+                                    )
+                                }
+                            }
                     }
             }
         }

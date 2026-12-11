@@ -652,7 +652,7 @@ private fun ActiveDebtDetailView(
                                 else -> Text("Movimiento de deuda", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                             }
                             Text(
-                                formatSpanishDate(java.time.Instant.ofEpochMilli(activity.occurredAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()),
+                                formatSpanishDate(debtHistoryTime(activity.occurredAt).toLocalDate()),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = emeraldColors.secondaryMuted,
                             )

@@ -14,6 +14,7 @@ import com.kipu.app.feature.movements.data.local.TransactionEntity
         Index(value = ["user_id", "updated_at"]),
     ],
 )
+@kotlinx.serialization.Serializable
 data class DebtEntity(
     @ColumnInfo(name = "id") val id: String,
     @ColumnInfo(name = "user_id") val userId: String,
@@ -57,6 +58,7 @@ data class DebtEntity(
         Index(value = ["user_id", "debt_id", "id"], unique = true),
     ],
 )
+@kotlinx.serialization.Serializable
 data class DebtInstallmentEntity(
     @ColumnInfo(name = "id") val id: String,
     @ColumnInfo(name = "user_id") val userId: String,
@@ -108,6 +110,7 @@ data class DebtInstallmentEntity(
         Index(value = ["user_id", "debt_id", "installment_id"]),
     ],
 )
+@kotlinx.serialization.Serializable
 data class DebtEventEntity(
     @ColumnInfo(name = "id") val id: String,
     @ColumnInfo(name = "user_id") val userId: String,

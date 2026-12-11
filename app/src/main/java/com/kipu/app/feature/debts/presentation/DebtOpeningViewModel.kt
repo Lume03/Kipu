@@ -77,7 +77,13 @@ class DebtOpeningViewModel @Inject constructor(
 
     init {
         if (handoffId == null) {
-            activeUserId()?.let { owner -> viewModelScope.launch { observeAccounts(owner) } }
+            viewModelScope.launch {
+                sessionCoordinator.localAccess.map { (it as? LocalAccess.Available)?.userId }
+                    .distinctUntilChanged().collectLatest { owner ->
+                        if (owner != null) observeAccounts(owner)
+                        else _state.update { it.copy(availableAccounts = emptyList(), selectedAccountId = null) }
+                    }
+            }
         } else {
             viewModelScope.launch {
                 val owners = sessionCoordinator.localAccess.map { (it as? LocalAccess.Available)?.userId }.distinctUntilChanged()
@@ -209,7 +215,7 @@ class DebtOpeningViewModel @Inject constructor(
                     resetAfterSave()
                 }
                 is DebtCommandResult.Rejected -> {
-                    if (handoffId != null && result.code == "FREE_DEBT_QUOTA_EXCEEDED") {
+                    if (result.code == "FREE_DEBT_QUOTA_EXCEEDED") {
                         val activeCount = repository.observeDebts(ownerId)
                             .map { debts -> debts.count { it.status == DebtLifecycleStatus.ACTIVE } }
                             .catch { emit(DebtListUiState.FREE_ACTIVE_DEBT_LIMIT) }

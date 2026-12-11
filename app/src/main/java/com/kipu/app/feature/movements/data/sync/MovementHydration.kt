@@ -179,6 +179,12 @@ class MovementHydration @javax.inject.Inject constructor(
                         if (local.revision != change.revision || local.status == "VOIDED" ||
                             movementDao.getPendingOutboxForTransaction(userId, local.id).isNotEmpty()
                         ) return@ownerTransaction
+                        if (local.operationKind == "DEBT_DISBURSEMENT" &&
+                            database.debtOutboxDao().hasUnresolvedOpeningCorrection(userId, local.id)
+                        ) {
+                            allEligibleRepaired = false
+                            return@ownerTransaction
+                        }
                         // Throw so partial writes, projection failure and reconciliation fail together.
                         if (!reconcilePulledLedgerEntries(userId, remote, local.occurredAt, change.revision)) throw InvalidSyncPage()
                         movementDao.getLedgerEntriesForTransaction(userId, local.id).map { it.accountId }.distinct().forEach { accountId ->
@@ -506,6 +512,10 @@ class MovementHydration @javax.inject.Inject constructor(
                 existing.installmentCount != remote.installmentCount
             ) return@ownerTransaction false
 
+            if (remoteKind == "DEBT_DISBURSEMENT" && database.debtOutboxDao().hasUnresolvedOpeningCorrection(userId, remote.id)) {
+                // Do not checkpoint a potentially divergent opening while the debt command owns it.
+                return@ownerTransaction false
+            }
             if (pendingLocal.isNotEmpty() && revision <= existing.revision) return@ownerTransaction true
             if (pendingLocal.isNotEmpty() && revision > existing.revision) {
                 val pending = pendingLocal.first()

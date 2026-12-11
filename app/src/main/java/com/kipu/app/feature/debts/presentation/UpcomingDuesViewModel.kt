@@ -41,26 +41,25 @@ data class UpcomingDuesUiState(
 data class DueHeadline(
     val count: Int,
     val overdueCount: Int,
-    /** Outstanding amount still to pay (payable rows only); the main currency leads. */
-    val toPay: Money?,
-    val overdueToPay: Money?,
+    /** Outstanding payable balances, kept separate by currency. */
+    val toPayTotals: List<Money>,
+    val overdueToPayTotals: List<Money>,
     val nextDue: java.time.LocalDate?,
 )
 
 /** Pending and overdue rows only; paid rows never count. */
 fun List<UpcomingDue>.dueHeadline(today: java.time.LocalDate): DueHeadline {
-    val pending = filter { it.status != DueStatus.PAID }
-    fun List<UpcomingDue>.payableTotal(): Money? = filter { it.obligationType == DebtObligationType.PAYABLE }
-        .groupBy { it.outstanding.currency }
+    val pending = filter { it.status != DueStatus.PAID && it.obligationType == DebtObligationType.PAYABLE }
+    fun List<UpcomingDue>.payableTotals(): List<Money> = groupBy { it.outstanding.currency }
         .map { (currency, rows) -> Money(rows.sumOf { it.outstanding.minorUnits }, currency) }
         .filter { it.minorUnits > 0 }
-        .let { totals -> totals.firstOrNull { it.currency == Currency.PEN } ?: totals.maxByOrNull { it.minorUnits } }
+        .sortedBy { it.currency.name }
     val overdue = pending.filter { it.status == DueStatus.OVERDUE }
     return DueHeadline(
         count = pending.size,
         overdueCount = overdue.size,
-        toPay = pending.payableTotal(),
-        overdueToPay = overdue.payableTotal(),
+        toPayTotals = pending.payableTotals(),
+        overdueToPayTotals = overdue.payableTotals(),
         nextDue = pending.filter { it.dueDate >= today }.minOfOrNull { it.dueDate },
     )
 }

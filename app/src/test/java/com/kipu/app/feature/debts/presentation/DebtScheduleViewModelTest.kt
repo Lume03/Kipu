@@ -34,6 +34,82 @@ import java.time.LocalDate
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DebtScheduleViewModelTest {
+    @Test
+    fun scheduleLoadsAfterLocalAccessIsRestored() = runTest(dispatcher) {
+        val access = MutableStateFlow<LocalAccess>(LocalAccess.NoOwner)
+        val session = mockk<SessionCoordinator> { every { localAccess } returns access }
+        val repository = mockk<DebtRepository>()
+        every { repository.observeDebt("owner", DEBT_ID) } returns flowOf(debt("owner"))
+        every { repository.observeInstallments("owner", DEBT_ID) } returns flowOf(emptyList())
+        val vm = DebtScheduleViewModel(SavedStateHandle(mapOf("debtId" to DEBT_ID)), repository, session)
+        runCurrent()
+        org.junit.Assert.assertNull(vm.state.value.debt)
+        access.value = LocalAccess.Available("owner", RemoteSession.Absent)
+        runCurrent()
+        org.junit.Assert.assertEquals(debt("owner"), vm.state.value.debt)
+        org.junit.Assert.assertNull(vm.state.value.errorMessage)
+        access.value = LocalAccess.NoOwner
+        runCurrent()
+        org.junit.Assert.assertNull(vm.state.value.debt)
+    }
+
+    @Test
+    fun cancelAndCloseSerializeAndRecoverAfterFailure() = runTest(dispatcher) {
+        val session = mockk<SessionCoordinator> {
+            every { localAccess } returns MutableStateFlow(LocalAccess.Available("owner", RemoteSession.Absent))
+        }
+        val repository = mockk<DebtRepository>()
+        every { repository.observeDebt("owner", DEBT_ID) } returns flowOf(debt("owner"))
+        every { repository.observeInstallments("owner", DEBT_ID) } returns flowOf(emptyList())
+        val gate = CompletableDeferred<Unit>()
+        coEvery { repository.setDebtSchedule("owner", any()) } coAnswers {
+            gate.await()
+            error("Offline")
+        }
+        coEvery { repository.closeDebt("owner", any()) } returns DebtCommandResult.Applied(DEBT_ID, 2, 0L)
+        val vm = DebtScheduleViewModel(SavedStateHandle(mapOf("debtId" to DEBT_ID)), repository, session)
+        runCurrent()
+        val close = com.kipu.app.feature.debts.domain.model.CloseDebtAction.CANCEL
+        vm.cancelSchedule()
+        vm.cancelSchedule()
+        vm.closeDebt(close, "")
+        runCurrent()
+        assertTrue(vm.state.value.isSaving)
+        coVerify(exactly = 1) { repository.setDebtSchedule("owner", any()) }
+        coVerify(exactly = 0) { repository.closeDebt("owner", any()) }
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.isSaving)
+        assertTrue(vm.state.value.errorMessage != null)
+        vm.closeDebt(close, "")
+        runCurrent()
+        assertFalse(vm.state.value.isSaving)
+        coVerify(exactly = 1) { repository.closeDebt("owner", any()) }
+    }
+
+    @Test fun adjustmentRequiresAnAmountReasonAndNonnegativeResult() {
+        assertFalse(isDebtAdjustmentValid("0", "reason", 100L))
+        assertFalse(isDebtAdjustmentValid("1", " ", 100L))
+        assertFalse(isDebtAdjustmentValid("-1.01", "reason", 100L))
+        assertTrue(isDebtAdjustmentValid("-1.00", "reason", 100L))
+    }
+
+    @Test fun previewAcceptsPlannerLimits() {
+        val state = DebtScheduleUiState(debt = debt("owner"), installmentCount = "120",
+            firstDueDate = "2026-11-10", reminderLeadDays = 365)
+        val plan = state.previewSchedule() as com.kipu.app.feature.debts.domain.model.DebtPlanResult.Valid
+        org.junit.Assert.assertEquals(120, plan.value.installments.size)
+        org.junit.Assert.assertEquals(365, plan.value.reminderLeadDays)
+        assertTrue(state.copy(reminderLeadDays = 366).previewSchedule() is com.kipu.app.feature.debts.domain.model.DebtPlanResult.Invalid)
+    }
+
+    @Test fun historyUsesLimaAcrossTheUtcDateBoundary() {
+        val timestamp = java.time.Instant.parse("2026-12-11T02:30:00Z").toEpochMilli()
+        val local = debtHistoryTime(timestamp)
+        org.junit.Assert.assertEquals(LocalDate.of(2026, 12, 10), local.toLocalDate())
+        org.junit.Assert.assertEquals(java.time.LocalTime.of(21, 30), local.toLocalTime())
+    }
+
     @Test fun adjustmentSelectorRewritesExistingAmount() {
         org.junit.Assert.assertEquals("-25.50", signedDebtAdjustment("25.50", true))
         org.junit.Assert.assertEquals("25.50", signedDebtAdjustment("-25.50", false))

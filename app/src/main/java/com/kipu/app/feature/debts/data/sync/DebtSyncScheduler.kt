@@ -14,6 +14,9 @@ import androidx.work.workDataOf
 import androidx.room.withTransaction
 import com.kipu.app.core.database.KipuDatabase
 import com.kipu.app.core.logging.SecureLog
+import com.kipu.app.core.network.AuthenticatedSessionProvider
+import com.kipu.app.core.session.RemoteSession
+import kotlinx.coroutines.CancellationException
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.core.sync.OutboxPolicy
 import kotlinx.coroutines.currentCoroutineContext
@@ -81,6 +84,7 @@ class SyncDebtChangesWorker @AssistedInject constructor(
     private val financialApi: FinancialInstrumentsApi,
     private val changeFeedApplier: DebtChangeFeedApplier,
     private val sessionCoordinator: SessionCoordinator,
+    private val sessionProvider: AuthenticatedSessionProvider,
     private val reminderReconciler: DebtReminderReconciler,
 ) : CoroutineWorker(context, workerParams) {
     override suspend fun doWork(): Result {
@@ -91,10 +95,26 @@ class SyncDebtChangesWorker @AssistedInject constructor(
             return Result.retry()
         }
 
-        val remoteSession=sessionCoordinator.remoteSession.value
-        if(remoteSession !is com.kipu.app.core.session.RemoteSession.Valid || remoteSession.userId!=targetOwner || !remoteSession.expiresAt.isAfter(java.time.Instant.now())) {
-            outboxDao.waitForAuth(targetOwner)
-            return Result.success()
+        val remoteSession = sessionCoordinator.remoteSession.value
+        if (remoteSession !is RemoteSession.Valid || remoteSession.userId != targetOwner ||
+            !remoteSession.expiresAt.isAfter(java.time.Instant.now())
+        ) {
+            val refreshed = try {
+                sessionProvider.refreshSession()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return Result.retry()
+            }
+            if (sessionCoordinator.currentOwner?.verifiedUserId != targetOwner) return Result.retry()
+            if (refreshed?.userId?.toString() != targetOwner) {
+                val session = sessionCoordinator.remoteSession.value
+                if (session is RemoteSession.ReauthenticationRequired && session.previousUserId == targetOwner) {
+                    outboxDao.waitForAuth(targetOwner)
+                    return Result.success()
+                }
+                return Result.retry()
+            }
         }
 
         outboxDao.requeueWaitingForAuth(targetOwner)

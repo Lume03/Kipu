@@ -72,7 +72,7 @@ class SyncRecoveryRepository @Inject constructor(
         }
         val relatedPayload = if (source.module == SyncModule.GOAL) "payload" else "NULL"
         database.openHelper.readableDatabase.query(
-            "SELECT ${source.entity}, ${source.command}, ${source.state}, $type, $relatedPayload FROM ${source.table} WHERE user_id=? AND ${source.state} IN ('CONFLICT','FAILED_PERMANENT','BLOCKED','FAILED','REJECTED','ERROR','RETRY','RETRYABLE','WAITING_FOR_AUTH')${source.filter} ORDER BY created_at, rowid",
+            "SELECT ${source.entity}, ${source.command}, ${source.state}, $type, $relatedPayload FROM ${source.table} WHERE user_id=? AND ${source.state} IN ('CONFLICT','FAILED_PERMANENT','BLOCKED','FAILED','REJECTED','ERROR','RETRY','RETRYABLE','WAITING_FOR_AUTH')${source.filter} ORDER BY CASE WHEN ${source.state} IN ('CONFLICT','FAILED_PERMANENT','FAILED','REJECTED') THEN 0 ELSE 1 END, created_at, rowid",
             arrayOf(owner),
         ).use { cursor -> while (cursor.moveToNext()) {
             val state = cursor.getString(2)
@@ -87,7 +87,7 @@ class SyncRecoveryRepository @Inject constructor(
                 }
             }
         } }
-        result.distinctBy { it.entityId }
+        result.distinctBy { it.module to it.entityId }
     }
 
     private fun entityTitle(owner: String, module: SyncModule, id: String): String {

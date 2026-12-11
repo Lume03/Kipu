@@ -777,8 +777,8 @@ private fun FixedLoanFields(
         KipuOptionalDateField(
             value = state.dueDateInput,
             onValueChange = onDueDateChange,
-            label = "Fecha del próximo cobro",
-            calendarContentDescription = "Elegir fecha del próximo cobro",
+            label = "Fecha del próximo pago",
+            calendarContentDescription = "Elegir fecha del próximo pago",
             tag = "debt-fixed-next-due",
             calendarOnly = true,
             enabled = enabled,

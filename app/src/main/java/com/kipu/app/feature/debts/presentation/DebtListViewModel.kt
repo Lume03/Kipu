@@ -7,6 +7,8 @@ import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.debts.data.local.DebtDao
 import com.kipu.app.feature.debts.domain.DebtRepository
+import com.kipu.app.feature.debts.domain.model.DebtDueBalance
+import com.kipu.app.feature.debts.domain.model.DueStatus
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.plans.data.entitlement.EffectiveEntitlementEvaluator
@@ -76,10 +78,12 @@ class DebtListViewModel @Inject constructor(
                 combine(
                     repository.observeDebts(ownerId),
                     debtDao.observeInstallmentHighlights(ownerId),
+                    repository.observeDueBalances(ownerId),
                     observeUpcomingDues(ownerId)
-                        .map { snapshot -> snapshot.rows.dueHeadline(snapshot.today).takeIf { it.count > 0 } }
+                        .map { snapshot -> snapshot.rows.takeIf { rows -> rows.any { it.status != DueStatus.PAID } }?.dueHeadline(snapshot.today) }
                         .catch { emit(null) },
-                ) { debts, installments, headline ->
+                ) { debts, installments, balances, headline ->
+                    val balancesById = balances.associateBy { it.installmentId }
                     val highlights = installments.groupBy { it.debtId }.mapValues { (_, items) ->
                         val selected = items.firstOrNull { it.status == "PENDING" || it.status == "PARTIAL" }
                             ?: items.lastOrNull { it.status == "PAID" }
@@ -92,7 +96,7 @@ class DebtListViewModel @Inject constructor(
                                     principalMinor = installment.amountMinor,
                                     status = installment.status,
                                     revision = installment.revision,
-                                )
+                                ).withDueBalance(balancesById[installment.id])
                             }.getOrNull()
                         }
                     }.mapNotNull { (debtId, installment) -> installment?.let { debtId to it } }.toMap()
@@ -128,4 +132,15 @@ class DebtListViewModel @Inject constructor(
         if (!cache.effectiveTier.equals("PREMIUM", ignoreCase = true)) return false
         return entitlementEvaluator.evaluate(userId, cache) is OfflineEntitlementLeaseDecision.Allowed
     }
+}
+
+internal fun DebtScheduleItem.withDueBalance(balance: DebtDueBalance?): DebtScheduleItem =
+    if (balance == null) this else copy(
+        principalMinor = balance.remainingMinor ?: principalMinor,
+        plannedInterestMinor = balance.remainingPlannedInterestMinor ?: plannedInterestMinor,
+    )
+
+internal fun DebtSummary.repaymentProgress(): Float {
+    val original = originalLoanPrincipalMinor ?: principalMinor
+    return if (original <= 0L) 0f else ((original - remainingPrincipalMinor).toFloat() / original).coerceIn(0f, 1f)
 }

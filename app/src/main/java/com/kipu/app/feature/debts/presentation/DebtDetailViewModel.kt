@@ -14,6 +14,9 @@ import com.kipu.app.feature.debts.domain.model.DebtSummary
 import com.kipu.app.feature.debts.domain.model.DebtScheduleItem
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,38 +81,42 @@ class DebtDetailViewModel @Inject constructor(
     val events = _events.receiveAsFlow()
 
     init {
-        val userId = (sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId
-        if (userId == null || debtId.isBlank()) {
+        if (debtId.isBlank()) {
             _state.value = DebtDetailUiState(isLoading = false, errorMessage = "No se encontró esta deuda.")
         } else {
             viewModelScope.launch {
-                combine(
-                    repository.observeDebt(userId, debtId),
-                    debtDao.observeHasFinancialHistory(userId, debtId),
-                    debtDao.observeSettlementActivities(userId, debtId),
-                    repository.observeInstallments(userId, debtId),
-                ) { debt, hasHistory, activities, installments ->
-                    val mappedActivities = activities.map { row ->
-                        DebtSettlementActivity(
-                            eventId = row.eventId, principalMinor = row.principalMinor, interestMinor = row.interestMinor,
-                            occurredAt = row.occurredAt, isVoided = row.isVoided, eventType = row.eventType,
-                            principalDeltaMinor = row.principalDeltaMinor, transactionId = row.transactionId, syncStatus = row.syncStatus,
-                        )
+                sessionCoordinator.localAccess.map { (it as? LocalAccess.Available)?.userId }
+                    .distinctUntilChanged().collectLatest { userId ->
+                        _state.value = DebtDetailUiState()
+                        if (userId == null) return@collectLatest
+                        combine(
+                            repository.observeDebt(userId, debtId),
+                            debtDao.observeHasFinancialHistory(userId, debtId),
+                            debtDao.observeSettlementActivities(userId, debtId),
+                            repository.observeInstallments(userId, debtId),
+                        ) { debt, hasHistory, activities, installments ->
+                            val mappedActivities = activities.map { row ->
+                                DebtSettlementActivity(
+                                    eventId = row.eventId, principalMinor = row.principalMinor, interestMinor = row.interestMinor,
+                                    occurredAt = row.occurredAt, isVoided = row.isVoided, eventType = row.eventType,
+                                    principalDeltaMinor = row.principalDeltaMinor, transactionId = row.transactionId, syncStatus = row.syncStatus,
+                                )
+                            }
+                            DebtDetailUiState(
+                                debt = debt,
+                                hasFinancialHistory = hasHistory,
+                                activities = mappedActivities,
+                                closure = summarizeClosure(mappedActivities),
+                                installments = installments,
+                                isLoading = false,
+                            )
+                        }
+                            .catch { _state.value = DebtDetailUiState(isLoading = false, errorMessage = "No se pudo cargar el detalle.") }
+                            .collect { loaded -> _state.update { loaded.copy(
+                                selectedPayment = it.selectedPayment, isVoidingPayment = it.isVoidingPayment,
+                                voidError = it.voidError, errorMessage = it.errorMessage,
+                            ) } }
                     }
-                    DebtDetailUiState(
-                        debt = debt,
-                        hasFinancialHistory = hasHistory,
-                        activities = mappedActivities,
-                        closure = summarizeClosure(mappedActivities),
-                        installments = installments,
-                        isLoading = false,
-                    )
-                }
-                    .catch { _state.value = DebtDetailUiState(isLoading = false, errorMessage = "No se pudo cargar el detalle.") }
-                    .collect { loaded -> _state.update { loaded.copy(
-                        selectedPayment = it.selectedPayment, isVoidingPayment = it.isVoidingPayment,
-                        voidError = it.voidError, errorMessage = it.errorMessage,
-                    ) } }
             }
         }
     }

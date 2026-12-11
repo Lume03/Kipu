@@ -79,6 +79,24 @@ class DebtLocalDataSource @Inject constructor(
     ),
 ) {
 
+    @kotlinx.serialization.Serializable
+    private data class RejectedDebtBaseline(
+        val debt: DebtEntity,
+        val installments: List<DebtInstallmentEntity>,
+        val opening: DebtEventEntity? = null,
+    )
+
+    private suspend fun rejectionBaseline(debt: DebtEntity): RejectedDebtBaseline =
+        RejectedDebtBaseline(debt, debtDao.getInstallments(debt.userId, debt.id),
+            debtDao.getEvents(debt.userId, debt.id).firstOrNull {
+                it.eventType == DebtEventType.DISBURSEMENT.name && it.transactionId == null
+            })
+
+    private fun String.withRejectionBaseline(baseline: RejectedDebtBaseline): String = buildJsonObject {
+        Json.parseToJsonElement(this@withRejectionBaseline).jsonObject.forEach { (key, value) -> put(key, value) }
+        put("rejection_baseline_v1", Json.encodeToJsonElement(RejectedDebtBaseline.serializer(), baseline))
+    }.toString()
+
     suspend fun recoverCommand(userId: String, id: String, discard: Boolean): Boolean = database.withTransaction {
         val cmd=debtOutboxDao.get(userId,id) ?: return@withTransaction false
         if(cmd.commandType=="REMOTE_SNAPSHOT") return@withTransaction false
@@ -87,6 +105,9 @@ class DebtLocalDataSource @Inject constructor(
         if (discard && cmd.commandType == CORRECT_DEBT_PRINCIPAL) {
             discardPrincipalCorrection(cmd)
             return@withTransaction true
+        }
+        if (discard && cmd.commandType in setOf(SETTLE_DEBT_COMMAND, SET_DEBT_SCHEDULE_COMMAND, CLOSE_DEBT_COMMAND, EDIT_DEBT_COMMAND)) {
+            return@withTransaction discardDebtMutation(cmd)
         }
         debtOutboxDao.updateResult(userId,id,if(discard) "DISCARDED" else "PENDING",0,null,null,clock.millis())
         if (discard && debtOutboxDao.getRemoteSnapshots(userId, cmd.debtId).isNotEmpty()) {
@@ -97,6 +118,58 @@ class DebtLocalDataSource @Inject constructor(
         debtOutboxDao.unblock(userId,cmd.debtId)
         debtDao.updateSyncState(userId,cmd.debtId,if(debtOutboxDao.countPendingForDebt(userId,cmd.debtId)>0) "PENDING" else "SYNCED")
         true
+    }
+
+    private suspend fun discardDebtMutation(command: DebtOutboxEntity): Boolean {
+        if (command.state !in setOf("FAILED_PERMANENT", "CONFLICT", "BLOCKED")) return false
+        val userId = command.userId
+        val debtId = command.debtId
+        val suffix = debtOutboxDao.getUnresolvedCommandSuffix(userId, command.operationId)
+        val reversible = setOf(SETTLE_DEBT_COMMAND, SET_DEBT_SCHEDULE_COMMAND, CLOSE_DEBT_COMMAND, EDIT_DEBT_COMMAND)
+        if (suffix.isEmpty() || suffix.any { it.state == "IN_FLIGHT" || it.commandType !in reversible }) return false
+        val rootReceipt = movementDao.getReceipt(userId, command.operationId) ?: return false
+        val baseline = rootReceipt.responsePayload?.let { payload ->
+            Json.parseToJsonElement(payload).jsonObject["rejection_baseline_v1"]
+        }?.let { Json.decodeFromJsonElement(RejectedDebtBaseline.serializer(), it) }
+            ?: return false // Legacy commands lack enough pre-mutation state to discard safely.
+        if (baseline.debt.userId != userId || baseline.debt.id != debtId ||
+            baseline.debt.revision != rootReceipt.expectedRevision) return false
+        val now = clock.millis()
+        val compensator = com.kipu.app.core.sync.LocalRejectionCompensator(database)
+        for (queued in suffix) {
+            when (queued.commandType) {
+                SETTLE_DEBT_COMMAND -> {
+                    val event = debtDao.getSettlementEventForTransaction(userId, queued.operationId)
+                    listOfNotNull(event?.transactionId, event?.interestTransactionId).forEach {
+                        compensator.neutralize(userId, it, "DEBT_COMMAND_DISCARDED")
+                    }
+                    financialMovementDao.updateOperationStatus(userId, queued.operationId, "VOIDED")
+                }
+                CLOSE_DEBT_COMMAND -> reverseClosureEvent(userId, queued.operationId, now)
+            }
+            debtOutboxDao.updateResult(userId, queued.operationId, "DISCARDED", 0, null, null, now)
+            movementDao.updateCommandReceiptStatus(userId, queued.operationId, "REJECTED", now)
+        }
+        val originalIds = baseline.installments.map { it.id }.toSet()
+        debtDao.updateInstallments(debtDao.getInstallments(userId, debtId)
+            .filter { it.id !in originalIds && it.status != "CANCELLED" }
+            .map { it.copy(status = "CANCELLED", updatedAt = now) })
+        baseline.installments.forEach { debtDao.upsertInstallment(it) }
+        baseline.opening?.let { debtDao.upsertEvent(it) }
+        check(debtDao.updateDebt(baseline.debt.copy(updatedAt = now)) == 1)
+        com.kipu.app.feature.debts.data.sync.DebtChangeFeedApplier(database, debtDao, movementDao, clock)
+            .applyPendingSnapshots(userId, debtId)
+        debtDao.updateSyncState(userId, debtId, if (debtOutboxDao.countPendingForDebt(userId, debtId) > 0) "PENDING" else "SYNCED")
+        return true
+    }
+
+    private suspend fun reverseClosureEvent(userId: String, operationId: String, now: Long) {
+        val event = debtDao.getEvent(userId, stableClosureEventId(operationId)) ?: return
+        val delta = event.principalDeltaMinor ?: return
+        if (delta == 0L) return
+        debtDao.insertEvent(event.copy(id = stableClosureEventId("discard:$operationId"),
+            eventType = DebtEventType.ADJUSTMENT.name, principalDeltaMinor = Math.negateExact(delta),
+            occurredAt = now, createdAt = now))
     }
 
     private suspend fun discardPrincipalCorrection(command: DebtOutboxEntity) {
@@ -129,15 +202,7 @@ class DebtLocalDataSource @Inject constructor(
                         compensator.neutralize(userId, it, "DEBT_PRINCIPAL_CORRECTION_DISCARDED")
                     }
                 }
-                CLOSE_DEBT_COMMAND -> {
-                    val event = debtDao.getEvent(userId, stableClosureEventId(queued.operationId))
-                    val delta = event?.principalDeltaMinor
-                    if (event != null && delta != null && delta != 0L) {
-                        debtDao.insertEvent(event.copy(id = stableClosureEventId("discard:${queued.operationId}"),
-                            eventType = DebtEventType.ADJUSTMENT.name, principalDeltaMinor = Math.negateExact(delta),
-                            occurredAt = now, createdAt = now))
-                    }
-                }
+                CLOSE_DEBT_COMMAND -> reverseClosureEvent(userId, queued.operationId, now)
             }
             debtOutboxDao.updateResult(userId, queued.operationId, "DISCARDED", 0, null, null, now)
             movementDao.updateCommandReceiptStatus(userId, queued.operationId, "REJECTED", now)
@@ -409,6 +474,7 @@ class DebtLocalDataSource @Inject constructor(
         }
 
         val now = clock.millis()
+        val baseline = rejectionBaseline(checkNotNull(debtDao.getDebt(userId, command.debtId)))
         val payable = current.obligationType == DebtObligationType.PAYABLE.name
         val principalNote = command.notes?.trim()?.takeIf(String::isNotEmpty)
             ?: if (payable) "Pago de deuda: ${current.counterpartyName}" else "Cobro de deuda: ${current.counterpartyName}"
@@ -571,7 +637,7 @@ class DebtLocalDataSource @Inject constructor(
                 requestHash = command.identity.requestHash,
                 transactionId = plan.principalTransactionId,
                 status = "PENDING",
-                responsePayload = "{\"status\":\"APPLIED\",\"debt_id\":\"${plan.debtId}\",\"revision\":$nextRevision,\"remaining_minor\":${plan.remainingPrincipalMinor}}",
+                responsePayload = "{\"status\":\"APPLIED\",\"debt_id\":\"${plan.debtId}\",\"revision\":$nextRevision,\"remaining_minor\":${plan.remainingPrincipalMinor}}".withRejectionBaseline(baseline),
                 contractVersion = command.identity.contractVersion,
                 commandType = SETTLE_DEBT_COMMAND,
                 expectedRevision = command.expectedRevision,
@@ -646,6 +712,7 @@ class DebtLocalDataSource @Inject constructor(
         }
 
         val now = clock.millis()
+        val baseline = rejectionBaseline(checkNotNull(debtDao.getDebt(userId, command.debtId)))
         val oldInstallments = debtDao.getInstallments(userId, command.debtId)
             .filter { it.status == "PENDING" || it.status == "PARTIAL" }
         if (oldInstallments.isNotEmpty()) {
@@ -695,7 +762,7 @@ class DebtLocalDataSource @Inject constructor(
                 idempotencyKey = command.identity.operationId,
                 requestHash = command.identity.requestHash,
                 status = "PENDING",
-                responsePayload = "{\"status\":\"APPLIED\",\"debt_id\":\"${command.debtId}\",\"revision\":${updated.revision},\"remaining_minor\":${current.remainingPrincipalMinor}}",
+                responsePayload = "{\"status\":\"APPLIED\",\"debt_id\":\"${command.debtId}\",\"revision\":${updated.revision},\"remaining_minor\":${current.remainingPrincipalMinor}}".withRejectionBaseline(baseline),
                 contractVersion = command.identity.contractVersion,
                 commandType = SET_DEBT_SCHEDULE_COMMAND,
                 expectedRevision = command.expectedRevision,
@@ -736,6 +803,10 @@ class DebtLocalDataSource @Inject constructor(
         }
 
         val existingInstallments = debtDao.getInstallments(userId, command.debtId)
+        // The current RPC sums gross principal and overwrites PARTIAL with PENDING.
+        if (existingInstallments.any { it.status == "PARTIAL" }) {
+            return DebtCommandResult.Rejected("FIXED_LOAN_PARTIAL_RECALC_UNSUPPORTED")
+        }
         val paidNumbers = existingInstallments.filter { it.status == "PAID" }.map { it.installmentNumber }.toSet()
         if (paidNumbers.any { it <= fixedLoan.previouslyPaid || it > fixedLoan.totalInstallments }) {
             return DebtCommandResult.Rejected("INVALID_FIXED_LOAN_SCHEDULE")
@@ -778,6 +849,7 @@ class DebtLocalDataSource @Inject constructor(
         }
 
         val now = clock.millis()
+        val baseline = rejectionBaseline(debt)
         val existingByNumber = existingInstallments.associateBy { it.installmentNumber }
         val resolvedInstallments = pendingItems.map { item ->
             val existing = existingByNumber[item.number]
@@ -869,7 +941,7 @@ class DebtLocalDataSource @Inject constructor(
                 idempotencyKey = command.identity.operationId,
                 requestHash = command.identity.requestHash,
                 status = "PENDING",
-                responsePayload = "{\"status\":\"APPLIED\",\"debt_id\":\"${command.debtId}\",\"revision\":${updatedDebt.revision},\"remaining_minor\":$newRemainingPrincipal}",
+                responsePayload = "{\"status\":\"APPLIED\",\"debt_id\":\"${command.debtId}\",\"revision\":${updatedDebt.revision},\"remaining_minor\":$newRemainingPrincipal}".withRejectionBaseline(baseline),
                 contractVersion = command.identity.contractVersion,
                 commandType = SET_DEBT_SCHEDULE_COMMAND,
                 expectedRevision = command.expectedRevision,
@@ -903,6 +975,7 @@ class DebtLocalDataSource @Inject constructor(
         if (outcome !is DebtPlanResult.Valid) return@withTransaction DebtCommandResult.Rejected((outcome as DebtPlanResult.Invalid).code)
 
         val now = clock.millis()
+        val baseline = rejectionBaseline(checkNotNull(debtDao.getDebt(userId, command.debtId)))
         val plan = outcome.value
         if (plan.eventType != null) {
             val delta = plan.principalDeltaMinor
@@ -959,7 +1032,7 @@ class DebtLocalDataSource @Inject constructor(
                 idempotencyKey = command.identity.operationId,
                 requestHash = command.identity.requestHash,
                 status = "PENDING",
-                responsePayload = "{\"status\":\"APPLIED\",\"debt_id\":\"${command.debtId}\",\"revision\":$nextRevision,\"remaining_minor\":${plan.remainingPrincipalMinor}}",
+                responsePayload = "{\"status\":\"APPLIED\",\"debt_id\":\"${command.debtId}\",\"revision\":$nextRevision,\"remaining_minor\":${plan.remainingPrincipalMinor}}".withRejectionBaseline(baseline),
                 contractVersion = command.identity.contractVersion,
                 commandType = CLOSE_DEBT_COMMAND,
                 expectedRevision = command.expectedRevision,
@@ -997,6 +1070,7 @@ class DebtLocalDataSource @Inject constructor(
         val newPrincipal = patch.principalMinor ?: current.totalMinor
         if (newPrincipal !in 1L..Money.MAX_MONEY_MINOR) return@withTransaction DebtDetailsEditResult.Rejected("INVALID_AMOUNT")
         val principalChanged = newPrincipal != current.totalMinor
+        val editBaseline = if (principalChanged) null else rejectionBaseline(current)
         var status = current.status
         var movementCommand: String? = null
         var openingTransactionId: String? = null
@@ -1112,7 +1186,7 @@ class DebtLocalDataSource @Inject constructor(
                         put("previous_notes", current.notes?.let(::JsonPrimitive) ?: JsonNull)
                         put("previous_movement_revision_id", previousMovementRevisionId?.let(::JsonPrimitive) ?: JsonNull)
                     }
-                }.toString(),
+                }.toString().let { if (editBaseline == null) it else it.withRejectionBaseline(editBaseline) },
                 contractVersion = identity.contractVersion,
                 commandType = commandType,
                 expectedRevision = patch.expectedRevision,

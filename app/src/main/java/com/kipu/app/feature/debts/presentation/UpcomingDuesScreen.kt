@@ -175,11 +175,13 @@ private fun DuesSummaryCard(headline: DueHeadline, colors: CalmEmeraldColors) {
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("POR PAGAR", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, letterSpacing = 0.8.sp)
-            MoneyText(
-                headline.toPay ?: Money(0L, Currency.PEN),
-                style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp),
-                fontWeight = FontWeight.ExtraBold, color = colors.primaryText,
-            )
+            headline.toPayTotals.ifEmpty { listOf(Money(0L, Currency.PEN)) }.forEach { total ->
+                MoneyText(
+                    total,
+                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp),
+                    fontWeight = FontWeight.ExtraBold, color = colors.primaryText,
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val payments = if (headline.count == 1) "1 pago" else "${headline.count} pagos"
                 val next = headline.nextDue?.takeIf { headline.overdueCount == 0 }
@@ -187,7 +189,7 @@ private fun DuesSummaryCard(headline: DueHeadline, colors: CalmEmeraldColors) {
                 Text(payments + next, style = MaterialTheme.typography.bodyMedium, color = colors.secondaryMuted)
                 if (headline.overdueCount > 0) {
                     val late = if (headline.overdueCount == 1) "1 vencida" else "${headline.overdueCount} vencidas"
-                    val amount = headline.overdueToPay?.let { " · ${moneyLabel(it, masked)}" }.orEmpty()
+                    val amount = headline.overdueToPayTotals.joinToString("") { " · ${moneyLabel(it, masked)}" }
                     Surface(shape = RoundedCornerShape(50), color = colors.expenseBg) {
                         Text(
                             late + amount, Modifier.padding(horizontal = 10.dp, vertical = 4.dp),

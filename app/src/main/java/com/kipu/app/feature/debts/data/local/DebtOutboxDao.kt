@@ -10,10 +10,19 @@ import androidx.room.Transaction
 interface DebtOutboxDao {
     @Query("""
         SELECT EXISTS(SELECT 1 FROM debt_command_outbox
-            WHERE user_id = :userId AND debt_id = :debtId AND command_type = 'CORRECT_DEBT_PRINCIPAL'
+            WHERE user_id = :userId AND debt_id = :debtId AND command_type != 'REMOTE_SNAPSHOT'
               AND state NOT IN ('SYNCED', 'DISCARDED'))
     """)
-    suspend fun hasUnresolvedPrincipalCorrection(userId: String, debtId: String): Boolean
+    suspend fun hasUnresolvedDebtCommand(userId: String, debtId: String): Boolean
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM debt_command_outbox AS cmd
+            JOIN local_command_receipts AS receipt
+              ON receipt.user_id = cmd.user_id AND receipt.idempotency_key = cmd.operation_id
+            WHERE cmd.user_id = :userId AND receipt.transaction_id = :transactionId
+              AND cmd.command_type = 'CORRECT_DEBT_PRINCIPAL' AND cmd.state NOT IN ('SYNCED', 'DISCARDED'))
+    """)
+    suspend fun hasUnresolvedOpeningCorrection(userId: String, transactionId: String): Boolean
 
     @Query("""
         SELECT successor.* FROM debt_command_outbox root_command

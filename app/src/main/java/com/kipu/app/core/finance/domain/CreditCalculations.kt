@@ -2,6 +2,7 @@ package com.kipu.app.core.finance.domain
 
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
+import com.kipu.app.core.di.LIMA_BUSINESS_ZONE
 import java.time.LocalDate
 import java.time.Month
 import java.time.Year
@@ -37,7 +38,7 @@ object CreditCalculations {
     /**
      * Calculates the next calendar date for a cut-off or due day preference from a reference date.
      */
-    fun calculateNextDate(preferredDay: Int, referenceDate: LocalDate = LocalDate.now()): LocalDate {
+    fun calculateNextDate(preferredDay: Int, referenceDate: LocalDate = LocalDate.now(LIMA_BUSINESS_ZONE)): LocalDate {
         val currentMonthEffectiveDay = calculateEffectiveDay(preferredDay, referenceDate.year, referenceDate.month)
         val candidateDate = LocalDate.of(referenceDate.year, referenceDate.month, currentMonthEffectiveDay)
 

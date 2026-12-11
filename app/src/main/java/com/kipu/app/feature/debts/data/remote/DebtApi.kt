@@ -1,6 +1,8 @@
 package com.kipu.app.feature.debts.data.remote
 
 import com.kipu.app.core.network.AuthenticatedSessionProvider
+import com.kipu.app.core.session.LocalAccess
+import com.kipu.app.core.session.SessionCoordinator
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.header
@@ -22,10 +24,17 @@ sealed interface DebtApiResponse<out T> {
 }
 
 @Singleton
-class DebtApi @Inject constructor(
+class DebtApi internal constructor(
     private val httpClient: HttpClient,
     private val sessionProvider: AuthenticatedSessionProvider,
+    private val activeOwner: suspend () -> String? = { sessionProvider.currentSession()?.userId?.toString() },
 ) {
+    @Inject constructor(
+        httpClient: HttpClient,
+        sessionProvider: AuthenticatedSessionProvider,
+        coordinator: SessionCoordinator,
+    ) : this(httpClient, sessionProvider, { (coordinator.localAccess.value as? LocalAccess.Available)?.userId })
+
     suspend fun execute(expectedOwner: String, commandType: String, payload: JsonObject): DebtApiResponse<DebtCommandRemoteResult> {
         val rpc = when {
             commandType == "OPEN_DEBT" && "fixed_loan" in payload -> "open_fixed_debt_v1"
@@ -46,7 +55,7 @@ class DebtApi @Inject constructor(
                 HttpStatusCode.OK -> DebtApiResponse.Success(response.body<DebtCommandRemoteResult>())
                 else -> DebtApiResponse.Error(response.status.value, response.body<String>())
             }
-            if (sessionProvider.currentSession()?.userId.toString() != expectedOwner) DebtApiResponse.Error(401, "Inactive owner") else result
+            if (activeOwner() != expectedOwner) DebtApiResponse.Error(401, "Inactive owner") else result
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

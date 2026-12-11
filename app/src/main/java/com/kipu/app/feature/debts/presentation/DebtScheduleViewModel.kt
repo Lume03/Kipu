@@ -1,6 +1,7 @@
 package com.kipu.app.feature.debts.presentation
 
 import androidx.lifecycle.SavedStateHandle
+import com.kipu.app.core.di.LIMA_BUSINESS_ZONE
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kipu.app.core.session.LocalAccess
@@ -28,6 +29,9 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
@@ -76,7 +80,7 @@ data class DebtScheduleUiState(
     val debt: DebtSummary? = null,
     val installments: List<DebtScheduleItem> = emptyList(),
     val installmentCount: String = "3",
-    val firstDueDate: String = LocalDate.now().plusMonths(1).toString(),
+    val firstDueDate: String = LocalDate.now(LIMA_BUSINESS_ZONE).plusMonths(1).toString(),
     val reminderLeadDays: Int? = null,
     val adjustmentAmount: String = "",
     val forgivenessAmount: String = "",
@@ -115,31 +119,35 @@ class DebtScheduleViewModel @Inject constructor(
     private val scheduleSaveInFlight = AtomicBoolean(false)
 
     init {
-        val userId = activeUserId()
-        if (userId == null || debtId.isBlank()) {
+        if (debtId.isBlank()) {
             _state.value = DebtScheduleUiState(isLoading = false, errorMessage = "No se encontr\u00f3 esta deuda.")
         } else {
             viewModelScope.launch {
-                combine(repository.observeDebt(userId, debtId), repository.observeInstallments(userId, debtId)) { debt, installments ->
-                    debt to installments
-                }.catch {
-                    _state.update { it.copy(isLoading = false, errorMessage = "No se pudo cargar el cronograma.") }
-                }.collect { (debt, installments) ->
-                    _state.update { current ->
-                        val nextState = current.copy(
-                            debt = debt,
-                            installments = installments,
-                            reminderLeadDays = current.reminderLeadDays ?: debt?.reminderLeadDays,
-                            isLoading = false,
-                            errorMessage = if (debt == null) "No se encontr\u00f3 esta deuda." else current.errorMessage,
-                        )
-                        if (debt != null && debt.loanInstallmentCount != null && current.recalcFixedPayment.isBlank()) {
-                            nextState.prefilledForFixedLoanRecalculation(debt, installments)
-                        } else {
-                            nextState
+                sessionCoordinator.localAccess.map { (it as? LocalAccess.Available)?.userId }
+                    .distinctUntilChanged().collectLatest { userId ->
+                        _state.value = DebtScheduleUiState()
+                        if (userId == null) return@collectLatest
+                        combine(repository.observeDebt(userId, debtId), repository.observeInstallments(userId, debtId)) { debt, installments ->
+                            debt to installments
+                        }.catch {
+                            _state.update { it.copy(isLoading = false, errorMessage = "No se pudo cargar el cronograma.") }
+                        }.collect { (debt, installments) ->
+                            _state.update { current ->
+                                val nextState = current.copy(
+                                    debt = debt,
+                                    installments = installments,
+                                    reminderLeadDays = current.reminderLeadDays ?: debt?.reminderLeadDays,
+                                    isLoading = false,
+                                    errorMessage = if (debt == null) "No se encontr\u00f3 esta deuda." else current.errorMessage,
+                                )
+                                if (debt != null && debt.loanInstallmentCount != null && current.recalcFixedPayment.isBlank()) {
+                                    nextState.prefilledForFixedLoanRecalculation(debt, installments)
+                                } else {
+                                    nextState
+                                }
+                            }
                         }
                     }
-                }
             }
         }
     }
@@ -203,7 +211,7 @@ class DebtScheduleViewModel @Inject constructor(
             return rejectScheduleSave("Un préstamo con desembolso registrado en Kipu inicia con 0 cuotas previas.")
         }
         val nextDueDate = runCatching { LocalDate.parse(current.recalcNextDueDate) }.getOrNull()
-            ?: return rejectScheduleSave("Usa una fecha válida para el próximo cobro.")
+            ?: return rejectScheduleSave("Usa una fecha válida para el próximo pago.")
         val loan = calculateFixedInstallmentLoan(
             principalMinor = originalPrincipal,
             totalInstallments = totalCount,
@@ -329,6 +337,7 @@ class DebtScheduleViewModel @Inject constructor(
     }
 
     fun cancelSchedule() {
+        if (scheduleSaveInFlight.get()) return
         val currentDebt = _state.value.debt ?: return showError("No se encontr\u00f3 esta deuda.")
         if (currentDebt.loanInstallmentCount != null) {
             return showError("Los préstamos en cuotas fijas no se cancelan desde el planificador genérico. Usa «Recalcular préstamo».")
@@ -348,13 +357,13 @@ class DebtScheduleViewModel @Inject constructor(
             reminderLeadDays = null,
             cancelSchedule = true,
         )
-        viewModelScope.launch {
-            _state.update { it.copy(isSaving = true, errorMessage = null, successMessage = null) }
+        launchClosureMutation("No se pudo cancelar el cronograma.") {
             handleScheduleResult(repository.setDebtSchedule(userId, command))
         }
     }
 
     fun closeDebt(action: CloseDebtAction, reason: String) {
+        if (scheduleSaveInFlight.get()) return
         val userId = activeUserId() ?: return showError("La sesi\u00f3n no est\u00e1 disponible.")
         val current = _state.value
         val debt = current.debt ?: return showError("No se encontr\u00f3 esta deuda.")
@@ -376,15 +385,30 @@ class DebtScheduleViewModel @Inject constructor(
             principalDeltaMinor = amount.takeIf { action == CloseDebtAction.ADJUST },
             reason = reason.trim().takeIf(String::isNotEmpty),
         )
-        viewModelScope.launch {
-            _state.update { it.copy(isSaving = true, errorMessage = null, successMessage = null) }
+        launchClosureMutation("No se pudo completar la operación.") {
             when (val result = repository.closeDebt(userId, command)) {
                 is DebtCommandResult.Applied, is DebtCommandResult.Duplicate -> _events.send(DebtScheduleUiEvent.Closed)
                 is DebtCommandResult.Conflict -> showError("La deuda cambi\u00f3 en otro dispositivo. Actualiza antes de continuar.")
                 is DebtCommandResult.Rejected -> showError(closureError(result.code))
                 is DebtCommandResult.Retryable -> showError("Se guard\u00f3 localmente; se sincronizar\u00e1 al recuperar la conexi\u00f3n.")
             }
-            _state.update { it.copy(isSaving = false) }
+        }
+    }
+
+    private fun launchClosureMutation(error: String, action: suspend () -> Unit) {
+        if (!scheduleSaveInFlight.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            _state.update { it.copy(isSaving = true, errorMessage = null, successMessage = null) }
+            try {
+                action()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                showError(error)
+            } finally {
+                scheduleSaveInFlight.set(false)
+                _state.update { it.copy(isSaving = false) }
+            }
         }
     }
 
@@ -405,6 +429,7 @@ class DebtScheduleViewModel @Inject constructor(
 
     private fun scheduleError(code: String): String = when (code) {
         "DEBT_NOT_ACTIVE" -> "Solo puedes planificar cuotas para una deuda activa."
+        "FIXED_LOAN_PARTIAL_RECALC_UNSUPPORTED" -> "No se puede recalcular el préstamo mientras haya una cuota parcialmente pagada."
         "SCHEDULE_TOTAL_MISMATCH" -> "Las cuotas deben sumar exactamente el saldo pendiente."
         "INSUFFICIENT_PRINCIPAL_FOR_INSTALLMENTS" -> "El saldo no alcanza para asignar al menos un c\u00e9ntimo a cada cuota."
         "INVALID_REMINDER_LEAD_DAYS" -> "El anticipo del recordatorio debe estar entre 0 y 365 d\u00edas."
@@ -420,13 +445,17 @@ class DebtScheduleViewModel @Inject constructor(
         else -> "No se pudo cerrar la deuda ($code)."
     }
 
-    private fun parseSignedMinor(input: String): Long? {
-        val trimmed = input.trim()
-        val negative = trimmed.startsWith('-')
-        val magnitude = DebtAmountParser.toMinorUnits(trimmed.removePrefix("-").removePrefix("+")) ?: return null
-        return if (negative) -magnitude else magnitude
-    }
 }
+
+private fun parseSignedMinor(input: String): Long? {
+    val trimmed = input.trim()
+    val negative = trimmed.startsWith('-')
+    val magnitude = DebtAmountParser.toMinorUnits(trimmed.removePrefix("-").removePrefix("+")) ?: return null
+    return if (negative) -magnitude else magnitude
+}
+
+internal fun isDebtAdjustmentValid(amount: String, reason: String, remaining: Long): Boolean =
+    reason.isNotBlank() && parseSignedMinor(amount)?.let { it >= -remaining } == true
 
 internal fun signedDebtAdjustment(value: String, reduce: Boolean): String =
     (if (reduce) "-" else "") + value.removePrefix("-").removePrefix("+")
@@ -475,7 +504,7 @@ internal fun DebtScheduleUiState.prefilledForFixedLoanRecalculation(
             .minByOrNull { it.installmentNumber }
             ?.dueDate
         ?: debt.dueDate
-        ?: LocalDate.now().plusMonths(1)
+        ?: LocalDate.now(LIMA_BUSINESS_ZONE).plusMonths(1)
     val frequency = debt.loanFrequency?.let { raw ->
         runCatching { LoanFrequency.valueOf(raw) }.getOrNull()
     } ?: LoanFrequency.MONTHLY
@@ -492,7 +521,7 @@ internal fun DebtScheduleUiState.prefilledForFixedLoanRecalculation(
 internal fun buildFixedLoanScheduleProjection(
     debt: DebtSummary,
     installments: List<DebtScheduleItem>,
-    today: LocalDate = LocalDate.now(),
+    today: LocalDate = LocalDate.now(LIMA_BUSINESS_ZONE),
 ): FixedLoanScheduleProjection? {
     val totalCount = debt.loanInstallmentCount ?: return null
     val originalPrincipal = debt.originalLoanPrincipalMinor ?: debt.principalMinor

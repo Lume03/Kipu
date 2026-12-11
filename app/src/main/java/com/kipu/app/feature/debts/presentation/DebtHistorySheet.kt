@@ -26,7 +26,6 @@ import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.KipuFilterChip
 import com.kipu.app.ui.component.MoneyText
 import java.time.Instant
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.absoluteValue
@@ -56,7 +55,7 @@ internal fun DebtHistorySheet(debt: DebtSummary, activities: List<DebtSettlement
                     "FORGIVENESS" -> "Condonación"
                     else -> "Registro inicial"
                 }, fontWeight = FontWeight.SemiBold)
-                Text(Instant.ofEpochMilli(activity.occurredAt).atZone(ZoneId.systemDefault())
+                Text(debtHistoryTime(activity.occurredAt)
                     .format(DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm", Locale.forLanguageTag("es-PE"))),
                     style = MaterialTheme.typography.bodySmall)
                 MoneyText((activity.principalDeltaMinor ?: activity.principalMinor).absoluteValue, currency = currency)
@@ -81,3 +80,6 @@ internal fun DebtHistorySheet(debt: DebtSummary, activities: List<DebtSettlement
         }
     }
 }
+
+internal fun debtHistoryTime(occurredAt: Long): java.time.ZonedDateTime =
+    Instant.ofEpochMilli(occurredAt).atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE)

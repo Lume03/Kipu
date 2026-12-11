@@ -368,8 +368,15 @@ private fun UpcomingDuesEntry(headline: DueHeadline, onClick: () -> Unit) {
     val colors = rememberPlanningColors()
     val masked = LocalBalanceMasked.current
     val overdue = headline.overdueCount > 0
-    val payments = if (headline.count == 1) "1 pago" else "${headline.count} pagos"
-    val amount = headline.toPay?.let { " · ${formatMoneyTextDisplay(formatMinorUnits(it.minorUnits), it.currency.symbol(), masked)} por pagar" }.orEmpty()
+    val payments = when (headline.count) {
+        0 -> "Sin pagos pendientes"
+        1 -> "1 pago"
+        else -> "${headline.count} pagos"
+    }
+    val amount = headline.toPayTotals.takeIf { it.isNotEmpty() }
+        ?.joinToString(" + ", prefix = " · ", postfix = " por pagar") {
+            formatMoneyTextDisplay(formatMinorUnits(it.minorUnits), it.currency.symbol(), masked)
+        }.orEmpty()
     val subtitle = if (overdue) {
         val late = if (headline.overdueCount == 1) "1 vencida" else "${headline.overdueCount} vencidas"
         late + amount
@@ -440,9 +447,8 @@ private fun DebtListItem(
     val colors = rememberPlanningColors()
     val isPayable = debt.obligationType == DebtObligationType.PAYABLE
     val currency = debt.currency()
-    val paidFraction = if (debt.principalMinor > 0L) {
-        ((debt.principalMinor - debt.remainingPrincipalMinor).toFloat() / debt.principalMinor).coerceIn(0f, 1f)
-    } else 0f
+    val originalPrincipal = debt.originalLoanPrincipalMinor ?: debt.principalMinor
+    val paidFraction = debt.repaymentProgress()
     val paidPercent = (paidFraction * 100).toInt()
 
     Card(
@@ -489,7 +495,7 @@ private fun DebtListItem(
                         )
                         Text(" / ", style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted, modifier = Modifier.padding(bottom = 3.dp))
                         MoneyText(
-                            minorUnits = debt.principalMinor,
+                            minorUnits = originalPrincipal,
                             currency = currency,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.secondaryMuted,
@@ -550,10 +556,11 @@ private fun DebtStatusLine(debt: DebtSummary, installment: DebtScheduleItem?, cu
         if (dueDate != null) {
             val days = ChronoUnit.DAYS.between(today, dueDate)
             val amountPrefix = if (pendingInstallment != null) {
-                if (masked) "Cuota" else "Cuota ${currency.symbol()} ${formatMinorUnits(pendingInstallment.principalMinor)} ·"
+                if (masked) "Cuota" else "Cuota ${currency.symbol()} ${formatMinorUnits(pendingInstallment.principalMinor + (pendingInstallment.plannedInterestMinor ?: 0L))} ·"
             } else null
             val (text, tone) = when {
-                days < 0 -> "Vencida hace ${-days} ${if (days == -1L) "día" else "días"}" to DueTone.Overdue
+                days < 0 -> listOfNotNull(amountPrefix, "vencida hace ${-days} ${if (days == -1L) "día" else "días"}")
+                    .joinToString(" ").replaceFirstChar { it.uppercase() } to DueTone.Overdue
                 days == 0L -> listOfNotNull(amountPrefix, "vence hoy").joinToString(" ").replaceFirstChar { it.uppercase() } to DueTone.Soon
                 days <= DUE_SOON_DAYS -> listOfNotNull(amountPrefix, "en $days ${if (days == 1L) "día" else "días"}")
                     .joinToString(" ").replaceFirstChar { it.uppercase() } to DueTone.Soon

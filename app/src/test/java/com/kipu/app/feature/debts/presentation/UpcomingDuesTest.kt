@@ -26,6 +26,33 @@ class UpcomingDuesTest {
     private fun balance(id: String, number: Int, remaining: Long = 1000) = DebtDueBalance("debt", id, number,
         today.plusDays(number.toLong()), 1000, remaining, settled, settled)
 
+    @Test fun `payable headline excludes receivables and preserves each currency`() {
+        val debts = listOf(debtFixture("pen", 1500, due = today.minusDays(1)),
+            debtFixture("usd", 2000, "USD", due = today),
+            debtFixture("receive", 3000, type = DebtObligationType.RECEIVABLE, due = today.minusDays(1)))
+        val headline = buildUpcomingDues(debts, emptyList(), emptyList(), today).rows.dueHeadline(today)
+        assertEquals(2, headline.count)
+        assertEquals(1, headline.overdueCount)
+        assertEquals(today, headline.nextDue)
+        assertEquals(listOf(1500L, 2000L), headline.toPayTotals.map { it.minorUnits })
+        assertEquals(listOf(1500L), headline.overdueToPayTotals.map { it.minorUnits })
+    }
+
+    @Test fun `installment highlight uses remaining principal and remaining interest`() {
+        val installment = DebtScheduleItem("a", 1, today.minusDays(1), 1000L, status = "PARTIAL", plannedInterestMinor = 100L)
+        val pending = installment.withDueBalance(balance("a", 1, 700L).copy(remainingPlannedInterestMinor = 60L))
+        assertEquals(700L, pending.principalMinor)
+        assertEquals(60L, pending.plannedInterestMinor)
+        assertEquals("PARTIAL", pending.status)
+        assertEquals(today.minusDays(1), pending.dueDate)
+    }
+
+    @Test fun `historical loan progress includes principal paid before Kipu`() {
+        val debt = debtFixture(remaining = 2500).copy(principalMinor = 2500, originalLoanPrincipalMinor = 10_000)
+        assertEquals(0.75f, debt.repaymentProgress(), 0f)
+        assertEquals(0f, debt.copy(originalLoanPrincipalMinor = null).repaymentProgress(), 0f)
+    }
+
     @Test fun `calendar unites debts and cards in chronological order`() {
         val debt = debtFixture(due = today.plusDays(2))
         val card = cardInstallmentFixture(due = today.minusDays(1))

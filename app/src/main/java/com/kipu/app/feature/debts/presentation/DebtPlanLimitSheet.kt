@@ -108,6 +108,7 @@ fun DebtPlanLimitSheet(
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("CON PRO", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = colors.warningText)
                     listOf(
+                        "Deudas y préstamos ilimitados",
                         "Más presupuestos y metas activas",
                         "Filtros avanzados en movimientos",
                         "Más categorías personalizadas",

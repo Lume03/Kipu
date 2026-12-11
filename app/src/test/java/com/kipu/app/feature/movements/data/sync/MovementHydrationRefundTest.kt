@@ -17,6 +17,9 @@ import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.After
+import com.kipu.app.feature.debts.data.local.DebtOutboxEntity
+import com.kipu.app.feature.movements.data.local.LocalCommandReceiptEntity
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -44,6 +47,36 @@ class MovementHydrationRefundTest {
     @After
     fun close() {
         db.close()
+    }
+
+    @Test
+    fun `pending debt principal correction defers opening hydration and ledger until resolved`() = runTest {
+        val hydration = MovementHydration(db.movementDao(), api, db.accountDao(), db.cardDao(), db, session)
+        val date = "2026-11-01T00:00:00Z"
+        val account = SyncChangeItemDto(1, "ACCOUNT", "cash", 1, "UPSERT", Json.parseToJsonElement(
+            """{"id":"cash","alias":"Cash","type":"CASH","currency":"PEN","initial_balance_minor_units":0,"opened_at":"$date"}""",
+        ))
+        fun opening(sequence: Long, amount: Long) = SyncChangeItemDto(sequence, "TRANSACTION", "opening", sequence - 1,
+            "UPSERT", Json.parseToJsonElement(
+                """{"id":"opening","type":"INCOME","operation_kind":"DEBT_DISBURSEMENT","amount_minor":$amount,"currency_code":"PEN","destination_account_id":"cash","occurred_at":"$date","status":"ACTIVE","ledger_entries":[{"id":"ledger","account_id":"cash","role":"DESTINATION","signed_amount_minor":$amount,"currency_code":"PEN"}]}""",
+            ))
+        assertTrue(hydration.applyPage(owner, PullChangesResponseDto(listOf(account, opening(2, 1000)), 2)))
+        db.movementDao().insertOrUpdateReceipt(LocalCommandReceiptEntity(owner, "correct", "hash",
+            transactionId = "opening", status = "PENDING", commandType = "CORRECT_DEBT_PRINCIPAL"))
+        db.debtOutboxDao().insert(DebtOutboxEntity(owner, "correct", "debt", "CORRECT_DEBT_PRINCIPAL",
+            "hash", "{}", createdAt = 1, updatedAt = 1))
+
+        val page = PullChangesResponseDto(listOf(opening(3, 700)), 3)
+        assertFalse(hydration.applyPage(owner, page))
+        assertEquals(1000L, db.movementDao().getTransactionById(owner, "opening")?.amountMinor)
+        assertEquals(1000L, db.movementDao().getLedgerEntriesForTransaction(owner, "opening").sumOf { it.signedAmountMinor })
+        assertEquals(2L, db.movementDao().getSyncCheckpoint(owner)?.sequence)
+
+        db.debtOutboxDao().updateResult(owner, "correct", "DISCARDED", 0, null, null, 2)
+        assertTrue(hydration.applyPage(owner, page))
+        assertEquals(700L, db.movementDao().getTransactionById(owner, "opening")?.amountMinor)
+        assertEquals(700L, db.movementDao().getLedgerEntriesForTransaction(owner, "opening").sumOf { it.signedAmountMinor })
+        assertEquals(3L, db.movementDao().getSyncCheckpoint(owner)?.sequence)
     }
 
     @Test

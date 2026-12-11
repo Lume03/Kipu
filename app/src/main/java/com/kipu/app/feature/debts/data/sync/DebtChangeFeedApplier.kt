@@ -174,9 +174,7 @@ class DebtChangeFeedApplier @Inject constructor(
         }
 
         val existing = debtDao.getDebtIncludingDeleted(userId, remote.id)
-        // The correction RPC checks the expected revision under the debt lock and returns the winner on conflict.
-        if (!acceptRemote && existing?.syncState == "PENDING" && remote.revision <= existing.revision &&
-            database.debtOutboxDao().hasUnresolvedPrincipalCorrection(userId, remote.id)) return
+        if (!acceptRemote && hasPendingLocalRevision(existing, remote.revision)) return
         if (!acceptRemote && existing != null && remote.revision < existing.revision) {
             if (existing.syncState == "SYNCED") return
             throw StaleDebtRevision(remote.id, existing.revision, remote.revision)
@@ -220,7 +218,23 @@ class DebtChangeFeedApplier @Inject constructor(
             throw StaleDebtRevision(remote.id, existing.revision, remote.revision)
         }
         debtDao.upsertDebt(entity.copy(createdAt = existing?.createdAt ?: entity.createdAt))
+        if (existing != null && entity.revision > existing.revision &&
+            entity.openingMode == "HISTORICAL" && entity.loanInstallmentCount != null &&
+            existing.totalMinor != entity.totalMinor
+        ) {
+            debtDao.getEvents(userId, entity.id).filter { it.isHistoricalDisbursement() }.forEach { opening ->
+                debtDao.upsertEvent(opening.copy(amountMinor = entity.totalMinor))
+            }
+        }
     }
+
+    private suspend fun hasPendingLocalRevision(debt: DebtEntity?, remoteRevision: Long): Boolean =
+        debt?.syncState == "PENDING" && remoteRevision <= debt.revision &&
+            database.debtOutboxDao().hasUnresolvedDebtCommand(debt.userId, debt.id)
+
+    private fun DebtEventEntity.isHistoricalDisbursement(): Boolean =
+        eventType == DebtEventType.DISBURSEMENT.name && transactionId == null &&
+            interestTransactionId == null && installmentId == null && (principalDeltaMinor ?: 0L) == 0L
 
     private suspend fun applyDebtDeleteChange(userId: String, change: SyncChangeItemDto) {
         val payload = change.payload ?: throw InvalidDebtChangePage("DEBT_DELETE_PAYLOAD_REQUIRED")
@@ -229,6 +243,7 @@ class DebtChangeFeedApplier @Inject constructor(
             throw InvalidDebtChangePage("DEBT_DELETE_OWNER_OR_REVISION_MISMATCH")
         }
         val existing = debtDao.getDebtIncludingDeleted(userId, remote.id) ?: return
+        if (hasPendingLocalRevision(existing, remote.revision)) return
         if (remote.revision < existing.revision) throw StaleDebtRevision(remote.id, existing.revision, remote.revision)
         val events = debtDao.getEvents(userId, remote.id)
         if (events.isNotEmpty()) {
@@ -280,6 +295,14 @@ class DebtChangeFeedApplier @Inject constructor(
         )
         val existing = debtDao.getEvent(userId, remote.id)
         if (!acceptRemote && existing != null && !sameEventContent(existing, event)) {
+            val debt = debtDao.getDebtIncludingDeleted(userId, remote.debtId)
+            if (existing.isHistoricalDisbursement() && debt?.openingMode == "HISTORICAL" &&
+                debt.loanInstallmentCount != null && sameEventContent(existing.copy(amountMinor = event.amountMinor), event)
+            ) {
+                // The RPC emits the event first, at constant revision 1. Only a newer parent
+                // can authorize the amount change, even when it lands on a later page.
+                return
+            }
             throw InvalidDebtChangePage("DEBT_EVENT_ID_REUSED")
         }
         if (existing == null) {
@@ -302,8 +325,11 @@ class DebtChangeFeedApplier @Inject constructor(
         val dueDate = runCatching { LocalDate.parse(remote.dueDate) }.getOrNull()
             ?: throw InvalidDebtChangePage("INVALID_DEBT_INSTALLMENT_DATE")
         val existing = debtDao.getInstallment(userId, remote.debtId, remote.id)
+        val parent = debtDao.getDebtIncludingDeleted(userId, remote.debtId)
+        if (!acceptRemote && existing != null && change.revision <= existing.revision &&
+            hasPendingLocalRevision(parent, parent?.revision ?: 0L)) return
         if (!acceptRemote && existing != null && change.revision < existing.revision) {
-            if (debtDao.getDebtIncludingDeleted(userId, remote.debtId)?.syncState == "SYNCED") return
+            if (parent?.syncState == "SYNCED") return
             throw StaleDebtRevision(remote.debtId, existing.revision, change.revision)
         }
         val installment = DebtInstallmentEntity(

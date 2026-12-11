@@ -101,6 +101,35 @@ class DebtApiTest {
         }
     }
 
+    @Test
+    fun `response survives token expiry but not owner switch`() = runTest {
+        val sessions = io.mockk.mockk<AuthenticatedSessionProvider>()
+        val token = AuthenticatedSession(UUID.fromString(OWNER), "session-token")
+        val expired = java.util.concurrent.atomic.AtomicBoolean()
+        io.mockk.coEvery { sessions.currentSession() } answers { token.takeUnless { expired.get() } }
+        val access = kotlinx.coroutines.flow.MutableStateFlow<com.kipu.app.core.session.LocalAccess>(
+            com.kipu.app.core.session.LocalAccess.Available(OWNER, com.kipu.app.core.session.RemoteSession.Absent),
+        )
+        val coordinator = io.mockk.mockk<com.kipu.app.core.session.SessionCoordinator>()
+        io.mockk.every { coordinator.localAccess } returns access
+        var requests = 0
+        val client = client(MockEngine {
+            expired.set(true)
+            if (++requests == 2) access.value = com.kipu.app.core.session.LocalAccess.NoOwner
+            respond("""{"status":"APPLIED","revision":2}""", HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, "application/json"))
+        })
+        try {
+            val api = DebtApi(client, sessions, coordinator)
+            val applied = api.execute(OWNER, "SETTLE_DEBT", buildJsonObject {}) as DebtApiResponse.Success
+            assertEquals(2L, applied.data.revision)
+            expired.set(false)
+            val refused = api.execute(OWNER, "SETTLE_DEBT", buildJsonObject {}) as DebtApiResponse.Error
+            assertEquals(401, refused.statusCode)
+            assertEquals(2, requests)
+        } finally { client.close() }
+    }
+
     private fun client(engine: MockEngine) = HttpClient(engine) {
         install(ContentNegotiation) { json(Json { encodeDefaults = true }) }
         defaultRequest { url("https://kipu.test/") }

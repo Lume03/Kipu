@@ -26,6 +26,9 @@ import java.time.LocalDate
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
@@ -140,72 +143,76 @@ class DebtSettlementViewModel @Inject constructor(
     val events = _events.receiveAsFlow()
 
     init {
-        val userId = activeUserId()
-        if (userId == null || debtId.isBlank()) {
+        if (debtId.isBlank()) {
             _state.value = DebtSettlementUiState(isLoading = false, errorMessage = "No se encontró esta deuda.")
         } else {
             viewModelScope.launch {
-                combine(
-                    repository.observeDebt(userId, debtId),
-                    combine(accountDao.observeActive(userId), movementDao.observeBalanceProjections(userId)) { entities, balances ->
-                        entities to balances.associate { it.accountId to it.balanceMinor }
-                    },
-                    combine(
-                        categoryDao.observeCategoriesForUser(userId),
-                        categoryDao.observePresentationsForUser(userId),
-                    ) { categories, presentations -> categories to presentations },
-                    repository.observeDueBalances(userId).catch { emit(emptyList()) },
-                ) { debt, (accountEntities, balanceByAccount), (categories, presentations), dueBalances ->
-                    val type = debt?.obligationType
-                    val validTypes = if (type == DebtObligationType.PAYABLE) setOf("GENERAL", "EXPENSE")
-                        else setOf("GENERAL", "INCOME")
-                    val presentationById = presentations.associateBy { it.categoryId }
-                    val accounts = debtAccountOptions(accountEntities, balanceByAccount)
-                        .filter { debt == null || it.currencyCode == debt.currencyCode }
-                    val interestCategories = categories
-                        .filter { it.isActive && it.categoryType in validTypes }
-                        .filter { it.userId == null || it.userId == userId }
-                        .map { category ->
-                            val presentation = presentationById[category.id]
-                            val parentPresentation = category.parentId?.let { presentationById[it] }
-                            DebtCategoryOption(
-                                id = category.id,
-                                name = presentation?.name ?: defaultInterestCategoryName(category.id),
-                                categoryType = category.categoryType,
-                                icon = presentation?.icon ?: defaultInterestCategoryIcon(category.id),
-                                color = presentation?.color,
-                                parentCategoryId = category.parentId,
-                                parentName = parentPresentation?.name,
-                            )
+                sessionCoordinator.localAccess.map { (it as? LocalAccess.Available)?.userId }
+                    .distinctUntilChanged().collectLatest { userId ->
+                        _state.value = DebtSettlementUiState()
+                        if (userId == null) return@collectLatest
+                        combine(
+                            repository.observeDebt(userId, debtId),
+                            combine(accountDao.observeActive(userId), movementDao.observeBalanceProjections(userId)) { entities, balances ->
+                                entities to balances.associate { it.accountId to it.balanceMinor }
+                            },
+                            combine(
+                                categoryDao.observeCategoriesForUser(userId),
+                                categoryDao.observePresentationsForUser(userId),
+                            ) { categories, presentations -> categories to presentations },
+                            repository.observeDueBalances(userId).catch { emit(emptyList()) },
+                        ) { debt, (accountEntities, balanceByAccount), (categories, presentations), dueBalances ->
+                            val type = debt?.obligationType
+                            val validTypes = if (type == DebtObligationType.PAYABLE) setOf("GENERAL", "EXPENSE")
+                                else setOf("GENERAL", "INCOME")
+                            val presentationById = presentations.associateBy { it.categoryId }
+                            val accounts = debtAccountOptions(accountEntities, balanceByAccount)
+                                .filter { debt == null || it.currencyCode == debt.currencyCode }
+                            val interestCategories = categories
+                                .filter { it.isActive && it.categoryType in validTypes }
+                                .filter { it.userId == null || it.userId == userId }
+                                .map { category ->
+                                    val presentation = presentationById[category.id]
+                                    val parentPresentation = category.parentId?.let { presentationById[it] }
+                                    DebtCategoryOption(
+                                        id = category.id,
+                                        name = presentation?.name ?: defaultInterestCategoryName(category.id),
+                                        categoryType = category.categoryType,
+                                        icon = presentation?.icon ?: defaultInterestCategoryIcon(category.id),
+                                        color = presentation?.color,
+                                        parentCategoryId = category.parentId,
+                                        parentName = parentPresentation?.name,
+                                    )
+                                }
+                            val shortcut = debt?.let { nextInstallmentShortcut(it, dueBalances) }
+                            SettlementSources(debt, accounts, interestCategories, shortcut)
+                        }.catch {
+                            _state.update { it.copy(isLoading = false, errorMessage = "No se pudo cargar la liquidación.") }
+                        }.collect { (debt, accounts, categories, shortcut) ->
+                            _state.update { current ->
+                                val prefill = shortcut?.takeIf {
+                                    it.installmentId != null && current.nextInstallment?.installmentId == null &&
+                                        current.principalAmount.isBlank() && current.interestAmount == "0"
+                                }
+                                current.copy(
+                                    debt = debt,
+                                    nextInstallment = shortcut,
+                                    principalAmount = prefill?.remainingMinor?.toPaymentInput() ?: current.principalAmount,
+                                    interestAmount = prefill?.suggestedInterestMinor?.toPaymentInput() ?: current.interestAmount,
+                                    selectedInstallmentId = prefill?.installmentId ?: current.selectedInstallmentId,
+                                    availableAccounts = accounts,
+                                    availableInterestCategories = categories,
+                                    selectedAccountId = current.selectedAccountId?.takeIf { id -> accounts.any { it.id == id } }
+                                        ?: accounts.firstOrNull()?.id,
+                                    selectedInterestCategoryId = current.selectedInterestCategoryId
+                                        ?.takeIf { id -> categories.any { it.id == id } }
+                                        ?: DEFAULT_INTEREST_CATEGORY_IDS.firstOrNull { id -> categories.any { it.id == id } }
+                                        ?: categories.firstOrNull()?.id,
+                                    isLoading = false,
+                                )
+                            }
                         }
-                    val shortcut = debt?.let { nextInstallmentShortcut(it, dueBalances) }
-                    SettlementSources(debt, accounts, interestCategories, shortcut)
-                }.catch {
-                    _state.update { it.copy(isLoading = false, errorMessage = "No se pudo cargar la liquidación.") }
-                }.collect { (debt, accounts, categories, shortcut) ->
-                    _state.update { current ->
-                        val prefill = shortcut?.takeIf {
-                            it.installmentId != null && current.nextInstallment?.installmentId == null &&
-                                current.principalAmount.isBlank() && current.interestAmount == "0"
-                        }
-                        current.copy(
-                            debt = debt,
-                            nextInstallment = shortcut,
-                            principalAmount = prefill?.remainingMinor?.toPaymentInput() ?: current.principalAmount,
-                            interestAmount = prefill?.suggestedInterestMinor?.toPaymentInput() ?: current.interestAmount,
-                            selectedInstallmentId = prefill?.installmentId ?: current.selectedInstallmentId,
-                            availableAccounts = accounts,
-                            availableInterestCategories = categories,
-                            selectedAccountId = current.selectedAccountId?.takeIf { id -> accounts.any { it.id == id } }
-                                ?: accounts.firstOrNull()?.id,
-                            selectedInterestCategoryId = current.selectedInterestCategoryId
-                                ?.takeIf { id -> categories.any { it.id == id } }
-                                ?: DEFAULT_INTEREST_CATEGORY_IDS.firstOrNull { id -> categories.any { it.id == id } }
-                                ?: categories.firstOrNull()?.id,
-                            isLoading = false,
-                        )
                     }
-                }
             }
         }
     }

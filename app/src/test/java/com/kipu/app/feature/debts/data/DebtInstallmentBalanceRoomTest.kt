@@ -1,6 +1,16 @@
 package com.kipu.app.feature.debts.data
 
 import android.content.Context
+import com.kipu.app.feature.accounts.data.local.AccountEntity
+import com.kipu.app.feature.accounts.data.remote.PullChangesResponseDto
+import com.kipu.app.feature.accounts.data.remote.SyncChangeItemDto
+import com.kipu.app.feature.debts.data.local.DebtLocalDataSource
+import com.kipu.app.feature.debts.data.local.DebtOutboxEntity
+import com.kipu.app.feature.debts.data.sync.DebtChangeApplyResult
+import com.kipu.app.feature.debts.data.sync.DebtChangeFeedApplier
+import com.kipu.app.feature.debts.domain.model.*
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertTrue
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.kipu.app.core.database.KipuDatabase
@@ -17,6 +27,95 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class DebtInstallmentBalanceRoomTest {
+    @Test fun `historical disbursement amount follows newer parent across feed pages`() = runBlocking {
+        val db = testDatabase()
+        try {
+            val dao = db.debtDao()
+            dao.insertDebt(DebtEntity("debt", "owner", "PAYABLE", "Vendor", 1000, "PEN", "2026-01-01",
+                syncState = "SYNCED", loanInstallmentCount = 5))
+            dao.insertEvent(DebtEventEntity("opening", "owner", "debt", eventType = "DISBURSEMENT",
+                amountMinor = 1000, principalDeltaMinor = 0, occurredAt = 0))
+            val applier = DebtChangeFeedApplier(db, dao, db.movementDao())
+            val event = SyncChangeItemDto(1, "DEBT_EVENT", "opening", 1, "UPSERT", Json.parseToJsonElement(
+                """{"id":"opening","user_id":"owner","debt_id":"debt","event_type":"DISBURSEMENT","amount_minor":900,"principal_delta_minor":0,"occurred_at":"1970-01-01T00:00:00Z"}""",
+            ))
+            assertEquals(DebtChangeApplyResult.Applied(1, 1), applier.applyPage("owner", feed(event)))
+            assertEquals(1000L, dao.getEvent("owner", "opening")?.amountMinor)
+            assertEquals(DebtChangeApplyResult.Applied(2, 1), applier.applyPage("owner", feed(debtChange(2, 2, 900))))
+            assertEquals(900L, dao.getEvent("owner", "opening")?.amountMinor)
+            val reused = event.copy(sequence = 3, payload = Json.parseToJsonElement(
+                event.payload.toString().replace("1970-01-01", "1970-01-02"),
+            ))
+            assertEquals(DebtChangeApplyResult.Rejected("DEBT_EVENT_ID_REUSED"), applier.applyPage("owner", feed(reused)))
+            assertEquals(2L, dao.getSyncCheckpoint("owner")?.sequence)
+        } finally { db.close() }
+    }
+
+    @Test fun `old and equal debt revisions do not overwrite or conflict with queued details edits`() = runBlocking {
+        val db = testDatabase()
+        try {
+            val dao = db.debtDao()
+            dao.insertDebt(DebtEntity("debt", "owner", "PAYABLE", "Local", 1000, "PEN", "2026-01-01", revision = 3))
+            val queued = DebtOutboxEntity("owner", "edit", "debt", "EDIT_DEBT_DETAILS", "hash", "{}", createdAt = 1, updatedAt = 1)
+            db.debtOutboxDao().insert(queued)
+            val applier = DebtChangeFeedApplier(db, dao, db.movementDao())
+            for ((sequence, revision) in listOf(1L to 2L, 2L to 3L)) {
+                assertEquals(DebtChangeApplyResult.Applied(sequence, 1), applier.applyPage("owner", feed(debtChange(sequence, revision, 1000))))
+                assertEquals("Local", dao.getDebt("owner", "debt")?.counterpartyName)
+                assertEquals("PENDING", dao.getDebt("owner", "debt")?.syncState)
+                assertEquals("PENDING", db.debtOutboxDao().get("owner", "edit")?.state)
+            }
+        } finally { db.close() }
+    }
+
+    @Test fun `discarding rejected settlement rolls back debt installment movement ledger and projection`() = runBlocking {
+        val db = testDatabase()
+        try {
+            val dao = db.debtDao()
+            val debtId = "11111111-1111-4111-8111-111111111111"
+            val operationId = "22222222-2222-4222-8222-222222222222"
+            val account = "33333333-3333-4333-8333-333333333333"
+            val installment = "44444444-4444-4444-8444-444444444444"
+            val now = java.time.Instant.parse("2026-11-30T00:00:00Z").toEpochMilli()
+            db.accountDao().insert(AccountEntity(account, "owner", account, "Cash", "CASH", "PEN",
+                null, null, null, 0, now, createdAt = now, updatedAt = now))
+            dao.insertDebt(DebtEntity(debtId, "owner", "PAYABLE", "Vendor", 1000, "PEN", "2026-01-01",
+                syncState = "SYNCED"))
+            dao.insertInstallments(listOf(DebtInstallmentEntity(installment, "owner", debtId, 1, "2026-12-01", 1000, status = "PENDING")))
+            val local = DebtLocalDataSource(db, dao, db.debtOutboxDao(), db.movementDao(), db.accountDao(),
+                db.financialMovementDao(), db.categoryDao())
+            val command = SettleDebtCommand(DebtCommandIdentity(operationId, "a".repeat(64)), debtId, 1, account,
+                300, installmentId = installment, occurredAt = now)
+            assertTrue(local.settleDebt("owner", command) is DebtCommandResult.Applied)
+            assertEquals(-300L, db.financialMovementDao().getAccountBalance("owner", account))
+            db.debtOutboxDao().updateResult("owner", operationId, "FAILED_PERMANENT", 1, null, "REJECTED", now)
+            assertTrue(local.recoverCommand("owner", operationId, discard = true))
+            val restored = requireNotNull(dao.observeSummary("owner", debtId).first())
+            assertEquals(1000L, restored.remainingPrincipalMinor)
+            assertEquals(1L, restored.revision)
+            assertEquals("SYNCED", restored.syncState)
+            assertEquals("PENDING", dao.getInstallment("owner", debtId, installment)?.status)
+            assertEquals("VOIDED", db.movementDao().getTransactionById("owner", operationId)?.status)
+            assertEquals("VOIDED", db.financialMovementDao().getById("owner", operationId)?.status)
+            assertEquals(0L, db.movementDao().getLedgerEntriesForTransaction("owner", operationId).sumOf { it.signedAmountMinor })
+            assertEquals(0L, db.financialMovementDao().getAccountBalance("owner", account))
+            assertEquals("DISCARDED", db.debtOutboxDao().get("owner", operationId)?.state)
+            assertEquals("REJECTED", db.movementDao().getReceipt("owner", operationId)?.status)
+        } finally { db.close() }
+    }
+
+    private fun feed(change: SyncChangeItemDto) = PullChangesResponseDto(listOf(change), change.sequence)
+
+    private fun debtChange(sequence: Long, revision: Long, amount: Long) = SyncChangeItemDto(
+        sequence, "DEBT", "debt", revision, "UPSERT", Json.parseToJsonElement(
+            """{"id":"debt","user_id":"owner","obligation_type":"PAYABLE","counterparty_name":"Vendor","total_minor":$amount,"currency_code":"PEN","opened_on":"2026-01-01","status":"ACTIVE","revision":$revision,"loan_installment_count":5}""",
+        ),
+    )
+
+    private fun testDatabase() = Room.inMemoryDatabaseBuilder(
+        ApplicationProvider.getApplicationContext<Context>(), KipuDatabase::class.java,
+    ).allowMainThreadQueries().build()
+
     @Test fun `remaining excludes voided payments`() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), KipuDatabase::class.java)
             .allowMainThreadQueries().build()
@@ -139,6 +238,17 @@ class DebtInstallmentBalanceRoomTest {
             assertEquals(listOf("PENDING", "PENDING", "PENDING"), repaired.map { it.status })
             assertEquals(listOf(3L, 3L, 3L), repaired.map { it.revision })
             assertEquals(listOf(2_949L, 2_004L, 1_021L), repaired.map { it.plannedInterestMinor })
+
+            val partial = repaired.first().copy(status = "PARTIAL")
+            db.debtDao().upsertInstallment(partial)
+            val unsupported = command.copy(
+                expectedRevision = 3, identity = DebtCommandIdentity(java.util.UUID.randomUUID().toString(), "a".repeat(64)),
+            )
+            assertEquals(DebtCommandResult.Rejected("FIXED_LOAN_PARTIAL_RECALC_UNSUPPORTED"),
+                localDataSource.setDebtSchedule(userId, unsupported))
+            assertEquals(partial, db.debtDao().getInstallment(userId, debtId, i7Id))
+            assertEquals(3L, db.debtDao().getDebt(userId, debtId)?.revision)
+            org.junit.Assert.assertNull(db.debtOutboxDao().get(userId, unsupported.identity.operationId))
         } finally { db.close() }
     }
 }

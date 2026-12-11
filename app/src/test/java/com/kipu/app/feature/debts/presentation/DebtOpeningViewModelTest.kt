@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -50,6 +51,26 @@ class DebtOpeningViewModelTest {
         mockk { every { observeBalanceProjections(any()) } returns flowOf(emptyList()) },
         session, mockk(), mockk(), handoff,
     )
+
+    @Test fun `manual open receives quota event without losing its form`() = runTest(dispatcher) {
+        val repository = mockk<com.kipu.app.feature.debts.domain.DebtRepository>()
+        io.mockk.coEvery { repository.openDebt("owner", any(), false) } returns
+            com.kipu.app.feature.debts.domain.model.DebtCommandResult.Rejected("FREE_DEBT_QUOTA_EXCEEDED")
+        every { repository.observeDebts("owner") } returns flowOf(emptyList())
+        val vm = DebtOpeningViewModel(
+            SavedStateHandle(), repository, mockk { every { observeActive(any()) } returns flowOf(emptyList()) },
+            mockk { every { observeBalanceProjections(any()) } returns flowOf(emptyList()) }, session,
+            mockk(), mockk(), handoff,
+        )
+        vm.onCounterpartyNameChange("Bank")
+        vm.onPrincipalAmountChange("50")
+        vm.onOpeningModeChange(DebtOpeningMode.HISTORICAL)
+        vm.save()
+        advanceUntilIdle()
+        assertEquals(DebtOpeningUiEvent.PlanLimitReached(0), vm.events.first())
+        assertEquals("50", vm.state.value.principalAmount)
+        assertEquals(false, vm.state.value.isSaving)
+    }
 
     @Test fun `loan draft prefills and edits survive restoration without consuming twice`() = runTest {
         val state = SavedStateHandle(mapOf("draft" to "debt", "obligationType" to "RECEIVABLE"))

@@ -29,7 +29,7 @@ class SetDebtSchedule @Inject constructor() {
         if (firstInstallmentNumber <= 0 || firstInstallmentNumber > MAX_INSTALLMENT_NUMBER - installmentCount + 1) {
             return DebtPlanResult.Invalid("INVALID_INSTALLMENT_SEQUENCE")
         }
-        if (reminderLeadDays != null && reminderLeadDays !in 0..365) {
+        if (reminderLeadDays != null && reminderLeadDays !in 0..MAX_REMINDER_LEAD_DAYS) {
             return DebtPlanResult.Invalid("INVALID_REMINDER_LEAD_DAYS")
         }
 
@@ -79,6 +79,7 @@ class SetDebtSchedule @Inject constructor() {
 
     internal companion object {
         const val MAX_INSTALLMENTS = 120
+        const val MAX_REMINDER_LEAD_DAYS = 365
         private const val MAX_INSTALLMENT_NUMBER = Short.MAX_VALUE.toInt()
     }
 }

@@ -69,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import com.kipu.app.feature.debts.domain.usecase.SetDebtSchedule
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -149,7 +150,7 @@ fun DebtScheduleScreen(
     val emeraldColors = rememberPlanningColors()
     val reducedMotion = rememberReducedMotionEnabled()
     val isLargeFont = LocalDensity.current.fontScale >= 1.3f
-    var attemptedAction by remember(debt?.debtId) { mutableStateOf<CloseDebtAction?>(null) }
+    var attemptedAction by remember(debt?.debtId) { mutableStateOf<Pair<CloseDebtAction, String>?>(null) }
     var showScheduleReplacementConfirmation by remember(debt?.debtId) { mutableStateOf(false) }
     var selectedTab by remember(debt?.debtId) {
         mutableIntStateOf(if (startWithClosure || (debt != null && debt.remainingPrincipalMinor == 0L)) 1 else 0)
@@ -330,7 +331,7 @@ fun DebtScheduleScreen(
                         onAdjustmentAmountChange = onAdjustmentAmountChange,
                         onForgivenessAmountChange = onForgivenessAmountChange,
                         onClosureReasonChange = onClosureReasonChange,
-                        onRequestAction = { action -> attemptedAction = action },
+                        onRequestAction = { action, reason -> attemptedAction = action to reason },
                     )
                 }
             }
@@ -398,7 +399,7 @@ fun DebtScheduleScreen(
         )
     }
 
-    attemptedAction?.let { action ->
+    attemptedAction?.let { (action, reason) ->
         AlertDialog(
             onDismissRequest = { attemptedAction = null },
             title = { Text(closureTitle(action), fontWeight = FontWeight.Bold) },
@@ -408,7 +409,7 @@ fun DebtScheduleScreen(
                     onClick = {
                         val currentAction = action
                         attemptedAction = null
-                        onCloseDebt(currentAction, state.closureReason)
+                        onCloseDebt(currentAction, reason)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = emeraldColors.primaryDeep),
                 ) { Text("Confirmar") }
@@ -1136,7 +1137,7 @@ private fun RecalculateFixedLoanDialog(
                 KipuOptionalDateField(
                     value = state.recalcNextDueDate,
                     onValueChange = onNextDueDateChange,
-                    label = "Próximo cobro",
+                    label = "Próximo pago",
                     calendarContentDescription = "Seleccionar fecha del próximo cobro",
                     tag = "recalc-next-due",
                     calendarOnly = true,
@@ -1230,7 +1231,7 @@ private fun ScheduleProjectionTab(
     val formatter = currencyFormatter(debt.currencyCode)
     val kipuCurrency = KipuCurrency.fromCode(debt.currencyCode)
     val isMasked = LocalBalanceMasked.current
-    val count = state.installmentCount.toIntOrNull()?.coerceIn(1, 48) ?: 3
+    val count = state.installmentCount.toIntOrNull()?.coerceIn(1, SetDebtSchedule.MAX_INSTALLMENTS) ?: 3
     val approxPerQuotaMinor = if (count > 0) debt.remainingPrincipalMinor / count else 0L
 
     var showDatePicker by remember { mutableStateOf(false) }
@@ -1397,7 +1398,7 @@ private fun ScheduleProjectionTab(
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         )
                         IconButton(
-                            onClick = { if (count < 48) onInstallmentCountChange((count + 1).toString()) },
+                            onClick = { if (count < SetDebtSchedule.MAX_INSTALLMENTS) onInstallmentCountChange((count + 1).toString()) },
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = "Más", modifier = Modifier.size(18.dp))
@@ -1459,7 +1460,7 @@ private fun ScheduleProjectionTab(
                             )
                         }
                         IconButton(
-                            onClick = { onReminderLeadDaysChange(leadDays + 1) },
+                            onClick = { if (leadDays < SetDebtSchedule.MAX_REMINDER_LEAD_DAYS) onReminderLeadDaysChange(leadDays + 1) },
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = "Más", modifier = Modifier.size(18.dp))
@@ -1509,7 +1510,7 @@ private fun ScheduleProjectionTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text("Periodicidad", style = MaterialTheme.typography.labelSmall, color = themeColors.inkSecondary)
-                Text("Mensual (cada 30 días)", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = themeColors.inkSecondary)
+                Text("Mensual (mismo día cada mes)", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = themeColors.inkSecondary)
             }
         }
     }
@@ -1751,7 +1752,7 @@ private fun AdjustmentsAndClosureTab(
     onAdjustmentAmountChange: (String) -> Unit,
     onForgivenessAmountChange: (String) -> Unit,
     onClosureReasonChange: (String) -> Unit,
-    onRequestAction: (CloseDebtAction) -> Unit,
+    onRequestAction: (CloseDebtAction, String) -> Unit,
 ) {
     val themeColors = rememberKipuColors()
     val semanticColors = rememberPlanningColors()
@@ -1760,6 +1761,9 @@ private fun AdjustmentsAndClosureTab(
     val isMasked = LocalBalanceMasked.current
     val isZeroBalance = debt.remainingPrincipalMinor == 0L
     var isReduce by remember { mutableStateOf(true) }
+    var adjustmentReason by androidx.compose.runtime.saveable.rememberSaveable(debt.debtId) { mutableStateOf("") }
+    var attemptedAdjustmentSubmit by remember { mutableStateOf(false) }
+    val adjustmentValid = isDebtAdjustmentValid(state.adjustmentAmount, adjustmentReason, debt.remainingPrincipalMinor)
     var isSection1Expanded by remember { mutableStateOf(!isZeroBalance) }
 
     // Validation state
@@ -2049,14 +2053,20 @@ private fun AdjustmentsAndClosureTab(
                     }
 
                     Text(
-                        "El signo negativo reduce el saldo exigible al deudor.",
+                        if (debt.obligationType == com.kipu.app.feature.debts.domain.model.DebtObligationType.PAYABLE)
+                            "El signo negativo reduce el saldo que debes pagar."
+                        else "El signo negativo reduce el saldo exigible al deudor.",
                         style = MaterialTheme.typography.labelSmall,
                         color = themeColors.inkSecondary,
                     )
 
                     OutlinedTextField(
-                        value = state.closureReason,
-                        onValueChange = onClosureReasonChange,
+                        value = adjustmentReason,
+                        onValueChange = { adjustmentReason = it.take(500) },
+                        isError = attemptedAdjustmentSubmit && !adjustmentValid,
+                        supportingText = if (attemptedAdjustmentSubmit && !adjustmentValid) {
+                            { Text("Ingresa un motivo y un ajuste válido que no deje el saldo por debajo de cero.") }
+                        } else null,
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Motivo del ajuste *") },
                         placeholder = { Text("Ej: Corrección de cálculo inicial o redondeo") },
@@ -2065,7 +2075,10 @@ private fun AdjustmentsAndClosureTab(
                     )
 
                     OutlinedButton(
-                        onClick = { onRequestAction(CloseDebtAction.ADJUST) },
+                        onClick = {
+                            attemptedAdjustmentSubmit = true
+                            if (adjustmentValid) onRequestAction(CloseDebtAction.ADJUST, adjustmentReason)
+                        },
                         enabled = !state.isSaving,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(12.dp),
@@ -2245,7 +2258,7 @@ private fun AdjustmentsAndClosureTab(
                         if (isForgivenessExceeded || state.closureReason.isBlank() || parsedForgivenessMinor == null) {
                             attemptedForgivenessSubmit = true
                         } else {
-                            onRequestAction(CloseDebtAction.FORGIVE)
+                            onRequestAction(CloseDebtAction.FORGIVE, state.closureReason)
                         }
                     },
                     enabled = !state.isSaving,
@@ -2339,7 +2352,7 @@ private fun AdjustmentsAndClosureTab(
                 )
 
                 Button(
-                    onClick = { onRequestAction(CloseDebtAction.SETTLE) },
+                    onClick = { onRequestAction(CloseDebtAction.SETTLE, "") },
                     enabled = !state.isSaving,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     shape = RoundedCornerShape(14.dp),
@@ -2356,7 +2369,7 @@ private fun AdjustmentsAndClosureTab(
                 }
 
                 OutlinedButton(
-                    onClick = { onRequestAction(CloseDebtAction.CANCEL) },
+                    onClick = { onRequestAction(CloseDebtAction.CANCEL, state.closureReason) },
                     enabled = !state.isSaving,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(14.dp),
@@ -2413,7 +2426,7 @@ private fun AdjustmentsAndClosureTab(
                 }
 
                 OutlinedButton(
-                    onClick = { onRequestAction(CloseDebtAction.CANCEL) },
+                    onClick = { onRequestAction(CloseDebtAction.CANCEL, state.closureReason) },
                     enabled = !state.isSaving,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(14.dp),
