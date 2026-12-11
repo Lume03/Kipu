@@ -178,6 +178,12 @@ class LocalDebtReminderReconciler @Inject constructor(
         if (userId.isBlank()) return
         coordinator.exclusive {
             val summaries = debtDao.observeSummaries(userId).first()
+            if (debtId != null && summaries.none { it.debtId == debtId }) {
+                scheduler.cancelDebt(userId, debtId)
+                debtDao.getInstallments(userId, debtId).forEach {
+                    reminderEventReconciler.invalidateSource(userId, it.id, java.time.Instant.now())
+                }
+            }
             summaries.asSequence()
                 .filter { debtId == null || it.debtId == debtId }
                 .forEach { debt ->

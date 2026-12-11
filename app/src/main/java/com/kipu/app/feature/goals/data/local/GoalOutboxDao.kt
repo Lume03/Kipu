@@ -9,8 +9,8 @@ import androidx.room.Update
 
 @Dao
 interface GoalOutboxDao {
-    @Query("UPDATE goal_command_outbox SET state='RETRYABLE', next_attempt_at=NULL, lease_until=NULL, updated_at=:now WHERE user_id=:userId AND goal_id=:goalId AND state='CONFLICT'")
-    suspend fun retryConflicts(userId: String, goalId: String, now: Long): Int
+    @Query("UPDATE goal_command_outbox SET state='RETRYABLE', next_attempt_at=NULL, lease_until=NULL, updated_at=:now WHERE user_id=:userId AND operation_id IN (:operationIds) AND state IN ('CONFLICT','BLOCKED')")
+    suspend fun retryConflicts(userId: String, operationIds: List<String>, now: Long): Int
     @Query("SELECT * FROM goal_command_outbox WHERE user_id=:userId AND state NOT IN ('APPLIED','DUPLICATE','DISCARDED')")
     suspend fun getUnresolvedForUser(userId: String): List<GoalOutboxEntity>
     @Insert(onConflict = OnConflictStrategy.ABORT)

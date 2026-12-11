@@ -605,7 +605,7 @@ class MovementHydration @javax.inject.Inject constructor(
     private suspend fun applyRefundLink(userId: String, remote: SyncTransactionPayload, occurredAt: Long): Boolean {
         val links = database.transactionLinkDao()
         val existing = links.getByRefundId(userId, remote.id)
-        val purchase = remote.refundPurchaseId ?: existing?.sourceTransactionId ?: return false
+        val purchase = remote.refundPurchaseId ?: existing?.sourceTransactionId ?: return remote.statementHistorical
         if (movementDao.getTransactionById(userId, purchase) == null ||
             (existing != null && (existing.sourceTransactionId != purchase || existing.linkType != "REFUND"))) return false
         links.insertHydrated(com.kipu.app.feature.movements.data.local.TransactionLinkEntity(userId, purchase, remote.id, "REFUND", occurredAt))

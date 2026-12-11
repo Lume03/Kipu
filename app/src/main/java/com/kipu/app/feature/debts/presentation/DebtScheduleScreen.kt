@@ -1714,7 +1714,7 @@ private fun ScheduleProjectionTab(
     if (showDatePicker) {
         val datePickerState = rememberDatePickerState(
             initialSelectedDateMillis = runCatching {
-                LocalDate.parse(state.firstDueDate).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                LocalDate.parse(state.firstDueDate).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
             }.getOrNull(),
         )
         DatePickerDialog(
@@ -1724,7 +1724,7 @@ private fun ScheduleProjectionTab(
                     onClick = {
                         val millis = datePickerState.selectedDateMillis
                         if (millis != null) {
-                            val localDate = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
+                            val localDate = Instant.ofEpochMilli(millis).atZone(java.time.ZoneOffset.UTC).toLocalDate()
                             onFirstDueDateChange(localDate.toString())
                         }
                         showDatePicker = false

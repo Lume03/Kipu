@@ -109,6 +109,7 @@ object RecurrenceCommandHasher {
             val unit = (payload["custom_interval_unit"] as? JsonPrimitive)?.content
             val range = when (frequency) {
                 "CUSTOM" -> when (unit) {
+                    "DAY" -> "36400"
                     "WEEK" -> "5200"
                     "MONTH" -> "1200"
                     else -> throw IllegalArgumentException("Custom recurrence unit is invalid")

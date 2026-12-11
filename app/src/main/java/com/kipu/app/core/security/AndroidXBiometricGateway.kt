@@ -77,7 +77,7 @@ class AndroidXBiometricGateway @Inject constructor(
         } else if (legacyBiometric) {
             BiometricManager.Authenticators.BIOMETRIC_STRONG
         } else {
-            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
         }
         val builder = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)

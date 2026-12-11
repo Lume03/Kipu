@@ -219,7 +219,6 @@ class SyncBudgetCommandsWorker @AssistedInject constructor(
         private const val DELETE_BUDGET = "DELETE_BUDGET"
         private const val PENDING = "PENDING"
         private const val COMPLETED = "COMPLETED"
-        private const val FAILED = "FAILED"
         private val json = Json { ignoreUnknownKeys = true }
     }
 }

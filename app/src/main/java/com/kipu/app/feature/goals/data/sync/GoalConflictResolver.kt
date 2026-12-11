@@ -17,11 +17,13 @@ class GoalConflictResolver @Inject constructor(
     suspend fun retry(userId: String, goalId: String) {
         requireSyncOwner(session, userId)
         // Stable identities let the server return an existing receipt after an interrupted response.
-        database.goalOutboxDao().retryConflicts(userId, goalId, System.currentTimeMillis())
+        val commands = relatedCommands(userId, goalId).first.map { it.operationId }
+        if (commands.isNotEmpty()) database.goalOutboxDao().retryConflicts(userId, commands, System.currentTimeMillis())
         scheduler.schedule(userId)
     }
-    suspend fun discard(userId: String, goalId: String, revision: Long): GoalChangeApplyResult {
-        requireSyncOwner(session, userId)
+
+    // Commands linked to the goal directly or through replacement/destination goals, with every goal reached.
+    private suspend fun relatedCommands(userId: String, goalId: String): Pair<List<com.kipu.app.feature.goals.data.local.GoalOutboxEntity>, Set<String>> {
         val all = database.goalOutboxDao().getUnresolvedForUser(userId)
         fun ids(command: com.kipu.app.feature.goals.data.local.GoalOutboxEntity): Set<String> = buildSet {
             add(command.goalId)
@@ -33,7 +35,12 @@ class GoalConflictResolver @Inject constructor(
             val size = affected.size
             all.filter { ids(it).any(affected::contains) }.forEach { affected.addAll(ids(it)) }
         } while (affected.size != size)
-        val commands = all.filter { ids(it).any(affected::contains) }
+        return all.filter { ids(it).any(affected::contains) } to affected
+    }
+
+    suspend fun discard(userId: String, goalId: String, revision: Long): GoalChangeApplyResult {
+        requireSyncOwner(session, userId)
+        val (commands, affected) = relatedCommands(userId, goalId)
         if (commands.none { it.state in setOf("CONFLICT", "REJECTED", "BLOCKED") } || commands.any { it.state == "LEASED" })
             return GoalChangeApplyResult.Rejected("SYNC_CHECKPOINT_CHANGED")
         val snapshots = mutableMapOf<String, JsonObject>()

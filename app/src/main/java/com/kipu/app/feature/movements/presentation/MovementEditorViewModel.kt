@@ -265,7 +265,7 @@ class MovementEditorViewModel @Inject constructor(
             val formattedAmount = formatMinorUnits(head.payload.amountMinor)
 
             val proposals = maintenanceRepository.getConflictProposals(userId, txId)
-            val activeProposal = proposals.firstOrNull { it.resolution == "PENDING" }
+            val activeProposal = proposals.firstOrNull { it.resolution == "UNRESOLVED" }
             val decodedSnapshot = activeProposal?.proposedSnapshot?.let {
                 MovementRevisionSnapshotCodec.decodeSnapshot(it)
             }

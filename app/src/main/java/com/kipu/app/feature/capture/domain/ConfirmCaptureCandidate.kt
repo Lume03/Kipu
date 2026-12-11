@@ -277,9 +277,8 @@ class ConfirmCaptureCandidate @Inject constructor(
                     candidate.instrumentKind in TRANSFER_INSTRUMENTS
             } ?: return CaptureConfirmationResult.Rejected(null, CaptureReason.OWN_TRANSFER.label)
         } else matches.singleOrNull()?.takeIf {
-            it.direction == candidate.direction ||
-                (it.accountId == command.otherTransferAccountId && candidate.accountId == command.accountId &&
-                    candidate.amountMinor == command.amountMinor && candidate.currency == command.currency)
+            it.accountId == command.otherTransferAccountId && candidate.accountId == command.accountId &&
+                candidate.amountMinor == command.amountMinor && candidate.currency == command.currency
         }
         val detected = command.accountId
         val opposite = if (automatic) other?.accountId else command.otherTransferAccountId

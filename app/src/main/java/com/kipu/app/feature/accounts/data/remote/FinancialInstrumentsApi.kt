@@ -168,7 +168,8 @@ class FinancialInstrumentsApi @Inject constructor(
                         it.jsonObject.getValue("target_transaction_id").jsonPrimitive.content to
                             it.jsonObject.getValue("source_transaction_id")
                     }
-                    if (refunds.any { it.entityId !in byRefund }) return FinancialApiResponse.Error(409, "Refund link missing")
+                    if (refunds.any { it.entityId !in byRefund && it.payload?.jsonObject?.get("statement_historical")?.jsonPrimitive?.booleanOrNull != true })
+                        return FinancialApiResponse.Error(409, "Refund link missing")
                     FinancialApiResponse.Success(page.copy(changes = page.changes.map { change ->
                         val purchase = byRefund[change.entityId]
                         if (purchase == null) change else change.copy(payload = JsonObject(requireNotNull(change.payload).jsonObject +

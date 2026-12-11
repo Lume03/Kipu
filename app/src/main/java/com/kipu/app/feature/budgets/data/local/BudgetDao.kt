@@ -45,7 +45,7 @@ interface BudgetDao {
     @Query("UPDATE budget_sync_outbox SET state='PENDING' WHERE user_id=:userId AND state='WAITING_FOR_AUTH'")
     suspend fun resumeAuth(userId: String)
 
-    @Query("SELECT * FROM budget_sync_outbox WHERE user_id=:userId AND state='FAILED' ORDER BY sequence ASC")
+    @Query("SELECT * FROM budget_sync_outbox WHERE user_id=:userId AND state IN ('FAILED_PERMANENT','CONFLICT','WAITING_FOR_AUTH') ORDER BY sequence ASC")
     fun observeFailedCommands(userId: String): Flow<List<BudgetSyncOutboxEntity>>
     @Query("SELECT * FROM budgets WHERE user_id = :userId ORDER BY created_on DESC, id ASC")
     fun observeBudgets(userId: String): Flow<List<BudgetEntity>>
