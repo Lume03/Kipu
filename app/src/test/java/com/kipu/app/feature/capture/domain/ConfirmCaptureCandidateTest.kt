@@ -53,7 +53,8 @@ class ConfirmCaptureCandidateTest {
     private fun transaction(command: RegisterTransactionCommand) = Transaction(
         id = "tx-${command.idempotencyKey}", userId = command.userId, type = command.type,
         amountMinor = command.amountMinor, currency = command.currency, occurredAt = command.occurredAt,
-        sourceAccountId = command.sourceAccountId, categoryId = command.categoryId,
+        sourceAccountId = command.sourceAccountId, destinationAccountId = command.destinationAccountId,
+        categoryId = command.categoryId,
     )
 
     private fun command(record: CaptureCandidateRecord = candidate) = requireNotNull(ConfirmCaptureCommand.fromCandidate(record))
@@ -238,5 +239,31 @@ class ConfirmCaptureCandidateTest {
         )
         walletConfirm(command(yape))
         assertEquals("YAPE", registered.single().paymentChannel)
+    }
+
+    @Test fun `manual transfer leaves nearby own-transfer notice pending when its account differs from chosen account`() = runTest {
+        val incoming = candidate.copy(
+            id = "leg-1",
+            direction = CaptureDirection.INCOME,
+            accountId = "account-1",
+            confidenceReasons = listOf(CaptureReason.OWN_TRANSFER),
+        )
+        val nearby = candidate.copy(
+            id = "leg-2",
+            direction = CaptureDirection.INCOME,
+            accountId = "account-nearby",
+            occurredAt = incoming.occurredAt!! + 1_000L,
+            confidenceReasons = listOf(CaptureReason.OWN_TRANSFER),
+        )
+        store.rows.value = listOf(incoming, nearby).associateBy { it.ownerId to it.id }
+
+        val result = confirm(command(incoming).copy(otherTransferAccountId = "account-chosen"))
+        assertTrue("Expected Registered but got $result", result is CaptureConfirmationResult.Registered)
+        assertNull((result as CaptureConfirmationResult.Registered).pairedCandidateId)
+        assertEquals(MovementType.TRANSFER, registered.single().type)
+        assertEquals("account-chosen", registered.single().sourceAccountId)
+        assertEquals("account-1", registered.single().destinationAccountId)
+        assertEquals(CaptureCandidateStatus.CONFIRMED, store.row(owner, incoming.id)!!.status)
+        assertEquals(CaptureCandidateStatus.PENDING, store.row(owner, nearby.id)!!.status)
     }
 }

@@ -118,4 +118,20 @@ class RecurrenceCommandHasherTest {
     private fun numericEnvelope(value: String) = Json.parseToJsonElement(
         """{"command_type":"SET_RECURRENCE_STATUS","contract_version":1,"operation_id":"o","request_hash":"h","recurrence_id":"018f47d9-7b6a-7c01-9b14-8d40c2a8a001","expected_revision":$value,"payload":{"status":"PAUSED"}}""",
     )
+
+    @Test
+    fun customDayUnitAcceptsIntervalUpTo36400AndRejectsUnknownUnit() {
+        fun customCommand(unit: String, interval: Int) = Json.parseToJsonElement(
+            """{"command_type":"CREATE_RECURRENCE","contract_version":1,"recurrence_id":"018f47d9-7b6a-7c01-9b14-8d40c2a8a001","payload":{"frequency":"CUSTOM","custom_interval_unit":"$unit","interval_count":$interval}}""",
+        )
+
+        val validDigest = RecurrenceCommandHasher.sha256(customCommand("DAY", 36400))
+        assertEquals(64, validDigest.length)
+        assertThrows(IllegalArgumentException::class.java) {
+            RecurrenceCommandHasher.sha256(customCommand("DAY", 36401))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RecurrenceCommandHasher.sha256(customCommand("YEAR", 1))
+        }
+    }
 }

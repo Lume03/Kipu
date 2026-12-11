@@ -9,6 +9,7 @@ import com.kipu.app.feature.categories.domain.model.*
 import com.kipu.app.feature.categories.domain.usecase.ObserveCategories
 import com.kipu.app.feature.categories.domain.usecase.SetMerchantCategoryPreference
 import com.kipu.app.feature.movements.data.MovementLineItemStore
+import com.kipu.app.feature.movements.data.local.MovementConflictProposalEntity
 import com.kipu.app.feature.movements.domain.*
 import com.kipu.app.feature.movements.domain.model.*
 import io.mockk.*
@@ -114,6 +115,32 @@ class MovementEditorRememberTest {
         assertEquals(1L, vm.uiState.value.expectedRevision)
         vm.onSave(); advanceUntilIdle()
         coVerify { maintenance.revise(owner.value, match { it.payload.amountMinor == 141L && it.expectedRevision == 1L }) }
+    }
+
+    @Test fun `unresolved conflict proposal is exposed as active proposal`() = runTest(dispatcher) {
+        val proposal = MovementConflictProposalEntity(
+            userId = owner.value,
+            proposalId = "proposal-1",
+            transactionId = "tx",
+            commandId = "cmd-1",
+            baseRevision = 1L,
+            proposedRevisionId = "rev-2",
+            proposedSnapshot = """{"id":"tx","type":"EXPENSE","amount_minor":250,"currency_code":"PEN","source_account_id":"account","category_id":"old","occurred_at":"1970-01-01T00:00:00.100Z","status":"REVISED","revision":2}""",
+            localRevisionIds = "[]",
+            remoteRevisionId = "rev-remote",
+            resolution = "UNRESOLVED",
+            createdAt = 100L,
+            updatedAt = 100L,
+        )
+        coEvery { maintenance.getConflictProposals(owner.value, "tx") } returns listOf(proposal)
+
+        val vm = create()
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.hasConflict)
+        assertEquals(proposal, vm.uiState.value.conflictProposal)
+        assertEquals(250L, vm.uiState.value.conflictProposedAmountMinor)
+        assertEquals(100L, vm.uiState.value.conflictProposedOccurredAt)
     }
 
     @Test fun `changed category offers and saves preference after revision`() = runTest(dispatcher) {

@@ -99,6 +99,36 @@ class FinancialInstrumentsApiTest {
         } finally { client.close() }
     }
 
+    @Test fun `historical refund without link succeeds while non-historical refund without link returns 409`() = runTest {
+        val sessions = Sessions()
+        val owner = sessions.currentSession().userId.toString()
+        fun clientWithChange(payloadJson: String) = HttpClient(MockEngine { request ->
+            val body = if (request.url.encodedPath.endsWith("transaction_links")) {
+                "[]"
+            } else {
+                """{"changes":[{"sequence":1,"entity_type":"TRANSACTION","entity_id":"refund","revision":1,"operation":"UPSERT","payload":$payloadJson}],"next_sequence":1,"has_more":false}"""
+            }
+            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }) {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+            defaultRequest { url("https://kipu.test/") }
+        }
+
+        val historicalClient = clientWithChange("""{"operation_kind":"REFUND","statement_historical":true}""")
+        try {
+            val result = FinancialInstrumentsApi(historicalClient, sessions).pullChanges(PullChangesRequestDto(afterSequence = 0), owner)
+            assertTrue(result is FinancialApiResponse.Success)
+            assertEquals("refund", (result as FinancialApiResponse.Success).data.changes.single().entityId)
+        } finally { historicalClient.close() }
+
+        val nonHistoricalClient = clientWithChange("""{"operation_kind":"REFUND","statement_historical":false}""")
+        try {
+            val result = FinancialInstrumentsApi(nonHistoricalClient, sessions).pullChanges(PullChangesRequestDto(afterSequence = 0), owner)
+            assertTrue(result is FinancialApiResponse.Error)
+            assertEquals(409, (result as FinancialApiResponse.Error).statusCode)
+        } finally { nonHistoricalClient.close() }
+    }
+
     private class Sessions : AuthenticatedSessionProvider {
         private val session = AuthenticatedSession(UUID.randomUUID(), "test-token")
         override suspend fun currentSession(): AuthenticatedSession = session
