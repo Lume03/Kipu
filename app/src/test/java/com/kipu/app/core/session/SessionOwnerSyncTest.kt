@@ -53,4 +53,16 @@ class SessionOwnerSyncTest {
         coordinator.setActiveOwner("B")
         assertTrue(coordinator.localAccess.value is LocalAccess.Protected)
     }
+    @Test fun `lock and protection state are visible across dispatchers`() = runTest {
+        val coordinator = SessionCoordinatorImpl()
+        coordinator.setActiveOwner("A")
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            coordinator.resolveLocalProtection("A", false)
+        }
+        coordinator.updateRemoteSession(RemoteSession.RefreshRequired("A"))
+        assertTrue(coordinator.localAccess.value is LocalAccess.Available)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { coordinator.updateLockState(true) }
+        coordinator.updateRemoteSession(RemoteSession.Absent)
+        assertTrue(coordinator.localAccess.value is LocalAccess.Protected)
+    }
 }

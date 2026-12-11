@@ -97,7 +97,6 @@ class SupabaseAuthRepository @Inject constructor(
             try {
                 withAuthTimeout { signInExclusive(credentials) }
             } catch (error: java.net.SocketTimeoutException) {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { clearFailedSession() }
                 Result.failure(Exception("Tiempo de espera agotado. Revisa tu red e intenta nuevamente.", error))
             }
         }
@@ -155,6 +154,22 @@ class SupabaseAuthRepository @Inject constructor(
         normalizedEmail: String,
         completingSignup: Boolean = false,
     ): Result<AuthResult> {
+        val previousSession = supabaseClient.auth.currentSessionOrNull()
+        val previousOwner = sessionCoordinator.currentOwner
+        val previousRemote = if (previousSession != null) sessionCoordinator.remoteSession.value else null
+        val previousStored = if (previousSession != null) sessionStorage.load() else null
+        var importStarted = false
+        suspend fun rollback() {
+            if (previousSession == null) {
+                clearFailedSession()
+            } else if (importStarted) {
+                supabaseClient.auth.importSession(previousSession, autoRefresh = false)
+                if (previousStored != null) sessionStorage.save(previousStored) else sessionStorage.delete()
+                if (previousOwner != null) sessionCoordinator.setActiveOwner(previousOwner.verifiedUserId)
+                else sessionCoordinator.clearActiveOwner(false)
+                if (previousRemote != null) sessionCoordinator.updateRemoteSession(previousRemote)
+            }
+        }
         return try {
             check(accessTokenSubject(envelope.accessToken) == envelope.userId) { "Auth subject mismatch" }
             val verifiedUser = verifier.retrieveUser(envelope.accessToken)
@@ -170,6 +185,7 @@ class SupabaseAuthRepository @Inject constructor(
                 verifiedUser = verifiedUser,
             )
             // Runs while the entry curtain animates, before any owner is exposed.
+            importStarted = true
             supabaseClient.auth.importSession(stored.toUserSession(), autoRefresh = false)
             if (completingSignup) planOnboarding.markSetupPending(envelope.userId)
             sessionStorage.save(StoredAuthSession.encode(stored))
@@ -181,10 +197,10 @@ class SupabaseAuthRepository @Inject constructor(
             _cooldownState.value = CooldownState(0, null)
             Result.success(AuthResult.Success(envelope.userId))
         } catch (e: CancellationException) {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { clearFailedSession() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { rollback() }
             throw e
         } catch (e: Exception) {
-            clearFailedSession()
+            rollback()
             SecureLog.e("SupabaseAuthRepository", "Failed to activate owner session", e)
             Result.failure(Exception(
                 if (isTransportFailure(e)) "Error de red. Revisa tu conexi\u00f3n e intenta nuevamente."
@@ -263,8 +279,11 @@ class SupabaseAuthRepository @Inject constructor(
                     }
                 }
             }
-            sessionCoordinator.clearActiveOwner(explicit)
-            sessionStorage.delete()
+            try {
+                sessionCoordinator.clearActiveOwner(explicit)
+            } finally {
+                sessionStorage.delete()
+            }
             sessionCoordinator.updateRemoteSession(RemoteSession.Absent)
             try {
                 supabaseClient.auth.signOut()
@@ -296,10 +315,17 @@ class SupabaseAuthRepository @Inject constructor(
                 val done = sessionGate.exclusive {
                     if (sessionCoordinator.currentOwner?.verifiedUserId != stored.userId) return@exclusive true
                     try {
-                        val current = sessionStorage.load()?.let(StoredAuthSession::parse) ?: return@exclusive true
+                        val encoded = try {
+                            sessionStorage.load()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            return@exclusive false
+                        }
+                        val current = encoded?.let(StoredAuthSession::parse) ?: return@exclusive true
                         if (current.userId != stored.userId) return@exclusive true
                         val candidate = if (current.hasValidAccessToken(Instant.now())) current else {
-                            val refreshed = withIsolatedNetworkCall { supabaseClient.auth.refreshSession(current.refreshToken) }
+                            val refreshed = withAuthTimeout { supabaseClient.auth.refreshSession(current.refreshToken) }
                             check(refreshed.user?.id == current.userId) { "Auth user mismatch" }
                             StoredAuthSession.fromUserSession(refreshed, current.userId, Instant.now())
                         }
@@ -333,7 +359,13 @@ class SupabaseAuthRepository @Inject constructor(
 
     private suspend fun restoreSessionExclusive(): Result<AuthResult?> {
         return try {
-            val sessionJson = sessionStorage.load()
+            val sessionJson = try {
+                sessionStorage.load()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                return Result.failure(error)
+            }
             if (sessionJson.isNullOrEmpty()) {
                 sessionCoordinator.updateRemoteSession(RemoteSession.Absent)
                 return Result.success(null)
@@ -391,7 +423,7 @@ class SupabaseAuthRepository @Inject constructor(
 
             var refreshError: Exception? = null
             val refreshed = try {
-                withIsolatedNetworkCall { supabaseClient.auth.refreshSession(stored.refreshToken) }
+                withAuthTimeout { supabaseClient.auth.refreshSession(stored.refreshToken) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -416,6 +448,15 @@ class SupabaseAuthRepository @Inject constructor(
                 sessionCoordinator.setActiveOwner(userId)
                 sessionCoordinator.updateRemoteSession(RemoteSession.Valid(userId, now.plusSeconds(updated.expiresIn)))
             } else {
+                if (refreshError?.let(::requiresReauthentication) == true) {
+                    if (stored.verifiedUser?.id != userId) {
+                        clearFailedSession()
+                        return Result.failure(refreshError!!)
+                    }
+                    sessionCoordinator.setActiveOwner(userId)
+                    sessionCoordinator.updateRemoteSession(RemoteSession.ReauthenticationRequired(userId))
+                    return Result.success(AuthResult.Success(userId))
+                }
                 if (stored.verifiedUser?.id != userId || refreshError?.let(::isTransportFailure) != true) {
                     clearFailedSession()
                     return Result.failure(refreshError ?: IllegalStateException("Session verification failed"))
@@ -423,8 +464,7 @@ class SupabaseAuthRepository @Inject constructor(
                 sessionCoordinator.setActiveOwner(userId)
                 scheduleRevalidation(stored)
                 sessionCoordinator.updateRemoteSession(
-                    if (refreshError?.let(::requiresReauthentication) == true) RemoteSession.ReauthenticationRequired(userId)
-                    else RemoteSession.RefreshRequired(userId)
+                    RemoteSession.RefreshRequired(userId)
                 )
             }
             Result.success(AuthResult.Success(userId))

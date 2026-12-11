@@ -73,7 +73,10 @@ fun LockScreenOverlay(
     val pinOwner = ownerId?.takeIf { pinCredentials.hasPin(it) }
 
     fun triggerPrompt() {
-        if (!capability.canAuthenticate) return
+        if (!capability.canAuthenticate) {
+            errorMessage = "No hay un método de desbloqueo disponible. Cierra sesión para volver a entrar."
+            return
+        }
         val activity = context as? FragmentActivity ?: return
         gateway.authenticate(
             activity = activity,
@@ -83,7 +86,7 @@ fun LockScreenOverlay(
             if (success) {
                 errorMessage = null
                 onUnlockSuccess()
-            } else if (pinOwner == null) {
+            } else {
                 errorMessage = error ?: "No se pudo desbloquear. Intenta nuevamente."
             }
         }
@@ -98,6 +101,7 @@ fun LockScreenOverlay(
         PinLockContent(
             pinCredentials = pinCredentials,
             ownerId = pinOwner,
+            biometricError = errorMessage,
             leadingKey = when {
                 capability.hasBiometrics -> ({ KipuPinIconKey(Icons.Outlined.Fingerprint, "Usar huella", ::triggerPrompt) })
                 capability.hasDeviceCredential -> ({ KipuPinIconKey(Icons.Outlined.PhonelinkLock, "Usar el bloqueo del teléfono", ::triggerPrompt) })
@@ -135,6 +139,7 @@ fun LockScreenOverlay(
 private fun PinLockContent(
     pinCredentials: KipuPinCredentials,
     ownerId: String,
+    biometricError: String?,
     leadingKey: (@Composable () -> Unit)?,
     onUnlockSuccess: () -> Unit,
     onForgotPin: () -> Unit,
@@ -233,6 +238,9 @@ private fun PinLockContent(
                 tone = tone,
                 errorTick = errorTick,
             )
+            if (biometricError != null && !unlocked) {
+                KipuPinMessage(biometricError, isError = true, modifier = Modifier.padding(horizontal = 32.dp))
+            }
             Spacer(Modifier.height(20.dp))
             if (unlocked) {
                 Spacer(Modifier.height(48.dp))

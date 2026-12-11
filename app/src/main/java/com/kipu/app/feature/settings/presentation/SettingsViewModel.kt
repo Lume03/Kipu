@@ -260,9 +260,17 @@ class SettingsViewModel @Inject constructor(
     fun confirmSignOut(onSignOutComplete: () -> Unit) {
         _uiState.update { it.copy(showSignOutDialog = false) }
         viewModelScope.launch {
-            runCatching { authRepository.signOut(explicit = true) }
-            sessionCoordinator.clearActiveOwner(explicit = true)
-            onSignOutComplete()
+            val result = try {
+                authRepository.signOut(explicit = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Result.failure(error)
+            }
+            result.fold(
+                onSuccess = { onSignOutComplete() },
+                onFailure = { _uiState.update { state -> state.copy(errorMessage = "No se pudo cerrar sesión. Intenta nuevamente.") } },
+            )
         }
     }
 }

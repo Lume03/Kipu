@@ -35,7 +35,7 @@ class SyncProfilePreferencesWorker @AssistedInject constructor(
         val userIdString = inputData.getString(KEY_USER_ID)
         val targetUserId = if (userIdString != null) {
             if (userIdString != currentVerifiedOwner) {
-                SecureLog.w("SyncProfileWorker", "Outbox owner ($userIdString) differs from active verified owner ($currentVerifiedOwner), deferring sync")
+                SecureLog.w("SyncProfileWorker", "Outbox owner differs from active verified owner, deferring sync")
                 return Result.retry()
             }
             runCatching { UUID.fromString(userIdString) }.getOrNull()

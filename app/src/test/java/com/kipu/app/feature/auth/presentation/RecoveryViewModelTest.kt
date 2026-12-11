@@ -3,6 +3,7 @@ package com.kipu.app.feature.auth.presentation
 import com.kipu.app.feature.auth.domain.CompletePasswordReset
 import com.kipu.app.feature.auth.domain.RequestPasswordRecovery
 import io.mockk.mockk
+import io.mockk.coEvery
 import com.kipu.app.feature.auth.domain.VerifyPasswordRecovery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -130,5 +131,15 @@ class RecoveryViewModelTest {
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value.isRequestAccepted)
         assertNotNull(viewModel.uiState.value.errorMessage)
+    }
+    @Test fun `failed password reset keeps password for retry`() = runTest {
+        coEvery { fakeCompleteReset(null, any()) } returns Result.failure(Exception("Network error"))
+        val viewModel = RecoveryViewModel(fakeRequestRecovery, fakeCompleteReset, fakeVerifyCode)
+        viewModel.onNewPasswordChanged("StrongPass123!")
+        viewModel.submitNewPassword()
+        assertEquals("StrongPass123!", viewModel.uiState.value.newPassword)
+        advanceUntilIdle()
+        assertEquals("StrongPass123!", viewModel.uiState.value.newPassword)
+        assertEquals("Network error", viewModel.uiState.value.errorMessage)
     }
 }

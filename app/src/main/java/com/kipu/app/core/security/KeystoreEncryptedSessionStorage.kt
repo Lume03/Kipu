@@ -103,12 +103,19 @@ class KeystoreEncryptedSessionStorage @Inject constructor(
     suspend fun load(): String? {
         return withContext(Dispatchers.IO) {
             try {
-                if (!sessionFile.exists() || sessionFile.length() == 0L) return@withContext null
+                if (!sessionFile.exists()) return@withContext null
+                if (sessionFile.length() == 0L) {
+                    sessionFile.delete()
+                    return@withContext null
+                }
                 val bytes = FileInputStream(sessionFile).use { it.readBytes() }
                 if (bytes.isEmpty()) return@withContext null
 
                 val ivSize = bytes[0].toInt()
-                if (bytes.size <= 1 + ivSize) return@withContext null
+                if (ivSize != 12 || bytes.size < 1 + ivSize + 16) {
+                    sessionFile.delete()
+                    return@withContext null
+                }
                 val iv = bytes.copyOfRange(1, 1 + ivSize)
                 val cipherText = bytes.copyOfRange(1 + ivSize, bytes.size)
 
@@ -118,7 +125,7 @@ class KeystoreEncryptedSessionStorage @Inject constructor(
                 }
                 val decrypted = cipher.doFinal(cipherText)
                 String(decrypted, Charsets.UTF_8)
-            } catch (e: Exception) {
+            } catch (e: javax.crypto.AEADBadTagException) {
                 SecureLog.w(TAG, "Failed to decrypt session; clearing corrupted file", e)
                 sessionFile.delete()
                 null
@@ -130,10 +137,11 @@ class KeystoreEncryptedSessionStorage @Inject constructor(
         withContext(Dispatchers.IO) {
             try {
                 if (sessionFile.exists()) {
-                    sessionFile.delete()
+                    check(sessionFile.delete()) { "Could not delete encrypted session" }
                 }
             } catch (e: Exception) {
                 SecureLog.e(TAG, "Failed to delete encrypted session file", e)
+                throw e
             }
         }
     }

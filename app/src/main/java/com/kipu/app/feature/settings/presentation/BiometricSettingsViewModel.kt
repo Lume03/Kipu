@@ -99,7 +99,7 @@ class BiometricSettingsViewModel @Inject constructor(
             val act = activity ?: return
             gateway.authenticate(act, "Desactivar bloqueo local", "Confirma tu identidad") { success, error ->
                 if (success) disable(userId)
-                else _uiState.update { it.copy(errorMessage = error ?: "Autenticacion cancelada o fallida") }
+                else _uiState.update { it.copy(errorMessage = error ?: "Autenticación cancelada o fallida") }
             }
         } else {
             if (!_uiState.value.canAuthenticate) {

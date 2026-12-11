@@ -66,4 +66,20 @@ class KipuPinTest {
         assertFalse(PinAttemptPolicy.isValidFormat("48291"))
         assertFalse(PinAttemptPolicy.isValidFormat("48291a"))
     }
+    @Test fun `lockout survives process restart and reboot using monotonic time`() {
+        var elapsed = 100_000L
+        var boot = 1
+        val first = SharedPrefsKipuPinCredentials(prefs, { boot }) { elapsed }
+        first.setPin(owner, "482915")
+        repeat(5) { first.verify(owner, "000001") }
+        elapsed += 10_000
+        val reopened = SharedPrefsKipuPinCredentials(prefs, { boot }) { elapsed }
+        assertEquals(20_000L, reopened.lockoutRemainingMillis(owner))
+        boot++
+        elapsed = 1_000
+        assertEquals(30_000L, reopened.lockoutRemainingMillis(owner))
+        assertTrue(reopened.verify(owner, "482915") is PinVerification.LockedOut)
+        elapsed += 30_000
+        assertEquals(PinVerification.Success, reopened.verify(owner, "482915"))
+    }
 }

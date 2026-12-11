@@ -154,7 +154,7 @@ class RecoveryViewModel @Inject constructor(
             return
         }
 
-        _uiState.update { it.copy(isLoading = true, errorMessage = null, newPassword = "") }
+        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         viewModelScope.launch {
             val result = completePasswordReset(recoveryAccessToken, password)
             result.fold(
@@ -175,7 +175,6 @@ class RecoveryViewModel @Inject constructor(
                             isLoading = false,
                             isCodeVerified = recoveryAccessToken != null,
                             errorMessage = throwable.message ?: "Error al actualizar la contraseña.",
-                            newPassword = "",
                         )
                     }
                 }

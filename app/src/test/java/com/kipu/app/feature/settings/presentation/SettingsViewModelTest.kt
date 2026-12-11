@@ -80,6 +80,22 @@ class SettingsViewModelTest {
         }
     }
 
+    @Test fun `failed sign out shows error without navigating`() = runTest(testDispatcher) {
+        Dispatchers.setMain(testDispatcher)
+        try {
+            val auth = io.mockk.mockk<com.kipu.app.feature.auth.domain.AuthRepository>()
+            io.mockk.coEvery { auth.signOut(true) } returns Result.failure(Exception("failure"))
+            val vm = SettingsViewModel(FakeProfilePreferencesRepository(), FakeSessionCoordinator(null),
+                FakeProfileSyncScheduler(), auth, io.mockk.mockk(relaxed = true), io.mockk.mockk(relaxed = true),
+                io.mockk.mockk(relaxed = true))
+            var navigated = false
+            vm.confirmSignOut { navigated = true }
+            advanceUntilIdle()
+            assertFalse(navigated)
+            assertNotNull(vm.uiState.value.errorMessage)
+        } finally { Dispatchers.resetMain() }
+    }
+
     private val testDispatcher = StandardTestDispatcher()
     private val userId = UUID.randomUUID()
 

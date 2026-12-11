@@ -26,8 +26,8 @@ class SessionCoordinatorImpl @Inject constructor(
     @Volatile private var _currentOwner: LocalOwner? = null
     override val currentOwner: LocalOwner? get() = _currentOwner
 
-    private var isLocked: Boolean = true
-    private var protectionResolved = false
+    @Volatile private var isLocked: Boolean = true
+    @Volatile private var protectionResolved = false
 
     override suspend fun setActiveOwner(userId: String) {
         val previous = _currentOwner?.verifiedUserId

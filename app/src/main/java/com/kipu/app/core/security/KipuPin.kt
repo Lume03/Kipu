@@ -87,13 +87,15 @@ internal object PinAttemptPolicy {
 @Singleton
 class SharedPrefsKipuPinCredentials internal constructor(
     private val prefs: android.content.SharedPreferences,
+    private val bootCount: () -> Int = { 0 },
     private val clock: () -> Long,
 ) : KipuPinCredentials {
 
     @Inject
     constructor(@ApplicationContext context: Context) : this(
         context.getSharedPreferences("kipu_local_pin", Context.MODE_PRIVATE),
-        System::currentTimeMillis,
+        { android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, 0) },
+        android.os.SystemClock::elapsedRealtime,
     )
 
     override fun hasPin(ownerId: String): Boolean = prefs.contains(key(ownerId, "hash"))
@@ -106,6 +108,7 @@ class SharedPrefsKipuPinCredentials internal constructor(
             .putString(key(ownerId, "hash"), PinHasher.hash(pin, salt).encode())
             .putInt(key(ownerId, "failed"), 0)
             .putLong(key(ownerId, "lockedUntil"), 0L)
+            .remove(key(ownerId, "lockoutBoot"))
             .apply()
     }
 
@@ -115,11 +118,25 @@ class SharedPrefsKipuPinCredentials internal constructor(
             .remove(key(ownerId, "hash"))
             .remove(key(ownerId, "failed"))
             .remove(key(ownerId, "lockedUntil"))
+            .remove(key(ownerId, "lockoutBoot"))
             .apply()
     }
 
-    override fun lockoutRemainingMillis(ownerId: String): Long =
-        (prefs.getLong(key(ownerId, "lockedUntil"), 0L) - clock()).coerceAtLeast(0L)
+    override fun lockoutRemainingMillis(ownerId: String): Long {
+        val deadline = prefs.getLong(key(ownerId, "lockedUntil"), 0L)
+        if (deadline <= 0L) return 0L
+        val bootKey = key(ownerId, "lockoutBoot")
+        val now = clock()
+        if (!prefs.contains(bootKey) || prefs.getInt(bootKey, -1) != bootCount()) {
+            // A reboot or a legacy wall-clock deadline restarts the current waiting period.
+            val wait = PinAttemptPolicy.lockoutMillis(prefs.getInt(key(ownerId, "failed"), 0))
+            prefs.edit().putInt(bootKey, bootCount()).putLong(key(ownerId, "lockedUntil"), now + wait).apply()
+            return wait
+        }
+        val remaining = (deadline - now).coerceAtLeast(0L)
+        if (remaining == 0L) prefs.edit().putLong(key(ownerId, "lockedUntil"), 0L).remove(bootKey).apply()
+        return remaining
+    }
 
     override fun verify(ownerId: String, pin: String): PinVerification {
         val salt = prefs.getString(key(ownerId, "salt"), null)?.decode()
@@ -135,6 +152,7 @@ class SharedPrefsKipuPinCredentials internal constructor(
         prefs.edit()
             .putInt(key(ownerId, "failed"), failed)
             .putLong(key(ownerId, "lockedUntil"), if (lockout > 0) clock() + lockout else 0L)
+            .putInt(key(ownerId, "lockoutBoot"), bootCount())
             .apply()
         return if (lockout > 0) PinVerification.LockedOut(lockout)
         else PinVerification.Wrong(PinAttemptPolicy.attemptsBeforeLockout(failed))

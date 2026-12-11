@@ -66,6 +66,24 @@ class BiometricSettingsViewModelTest {
         }
     }
 
+    @Test fun `failed disable uses accented fallback message`() = runTest(testDispatcher) {
+        Dispatchers.setMain(testDispatcher)
+        try {
+            val dao = FakeDeviceDao()
+            val gateway = FakeGateway().apply { deferResult = true }
+            val session = FakeCoordinator(LocalOwner(userId.toString(), false))
+            val lock = LocalLockCoordinator(dao, session, { 0L }, backgroundScope)
+            val vm = BiometricSettingsViewModel(dao, lock, gateway, session)
+            advanceUntilIdle()
+            vm.toggleLocalUnlock(mockk<FragmentActivity>())
+            gateway.pendingResult!!(true, null)
+            advanceUntilIdle()
+            vm.toggleLocalUnlock(mockk<FragmentActivity>())
+            gateway.pendingResult!!(false, null)
+            org.junit.Assert.assertEquals("Autenticación cancelada o fallida", vm.uiState.value.errorMessage)
+        } finally { Dispatchers.resetMain() }
+    }
+
     @Test
     fun `activation persists only after successful authentication and survives reopening`() = runTest(testDispatcher) {
         Dispatchers.setMain(testDispatcher)
