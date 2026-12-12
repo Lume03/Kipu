@@ -1,5 +1,7 @@
 package com.kipu.app.feature.movements.data.sync
 
+import com.kipu.app.feature.movements.data.local.SKIPPED_REMOTE_SEQUENCE
+import com.kipu.app.feature.movements.data.local.skippedRemoteSequence
 import com.kipu.app.feature.accounts.data.remote.hasValidPrincipal
 
 import com.kipu.app.feature.accounts.data.local.InstrumentDeletion
@@ -84,6 +86,15 @@ class MovementHydration @javax.inject.Inject constructor(
         if (!SyncFeedCursor.isValidPage(checkpoint, page)) return false
         return try {
             ownerTransaction(userId) {
+                val replays = movementDao.getResolvedDebtOpeningReplayReceipts(userId).mapNotNull { receipt ->
+                    skippedRemoteSequence(receipt)?.let { receipt to it }
+                }
+                // A rewind can race with a suffix already sliced by the shared feed reader.
+                val sequences = page.changes.mapTo(mutableSetOf()) { it.sequence }
+                val persisted = movementDao.getSyncCheckpoint(userId)?.sequence ?: 0L
+                if (replays.any { (_, skipped) -> skipped in (persisted + 1L)..page.nextSequence && skipped !in sequences }) {
+                    return@ownerTransaction false
+                }
                 var expectedSequence = checkpoint
                 for (change in page.changes.sortedBy { it.sequence }) {
                     val payload = change.payload
@@ -138,6 +149,12 @@ class MovementHydration @javax.inject.Inject constructor(
                     expectedSequence = change.sequence
                 }
                 if (expectedSequence != page.nextSequence) throw InvalidSyncPage()
+                replays.filter { (_, skipped) -> skipped in sequences }.forEach { (receipt, _) ->
+                    val body = json.parseToJsonElement(checkNotNull(receipt.responsePayload)) as kotlinx.serialization.json.JsonObject
+                    movementDao.insertOrUpdateReceipt(receipt.copy(
+                        responsePayload = kotlinx.serialization.json.JsonObject(body - SKIPPED_REMOTE_SEQUENCE).toString(),
+                    ))
+                }
                 movementDao.saveSyncCheckpoint(MovementSyncCheckpointEntity(userId, expectedSequence))
                 true
             }
@@ -180,7 +197,7 @@ class MovementHydration @javax.inject.Inject constructor(
                             movementDao.getPendingOutboxForTransaction(userId, local.id).isNotEmpty()
                         ) return@ownerTransaction
                         if (local.operationKind == "DEBT_DISBURSEMENT" &&
-                            database.debtOutboxDao().hasUnresolvedOpeningCorrection(userId, local.id)
+                            database.debtOutboxDao().unresolvedOpeningCorrectionIds(userId, local.id).isNotEmpty()
                         ) {
                             allEligibleRepaired = false
                             return@ownerTransaction
@@ -496,12 +513,15 @@ class MovementHydration @javax.inject.Inject constructor(
             val pendingLocal = movementDao.getPendingOutboxForTransaction(userId, remote.id)
             // Keep the earliest skipped cursor durably with the local command receipt.
             // It survives backoff, process death and retries without changing the wire payload.
-            for (pending in pendingLocal) {
-                val receipt = movementDao.getReceipt(userId, pending.idempotencyKey) ?: continue
+            val debtCorrections = if (existing.operationKind == "DEBT_DISBURSEMENT" && remoteKind == existing.operationKind) {
+                database.debtOutboxDao().unresolvedOpeningCorrectionIds(userId, remote.id)
+            } else emptyList()
+            for (operationId in pendingLocal.map { it.idempotencyKey } + debtCorrections) {
+                val receipt = movementDao.getReceipt(userId, operationId) ?: continue
                 val body = runCatching { json.parseToJsonElement(receipt.responsePayload ?: "{}") as? kotlinx.serialization.json.JsonObject }.getOrNull()
                     ?: kotlinx.serialization.json.JsonObject(emptyMap())
-                val previous = body["skipped_remote_sequence"]?.toString()?.toLongOrNull()
-                val updated = kotlinx.serialization.json.JsonObject(body + ("skipped_remote_sequence" to kotlinx.serialization.json.JsonPrimitive(minOf(previous ?: sequence, sequence))))
+                val previous = body[SKIPPED_REMOTE_SEQUENCE]?.toString()?.toLongOrNull()
+                val updated = kotlinx.serialization.json.JsonObject(body + (SKIPPED_REMOTE_SEQUENCE to kotlinx.serialization.json.JsonPrimitive(minOf(previous ?: sequence, sequence))))
                 movementDao.insertOrUpdateReceipt(receipt.copy(responsePayload = updated.toString()))
             }
             if (revision < existing.revision && existing.syncStatus != MovementSyncStatus.CONFLICT.name) {
@@ -512,10 +532,7 @@ class MovementHydration @javax.inject.Inject constructor(
                 existing.installmentCount != remote.installmentCount
             ) return@ownerTransaction false
 
-            if (remoteKind == "DEBT_DISBURSEMENT" && database.debtOutboxDao().hasUnresolvedOpeningCorrection(userId, remote.id)) {
-                // Do not checkpoint a potentially divergent opening while the debt command owns it.
-                return@ownerTransaction false
-            }
+            if (debtCorrections.isNotEmpty()) return@ownerTransaction true
             if (pendingLocal.isNotEmpty() && revision <= existing.revision) return@ownerTransaction true
             if (pendingLocal.isNotEmpty() && revision > existing.revision) {
                 val pending = pendingLocal.first()

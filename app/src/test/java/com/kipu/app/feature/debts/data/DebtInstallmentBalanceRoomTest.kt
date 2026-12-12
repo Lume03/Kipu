@@ -104,6 +104,86 @@ class DebtInstallmentBalanceRoomTest {
         } finally { db.close() }
     }
 
+    @Test fun `discard after optimistic revision collision restores the checkpointed remote debt`() = runBlocking {
+        val db = testDatabase()
+        try {
+            val dao = db.debtDao()
+            val debtId = java.util.UUID.randomUUID().toString()
+            val edit = identity()
+            dao.insertDebt(DebtEntity(debtId, "owner", "PAYABLE", "Original", 1000, "PEN", "2026-01-01", syncState = "SYNCED"))
+            val local = local(db)
+            assertTrue(local.editDebtDetails("owner", debtId, DebtDescriptionPatch("Local", null, null, 1), edit)
+                is DebtDetailsEditResult.Applied)
+
+            val applier = DebtChangeFeedApplier(db, dao, db.movementDao())
+            for (revision in 1L..2L) {
+                val change = debtChange(revision, revision, 1000)
+                val remote = change.copy(entityId = debtId, payload = Json.parseToJsonElement(
+                    change.payload.toString().replace("debt", debtId).replace("Vendor", "Remote"),
+                ))
+                assertTrue(applier.applyPage("owner", feed(remote)) is DebtChangeApplyResult.Applied)
+            }
+            assertEquals(2L, dao.getSyncCheckpoint("owner")?.sequence)
+            assertEquals("Local", dao.getDebt("owner", debtId)?.counterpartyName)
+            db.debtOutboxDao().updateResult("owner", edit.operationId, "CONFLICT", 1, null, "STALE", 3)
+            assertTrue(local.recoverCommand("owner", edit.operationId, discard = true))
+            val restored = requireNotNull(dao.getDebt("owner", debtId))
+            assertEquals("Remote", restored.counterpartyName)
+            assertEquals(2L, restored.revision)
+            assertEquals("SYNCED", restored.syncState)
+            assertTrue(db.debtOutboxDao().getRemoteSnapshots("owner", debtId).isEmpty())
+        } finally { db.close() }
+    }
+
+    @Test fun `discarding an edit rolls back a dependent principal correction but not in reverse order`() = runBlocking {
+        val db = testDatabase()
+        try {
+            val local = local(db)
+            val debtId = java.util.UUID.randomUUID().toString()
+            val account = java.util.UUID.randomUUID().toString()
+            val open = identity()
+            val edit = identity()
+            val correct = identity()
+            val day = java.time.LocalDate.of(2026, 1, 1)
+            db.accountDao().insert(AccountEntity(account, "owner", account, "Cash", "CASH", "PEN",
+                null, null, null, 0, 1, createdAt = 1, updatedAt = 1))
+            assertTrue(local.openDebt("owner", OpenDebtCommand(open, debtId, DebtObligationType.PAYABLE,
+                "Original", 1000, "PEN", day, DebtOpeningMode.NEW_CASH_FLOW, accountId = account), true)
+                is DebtCommandResult.Applied)
+            db.debtOutboxDao().updateResult("owner", open.operationId, "SYNCED", 0, null, null, 1)
+            db.debtDao().updateSyncState("owner", debtId, "SYNCED")
+            val opening = requireNotNull(db.movementDao().getReceipt("owner", open.operationId)?.transactionId)
+            val initial = requireNotNull(db.movementDao().getTransactionById("owner", opening))
+            db.movementDao().updateTransaction(initial.copy(syncStatus = "SYNCED", acknowledgedRevision = initial.revision))
+            assertTrue(local.editDebtDetails("owner", debtId, DebtDescriptionPatch("Local", null, null, 1), edit)
+                is DebtDetailsEditResult.Applied)
+            assertTrue(local.editDebtDetails("owner", debtId, DebtDescriptionPatch("Local", null, null, 2, 1500), correct)
+                is DebtDetailsEditResult.Applied)
+            assertEquals(1500L, db.financialMovementDao().getAccountBalance("owner", account))
+            db.debtOutboxDao().updateResult("owner", edit.operationId, "CONFLICT", 1, null, "STALE", 2)
+            db.debtOutboxDao().updateResult("owner", correct.operationId, "BLOCKED", 0, null, null, 2)
+            db.debtDao().updateSyncState("owner", debtId, "CONFLICT")
+            org.junit.Assert.assertFalse(local.recoverCommand("owner", correct.operationId, discard = true))
+            assertEquals("CONFLICT", db.debtDao().getDebt("owner", debtId)?.syncState)
+            assertTrue(local.recoverCommand("owner", edit.operationId, discard = true))
+            assertEquals("Original", db.debtDao().getDebt("owner", debtId)?.counterpartyName)
+            assertEquals(1L, db.debtDao().getDebt("owner", debtId)?.revision)
+            assertEquals("SYNCED", db.debtDao().getDebt("owner", debtId)?.syncState)
+            assertEquals(1000L, db.movementDao().getTransactionById("owner", opening)?.amountMinor)
+            assertEquals("SYNCED", db.movementDao().getTransactionById("owner", opening)?.syncStatus)
+            assertEquals(1000L, db.financialMovementDao().getAccountBalance("owner", account))
+            for (command in listOf(edit, correct)) {
+                assertEquals("DISCARDED", db.debtOutboxDao().get("owner", command.operationId)?.state)
+                assertEquals("REJECTED", db.movementDao().getReceipt("owner", command.operationId)?.status)
+            }
+        } finally { db.close() }
+    }
+
+    private fun identity() = DebtCommandIdentity(java.util.UUID.randomUUID().toString(), "a".repeat(64))
+
+    private fun local(db: KipuDatabase) = DebtLocalDataSource(db, db.debtDao(), db.debtOutboxDao(),
+        db.movementDao(), db.accountDao(), db.financialMovementDao(), db.categoryDao())
+
     private fun feed(change: SyncChangeItemDto) = PullChangesResponseDto(listOf(change), change.sequence)
 
     private fun debtChange(sequence: Long, revision: Long, amount: Long) = SyncChangeItemDto(

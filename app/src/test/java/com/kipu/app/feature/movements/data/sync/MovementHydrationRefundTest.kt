@@ -50,7 +50,7 @@ class MovementHydrationRefundTest {
     }
 
     @Test
-    fun `pending debt principal correction defers opening hydration and ledger until resolved`() = runTest {
+    fun `terminal debt correction does not block unrelated changes and replays opening after discard`() = runTest {
         val hydration = MovementHydration(db.movementDao(), api, db.accountDao(), db.cardDao(), db, session)
         val date = "2026-11-01T00:00:00Z"
         val account = SyncChangeItemDto(1, "ACCOUNT", "cash", 1, "UPSERT", Json.parseToJsonElement(
@@ -61,22 +61,35 @@ class MovementHydrationRefundTest {
                 """{"id":"opening","type":"INCOME","operation_kind":"DEBT_DISBURSEMENT","amount_minor":$amount,"currency_code":"PEN","destination_account_id":"cash","occurred_at":"$date","status":"ACTIVE","ledger_entries":[{"id":"ledger","account_id":"cash","role":"DESTINATION","signed_amount_minor":$amount,"currency_code":"PEN"}]}""",
             ))
         assertTrue(hydration.applyPage(owner, PullChangesResponseDto(listOf(account, opening(2, 1000)), 2)))
+        db.debtDao().insertDebt(com.kipu.app.feature.debts.data.local.DebtEntity(
+            "debt", owner, "PAYABLE", "Vendor", 1500, "PEN", "2026-11-01", revision = 2, syncState = "CONFLICT",
+        ))
         db.movementDao().insertOrUpdateReceipt(LocalCommandReceiptEntity(owner, "correct", "hash",
-            transactionId = "opening", status = "PENDING", commandType = "CORRECT_DEBT_PRINCIPAL"))
+            transactionId = "opening", status = "CONFLICT", commandType = "CORRECT_DEBT_PRINCIPAL",
+            expectedRevision = 1,
+            responsePayload = """{"previous_principal_minor":1000,"previous_counterparty_name":"Vendor","previous_due_date":null,"previous_notes":null}""",
+        ))
         db.debtOutboxDao().insert(DebtOutboxEntity(owner, "correct", "debt", "CORRECT_DEBT_PRINCIPAL",
-            "hash", "{}", createdAt = 1, updatedAt = 1))
+            "hash", "{}", state = "CONFLICT", createdAt = 1, updatedAt = 1))
 
-        val page = PullChangesResponseDto(listOf(opening(3, 700)), 3)
-        assertFalse(hydration.applyPage(owner, page))
+        val other = account.copy(sequence = 4, entityId = "cash-2", payload = Json.parseToJsonElement(
+            account.payload.toString().replace("cash", "cash-2"),
+        ))
+        val page = PullChangesResponseDto(listOf(opening(3, 700), other), 4)
+        assertTrue(hydration.applyPage(owner, page))
+        assertNotNull(db.accountDao().getById(owner, "cash-2"))
         assertEquals(1000L, db.movementDao().getTransactionById(owner, "opening")?.amountMinor)
         assertEquals(1000L, db.movementDao().getLedgerEntriesForTransaction(owner, "opening").sumOf { it.signedAmountMinor })
+        assertEquals(4L, db.movementDao().getSyncCheckpoint(owner)?.sequence)
+        val local = com.kipu.app.feature.debts.data.local.DebtLocalDataSource(db, db.debtDao(),
+            db.debtOutboxDao(), db.movementDao(), db.accountDao(), db.financialMovementDao(), db.categoryDao())
+        assertTrue(local.recoverCommand(owner, "correct", discard = true))
         assertEquals(2L, db.movementDao().getSyncCheckpoint(owner)?.sequence)
-
-        db.debtOutboxDao().updateResult(owner, "correct", "DISCARDED", 0, null, null, 2)
+        assertFalse(hydration.applyPage(owner, PullChangesResponseDto(listOf(other), 4)))
         assertTrue(hydration.applyPage(owner, page))
         assertEquals(700L, db.movementDao().getTransactionById(owner, "opening")?.amountMinor)
         assertEquals(700L, db.movementDao().getLedgerEntriesForTransaction(owner, "opening").sumOf { it.signedAmountMinor })
-        assertEquals(3L, db.movementDao().getSyncCheckpoint(owner)?.sequence)
+        assertEquals(4L, db.movementDao().getSyncCheckpoint(owner)?.sequence)
     }
 
     @Test

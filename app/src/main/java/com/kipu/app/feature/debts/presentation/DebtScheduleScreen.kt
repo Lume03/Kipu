@@ -1138,7 +1138,7 @@ private fun RecalculateFixedLoanDialog(
                     value = state.recalcNextDueDate,
                     onValueChange = onNextDueDateChange,
                     label = "Próximo pago",
-                    calendarContentDescription = "Seleccionar fecha del próximo cobro",
+                    calendarContentDescription = "Seleccionar fecha del próximo pago",
                     tag = "recalc-next-due",
                     calendarOnly = true,
                 )
@@ -1231,7 +1231,7 @@ private fun ScheduleProjectionTab(
     val formatter = currencyFormatter(debt.currencyCode)
     val kipuCurrency = KipuCurrency.fromCode(debt.currencyCode)
     val isMasked = LocalBalanceMasked.current
-    val count = state.installmentCount.toIntOrNull()?.coerceIn(1, SetDebtSchedule.MAX_INSTALLMENTS) ?: 3
+    val count = scheduleInstallmentCount(state.installmentCount)
     val approxPerQuotaMinor = if (count > 0) debt.remainingPrincipalMinor / count else 0L
 
     var showDatePicker by remember { mutableStateOf(false) }
@@ -1398,7 +1398,7 @@ private fun ScheduleProjectionTab(
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         )
                         IconButton(
-                            onClick = { if (count < SetDebtSchedule.MAX_INSTALLMENTS) onInstallmentCountChange((count + 1).toString()) },
+                            onClick = { onInstallmentCountChange(scheduleInstallmentCount((count + 1).toString()).toString()) },
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = "Más", modifier = Modifier.size(18.dp))
@@ -1460,7 +1460,7 @@ private fun ScheduleProjectionTab(
                             )
                         }
                         IconButton(
-                            onClick = { if (leadDays < SetDebtSchedule.MAX_REMINDER_LEAD_DAYS) onReminderLeadDaysChange(leadDays + 1) },
+                            onClick = { onReminderLeadDaysChange(nextScheduleReminderDays(leadDays)) },
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = "Más", modifier = Modifier.size(18.dp))
@@ -2496,3 +2496,10 @@ private fun closureTitle(action: CloseDebtAction): String = when (action) {
     CloseDebtAction.ADJUST -> "Aplicar ajuste de saldo"
     CloseDebtAction.FORGIVE -> "Registrar condonación"
 }
+
+
+internal fun scheduleInstallmentCount(input: String): Int =
+    input.toIntOrNull()?.coerceIn(1, SetDebtSchedule.MAX_INSTALLMENTS) ?: 3
+
+internal fun nextScheduleReminderDays(current: Int): Int =
+    current.coerceIn(0, SetDebtSchedule.MAX_REMINDER_LEAD_DAYS - 1) + 1

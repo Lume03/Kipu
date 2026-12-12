@@ -116,9 +116,19 @@ class DebtChangeFeedApplier @Inject constructor(
             .sortedBy { when (it.entityType.uppercase()) { "DEBT" -> 0; "DEBT_INSTALLMENT" -> 1; else -> 2 } }
         changes.forEach { change ->
             when (change.entityType.uppercase()) {
-                "DEBT" -> if (change.operation.equals("DELETE", true)) applyDebtDeleteChange(userId, change)
-                    else applyDebtChange(userId, change, acceptRemote = true)
-                "DEBT_INSTALLMENT" -> applyInstallmentChange(userId, change, acceptRemote = true)
+                "DEBT" -> {
+                    val existing = debtDao.getDebtIncludingDeleted(userId, debtId)
+                    if (existing == null || change.revision >= existing.revision) {
+                        if (change.operation.equals("DELETE", true)) applyDebtDeleteChange(userId, change)
+                        else applyDebtChange(userId, change, acceptRemote = true)
+                    }
+                }
+                "DEBT_INSTALLMENT" -> {
+                    val existing = debtDao.getInstallment(userId, debtId, change.entityId)
+                    if (existing == null || change.revision >= existing.revision) {
+                        applyInstallmentChange(userId, change, acceptRemote = true)
+                    }
+                }
                 "DEBT_EVENT" -> applyEventChange(userId, change, acceptRemote = true)
                 else -> throw InvalidDebtChangePage("INVALID_SNAPSHOT_TYPE")
             }
@@ -127,7 +137,12 @@ class DebtChangeFeedApplier @Inject constructor(
         true
     }
 
-    private suspend fun saveConflictSnapshot(userId: String, debtId: String, change: SyncChangeItemDto) {
+    private suspend fun saveConflictSnapshot(
+        userId: String,
+        debtId: String,
+        change: SyncChangeItemDto,
+        deferred: Boolean = false,
+    ) {
         val remote=change.payload as? kotlinx.serialization.json.JsonObject
             ?: throw InvalidDebtChangePage("DEBT_PAYLOAD_REQUIRED")
         if(remote["user_id"]?.jsonPrimitive?.contentOrNull!=userId || remote["id"]?.jsonPrimitive?.contentOrNull!=change.entityId) {
@@ -142,7 +157,8 @@ class DebtChangeFeedApplier @Inject constructor(
         }.toString()
         database.debtOutboxDao().saveRemoteSnapshot(com.kipu.app.feature.debts.data.local.DebtOutboxEntity(
             userId=userId,operationId="remote-snapshot:${change.entityType}:${change.entityId}:${change.revision}",debtId=debtId,
-            commandType="REMOTE_SNAPSHOT",requestHash="",payload=payload,state="CONFLICT",lastErrorCode="REMOTE_REVISION_CONFLICT",
+            commandType="REMOTE_SNAPSHOT",requestHash="",payload=payload,state="CONFLICT",
+            lastErrorCode=if (deferred) "DEFERRED_PENDING_REVISION" else "REMOTE_REVISION_CONFLICT",
             createdAt=clock.millis(),updatedAt=clock.millis(),
         ))
     }
@@ -174,7 +190,7 @@ class DebtChangeFeedApplier @Inject constructor(
         }
 
         val existing = debtDao.getDebtIncludingDeleted(userId, remote.id)
-        if (!acceptRemote && hasPendingLocalRevision(existing, remote.revision)) return
+        if (!acceptRemote && deferPendingDebtChange(existing, change)) return
         if (!acceptRemote && existing != null && remote.revision < existing.revision) {
             if (existing.syncState == "SYNCED") return
             throw StaleDebtRevision(remote.id, existing.revision, remote.revision)
@@ -228,9 +244,16 @@ class DebtChangeFeedApplier @Inject constructor(
         }
     }
 
-    private suspend fun hasPendingLocalRevision(debt: DebtEntity?, remoteRevision: Long): Boolean =
-        debt?.syncState == "PENDING" && remoteRevision <= debt.revision &&
-            database.debtOutboxDao().hasUnresolvedDebtCommand(debt.userId, debt.id)
+    private suspend fun deferPendingDebtChange(debt: DebtEntity?, change: SyncChangeItemDto): Boolean {
+        if (debt?.syncState != "PENDING" || change.revision > debt.revision) return false
+        val command = database.debtOutboxDao().getEarliestUnresolvedCommand(debt.userId, debt.id) ?: return false
+        val baseRevision = movementDao.getReceipt(debt.userId, command.operationId)?.expectedRevision
+        if (baseRevision == null || change.revision > baseRevision) {
+            // An equal optimistic revision can describe another device's write, not our own echo.
+            saveConflictSnapshot(debt.userId, debt.id, change, deferred = true)
+        }
+        return true
+    }
 
     private fun DebtEventEntity.isHistoricalDisbursement(): Boolean =
         eventType == DebtEventType.DISBURSEMENT.name && transactionId == null &&
@@ -243,7 +266,7 @@ class DebtChangeFeedApplier @Inject constructor(
             throw InvalidDebtChangePage("DEBT_DELETE_OWNER_OR_REVISION_MISMATCH")
         }
         val existing = debtDao.getDebtIncludingDeleted(userId, remote.id) ?: return
-        if (hasPendingLocalRevision(existing, remote.revision)) return
+        if (deferPendingDebtChange(existing, change)) return
         if (remote.revision < existing.revision) throw StaleDebtRevision(remote.id, existing.revision, remote.revision)
         val events = debtDao.getEvents(userId, remote.id)
         if (events.isNotEmpty()) {
@@ -327,7 +350,13 @@ class DebtChangeFeedApplier @Inject constructor(
         val existing = debtDao.getInstallment(userId, remote.debtId, remote.id)
         val parent = debtDao.getDebtIncludingDeleted(userId, remote.debtId)
         if (!acceptRemote && existing != null && change.revision <= existing.revision &&
-            hasPendingLocalRevision(parent, parent?.revision ?: 0L)) return
+            parent?.syncState == "PENDING" &&
+            database.debtOutboxDao().hasUnresolvedDebtCommand(userId, parent.id)
+        ) {
+            // Installment revisions are independent of the parent's command base.
+            saveConflictSnapshot(userId, parent.id, change, deferred = true)
+            return
+        }
         if (!acceptRemote && existing != null && change.revision < existing.revision) {
             if (parent?.syncState == "SYNCED") return
             throw StaleDebtRevision(remote.debtId, existing.revision, change.revision)

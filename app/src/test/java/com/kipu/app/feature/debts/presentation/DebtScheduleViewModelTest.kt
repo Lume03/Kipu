@@ -94,13 +94,13 @@ class DebtScheduleViewModelTest {
         assertTrue(isDebtAdjustmentValid("-1.00", "reason", 100L))
     }
 
-    @Test fun previewAcceptsPlannerLimits() {
-        val state = DebtScheduleUiState(debt = debt("owner"), installmentCount = "120",
-            firstDueDate = "2026-11-10", reminderLeadDays = 365)
-        val plan = state.previewSchedule() as com.kipu.app.feature.debts.domain.model.DebtPlanResult.Valid
-        org.junit.Assert.assertEquals(120, plan.value.installments.size)
-        org.junit.Assert.assertEquals(365, plan.value.reminderLeadDays)
-        assertTrue(state.copy(reminderLeadDays = 366).previewSchedule() is com.kipu.app.feature.debts.domain.model.DebtPlanResult.Invalid)
+    @Test fun scheduleSteppersClampAtDomainLimits() {
+        org.junit.Assert.assertEquals(120, scheduleInstallmentCount("120"))
+        org.junit.Assert.assertEquals(120, scheduleInstallmentCount("121"))
+        org.junit.Assert.assertEquals(1, scheduleInstallmentCount("0"))
+        org.junit.Assert.assertEquals(3, scheduleInstallmentCount(""))
+        org.junit.Assert.assertEquals(365, nextScheduleReminderDays(364))
+        org.junit.Assert.assertEquals(365, nextScheduleReminderDays(365))
     }
 
     @Test fun historyUsesLimaAcrossTheUtcDateBoundary() {

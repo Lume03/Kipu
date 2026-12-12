@@ -102,6 +102,9 @@ class DebtLocalDataSource @Inject constructor(
         if(cmd.commandType=="REMOTE_SNAPSHOT") return@withTransaction false
         if(!discard && !com.kipu.app.core.sync.OutboxPolicy.canRetry(cmd.state)) return@withTransaction false
         if(discard && cmd.state !in setOf("FAILED_PERMANENT","CONFLICT","BLOCKED","RETRY","WAITING_FOR_AUTH")) return@withTransaction false
+        if (discard && cmd.state == "BLOCKED" &&
+            debtOutboxDao.getEarliestUnresolvedCommand(userId, cmd.debtId)?.operationId != id
+        ) return@withTransaction false
         if (discard && cmd.commandType == CORRECT_DEBT_PRINCIPAL) {
             discardPrincipalCorrection(cmd)
             return@withTransaction true
@@ -125,7 +128,7 @@ class DebtLocalDataSource @Inject constructor(
         val userId = command.userId
         val debtId = command.debtId
         val suffix = debtOutboxDao.getUnresolvedCommandSuffix(userId, command.operationId)
-        val reversible = setOf(SETTLE_DEBT_COMMAND, SET_DEBT_SCHEDULE_COMMAND, CLOSE_DEBT_COMMAND, EDIT_DEBT_COMMAND)
+        val reversible = setOf(SETTLE_DEBT_COMMAND, SET_DEBT_SCHEDULE_COMMAND, CLOSE_DEBT_COMMAND, EDIT_DEBT_COMMAND, CORRECT_DEBT_PRINCIPAL)
         if (suffix.isEmpty() || suffix.any { it.state == "IN_FLIGHT" || it.commandType !in reversible }) return false
         val rootReceipt = movementDao.getReceipt(userId, command.operationId) ?: return false
         val baseline = rootReceipt.responsePayload?.let { payload ->
@@ -138,6 +141,7 @@ class DebtLocalDataSource @Inject constructor(
         val compensator = com.kipu.app.core.sync.LocalRejectionCompensator(database)
         for (queued in suffix) {
             when (queued.commandType) {
+                CORRECT_DEBT_PRINCIPAL -> undoPrincipalCorrection(queued)
                 SETTLE_DEBT_COMMAND -> {
                     val event = debtDao.getSettlementEventForTransaction(userId, queued.operationId)
                     listOfNotNull(event?.transactionId, event?.interestTransactionId).forEach {
@@ -172,6 +176,23 @@ class DebtLocalDataSource @Inject constructor(
             occurredAt = now, createdAt = now))
     }
 
+    private suspend fun undoPrincipalCorrection(command: DebtOutboxEntity) {
+        val userId = command.userId
+        val receipt = checkNotNull(movementDao.getReceipt(userId, command.operationId))
+        val transactionId = receipt.transactionId ?: return
+        val previous = Json.parseToJsonElement(checkNotNull(receipt.responsePayload)).jsonObject
+        val previousRevisionId = previous["previous_movement_revision_id"]?.jsonPrimitive?.contentOrNull
+        val transaction = movementDao.getTransactionById(userId, transactionId)
+        val previousRevision = previousRevisionId?.let { movementDao.getRevision(userId, it) }
+        val openingPending = debtOutboxDao.get(userId, transactionId)?.state?.let { it != "SYNCED" } == true
+        val correctionPending = previousRevision != null && transaction != null &&
+            previousRevision.localRevision > (transaction.acknowledgedRevision ?: 0L)
+        movementLocal.discardDebtPrincipalCorrection(userId, transactionId,
+            stablePrincipalRevisionId(command.operationId), previousRevisionId,
+            if (openingPending || correctionPending) "PENDING" else "SYNCED")
+        movementDao.rewindSkippedDebtOpening(userId, command.operationId)
+    }
+
     private suspend fun discardPrincipalCorrection(command: DebtOutboxEntity) {
         val userId = command.userId
         val debtId = command.debtId
@@ -184,18 +205,7 @@ class DebtLocalDataSource @Inject constructor(
 
         for (queued in suffix) {
             when (queued.commandType) {
-                CORRECT_DEBT_PRINCIPAL -> {
-                    val childReceipt = checkNotNull(movementDao.getReceipt(userId, queued.operationId))
-                    childReceipt.transactionId?.let { transactionId ->
-                        val childPrevious = Json.parseToJsonElement(checkNotNull(childReceipt.responsePayload)).jsonObject
-                        val openingPending = debtOutboxDao.get(userId, transactionId)?.state?.let { it != "SYNCED" } == true
-                        val keepPending = openingPending || queued.operationId != command.operationId
-                        movementLocal.discardDebtPrincipalCorrection(userId, transactionId,
-                            stablePrincipalRevisionId(queued.operationId),
-                            childPrevious["previous_movement_revision_id"]?.jsonPrimitive?.contentOrNull,
-                            if (keepPending) "PENDING" else "SYNCED")
-                    }
-                }
+                CORRECT_DEBT_PRINCIPAL -> undoPrincipalCorrection(queued)
                 SETTLE_DEBT_COMMAND -> {
                     val event = debtDao.getSettlementEventForTransaction(userId, queued.operationId)
                     listOfNotNull(event?.transactionId, event?.interestTransactionId).forEach {

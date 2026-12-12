@@ -16,13 +16,21 @@ interface DebtOutboxDao {
     suspend fun hasUnresolvedDebtCommand(userId: String, debtId: String): Boolean
 
     @Query("""
-        SELECT EXISTS(SELECT 1 FROM debt_command_outbox AS cmd
+        SELECT cmd.operation_id FROM debt_command_outbox AS cmd
             JOIN local_command_receipts AS receipt
               ON receipt.user_id = cmd.user_id AND receipt.idempotency_key = cmd.operation_id
             WHERE cmd.user_id = :userId AND receipt.transaction_id = :transactionId
-              AND cmd.command_type = 'CORRECT_DEBT_PRINCIPAL' AND cmd.state NOT IN ('SYNCED', 'DISCARDED'))
+              AND cmd.command_type = 'CORRECT_DEBT_PRINCIPAL' AND cmd.state NOT IN ('SYNCED', 'DISCARDED')
     """)
-    suspend fun hasUnresolvedOpeningCorrection(userId: String, transactionId: String): Boolean
+    suspend fun unresolvedOpeningCorrectionIds(userId: String, transactionId: String): List<String>
+
+    @Query("""
+        SELECT cmd.* FROM debt_command_outbox AS cmd
+        WHERE cmd.user_id = :userId AND cmd.debt_id = :debtId AND cmd.command_type != 'REMOTE_SNAPSHOT'
+          AND cmd.state NOT IN ('SYNCED', 'DISCARDED')
+        ORDER BY cmd.created_at, cmd.rowid LIMIT 1
+    """)
+    suspend fun getEarliestUnresolvedCommand(userId: String, debtId: String): DebtOutboxEntity?
 
     @Query("""
         SELECT successor.* FROM debt_command_outbox root_command
@@ -41,6 +49,13 @@ interface DebtOutboxDao {
 
     @Query("UPDATE debt_command_outbox SET state='DISCARDED', lease_until=NULL, next_attempt_at=NULL WHERE user_id=:userId AND debt_id=:debtId AND command_type<>'REMOTE_SNAPSHOT' AND state NOT IN ('SYNCED','DISCARDED')")
     suspend fun discardPendingForDebt(userId: String, debtId: String)
+
+    @Query("""
+        DELETE FROM debt_command_outbox
+        WHERE user_id = :userId AND debt_id = :debtId AND command_type = 'REMOTE_SNAPSHOT'
+          AND last_error_code = 'DEFERRED_PENDING_REVISION'
+    """)
+    suspend fun clearDeferredSnapshots(userId: String, debtId: String)
 
 
     @Query("UPDATE debt_command_outbox SET state='BLOCKED', last_error_code='BLOCKED_BY_PREVIOUS' WHERE user_id=:userId AND state IN ('PENDING','RETRY','WAITING_FOR_AUTH') AND EXISTS (SELECT 1 FROM debt_command_outbox p WHERE p.user_id=debt_command_outbox.user_id AND p.debt_id=debt_command_outbox.debt_id AND (p.created_at<debt_command_outbox.created_at OR (p.created_at=debt_command_outbox.created_at AND p.rowid<debt_command_outbox.rowid)) AND p.command_type<>'REMOTE_SNAPSHOT' AND p.state IN ('FAILED_PERMANENT','CONFLICT'))")

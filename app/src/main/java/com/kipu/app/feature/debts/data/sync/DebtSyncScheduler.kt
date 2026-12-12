@@ -219,6 +219,7 @@ class SyncDebtChangesWorker @AssistedInject constructor(
                 changeFeedApplier.savePrincipalConflict(command.userId, command.debtId, remoteRevision, remoteDebt)
             }
             if (principalCorrection && state == "SYNCED") {
+                movementDao.rewindSkippedDebtOpening(command.userId, command.operationId)
                 val receipt = movementDao.getReceipt(command.userId, command.operationId)
                 val opening = receipt?.transactionId?.let { movementDao.getTransactionById(command.userId, it) }
                 val revision = opening?.currentRevisionId?.let { movementDao.getRevision(command.userId, it) }
@@ -247,6 +248,9 @@ class SyncDebtChangesWorker @AssistedInject constructor(
                 debtDao.updateRemoteRevision(command.userId, command.debtId, remoteRevision, debtSyncState)
             } else {
                 debtDao.updateSyncState(command.userId, command.debtId, debtSyncState)
+            }
+            if (state == "SYNCED" && !outboxDao.hasUnresolvedDebtCommand(command.userId, command.debtId)) {
+                outboxDao.clearDeferredSnapshots(command.userId, command.debtId)
             }
             val receiptStatus = when (state) {
                 "SYNCED" -> "SYNCED"

@@ -322,6 +322,21 @@ interface MovementDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveSyncCheckpoint(checkpoint: MovementSyncCheckpointEntity)
 
+    @Query("""
+        SELECT * FROM local_command_receipts
+        WHERE user_id = :userId AND command_type = 'CORRECT_DEBT_PRINCIPAL'
+          AND status IN ('SYNCED', 'REJECTED') AND response_payload LIKE '%"skipped_remote_sequence"%'
+    """)
+    suspend fun getResolvedDebtOpeningReplayReceipts(userId: String): List<LocalCommandReceiptEntity>
+
+    // Called inside the same Room transaction that resolves the debt command.
+    suspend fun rewindSkippedDebtOpening(userId: String, commandId: String) {
+        val receipt = getReceipt(userId, commandId) ?: return
+        val skipped = skippedRemoteSequence(receipt) ?: return
+        val current = getSyncCheckpoint(userId)?.sequence ?: return
+        if (current >= skipped) saveSyncCheckpoint(MovementSyncCheckpointEntity(userId, skipped - 1L))
+    }
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertPulledTransaction(transaction: TransactionEntity)
 
@@ -420,3 +435,12 @@ interface MovementDao {
     )
     suspend fun getMostUsedSourceAccountId(userId: String): String?
 }
+
+
+internal const val SKIPPED_REMOTE_SEQUENCE = "skipped_remote_sequence"
+
+internal fun skippedRemoteSequence(receipt: LocalCommandReceiptEntity): Long? =
+    runCatching {
+        (kotlinx.serialization.json.Json.parseToJsonElement(receipt.responsePayload.orEmpty()) as? kotlinx.serialization.json.JsonObject)
+            ?.get(SKIPPED_REMOTE_SEQUENCE)?.toString()?.toLongOrNull()?.takeIf { it > 0L }
+    }.getOrNull()
