@@ -103,7 +103,7 @@ interface MovementDao {
           AND amount_minor = :amountMinor 
           AND currency_code = :currencyCode 
           AND occurred_at BETWEEN (:occurredAt - :windowMillis) AND (:occurredAt + :windowMillis)
-          AND status = 'ACTIVE'
+          AND status IN ('ACTIVE', 'CONFIRMED', 'REVISED')
         """
     )
     suspend fun findSimilarTransactions(

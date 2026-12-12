@@ -3,7 +3,10 @@ package com.kipu.app.feature.statements.domain
 import com.kipu.app.feature.movements.domain.RegisterTransaction
 import com.kipu.app.feature.movements.domain.model.RegisterTransactionCommand
 import com.kipu.app.feature.movements.domain.model.RegisterTransactionResult
+import com.kipu.app.feature.movements.domain.model.MovementSyncStatus
 import com.kipu.app.feature.movements.domain.model.MovementType
+import com.kipu.app.feature.movements.domain.model.Transaction
+import com.kipu.app.feature.movements.domain.model.TransactionStatus
 
 import com.kipu.app.core.database.DatabaseTransactionRunner
 import com.kipu.app.core.finance.domain.model.AccountId
@@ -186,9 +189,7 @@ class ConfirmStatementImport @Inject constructor(
             ?: reject(StatementLineFailureReason.NotFound)
         if (line.status != StatementImportLineStatus.PENDING || !line.selected) return null
         val legacyKey = StatementResolutionKey.of(importId, line.lineFingerprint)
-        val key = if (snapshot.statement.source == StatementSource.CREDIT_CARD) {
-            StatementResolutionKey.of(snapshot.statement.statementFingerprint, line.lineFingerprint)
-        } else legacyKey
+        val key = StatementResolutionKey.of(snapshot.statement.statementFingerprint, line.lineFingerprint)
         // Recover an applied command before edited values or similarity could mistake it for another movement.
         (receipts.find(ownerId, key) ?: legacyKey.takeUnless { it == key }?.let { receipts.find(ownerId, it) })?.let {
             val billed = line.installmentNumber ?: 0
@@ -210,6 +211,15 @@ class ConfirmStatementImport @Inject constructor(
                 StatementLineKind.ACCOUNT_CREDIT -> MovementType.INCOME
                 else -> reject(StatementLineFailureReason.NotSupported)
             }
+            val occurredAt = line.occurredDate.atTime(12, 0).atZone(LIMA).toInstant().toEpochMilli()
+            findExistingDepositMovement(ownerId, snapshot, debit.linkedAccountId, type, line, occurredAt)?.let { existing ->
+                check(store.markLineRegistered(ownerId, lineId, existing.id))
+                return line.copy(
+                    categoryId = existing.categoryId,
+                    merchantId = existing.merchantId,
+                    description = existing.merchantProvisionalText ?: line.description,
+                )
+            }
             val category = review.effectiveCategory(ownerId, line) ?: reject(StatementLineFailureReason.CategoryRequired)
             if (!access.canImport(ownerId)) reject(StatementLineFailureReason.PremiumRequired)
             // RegisterTransaction uses sourceAccountId for both EXPENSE and INCOME (the credited account for INCOME).
@@ -217,7 +227,7 @@ class ConfirmStatementImport @Inject constructor(
                 idempotencyKey = key, userId = ownerId, type = type, amountMinor = line.amountMinor,
                 currency = line.currency.name, sourceAccountId = debit.linkedAccountId, categoryId = category,
                 merchantId = line.merchantId, merchantProvisionalText = line.description.takeIf { line.merchantId == null },
-                occurredAt = line.occurredDate.atTime(12, 0).atZone(LIMA).toInstant().toEpochMilli(),
+                occurredAt = occurredAt,
                 note = line.description, ignoreSimilarityWarning = true))
             val movementId = when (result) {
                 is RegisterTransactionResult.Success -> result.transaction.id
@@ -383,5 +393,49 @@ class ConfirmStatementImport @Inject constructor(
     private fun reject(reason: StatementLineFailureReason): Nothing = throw LineRejected(reason)
     private class LineRejected(val reason: StatementLineFailureReason) : RuntimeException()
 
-    private companion object { val LIMA: ZoneId = ZoneId.of("America/Lima") }
+    /**
+     * Recognizes a deposit movement previously registered by an earlier import whose random `importId`
+     * (or pre-full-account fingerprint) is no longer present after purge, avoiding duplicate registration
+     * while preserving multiple identical lines within the same statement via [claimedIds].
+     */
+    private suspend fun findExistingDepositMovement(
+        ownerId: String,
+        snapshot: StatementImportSnapshot,
+        accountId: String,
+        type: MovementType,
+        line: StatementImportLine,
+        occurredAt: Long,
+    ): Transaction? {
+        val claimedIds = snapshot.lines.mapNotNullTo(mutableSetOf()) { it.registeredMovementId }
+        val expectedTexts = listOf(line.originalDescription, line.description)
+            .map(::normalizedStatementText)
+            .filter { it.isNotEmpty() }
+            .toSet()
+        if (expectedTexts.isEmpty()) return null
+        return movements.observeTransactions(ownerId).first().asSequence()
+            .map { it.transaction }
+            .filter { tx ->
+                tx.id !in claimedIds &&
+                    tx.userId == ownerId &&
+                    tx.cardId == null &&
+                    tx.sourceAccountId == accountId &&
+                    tx.type == type &&
+                    tx.amountMinor == line.amountMinor &&
+                    tx.currency == line.currency.name &&
+                    tx.occurredAt == occurredAt &&
+                    tx.status in ACTIVE_DEPOSIT_STATUSES &&
+                    tx.syncStatus != MovementSyncStatus.FAILED_PERMANENT &&
+                    tx.syncStatus != MovementSyncStatus.CONFLICT
+            }
+            .firstOrNull { tx ->
+                listOfNotNull(tx.note, tx.merchantProvisionalText)
+                    .map(::normalizedStatementText)
+                    .any { it in expectedTexts }
+            }
+    }
+
+    private companion object {
+        val LIMA: ZoneId = ZoneId.of("America/Lima")
+        val ACTIVE_DEPOSIT_STATUSES = setOf(TransactionStatus.ACTIVE, TransactionStatus.CONFIRMED, TransactionStatus.REVISED)
+    }
 }

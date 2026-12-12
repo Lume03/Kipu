@@ -47,6 +47,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -70,7 +72,38 @@ class WidgetDataProvider @Inject constructor(
     private val planAccess: VerifiedPlanAccess,
     private val zone: ZoneId,
 ) {
+    private val refreshMutex = Mutex()
+    @Volatile
+    private var sharedSnapshot: SharedSnapshot? = null
+
+    private data class SharedSnapshot(
+        val ownerId: String?,
+        val locked: Boolean,
+        val state: WidgetState,
+    )
+
+    /** Builds the widget snapshot once and shares it across every widget redrawn inside [block]. */
+    suspend fun <T> withSharedLoad(block: suspend () -> T): T = refreshMutex.withLock {
+        val owner = session.ownerId
+        val locked = session.locked
+        val loaded = loadFresh()
+        sharedSnapshot = SharedSnapshot(ownerId = owner, locked = locked, state = loaded)
+        try {
+            block()
+        } finally {
+            sharedSnapshot = null
+        }
+    }
+
     suspend fun load(): WidgetState {
+        val cached = sharedSnapshot
+        if (cached != null && cached.locked == session.locked && cached.ownerId == session.ownerId) {
+            return cached.state
+        }
+        return loadFresh()
+    }
+
+    private suspend fun loadFresh(): WidgetState {
         if (session.locked) return WidgetState.Locked
         val owner = session.ownerId ?: return WidgetState.SignedOut
         return try {

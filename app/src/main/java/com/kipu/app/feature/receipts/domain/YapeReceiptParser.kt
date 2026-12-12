@@ -489,7 +489,7 @@ class YapeReceiptParser @Inject constructor() {
         }
 
         // Do not accept currency tokens or date strings
-        if (lower.contains("s/") || lower.contains("s/.") || lower.contains("pen")) return false
+        if (lower.contains("s/") || lower.contains("s/.") || CURRENCY_PEN_TOKEN_REGEX.containsMatchIn(lower)) return false
         if (SPANISH_NAMED_DATE_REGEX.containsMatchIn(name) || NUMERIC_DATE_REGEX.containsMatchIn(name)) return false
         if (TIME_REGEX.containsMatchIn(name)) return false
 
@@ -588,6 +588,7 @@ class YapeReceiptParser @Inject constructor() {
         )
 
         private val SPLIT_CURRENCY_SYMBOL_REGEX = Regex("""(?i)^(?:S\s*\/\.?|PEN|SOLES)$""")
+        private val CURRENCY_PEN_TOKEN_REGEX = Regex("""(?<!\p{L})pen(?!\p{L})""")
         private val NUMERIC_TOKEN_REGEX = Regex("""^[+-]?\d[\d.,]*$""")
         private val STANDALONE_DECIMAL_REGEX = Regex("""^[+-]?\s*\d[\d.,]*[.,]\d{1,2}$""")
 

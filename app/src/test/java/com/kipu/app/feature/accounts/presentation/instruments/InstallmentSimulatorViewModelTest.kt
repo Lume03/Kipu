@@ -82,4 +82,37 @@ class InstallmentSimulatorViewModelTest {
         assertEquals("food", restored.state.value.categoryId)
         assertEquals(draft, restored.state.value.draft)
     }
+
+    @Test fun `initializing a new candidate cancels previous observeCategories collection`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        var activeCollectors = 0
+        var cancelledCollectors = 0
+        val upstream = MutableSharedFlow<List<CategoryItem>>()
+        val observe = mockk<ObserveCategories>()
+        every { observe(owner) } returns upstream
+            .onStart { activeCollectors++ }
+            .onCompletion { activeCollectors--; cancelledCollectors++ }
+        val ensure = mockk<EnsureInitialCategoryCatalog>()
+        coEvery { ensure(owner) } returns Result.success(Unit)
+        val rates = mockk<GetReferentialRates>()
+        coEvery { rates() } returns Result.success(emptyList())
+        val session = mockk<SessionCoordinator> {
+            every { currentOwner } returns LocalOwner(owner.value)
+            every { localAccess } returns MutableStateFlow(LocalAccess.Available(owner.value, RemoteSession.Absent))
+        }
+        val vm = InstallmentSimulatorViewModel(
+            SavedStateHandle(), session, observe, ensure, mockk(), mockk(),
+            mockk<CategorySyncScheduler>(relaxed = true), rates,
+        )
+
+        vm.initialize(candidate)
+        runCurrent()
+        assertEquals(1, activeCollectors)
+        assertEquals(0, cancelledCollectors)
+
+        vm.initialize(candidate.copy(id = "candidate-2"))
+        runCurrent()
+        assertEquals(1, activeCollectors)
+        assertEquals(1, cancelledCollectors)
+    }
 }

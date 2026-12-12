@@ -25,7 +25,11 @@ internal fun reconcileStatementSchedule(
             (bill.teaBps == null || observed.teaBps == bill.terms.teaBps)) {
             "Statement installment does not match the previously verified amount"
         }
-        return schedule
+        val due = bill.dueDate?.toEpochDay() ?: return schedule
+        if (observed.dueDate == due) return schedule
+        return schedule.map { row ->
+            if (row.installmentNumber == bill.number) row.copy(dueDate = due) else row
+        }
     }
     val terms = bill.terms
     val latestBilled = schedule.mapNotNull { it.statementBilledAt }.maxOrNull()

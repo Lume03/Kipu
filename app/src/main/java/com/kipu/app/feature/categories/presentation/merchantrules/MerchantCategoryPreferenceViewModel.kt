@@ -47,6 +47,7 @@ data class MerchantCategoryPreferenceUiState(
     val needsNewChoice: Boolean = false,
     val isSaving: Boolean = false,
     val message: String? = null,
+    val isError: Boolean = false,
 )
 
 @HiltViewModel
@@ -85,7 +86,17 @@ class MerchantCategoryPreferenceViewModel @Inject constructor(
 
     fun onMerchantQueryChange(value: String) {
         merchantSearchJob?.cancel()
-        _uiState.update { it.copy(merchantQuery = value, merchants = emptyList(), selectedMerchant = null, categoryChoiceDirty = false) }
+        _uiState.update {
+            it.copy(
+                merchantQuery = value,
+                merchants = emptyList(),
+                selectedMerchant = null,
+                existingPreference = null,
+                categoryChoiceDirty = false,
+                message = null,
+                isError = false,
+            )
+        }
         if (value.isBlank()) return
         merchantSearchJob = viewModelScope.launch {
             repository.searchMerchants(value).collectLatest { results ->
@@ -101,40 +112,48 @@ class MerchantCategoryPreferenceViewModel @Inject constructor(
             it.ownerId == state.ownerId && it.merchantId == merchant.id && it.deletedAt == null
         }
         val categoryAvailable = preference?.categoryId?.let { id -> state.eligibleCategories.any { it.category.id == id } } == true
+        val unavailable = preference != null && !categoryAvailable
         _uiState.update {
             it.copy(
                 selectedMerchant = merchant,
+                existingPreference = preference,
                 categoryChoiceDirty = false,
                 merchantQuery = merchant.name,
                 merchants = emptyList(),
                 selectedCategoryId = preference?.categoryId?.takeIf { categoryAvailable },
-                needsNewChoice = preference != null && !categoryAvailable,
-                message = if (preference != null && !categoryAvailable) {
+                needsNewChoice = unavailable,
+                message = if (unavailable) {
                     "La categoría guardada ya no está disponible. Elige otra."
                 } else null,
+                isError = unavailable,
             )
         }
     }
 
     fun onSelectCategory(categoryId: com.kipu.app.feature.categories.domain.model.CategoryId) {
         if (_uiState.value.eligibleCategories.none { it.category.id == categoryId }) return
-        _uiState.update { it.copy(selectedCategoryId = categoryId, categoryChoiceDirty = true, needsNewChoice = false, message = null) }
+        _uiState.update { it.copy(selectedCategoryId = categoryId, categoryChoiceDirty = true, needsNewChoice = false, message = null, isError = false) }
     }
 
     fun onSave() {
         val state = _uiState.value
+        if (state.isSaving) return
         val owner = state.ownerId ?: return
         val merchant = state.selectedMerchant ?: return
         val categoryId = state.selectedCategoryId ?: return
+        _uiState.update { it.copy(isSaving = true, message = null, isError = false) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true, message = null) }
             val result = setPreference(owner, merchant.id, categoryId)
             _uiState.update {
                 it.copy(
                     isSaving = false,
                     categoryChoiceDirty = it.categoryChoiceDirty && !(result.isSuccess && it.selectedCategoryId == categoryId),
                     message = if (result.isSuccess) "Preferencia guardada para operaciones futuras." else
-                        result.exceptionOrNull()?.message ?: "No se pudo guardar la preferencia.",
+                        com.kipu.app.feature.categories.presentation.mapCategoryErrorToSpanish(
+                            result.exceptionOrNull(),
+                            "No se pudo guardar la preferencia.",
+                        ),
+                    isError = result.isFailure,
                     needsNewChoice = false,
                 )
             }
@@ -143,18 +162,33 @@ class MerchantCategoryPreferenceViewModel @Inject constructor(
 
     fun onClear() {
         val state = _uiState.value
+        if (state.isSaving) return
         val owner = state.ownerId ?: return
         val merchant = state.selectedMerchant ?: return
+        _uiState.update { it.copy(isSaving = true, message = null, isError = false) }
         viewModelScope.launch {
             val result = deletePreference(owner, merchant.id)
             _uiState.update {
-                it.copy(
-                    selectedCategoryId = null,
-                    categoryChoiceDirty = false,
-                    existingPreference = null,
-                    message = if (result.isSuccess) "Preferencia eliminada." else
-                        result.exceptionOrNull()?.message ?: "No se pudo eliminar la preferencia.",
-                )
+                if (result.isSuccess) {
+                    it.copy(
+                        isSaving = false,
+                        selectedCategoryId = null,
+                        categoryChoiceDirty = false,
+                        existingPreference = null,
+                        needsNewChoice = false,
+                        message = "Preferencia eliminada.",
+                        isError = false,
+                    )
+                } else {
+                    it.copy(
+                        isSaving = false,
+                        message = com.kipu.app.feature.categories.presentation.mapCategoryErrorToSpanish(
+                            result.exceptionOrNull(),
+                            "No se pudo eliminar la preferencia.",
+                        ),
+                        isError = true,
+                    )
+                }
             }
         }
     }
@@ -207,6 +241,7 @@ class MerchantCategoryPreferenceViewModel @Inject constructor(
                 message = if (!keepDraft && preference != null && !preferenceIsEligible) {
                     "La categoría guardada ya no está disponible. Elige otra."
                 } else it.message,
+                isError = if (!keepDraft && preference != null && !preferenceIsEligible) true else it.isError,
             )
         }
     }

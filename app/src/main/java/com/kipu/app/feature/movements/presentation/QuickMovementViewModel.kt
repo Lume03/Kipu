@@ -759,15 +759,18 @@ class QuickMovementViewModel @Inject constructor(
     // Save only editable values, never loading flags, transient errors or an in-flight command.
     private fun restoreForm(): QuickMovementUiState {
         val draft = restoreCreditPurchaseDraft()
+        val type = MovementType.entries.firstOrNull { it.name == savedStateHandle.get<String>("movement.type") } ?: MovementType.EXPENSE
+        val selectedSourceCardId = savedStateHandle.get<String>("movement.sourceCard")
+        val selectedApplicationId = savedStateHandle.get<String>("movement.application")
         return QuickMovementUiState(
-            type = MovementType.entries.firstOrNull { it.name == savedStateHandle.get<String>("movement.type") } ?: MovementType.EXPENSE,
+            type = type,
             amountText = savedStateHandle["movement.amount"] ?: "",
             currency = savedStateHandle["movement.currency"] ?: "PEN",
             selectedSourceAccountId = savedStateHandle["movement.sourceAccount"],
-            selectedSourceCardId = savedStateHandle["movement.sourceCard"],
+            selectedSourceCardId = selectedSourceCardId,
             selectedDestinationAccountId = savedStateHandle["movement.destinationAccount"],
             selectedDestinationCardId = savedStateHandle["movement.destinationCard"],
-            selectedApplicationId = savedStateHandle["movement.application"],
+            selectedApplicationId = selectedApplicationId,
             selectedCategoryId = savedStateHandle["movement.category"],
             merchantName = savedStateHandle["movement.merchant"] ?: "",
             selectedMerchantId = savedStateHandle["movement.merchantId"],
@@ -785,8 +788,8 @@ class QuickMovementViewModel @Inject constructor(
             isMoreDetailsExpanded = savedStateHandle["movement.moreDetails"] ?: false,
             requiresCreditCard = savedStateHandle["movement.requiresCreditCard"] ?: false,
             isRecurringExpenseDraft = savedStateHandle["movement.isRecurringExpenseDraft"] ?: false,
-            registerRecurrenceAfterSave = savedStateHandle.get<Boolean>("movement.isRecurringExpenseDraft") == true &&
-                savedStateHandle.get<Boolean>("movement.recurrence") == true,
+            registerRecurrenceAfterSave = savedStateHandle.get<Boolean>("movement.recurrence") == true &&
+                type == MovementType.EXPENSE && selectedApplicationId == null && selectedSourceCardId == null,
             recurrenceConfig = QuickRecurrenceConfig(
                 frequency = savedStateHandle["movement.recurrence.frequency"] ?: "MONTHLY",
                 weekday = savedStateHandle["movement.recurrence.weekday"],

@@ -122,4 +122,13 @@ class MerchantDiscoveryRepositoryTest {
         repo.searchInternet("Crisol")
         assertEquals(2, calls)
     }
+
+    @Test fun `non-JSON error body falls back to generic Spanish error`() = runTest {
+        val repo = repository(MockEngine {
+            respond("<html>502 Bad Gateway</html>", HttpStatusCode.BadGateway, headersOf(HttpHeaders.ContentType, "text/html"))
+        })
+        val failure = runCatching { repo.searchInternet("shop") }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertEquals("No pudimos completar la solicitud. Inténtalo más tarde", failure!!.message)
+    }
 }

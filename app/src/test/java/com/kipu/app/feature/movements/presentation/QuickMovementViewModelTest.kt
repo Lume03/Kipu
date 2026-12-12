@@ -344,6 +344,22 @@ class QuickMovementViewModelTest {
     }
 
     @Test
+    fun `manual recurrence option survives form restoration without recurring draft`() = runTest {
+        val saved = SavedStateHandle()
+        val vm = newViewModel(saved)
+        advanceUntilIdle()
+        vm.onRegisterRecurrenceChanged(true)
+        advanceUntilIdle()
+        assertEquals(false, vm.uiState.value.isRecurringExpenseDraft)
+        assertTrue(vm.uiState.value.registerRecurrenceAfterSave)
+
+        val restored = newViewModel(SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) }))
+        advanceUntilIdle()
+        assertEquals(false, restored.uiState.value.isRecurringExpenseDraft)
+        assertTrue(restored.uiState.value.registerRecurrenceAfterSave)
+    }
+
+    @Test
     fun `two failed saves keep draft identity until reset`() = runTest {
         advanceUntilIdle()
         fakeMovementRepo.registrationFails = true

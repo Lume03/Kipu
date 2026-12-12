@@ -55,4 +55,16 @@ class ReceiptInboxTest {
         assertTrue(ReceiptGuideTimeline.footerVisible(2, 0f, true, false))
         assertTrue(ReceiptGuideTimeline.footerVisible(0, 0f, false, true))
     }
+
+    @Test fun `batch deduplicates repeated candidate across images in queue and summary chips`() {
+        val candidate = row("same-candidate", amount = 2500, income = false)
+        val batch = ReceiptBatch(
+            items = listOf(
+                ReceiptBatchItem("content://img/1", ReceiptBatchOutcome.Added(candidate)),
+                ReceiptBatchItem("content://img/2", ReceiptBatchOutcome.AlreadyPending(candidate)),
+            ),
+        )
+        assertEquals(listOf(candidate), batch.inQueue)
+        assertEquals(listOf("1 gasto"), batch.summaryChips().map { it.label })
+    }
 }

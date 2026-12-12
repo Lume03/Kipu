@@ -106,19 +106,24 @@ class MerchantPublishRetryWorker @AssistedInject constructor(
                 throw cancelled
             } catch (error: IllegalStateException) {
                 val msg = error.message.orEmpty()
-                // Non-retryable catalog rejections fall back cleanly to a private merchant.
-                if (msg.contains("privado") || msg.contains("válido") || msg.contains("expiraron")) {
+                // Non-retryable catalog rejections or expired search cache fall back cleanly to a private merchant.
+                if (msg.contains("privado") || msg.contains("válido") || msg.contains("expiraron") ||
+                    msg.contains("Vuelve a buscar") || msg.contains("CANDIDATE_NOT_CACHED")
+                ) {
                     discovery.createPrivate(name)
                 } else {
                     throw error
                 }
             }
-            updateClassification.assignClassification(
+            val assignResult = updateClassification.assignClassification(
                 movementId = MovementId(movementId),
                 categoryId = categoryId?.let(::CategoryId),
                 merchantId = merchant.id,
                 provisionalText = null,
             )
+            if (assignResult.isFailure) {
+                throw assignResult.exceptionOrNull() ?: IllegalStateException("Failed to assign merchant classification")
+            }
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled

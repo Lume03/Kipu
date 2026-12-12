@@ -997,7 +997,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
     override suspend fun getCreditProductCatalog(): Result<List<CreditProductReference>> {
         return when (val response = financialApi.fetchCreditProducts()) {
             is FinancialApiResponse.Success -> runCatching {
-                val products = response.data
+                response.data
                     .filter { it.institutionCode in setOf("BCP", "BBVA", "INTERBANK") }
                     .map { item ->
                         CreditProductReference(
@@ -1029,8 +1029,6 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                         )
                     }
                     .sortedWith(compareBy<CreditProductReference>({ it.institutionCode }, { it.productName }))
-                check(products.size == 44) { "Expected 44 listed BCP, BBVA and Interbank credit products; received ${products.size}" }
-                products
             }
             is FinancialApiResponse.Error -> Result.failure(IllegalStateException("Credit catalog request failed (${response.statusCode}): ${response.message}"))
             is FinancialApiResponse.NetworkFailure -> Result.failure(response.exception)
@@ -1981,8 +1979,8 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 isArchived = isArchived,
                 isPlanLocked = isPlanLocked,
                 remoteRevision = remoteRevision,
-                createdAt = Instant.ofEpochMilli(createdAt / 1000L),
-                updatedAt = Instant.ofEpochMilli(updatedAt / 1000L),
+                createdAt = epochStoredToInstant(createdAt),
+                updatedAt = epochStoredToInstant(updatedAt),
             )
         } else {
             CreditCard(
@@ -2007,11 +2005,14 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 isArchived = isArchived,
                 isPlanLocked = isPlanLocked,
                 remoteRevision = remoteRevision,
-                createdAt = Instant.ofEpochMilli(createdAt / 1000L),
-                updatedAt = Instant.ofEpochMilli(updatedAt / 1000L),
+                createdAt = epochStoredToInstant(createdAt),
+                updatedAt = epochStoredToInstant(updatedAt),
             )
         }
     }
+
+    private fun epochStoredToInstant(raw: Long): Instant =
+        Instant.ofEpochMilli(if (raw >= 100_000_000_000_000L) raw / 1_000L else raw)
 
     override fun observeAccounts(activeOnly: Boolean): Flow<List<Account>> {
         return sessionCoordinator.localAccess.flatMapLatest { access ->

@@ -5,6 +5,7 @@ import com.kipu.app.core.session.LocalOwner
 import com.kipu.app.core.session.RemoteSession
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.movements.domain.MovementHistoryQueryRepository
+import com.kipu.app.feature.movements.domain.MovementRefundRepository
 import com.kipu.app.feature.movements.domain.MovementRepository
 import com.kipu.app.feature.movements.domain.MovementEntitlementEvidence
 import com.kipu.app.feature.movements.domain.MovementEntitlementProvider
@@ -63,6 +64,79 @@ class MovementHistoryViewModelTest {
 
     @Before fun setUp() = Dispatchers.setMain(mainDispatcher)
     @After fun tearDown() = Dispatchers.resetMain()
+
+    @Test
+    fun staleRefundLookupIsCancelledAndDoesNotReopenOrReplaceForm() = runTest {
+        val repository = FakeHistoryRepository()
+        val purchaseA = TransactionItem(
+            transaction = Transaction(
+                id = "purchase-a",
+                userId = "user",
+                type = MovementType.EXPENSE,
+                amountMinor = 1_000L,
+                currency = "PEN",
+                sourceAccountId = null,
+                categoryId = "food",
+                cardId = "card-1",
+                operationKind = "CARD_PURCHASE",
+                installmentCount = 1,
+                occurredAt = 100L,
+            ),
+        )
+        val purchaseB = TransactionItem(
+            transaction = Transaction(
+                id = "purchase-b",
+                userId = "user",
+                type = MovementType.EXPENSE,
+                amountMinor = 500L,
+                currency = "PEN",
+                sourceAccountId = null,
+                categoryId = "food",
+                cardId = "card-1",
+                operationKind = "CARD_PURCHASE",
+                installmentCount = 1,
+                occurredAt = 200L,
+            ),
+        )
+        val lookupA1 = CompletableDeferred<Transaction?>()
+        val lookupA2 = CompletableDeferred<Transaction?>()
+        val lookupB = CompletableDeferred<Transaction?>()
+        var aCalls = 0
+        val refundRepo = mockk<MovementRefundRepository>()
+        coEvery { refundRepo.getPurchaseTransaction("user", "purchase-a") } coAnswers {
+            if (++aCalls == 1) lookupA1.await() else lookupA2.await()
+        }
+        coEvery { refundRepo.getPurchaseTransaction("user", "purchase-b") } coAnswers { lookupB.await() }
+        coEvery { refundRepo.getRefundedAmount("user", "purchase-a") } returns 100L
+        coEvery { refundRepo.getRefundedAmount("user", "purchase-b") } returns 200L
+
+        val viewModel = MovementHistoryViewModel(
+            movementRepository = mockk<MovementRepository>(relaxed = true),
+            sessionCoordinator = TestSessionCoordinator(),
+            queryMovementHistoryUseCase = QueryMovementHistory(repository),
+            refundRepository = refundRepo,
+        )
+        advanceUntilIdle()
+
+        // Closing the dialog before lookup finishes must not let the stale lookup reopen it.
+        viewModel.onOpenRefund(purchaseA)
+        runCurrent()
+        viewModel.onCloseRefund()
+        lookupA1.complete(purchaseA.transaction)
+        advanceUntilIdle()
+        assertEquals(null, viewModel.uiState.value.refundFlow.purchaseItem)
+
+        // Switching to purchase B before purchase A completes must not let A replace B.
+        viewModel.onOpenRefund(purchaseA)
+        runCurrent()
+        viewModel.onOpenRefund(purchaseB)
+        runCurrent()
+        lookupB.complete(purchaseB.transaction)
+        lookupA2.complete(purchaseA.transaction)
+        advanceUntilIdle()
+        assertEquals("purchase-b", viewModel.uiState.value.refundFlow.purchaseItem?.transaction?.id)
+        assertEquals(300L, viewModel.uiState.value.refundFlow.remainingMinor)
+    }
 
     @Test fun debtHistoryCanOpenAnOwnedMovementOutsideTheLoadedPage() = runTest {
         val tx = item("debt-payment", 1_000)

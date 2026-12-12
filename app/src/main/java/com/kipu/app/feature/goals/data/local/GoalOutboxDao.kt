@@ -11,6 +11,8 @@ import androidx.room.Update
 interface GoalOutboxDao {
     @Query("UPDATE goal_command_outbox SET state='RETRYABLE', next_attempt_at=NULL, lease_until=NULL, updated_at=:now WHERE user_id=:userId AND operation_id IN (:operationIds) AND state IN ('CONFLICT','BLOCKED')")
     suspend fun retryConflicts(userId: String, operationIds: List<String>, now: Long): Int
+    @Query("UPDATE goal_command_outbox SET state='PENDING', next_attempt_at=NULL, last_error_code=NULL, updated_at=:now WHERE user_id=:userId AND state='WAITING_FOR_AUTH'")
+    suspend fun resumeAuth(userId: String, now: Long): Int
     @Query("SELECT * FROM goal_command_outbox WHERE user_id=:userId AND state NOT IN ('APPLIED','DUPLICATE','DISCARDED')")
     suspend fun getUnresolvedForUser(userId: String): List<GoalOutboxEntity>
     @Insert(onConflict = OnConflictStrategy.ABORT)
@@ -80,7 +82,7 @@ interface GoalOutboxDao {
         now: Long,
     ): Int
 
-    @Query("SELECT COUNT(*) FROM goal_command_outbox WHERE user_id=:userId AND goal_id=:goalId AND state IN ('PENDING','LEASED','RETRYABLE')")
+    @Query("SELECT COUNT(*) FROM goal_command_outbox WHERE user_id=:userId AND goal_id=:goalId AND state IN ('PENDING','LEASED','RETRYABLE','WAITING_FOR_AUTH')")
     suspend fun countPending(userId: String, goalId: String): Int
 
     @Query("DELETE FROM goal_command_outbox WHERE user_id=:userId AND operation_id=:operationId")

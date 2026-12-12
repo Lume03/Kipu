@@ -401,9 +401,10 @@ class SyncMovementsWorker @AssistedInject constructor(
             val opening = settlement.transactionId?.let { database.debtOutboxDao().get(cmd.userId, it) }
             if (opening?.state in setOf("CONFLICT", "FAILED_PERMANENT")) {
                 ownerTransaction(cmd.userId) {
-                    movementDao.completeClaimedOutbox(cmd, "CONFLICT", null, "DEBT_SETTLEMENT_DEPENDENCY_FAILED",
-                        MovementSyncStatus.CONFLICT.name)
-                    updateSettlementSyncState(cmd.userId, settlement, "CONFLICT")
+                    if (movementDao.completeClaimedOutbox(cmd, "CONFLICT", null, "DEBT_SETTLEMENT_DEPENDENCY_FAILED",
+                            MovementSyncStatus.CONFLICT.name)) {
+                        updateSettlementSyncState(cmd.userId, settlement, "CONFLICT")
+                    }
                 }
                 return false
             }
@@ -418,6 +419,10 @@ class SyncMovementsWorker @AssistedInject constructor(
             when (response) {
                 is MovementApiResponse.Success -> when (response.data.status) {
                     "APPLIED", "DUPLICATE" -> {
+                        val completed = movementDao.completeClaimedOutbox(
+                            cmd, "SYNCED", null, null, MovementSyncStatus.SYNCED.name,
+                        )
+                        if (!completed) return@ownerTransaction false
                         movementDao.insertOrUpdateReceipt(
                             LocalCommandReceiptEntity(
                                 userId = cmd.userId,
@@ -434,9 +439,6 @@ class SyncMovementsWorker @AssistedInject constructor(
                                 updatedAt = now,
                             )
                         )
-                        movementDao.completeClaimedOutbox(
-                            cmd, "SYNCED", null, null, MovementSyncStatus.SYNCED.name,
-                        )
                         if (settlement != null) {
                             updateSettlementSyncState(cmd.userId, settlement, "SYNCED")
                             debtSyncScheduler.schedule(cmd.userId)
@@ -444,6 +446,10 @@ class SyncMovementsWorker @AssistedInject constructor(
                         true
                     }
                     "CONFLICT" -> {
+                        val completed = movementDao.completeClaimedOutbox(
+                            cmd, "CONFLICT", null, "CONFLICT", MovementSyncStatus.CONFLICT.name,
+                        )
+                        if (!completed) return@ownerTransaction false
                         val existingProposal = movementDao.getConflictProposals(cmd.userId, cmd.aggregateId)
                             .firstOrNull { it.commandId == cmd.idempotencyKey }
                         if (existingProposal == null) {
@@ -467,9 +473,6 @@ class SyncMovementsWorker @AssistedInject constructor(
                                 )
                             }
                         }
-                        movementDao.completeClaimedOutbox(
-                            cmd, "CONFLICT", null, "CONFLICT", MovementSyncStatus.CONFLICT.name,
-                        )
                         if (settlement != null) updateSettlementSyncState(cmd.userId, settlement, "CONFLICT")
                         false
                     }
@@ -478,9 +481,10 @@ class SyncMovementsWorker @AssistedInject constructor(
                         if (error?.retryable == true) {
                             retryCommand(cmd, now, error.code)
                         } else if (settlement != null) {
-                            movementDao.completeClaimedOutbox(cmd, "FAILED_PERMANENT", null, error?.code ?: "REJECTED",
-                                MovementSyncStatus.FAILED_PERMANENT.name)
-                            updateSettlementSyncState(cmd.userId, settlement, "FAILED_PERMANENT")
+                            if (movementDao.completeClaimedOutbox(cmd, "FAILED_PERMANENT", null, error?.code ?: "REJECTED",
+                                    MovementSyncStatus.FAILED_PERMANENT.name)) {
+                                updateSettlementSyncState(cmd.userId, settlement, "FAILED_PERMANENT")
+                            }
                         } else {
                             MovementRejectionResolver(database, movementDao).rejectClaimed(cmd, error?.code ?: "REJECTED")
                         }
@@ -505,9 +509,10 @@ class SyncMovementsWorker @AssistedInject constructor(
                     }
                     val isPermanent = isPermanentHttpFailure(response.statusCode)
                     if (isPermanent && settlement != null) {
-                        movementDao.completeClaimedOutbox(cmd, "FAILED_PERMANENT", null, "HTTP_${response.statusCode}",
-                            MovementSyncStatus.FAILED_PERMANENT.name)
-                        updateSettlementSyncState(cmd.userId, settlement, "FAILED_PERMANENT")
+                        if (movementDao.completeClaimedOutbox(cmd, "FAILED_PERMANENT", null, "HTTP_${response.statusCode}",
+                                MovementSyncStatus.FAILED_PERMANENT.name)) {
+                            updateSettlementSyncState(cmd.userId, settlement, "FAILED_PERMANENT")
+                        }
                     } else if (isPermanent) {
                         MovementRejectionResolver(database, movementDao).rejectClaimed(
                             cmd, "HTTP_${response.statusCode}",

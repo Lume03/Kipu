@@ -35,7 +35,7 @@ data class ReceiptBatch(val items: List<ReceiptBatchItem>, val recovered: List<S
 
     /** Receipts that will be reviewed: new and already pending in reading order, then the recovered ones. */
     val inQueue: List<ReceiptCandidate>
-        get() = items.mapNotNull {
+        get() = (items.mapNotNull {
             when (val o = it.outcome) {
                 is ReceiptBatchOutcome.Added -> o.candidate
                 is ReceiptBatchOutcome.AlreadyPending -> o.candidate
@@ -43,13 +43,15 @@ data class ReceiptBatch(val items: List<ReceiptBatchItem>, val recovered: List<S
             }
         } + recovered.mapNotNull { id ->
             items.firstNotNullOfOrNull { (it.outcome as? ReceiptBatchOutcome.Discarded)?.candidate?.takeIf { c -> c.id == id } }
-        }
+        }).distinctBy { it.id }
 
     val discardedLeft: List<ReceiptCandidate>
         get() = items.mapNotNull { (it.outcome as? ReceiptBatchOutcome.Discarded)?.takeIf { d -> !d.recovered }?.candidate }
+            .distinctBy { it.id }
 
     val registered: List<ReceiptBatchOutcome.Registered>
         get() = items.mapNotNull { it.outcome as? ReceiptBatchOutcome.Registered }
+            .distinctBy { it.candidate.id }
 
     /** Images that were already in Kipu and may need a decision (recover or look at the movement). */
     val hasDecisions: Boolean

@@ -29,7 +29,8 @@ class BcpSavingsStatementParser @Inject constructor() : StatementParser {
         fun date(s: String): LocalDate = LocalDate.parse(s, DateTimeFormatter.ofPattern(if (s.length == 8) "dd/MM/uu" else "dd/MM/uuuu", Locale.ROOT))
         val start = date(period.groupValues[1]); val end = date(period.groupValues[2])
         require(start <= end)
-        val account = Regex("\\b\\d{3}-\\d+-\\d+-\\d+\\b").find(header)?.value?.filter(Char::isDigit)?.takeLast(4) ?: return null
+        val accountDigits = Regex("\\b\\d{3}-\\d+-\\d+-\\d+\\b").find(header)?.value?.filter(Char::isDigit) ?: return null
+        val account = accountDigits.takeLast(4)
         val currency = when {
             Regex("\\bSOLES\\b").containsMatchIn(header) -> Currency.PEN
             Regex("\\bDOLARES\\b").containsMatchIn(header) -> Currency.USD
@@ -78,7 +79,7 @@ class BcpSavingsStatementParser @Inject constructor() : StatementParser {
                 val normalized = normalizedStatementText(description)
                 // Transfers bearing the holder's first name and surname prefix may be own-account transfers.
                 val own = given.isNotBlank() && surname.length >= 3 && Regex("\\b${Regex.escape(given)}\\s+${Regex.escape(surname.take(3))}").containsMatchIn(normalized)
-                val base = statementFingerprint("BCP", account, occurred, value, currency, kind, normalized)
+                val base = statementFingerprint("BCP", accountDigits, occurred, value, currency, kind, normalized)
                 val ordinal = repetitions.getOrDefault(base, 0); repetitions[base] = ordinal + 1
                 val possibleOwnTransfer = own || normalized.startsWith("TRANSF.BCO.")
                 lines += StatementLine(kind, process, occurred, description, value, currency,
@@ -92,7 +93,7 @@ class BcpSavingsStatementParser @Inject constructor() : StatementParser {
             if (previous != null && debits != null && credits != null && closing != null) Math.subtractExact(Math.addExact(Math.subtractExact(previous, debits), credits), closing) else null,
             credits?.let { Math.subtractExact(sumCredit, it) })
         return ParsedStatement("BCP", "", start, end, null, lines, mapOf(currency to total), mapOf(currency to reconciliation),
-            statementFingerprint("BCP", StatementSource.DEPOSIT_ACCOUNT, account, start, end), StatementSource.DEPOSIT_ACCOUNT, account)
+            statementFingerprint("BCP", StatementSource.DEPOSIT_ACCOUNT, accountDigits, start, end), StatementSource.DEPOSIT_ACCOUNT, account)
     }
     companion object {
         private val money = Regex("(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\\.[0-9]{2}")

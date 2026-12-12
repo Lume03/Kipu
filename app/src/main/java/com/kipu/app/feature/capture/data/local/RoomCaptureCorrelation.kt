@@ -16,9 +16,10 @@ class RoomCaptureCorrelation @Inject constructor(private val db: KipuDatabase) {
         val ref = CaptureCorrelation.reference(reference)
         val target = evidence.event(owner, source, event)?.root
             ?: ref?.let { key -> evidence.byReference(owner, key).firstOrNull { row ->
-                facts(owner, row.root, row.source, row.reference)?.let { existing ->
-                    CaptureCorrelation.sameReference(incoming, existing)
-                } == true
+                !row.separated && evidence.byRoot(owner, row.root).none { it.separated } &&
+                    facts(owner, row.root, row.source, row.reference)?.let { existing ->
+                        CaptureCorrelation.sameReference(incoming, existing)
+                    } == true
             }?.root }
         evidence.insert(CaptureEvidenceEntity(owner, source, event, target ?: root, ref))
         return target

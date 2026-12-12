@@ -35,6 +35,7 @@ data class MerchantAliasRulesUiState(
     val editingRule: MerchantAliasRule? = null,
     val isSaving: Boolean = false,
     val message: String? = null,
+    val isError: Boolean = false,
 )
 
 @HiltViewModel
@@ -84,7 +85,7 @@ class MerchantAliasRulesViewModel @Inject constructor(
     }
 
     fun onSourceTextChange(value: String) {
-        _uiState.update { it.copy(sourceText = value, message = null) }
+        _uiState.update { it.copy(sourceText = value, message = null, isError = false) }
     }
 
     fun onMerchantQueryChange(value: String) {
@@ -101,12 +102,12 @@ class MerchantAliasRulesViewModel @Inject constructor(
     }
 
     fun onSelectMerchant(merchant: MerchantCatalogEntry) {
-        _uiState.update { it.copy(candidateMerchant = merchant, selectedMerchant = null, message = null) }
+        _uiState.update { it.copy(candidateMerchant = merchant, selectedMerchant = null, message = null, isError = false) }
     }
 
     fun onConfirmMerchant() {
         val candidate = _uiState.value.candidateMerchant ?: return
-        _uiState.update { it.copy(selectedMerchant = candidate, candidateMerchant = null, message = null) }
+        _uiState.update { it.copy(selectedMerchant = candidate, candidateMerchant = null, message = null, isError = false) }
     }
 
     fun onEdit(ruleId: MerchantAliasRuleId) {
@@ -123,6 +124,7 @@ class MerchantAliasRulesViewModel @Inject constructor(
                 selectedMerchant = merchant,
                 editingRule = rule,
                 message = null,
+                isError = false,
             )
         }
     }
@@ -131,18 +133,19 @@ class MerchantAliasRulesViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 sourceText = "", merchantQuery = "", merchants = emptyList(), candidateMerchant = null,
-                selectedMerchant = null, editingRule = null, message = null,
+                selectedMerchant = null, editingRule = null, message = null, isError = false,
             )
         }
     }
 
     fun onSave() {
         val state = _uiState.value
+        if (state.isSaving) return
         val owner = state.ownerId ?: return
         val merchant = state.selectedMerchant ?: return
         if (state.sourceText.isBlank() || (!state.isPremiumVerified && state.editingRule == null)) return
+        _uiState.update { it.copy(isSaving = true, message = null, isError = false) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true, message = null) }
             val result = saveMerchantAliasRule(
                 ownerId = owner,
                 sourceText = SourceMerchantText(state.sourceText),
@@ -154,7 +157,11 @@ class MerchantAliasRulesViewModel @Inject constructor(
                 it.copy(
                     isSaving = false,
                     message = if (result.isSuccess) "Alias guardado para operaciones futuras." else
-                        result.exceptionOrNull()?.message ?: "No se pudo guardar el alias.",
+                        com.kipu.app.feature.categories.presentation.mapCategoryErrorToSpanish(
+                            result.exceptionOrNull(),
+                            "No se pudo guardar el alias.",
+                        ),
+                    isError = result.isFailure,
                     sourceText = if (result.isSuccess) "" else it.sourceText,
                     editingRule = if (result.isSuccess) null else it.editingRule,
                     selectedMerchant = if (result.isSuccess) null else it.selectedMerchant,
@@ -169,8 +176,14 @@ class MerchantAliasRulesViewModel @Inject constructor(
         viewModelScope.launch {
             val result = deleteMerchantAliasRule(owner, ruleId)
             _uiState.update {
-                it.copy(message = if (result.isSuccess) "Alias eliminado." else
-                    result.exceptionOrNull()?.message ?: "No se pudo eliminar el alias.")
+                it.copy(
+                    message = if (result.isSuccess) "Alias eliminado." else
+                        com.kipu.app.feature.categories.presentation.mapCategoryErrorToSpanish(
+                            result.exceptionOrNull(),
+                            "No se pudo eliminar el alias.",
+                        ),
+                    isError = result.isFailure,
+                )
             }
         }
     }

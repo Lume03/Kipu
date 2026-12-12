@@ -382,9 +382,9 @@ class MovementHydration @javax.inject.Inject constructor(
                 return@ownerTransaction true
             }
             val nowMicros = System.currentTimeMillis() * 1_000L
-            val createdAt = remote.createdAt?.let { runCatching { parseFeedInstant(it).toEpochMilli() }.getOrNull() }
+            val createdAt = remote.createdAt?.let { runCatching { parseFeedInstant(it).toEpochMilli() * 1_000L }.getOrNull() }
                 ?: existing?.createdAt
-                ?: System.currentTimeMillis()
+                ?: nowMicros
             val projection = CardEntity(
                 id = remote.id,
                 userId = userId,

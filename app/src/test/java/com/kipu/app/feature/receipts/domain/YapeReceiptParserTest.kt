@@ -23,6 +23,14 @@ class YapeReceiptParserTest {
         assertEquals(1250L, result.amountMinor)
     }
 
+    @Test fun `accepts recipient names containing pen substring while rejecting standalone PEN token`() {
+        val penelope = parser.parse("¡Yapeaste!\nS/ 15.00\nYapeaste a Penélope Spencer\n21 oct. 2026 10:35 a. m.\nNro. de operación 12345678")
+        assertEquals("Penélope Spencer", penelope.recipient)
+
+        val currencyOnly = parser.parse("¡Yapeaste!\nS/ 15.00\nYapeaste a\nPEN 15.00\n21 oct. 2026 10:35 a. m.\nNro. de operación 12345678")
+        assertNull(currencyOnly.recipient)
+    }
+
     private val parser = YapeReceiptParser()
     private val limaZone = ZoneId.of("America/Lima")
 

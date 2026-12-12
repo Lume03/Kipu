@@ -56,13 +56,17 @@ class OfflineFirstGoalRepository @Inject constructor(
             if (account == null || amount <= 0L) continue
             val replacement = replacementGoalId?.takeIf { local.getGoal(userId, goalId)?.status == "COMPLETED" }
                 ?.let { local.getGoal(userId, it)?.toDomain() }
-            val result = releaseGoalReserve(userId, goalId, account, Money(amount, goal.currency),
-                replacement?.id, replacement?.revision, hasPremiumAccess)
+            val result = releaseGoalReserveInternal(userId, goalId, account, Money(amount, goal.currency),
+                replacement?.id, replacement?.revision, hasPremiumAccess, scheduleSync = false)
             if (result !is GoalCommandResult.Applied && result !is GoalCommandResult.Duplicate) return@atomicCommand result
         }
         val fresh = checkNotNull(local.getGoal(userId, goalId)).toDomain()
         if (fresh.status == GoalStatus.ARCHIVED) GoalCommandResult.Applied(goalId, fresh.revision)
-        else archiveGoal(userId, goalId, fresh.revision)
+        else archiveGoalInternal(userId, goalId, fresh.revision, scheduleSync = false)
+    }.also { result ->
+        if (result is GoalCommandResult.Applied || result is GoalCommandResult.Duplicate) {
+            syncScheduler.schedule(userId)
+        }
     }
 
     // Called only after the presentation boundary verifies the owner's Premium lease.
@@ -323,6 +327,20 @@ class OfflineFirstGoalRepository @Inject constructor(
         replacementGoalId: String?,
         replacementExpectedRevision: Long?,
         hasPremiumAccess: Boolean,
+    ): GoalCommandResult = releaseGoalReserveInternal(
+        userId, goalId, backingAccountId, amount, replacementGoalId, replacementExpectedRevision, hasPremiumAccess,
+        scheduleSync = true,
+    )
+
+    private suspend fun releaseGoalReserveInternal(
+        userId: String,
+        goalId: String,
+        backingAccountId: String,
+        amount: Money,
+        replacementGoalId: String?,
+        replacementExpectedRevision: Long?,
+        hasPremiumAccess: Boolean,
+        scheduleSync: Boolean,
     ): GoalCommandResult {
         val goalRow = local.getGoal(userId, goalId)
             ?: return GoalCommandResult.Rejected("GOAL_NOT_FOUND")
@@ -406,6 +424,7 @@ class OfflineFirstGoalRepository @Inject constructor(
             listOf(event),
             operationId,
             additionalGoals = listOfNotNull(replacementGoal),
+            scheduleSync = scheduleSync,
         )
     }
 
@@ -491,13 +510,25 @@ class OfflineFirstGoalRepository @Inject constructor(
             listOf(plan.sourceEvent, plan.destinationEvent),
             operationId,
             additionalGoals = listOf(updatedDestination),
+            scheduleSync = false,
         )
+    }.also { result ->
+        if (result is GoalCommandResult.Applied || result is GoalCommandResult.Duplicate) {
+            syncScheduler.schedule(userId)
+        }
     }
 
     override suspend fun archiveGoal(
         userId: String,
         goalId: String,
         expectedRevision: Long,
+    ): GoalCommandResult = archiveGoalInternal(userId, goalId, expectedRevision, scheduleSync = true)
+
+    private suspend fun archiveGoalInternal(
+        userId: String,
+        goalId: String,
+        expectedRevision: Long,
+        scheduleSync: Boolean,
     ): GoalCommandResult {
         val goalRow = local.getGoal(userId, goalId)
             ?: return GoalCommandResult.Rejected("GOAL_NOT_FOUND")
@@ -516,6 +547,7 @@ class OfflineFirstGoalRepository @Inject constructor(
             GoalCommandType.ARCHIVE_GOAL,
             expectedRevision,
             buildJsonObject { put("goal_id", goalId) },
+            scheduleSync = scheduleSync,
         )
     }
 
@@ -529,6 +561,7 @@ class OfflineFirstGoalRepository @Inject constructor(
         events: List<GoalEvent> = emptyList(),
         operationId: String = UUID.randomUUID().toString(),
         additionalGoals: List<Goal> = emptyList(),
+        scheduleSync: Boolean = true,
     ): GoalCommandResult {
         val goals = listOf(goal) + additionalGoals
         val hashInput = buildJsonObject {
@@ -546,7 +579,7 @@ class OfflineFirstGoalRepository @Inject constructor(
             payload = payload,
         )
         return local.stageCommand(userId, envelope, goals, expectedRevisions, events).also { result ->
-            if (result is GoalCommandResult.Applied || result is GoalCommandResult.Duplicate) {
+            if (scheduleSync && (result is GoalCommandResult.Applied || result is GoalCommandResult.Duplicate)) {
                 syncScheduler.schedule(userId)
             }
         }

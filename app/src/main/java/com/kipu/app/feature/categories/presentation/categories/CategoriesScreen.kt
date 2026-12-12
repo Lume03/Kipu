@@ -823,16 +823,18 @@ fun CategoryRootCard(
                                 onEdit()
                             },
                         )
-                        DropdownMenuItem(
-                            text = { Text(if (isRootActive) "Inactivar" else "Reactivar", color = colors.primaryText) },
-                            leadingIcon = {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                            },
-                            onClick = {
-                                showRootMenu = false
-                                if (isRootActive) onDelete() else onToggleActive?.invoke()
-                            },
-                        )
+                        if (!item.category.isSystem) {
+                            DropdownMenuItem(
+                                text = { Text(if (isRootActive) "Inactivar" else "Reactivar", color = colors.primaryText) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                },
+                                onClick = {
+                                    showRootMenu = false
+                                    if (isRootActive) onDelete() else onToggleActive?.invoke()
+                                },
+                            )
+                        }
                     }
                 }
 
@@ -950,28 +952,30 @@ fun CategoryRootCard(
                                                         onEditSubcategory(subItem)
                                                     },
                                                 )
-                                                if (subItem.category.isActive) {
-                                                    DropdownMenuItem(
-                                                        text = { Text("Inactivar", color = MaterialTheme.colorScheme.error) },
-                                                        leadingIcon = {
-                                                            Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                                                        },
-                                                        onClick = {
-                                                            showSubMenu = false
-                                                            onToggleSubcategoryActive?.invoke(subItem.category.id, true) ?: onDeleteSubcategory(subItem)
-                                                        },
-                                                    )
-                                                } else {
-                                                    DropdownMenuItem(
-                                                        text = { Text("Reactivar", color = colors.primary) },
-                                                        leadingIcon = {
-                                                            Icon(Icons.Default.Refresh, contentDescription = null, tint = colors.primary)
-                                                        },
-                                                        onClick = {
-                                                            showSubMenu = false
-                                                            onToggleSubcategoryActive?.invoke(subItem.category.id, false)
-                                                        },
-                                                    )
+                                                if (!subItem.category.isSystem) {
+                                                    if (subItem.category.isActive) {
+                                                        DropdownMenuItem(
+                                                            text = { Text("Inactivar", color = MaterialTheme.colorScheme.error) },
+                                                            leadingIcon = {
+                                                                Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                                            },
+                                                            onClick = {
+                                                                showSubMenu = false
+                                                                onDeleteSubcategory(subItem)
+                                                            },
+                                                        )
+                                                    } else {
+                                                        DropdownMenuItem(
+                                                            text = { Text("Reactivar", color = colors.primary) },
+                                                            leadingIcon = {
+                                                                Icon(Icons.Default.Refresh, contentDescription = null, tint = colors.primary)
+                                                            },
+                                                            onClick = {
+                                                                showSubMenu = false
+                                                                onToggleSubcategoryActive?.invoke(subItem.category.id, false)
+                                                            },
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }

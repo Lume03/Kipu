@@ -70,11 +70,16 @@ class InstallmentSimulatorViewModel @Inject constructor(
     private var initializedId: String? = null
     private var categoryExplicit = false
     private var preferenceJob: Job? = null
+    private var categoriesJob: Job? = null
+    private var ratesJob: Job? = null
     private val rememberedCategories = mutableMapOf<String, String>()
 
     fun initialize(candidate: PurchaseCandidate) {
         if (initializedId == candidate.id) return
         initializedId = candidate.id
+        categoriesJob?.cancel()
+        ratesJob?.cancel()
+        preferenceJob?.cancel()
         val restoring = savedStateHandle.get<String>("simulator.id") == candidate.id
         categoryExplicit = restoring && savedStateHandle.get<Boolean>("simulator.categoryExplicit") == true
         val restoredDraft = if (restoring) savedStateHandle.get<ArrayList<String>>("simulator.terms")
@@ -92,27 +97,29 @@ class InstallmentSimulatorViewModel @Inject constructor(
         val owner = ownerId()
         if (owner == null) {
             _state.update { it.copy(categoriesLoading = false, categoryError = "No se pudo identificar el perfil local.") }
-        } else viewModelScope.launch {
-            try {
-                ensureCatalog(owner)
-                syncScheduler.scheduleSync(owner.value)
-                observeCategories(owner).catch {
-                    _state.update { current -> current.copy(categoriesLoading = false, categoryError = "No se pudieron cargar las categorías.") }
-                }.collect { roots ->
-                    val options = roots.filter { it.category.isActive }
-                        .flatMap { root -> listOf(root to null) + root.subcategories.map { it to root } }
-                        .filter { (item, _) -> item.category.isActive && !item.category.isPlanLocked && item.category.categoryType != CategoryType.INCOME }
-                        .map { (item, parent) -> item.toCategoryOption(parent) }
-                    _state.update { current -> current.copy(
-                        categories = options, categoriesLoading = false,
-                        categoryId = current.categoryId?.takeIf { id -> options.any { it.id == id } },
-                    ) }
-                    persist()
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { _state.update { it.copy(categoriesLoading = false, categoryError = "No se pudieron cargar las categorías.") } }
+        } else {
+            categoriesJob = viewModelScope.launch {
+                try {
+                    ensureCatalog(owner)
+                    syncScheduler.scheduleSync(owner.value)
+                    observeCategories(owner).catch {
+                        _state.update { current -> current.copy(categoriesLoading = false, categoryError = "No se pudieron cargar las categorías.") }
+                    }.collect { roots ->
+                        val options = roots.filter { it.category.isActive }
+                            .flatMap { root -> listOf(root to null) + root.subcategories.map { it to root } }
+                            .filter { (item, _) -> item.category.isActive && !item.category.isPlanLocked && item.category.categoryType != CategoryType.INCOME }
+                            .map { (item, parent) -> item.toCategoryOption(parent) }
+                        _state.update { current -> current.copy(
+                            categories = options, categoriesLoading = false,
+                            categoryId = current.categoryId?.takeIf { id -> options.any { it.id == id } },
+                        ) }
+                        persist()
+                    }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { _state.update { it.copy(categoriesLoading = false, categoryError = "No se pudieron cargar las categorías.") } }
+            }
         }
-        viewModelScope.launch {
+        ratesJob = viewModelScope.launch {
             try {
                 getReferentialRates().onSuccess { products -> _state.update { it.copy(products = products) } }
             } catch (cancelled: CancellationException) { throw cancelled }

@@ -78,6 +78,9 @@ class SyncGoalsWorker @AssistedInject constructor(
         if (activeOwner != userId) return Result.retry()
 
         localDataSource.repairUnsentLegacyRevisions(userId)
+        if (sessionCoordinator.remoteSession.value !is com.kipu.app.core.session.RemoteSession.ReauthenticationRequired) {
+            outboxDao.resumeAuth(userId, System.currentTimeMillis())
+        }
         var failed = false
         for (index in 0 until MAX_COMMANDS_PER_RUN) {
             if (sessionCoordinator.currentOwner?.verifiedUserId != userId) return Result.retry()
@@ -86,13 +89,16 @@ class SyncGoalsWorker @AssistedInject constructor(
             if (!sendCommand(command)) {
                 failed = true
             }
+            if (outboxDao.get(userId, command.operationId)?.state == "WAITING_FOR_AUTH") {
+                break
+            }
         }
         movementSyncScheduler.scheduleSync(userId)
         if (outboxDao.getPendingForUser(userId).isNotEmpty()) failed = true
         return if (failed) Result.retry() else Result.success()
     }
 
-    private suspend fun sendCommand(command: com.kipu.app.feature.goals.data.local.GoalOutboxEntity): Boolean {
+    internal suspend fun sendCommand(command: com.kipu.app.feature.goals.data.local.GoalOutboxEntity): Boolean {
         val type = runCatching { GoalCommandType.valueOf(command.commandType) }.getOrNull()
             ?: return finishRemoteCommand(command, "REJECTED", "UNKNOWN_GOAL_COMMAND", null)
 
@@ -105,6 +111,9 @@ class SyncGoalsWorker @AssistedInject constructor(
             is GoalsApiResponse.Success -> applyCommandResult(command, response.data)
             is GoalsApiResponse.Error -> {
                 when {
+                    response.statusCode == 401 -> finishRemoteCommand(
+                        command, "WAITING_FOR_AUTH", "HTTP_401", null,
+                    )
                     response.statusCode == 409 -> finishRemoteCommand(
                         command, "CONFLICT", "HTTP_409", null,
                     )

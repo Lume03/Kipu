@@ -240,15 +240,52 @@ class AssistantActionExecutorTest {
         })
         coEvery { goals.archiveGoal(owner, "goal", 2L) } returns GoalCommandResult.Applied("goal", 3)
         coEvery { goals.deleteEmptyGoal(owner, "goal", 2L) } returns GoalCommandResult.Applied("goal", 3)
-        val budget = mockk<Budget>()
+        val budgetEnd = LocalDate.of(2026, 12, 31)
+        val budget = Budget(
+            id = "budget",
+            ownerId = owner,
+            name = "Comida",
+            scope = BudgetScope.Total,
+            limitMinor = 50_000L,
+            currency = "PEN",
+            schedule = BudgetSchedule.CustomRange(LocalDate.of(2026, 12, 1), budgetEnd),
+            revision = 2L,
+            createdOn = LocalDate.of(2026, 12, 1),
+        )
+        val budgetReview = ProposalReview("Comida", "PEN", 50_000L, budgetEnd.toString(), revision = 2L)
         coEvery { budgets.getBudget(owner, "budget") } returns budget
+        coEvery { budgets.listPeriods(owner, "budget") } returns emptyList()
         coEvery { finish(owner, "budget") } returns BudgetOutcome.Success(budget)
         assertEquals(AssistantActionResult.Done, confirm(AssistantAction.ArchiveGoal("goal")))
         assertEquals(AssistantActionResult.Done, confirm(AssistantAction.DeleteGoal("goal")))
-        assertEquals(AssistantActionResult.Done, confirm(AssistantAction.CloseBudget("budget")))
+        assertEquals(AssistantActionResult.Done, confirm(AssistantAction.CloseBudget("budget"), budgetReview))
         coVerify(exactly = 1) { goals.archiveGoal(owner, "goal", 2L) }
         coVerify(exactly = 1) { goals.deleteEmptyGoal(owner, "goal", 2L) }
         coVerify(exactly = 1) { finish(owner, "budget") }
+    }
+
+    @Test fun rejectsCloseBudgetWhenLimitOrDateChangedSinceReview() = runTest {
+        val reviewedEnd = LocalDate.of(2026, 12, 31)
+        val budget = Budget(
+            id = "budget",
+            ownerId = owner,
+            name = "Comida",
+            scope = BudgetScope.Total,
+            limitMinor = 50_000L,
+            currency = "PEN",
+            schedule = BudgetSchedule.CustomRange(LocalDate.of(2026, 12, 1), reviewedEnd),
+            revision = 2L,
+            createdOn = LocalDate.of(2026, 12, 1),
+        )
+        val review = ProposalReview("Comida", "PEN", 50_000L, reviewedEnd.toString(), revision = 2L)
+        coEvery { budgets.listPeriods(owner, "budget") } returns emptyList()
+        coEvery { budgets.getBudget(owner, "budget") } returnsMany listOf(
+            budget.copy(limitMinor = 60_000L),
+            budget.copy(schedule = BudgetSchedule.CustomRange(LocalDate.of(2026, 12, 1), LocalDate.of(2027, 1, 15))),
+        )
+        assertEquals(AssistantActionResult.Failed(AssistantActionError.CHANGED), confirm(AssistantAction.CloseBudget("budget"), review))
+        assertEquals(AssistantActionResult.Failed(AssistantActionError.CHANGED), confirm(AssistantAction.CloseBudget("budget"), review))
+        coVerify(exactly = 0) { finish(any(), any()) }
     }
 
     @Test fun handsEveryNonMovementCreationToItsExistingDraftForm() = runTest {

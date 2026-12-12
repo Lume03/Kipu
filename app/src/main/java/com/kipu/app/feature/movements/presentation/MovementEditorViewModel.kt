@@ -225,92 +225,103 @@ class MovementEditorViewModel @Inject constructor(
         transactionLoad?.cancel()
         _uiState.update { it.copy(isLoading = true, transactionId = txId, generalError = null) }
         transactionLoad = viewModelScope.launch {
-            val head = maintenanceRepository.getRevisionHead(userId, txId)
-            val tx = movementRepository.getTransactionById(userId, txId)
+            try {
+                val head = maintenanceRepository.getRevisionHead(userId, txId)
+                val tx = movementRepository.getTransactionById(userId, txId)
 
-            if (head == null || tx == null) {
-                _uiState.update { it.copy(isLoading = false, generalError = "No se encontró el movimiento") }
-                return@launch
-            }
+                if (head == null || tx == null) {
+                    _uiState.update { it.copy(isLoading = false, generalError = "No se encontró el movimiento") }
+                    return@launch
+                }
 
-            val cardPurchase = tx.isCardPurchase
-            val cardPurchaseAwaitingSync = cardPurchase && head.commandBaseRevision == 1L &&
-                tx.syncStatus != MovementSyncStatus.SYNCED
-            val cardPurchaseDetails = if (cardPurchase) {
-                val card = observeInstruments.observeCards().first().firstOrNull { it.id.value == tx.cardId }
-                val label = card?.alias ?: card?.let { "${it.issuer} · •••• ${it.lastFourDigits}" } ?: "Tarjeta de crédito"
-                CardPurchaseEditorDetails(userId, label, tx.installmentCount)
-            } else null
-            val isSpecialized = cardPurchaseAwaitingSync || (!cardPurchase && isSpecializedMovement(TransactionItem(tx)))
-            val supportsLineItems = tx.type == MovementType.EXPENSE && !isSpecialized &&
-                head.financialState != MovementFinancialState.VOIDED
-            val cachedProducts = if (supportsLineItems) lineItemStore.cachedSnapshot(userId, txId) else null
-            val products = cachedProducts.orEmpty()
+                val cardPurchase = tx.isCardPurchase
+                val cardPurchaseAwaitingSync = cardPurchase && head.commandBaseRevision == 1L &&
+                    tx.syncStatus != MovementSyncStatus.SYNCED
+                val cardPurchaseDetails = if (cardPurchase) {
+                    val card = observeInstruments.observeCards().first().firstOrNull { it.id.value == tx.cardId }
+                    val label = card?.alias ?: card?.let { "${it.issuer} · •••• ${it.lastFourDigits}" } ?: "Tarjeta de crédito"
+                    CardPurchaseEditorDetails(userId, label, tx.installmentCount)
+                } else null
+                val isSpecialized = cardPurchaseAwaitingSync || (!cardPurchase && isSpecializedMovement(TransactionItem(tx)))
+                val supportsLineItems = tx.type == MovementType.EXPENSE && !isSpecialized &&
+                    head.financialState != MovementFinancialState.VOIDED
+                val cachedProducts = if (supportsLineItems) lineItemStore.cachedSnapshot(userId, txId) else null
+                val products = cachedProducts.orEmpty()
 
-            val specializedMsg = if (cardPurchaseAwaitingSync) {
-                "Podrás editar la compra cuando termine de sincronizarse."
-            } else if (isSpecialized) {
-                "Este movimiento tiene cuotas o una deuda asociada. Revísalo desde su gestión específica"
-            } else null
+                val specializedMsg = if (cardPurchaseAwaitingSync) {
+                    "Podrás editar la compra cuando termine de sincronizarse."
+                } else if (isSpecialized) {
+                    "Este movimiento tiene cuotas o una deuda asociada. Revísalo desde su gestión específica"
+                } else null
 
-            val merchantName = head.payload.merchantId?.let {
-                categoriesRepository.getMerchantById(MerchantId(it))?.name
-            } ?: head.payload.merchantProvisionalText.orEmpty()
-            val rejectedDraft = maintenanceRepository.getRevisionAudit(userId, txId)
-                .maxByOrNull { it.createdAt }?.rejectedSnapshot
-                ?.let(MovementRevisionSnapshotCodec::decodeSnapshot)
-            val draftMerchantName = rejectedDraft?.merchantId?.let {
-                categoriesRepository.getMerchantById(MerchantId(it))?.name
-            } ?: rejectedDraft?.merchantProvisionalText.orEmpty()
-            val formattedAmount = formatMinorUnits(head.payload.amountMinor)
+                val merchantName = head.payload.merchantId?.let {
+                    categoriesRepository.getMerchantById(MerchantId(it))?.name
+                } ?: head.payload.merchantProvisionalText.orEmpty()
+                val rejectedDraft = maintenanceRepository.getRevisionAudit(userId, txId)
+                    .maxByOrNull { it.createdAt }?.rejectedSnapshot
+                    ?.let(MovementRevisionSnapshotCodec::decodeSnapshot)
+                val draftMerchantName = rejectedDraft?.merchantId?.let {
+                    categoriesRepository.getMerchantById(MerchantId(it))?.name
+                } ?: rejectedDraft?.merchantProvisionalText.orEmpty()
+                val formattedAmount = formatMinorUnits(head.payload.amountMinor)
 
-            val proposals = maintenanceRepository.getConflictProposals(userId, txId)
-            val activeProposal = proposals.firstOrNull { it.resolution == "UNRESOLVED" }
-            val decodedSnapshot = activeProposal?.proposedSnapshot?.let {
-                MovementRevisionSnapshotCodec.decodeSnapshot(it)
-            }
+                val proposals = maintenanceRepository.getConflictProposals(userId, txId)
+                val activeProposal = proposals.firstOrNull { it.resolution == "UNRESOLVED" }
+                val decodedSnapshot = activeProposal?.proposedSnapshot?.let {
+                    MovementRevisionSnapshotCodec.decodeSnapshot(it)
+                }
 
-            _uiState.update { current ->
-                val matchingCat = current.availableCategories.firstOrNull { it.id == head.payload.categoryId }
-                current.copy(
-                    isLoading = false,
-                    transactionId = txId,
-                    expectedRevision = head.commandBaseRevision,
-                    movementType = head.payload.type,
-                    currency = head.payload.currency,
-                    isSpecialized = isSpecialized,
-                    specializedMessage = specializedMsg,
-                    cardPurchaseDetails = cardPurchaseDetails,
-                    initialAmountMinor = head.payload.amountMinor,
-                    initialSourceAccountId = head.payload.sourceAccountId,
-                    initialPaymentChannel = tx.paymentChannel,
-                    initialDestinationAccountId = head.payload.destinationAccountId,
-                    initialCategoryId = head.payload.categoryId,
-                    initialCategoryName = matchingCat?.name,
-                    initialMerchantName = merchantName,
-                    initialMerchantId = head.payload.merchantId,
-                    initialOccurredAt = head.payload.occurredAt,
-                    initialNote = head.payload.note,
-                    initialOperationKind = head.payload.operationKind,
-                    initialLineItems = products,
-                    lineItems = products.map(MovementLineItemInput::from),
-                    hasLineItemsSnapshot = cachedProducts != null,
-                    amountText = rejectedDraft?.takeUnless { cardPurchase }?.let { formatMinorUnits(it.amountMinor) } ?: formattedAmount,
-                    selectedSourceAccountId = rejectedDraft?.takeUnless { cardPurchase }?.sourceAccountId ?: head.payload.sourceAccountId,
-                    selectedDestinationAccountId = if (rejectedDraft != null && !cardPurchase) rejectedDraft.destinationAccountId else head.payload.destinationAccountId,
-                    selectedCategoryId = if (rejectedDraft != null) rejectedDraft.categoryId else head.payload.categoryId,
-                    selectedCategoryName = if (rejectedDraft != null) current.availableCategories.firstOrNull { it.id == rejectedDraft.categoryId }?.name else matchingCat?.name,
-                    merchantName = if (rejectedDraft != null) draftMerchantName else merchantName,
-                    selectedMerchantId = if (rejectedDraft != null) rejectedDraft.merchantId else head.payload.merchantId,
-                    occurredAt = rejectedDraft?.takeUnless { cardPurchase }?.occurredAt ?: head.payload.occurredAt,
-                    note = if (rejectedDraft != null) rejectedDraft.note.orEmpty() else head.payload.note.orEmpty(),
-                    hasConflict = activeProposal != null,
-                    conflictProposal = activeProposal,
-                    conflictProposedAmountMinor = decodedSnapshot?.amountMinor,
-                    conflictProposedOccurredAt = decodedSnapshot?.occurredAt,
-                    conflictProposedSourceAccountId = decodedSnapshot?.sourceAccountId,
-                    isOfficialVoided = head.financialState == MovementFinancialState.VOIDED,
-                )
+                _uiState.update { current ->
+                    val matchingCat = current.availableCategories.firstOrNull { it.id == head.payload.categoryId }
+                    current.copy(
+                        isLoading = false,
+                        transactionId = txId,
+                        expectedRevision = head.commandBaseRevision,
+                        movementType = head.payload.type,
+                        currency = head.payload.currency,
+                        isSpecialized = isSpecialized,
+                        specializedMessage = specializedMsg,
+                        cardPurchaseDetails = cardPurchaseDetails,
+                        initialAmountMinor = head.payload.amountMinor,
+                        initialSourceAccountId = head.payload.sourceAccountId,
+                        initialPaymentChannel = tx.paymentChannel,
+                        initialDestinationAccountId = head.payload.destinationAccountId,
+                        initialCategoryId = head.payload.categoryId,
+                        initialCategoryName = matchingCat?.name,
+                        initialMerchantName = merchantName,
+                        initialMerchantId = head.payload.merchantId,
+                        initialOccurredAt = head.payload.occurredAt,
+                        initialNote = head.payload.note,
+                        initialOperationKind = head.payload.operationKind,
+                        initialLineItems = products,
+                        lineItems = products.map(MovementLineItemInput::from),
+                        hasLineItemsSnapshot = cachedProducts != null,
+                        amountText = rejectedDraft?.takeUnless { cardPurchase }?.let { formatMinorUnits(it.amountMinor) } ?: formattedAmount,
+                        selectedSourceAccountId = rejectedDraft?.takeUnless { cardPurchase }?.sourceAccountId ?: head.payload.sourceAccountId,
+                        selectedDestinationAccountId = if (rejectedDraft != null && !cardPurchase) rejectedDraft.destinationAccountId else head.payload.destinationAccountId,
+                        selectedCategoryId = if (rejectedDraft != null) rejectedDraft.categoryId else head.payload.categoryId,
+                        selectedCategoryName = if (rejectedDraft != null) current.availableCategories.firstOrNull { it.id == rejectedDraft.categoryId }?.name else matchingCat?.name,
+                        merchantName = if (rejectedDraft != null) draftMerchantName else merchantName,
+                        selectedMerchantId = if (rejectedDraft != null) rejectedDraft.merchantId else head.payload.merchantId,
+                        occurredAt = rejectedDraft?.takeUnless { cardPurchase }?.occurredAt ?: head.payload.occurredAt,
+                        note = if (rejectedDraft != null) rejectedDraft.note.orEmpty() else head.payload.note.orEmpty(),
+                        hasConflict = activeProposal != null,
+                        conflictProposal = activeProposal,
+                        conflictProposedAmountMinor = decodedSnapshot?.amountMinor,
+                        conflictProposedOccurredAt = decodedSnapshot?.occurredAt,
+                        conflictProposedSourceAccountId = decodedSnapshot?.sourceAccountId,
+                        isOfficialVoided = head.financialState == MovementFinancialState.VOIDED,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        generalError = "No se pudo cargar el movimiento. Intenta de nuevo.",
+                    )
+                }
             }
         }
     }
@@ -531,23 +542,46 @@ class MovementEditorViewModel @Inject constructor(
     fun onDiscardConflict(proposalId: String) {
         val userId = getUserId() ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
-            maintenanceRepository.discardProposal(userId, proposalId)
-            loadTransaction(_uiState.value.transactionId)
+            _uiState.update { it.copy(isLoading = true, generalError = null) }
+            try {
+                maintenanceRepository.discardProposal(userId, proposalId)
+                loadTransaction(_uiState.value.transactionId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        generalError = "No se pudo descartar la propuesta. Intenta de nuevo.",
+                    )
+                }
+            }
         }
     }
 
     fun onRedoConflict(proposalId: String) {
         val userId = getUserId() ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
-            when (val res = maintenanceRepository.redoProposal(userId, proposalId)) {
-                is MovementMutationResult.Success -> {
-                    _events.send(MovementEditorUiEvent.TransactionRevised("Propuesta reaplicada con éxito"))
-                    _events.send(MovementEditorUiEvent.CloseEditor)
+            _uiState.update { it.copy(isLoading = true, generalError = null) }
+            try {
+                when (val res = maintenanceRepository.redoProposal(userId, proposalId)) {
+                    is MovementMutationResult.Success -> {
+                        _uiState.update { it.copy(isLoading = false) }
+                        _events.send(MovementEditorUiEvent.TransactionRevised("Propuesta reaplicada con éxito"))
+                        _events.send(MovementEditorUiEvent.CloseEditor)
+                    }
+                    else -> {
+                        loadTransaction(_uiState.value.transactionId)
+                    }
                 }
-                else -> {
-                    loadTransaction(_uiState.value.transactionId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        generalError = "No se pudo reaplicar la propuesta. Intenta de nuevo.",
+                    )
                 }
             }
         }

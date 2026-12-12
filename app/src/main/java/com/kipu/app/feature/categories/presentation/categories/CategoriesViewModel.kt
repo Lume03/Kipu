@@ -334,7 +334,10 @@ class CategoriesViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             categoryToDelete = null,
-                            errorMessage = error.message ?: "Error al inactivar la categoría",
+                            errorMessage = com.kipu.app.feature.categories.presentation.mapCategoryErrorToSpanish(
+                                error,
+                                "Error al inactivar la categoría",
+                            ),
                         )
                     }
                 }
@@ -374,7 +377,7 @@ class CategoriesViewModel @Inject constructor(
         if (_uiState.value.isSaving) return
 
         val initiatingOwner = currentUserId ?: run {
-            _uiState.update { it.copy(errorMessage = "No active user session") }
+            _uiState.update { it.copy(errorMessage = "No hay una sesión activa.") }
             return
         }
 
@@ -415,7 +418,15 @@ class CategoriesViewModel @Inject constructor(
                         _uiState.update { it.copy(isSaving = false, successMessage = "Categoría actualizada con éxito") }
                     },
                     onFailure = { error ->
-                        _uiState.update { it.copy(isSaving = false, errorMessage = error.message ?: "Error al actualizar la categoría") }
+                        _uiState.update {
+                            it.copy(
+                                isSaving = false,
+                                errorMessage = com.kipu.app.feature.categories.presentation.mapCategoryErrorToSpanish(
+                                    error,
+                                    "Error al actualizar la categoría",
+                                ),
+                            )
+                        }
                     }
                 )
             } else {
@@ -438,7 +449,15 @@ class CategoriesViewModel @Inject constructor(
                         _uiState.update { it.copy(isSaving = false, successMessage = "Categoría creada con éxito") }
                     },
                     onFailure = { error ->
-                        _uiState.update { it.copy(isSaving = false, errorMessage = error.message ?: "Error al crear la categoría") }
+                        _uiState.update {
+                            it.copy(
+                                isSaving = false,
+                                errorMessage = com.kipu.app.feature.categories.presentation.mapCategoryErrorToSpanish(
+                                    error,
+                                    "Error al crear la categoría",
+                                ),
+                            )
+                        }
                     }
                 )
             }
@@ -452,7 +471,14 @@ class CategoriesViewModel @Inject constructor(
             val result = setCategoryActive(categoryId, targetState)
             if (!isOwnerActive(initiatingOwner, epoch)) return@launchForOwner
             result.onFailure { error ->
-                _uiState.update { it.copy(errorMessage = error.message ?: "Error al actualizar estado") }
+                _uiState.update {
+                    it.copy(
+                        errorMessage = com.kipu.app.feature.categories.presentation.mapCategoryErrorToSpanish(
+                            error,
+                            "Error al actualizar el estado de la categoría",
+                        ),
+                    )
+                }
             }
         }
     }

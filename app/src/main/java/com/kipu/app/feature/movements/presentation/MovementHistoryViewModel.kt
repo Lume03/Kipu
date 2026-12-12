@@ -211,6 +211,7 @@ class MovementHistoryViewModel @Inject constructor(
     private val _panelAccess = MutableStateFlow(PanelAccess())
     private var detailJob: kotlinx.coroutines.Job? = null
     private var recoveryJob: kotlinx.coroutines.Job? = null
+    private var refundLookupJob: kotlinx.coroutines.Job? = null
 
     init {
         var previousOwner = (sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId
@@ -218,7 +219,7 @@ class MovementHistoryViewModel @Inject constructor(
             sessionCoordinator.localAccess.collect { access ->
                 val owner = (access as? LocalAccess.Available)?.userId
                 if (owner != previousOwner) {
-                    detailJob?.cancel(); recoveryJob?.cancel()
+                    detailJob?.cancel(); recoveryJob?.cancel(); refundLookupJob?.cancel()
                     _detail.value = HistoryDetailState()
                     _refundFlow.value = MovementRefundFlowState()
                     _recovery.value = HistoryAccessRecovery.IDLE
@@ -627,10 +628,15 @@ class MovementHistoryViewModel @Inject constructor(
         val owner = (sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId ?: return
         val purchase = item.transaction
         if (purchase.userId != owner || !purchase.isRefundEligible()) return
+        refundLookupJob?.cancel()
         _refundFlow.value = MovementRefundFlowState(purchaseItem = item, isLoading = true)
-        viewModelScope.launch {
+        refundLookupJob = viewModelScope.launch {
+            fun isCurrentTarget(): Boolean =
+                (sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId == owner &&
+                    _refundFlow.value.purchaseItem?.transaction?.id == purchase.id
             try {
                 val current = refundRepository?.getPurchaseTransaction(owner, purchase.id)
+                if (!isCurrentTarget()) return@launch
                 if (current == null) {
                     _refundFlow.value = MovementRefundFlowState(
                         purchaseItem = item,
@@ -647,7 +653,7 @@ class MovementHistoryViewModel @Inject constructor(
                 }
                 val refunded = refundRepository.getRefundedAmount(owner, purchase.id)
                 val remaining = (current.amountMinor - refunded).coerceAtLeast(0L)
-                if ((sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId == owner) {
+                if (isCurrentTarget()) {
                     _refundFlow.value = MovementRefundFlowState(
                         purchaseItem = item,
                         remainingMinor = remaining,
@@ -657,16 +663,21 @@ class MovementHistoryViewModel @Inject constructor(
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                _refundFlow.value = MovementRefundFlowState(
-                    purchaseItem = item,
-                    errorMessage = "No se pudo consultar el remanente de esta compra.",
-                )
+                if (isCurrentTarget()) {
+                    _refundFlow.value = MovementRefundFlowState(
+                        purchaseItem = item,
+                        errorMessage = "No se pudo consultar el remanente de esta compra.",
+                    )
+                }
             }
         }
     }
 
     fun onCloseRefund() {
-        if (!_refundFlow.value.isSubmitting) _refundFlow.value = MovementRefundFlowState()
+        if (!_refundFlow.value.isSubmitting) {
+            refundLookupJob?.cancel()
+            _refundFlow.value = MovementRefundFlowState()
+        }
     }
 
     fun onSubmitRefund(amountMinor: Long, occurredAt: Long) {

@@ -194,4 +194,29 @@ class MovementEditorRememberTest {
         assertEquals("salary", vm.uiState.value.selectedCategoryId)
     }
 
+    @Test fun `load discard and redo exceptions reset loading and expose error`() = runTest(dispatcher) {
+        coEvery { maintenance.getRevisionHead(owner.value, "tx") } throws IllegalStateException("db down")
+        val failedLoad = create()
+        advanceUntilIdle()
+        assertFalse(failedLoad.uiState.value.isLoading)
+        assertNotNull(failedLoad.uiState.value.generalError)
+
+        coEvery { maintenance.getRevisionHead(owner.value, "tx") } returns head
+        coEvery { maintenance.discardProposal(owner.value, "p1") } throws IllegalStateException("discard failed")
+        coEvery { maintenance.redoProposal(owner.value, "p2") } throws IllegalStateException("redo failed")
+        val vm = create()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isLoading)
+
+        vm.onDiscardConflict("p1")
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isLoading)
+        assertNotNull(vm.uiState.value.generalError)
+
+        vm.onRedoConflict("p2")
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isLoading)
+        assertNotNull(vm.uiState.value.generalError)
+    }
+
 }

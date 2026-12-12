@@ -30,7 +30,13 @@ class AndroidReceiptImageRecognizer @Inject constructor(
 ) : ReceiptImageRecognizer {
     override suspend fun recognize(uri: Uri): RecognizedReceiptText? = withContext(Dispatchers.IO) {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) return@withContext unreadable("unsupported scheme")
-        val mime = context.contentResolver.getType(uri)
+        val mime = try {
+            context.contentResolver.getType(uri)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return@withContext unreadable("mime lookup failed", error)
+        }
         if (mime !in setOf("image/png", "image/jpeg", "image/jpg", "image/webp")) {
             throw UnsupportedReceiptImageFormat()
         }

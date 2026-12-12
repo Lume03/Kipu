@@ -16,8 +16,10 @@ import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.accounts.domain.usecase.PayCreditCard
 import com.kipu.app.feature.accounts.domain.usecase.ObserveFinancialDashboard
 import com.kipu.app.feature.assistant.data.*
+import com.kipu.app.feature.budgets.domain.Budget
 import com.kipu.app.feature.budgets.domain.BudgetError
 import com.kipu.app.feature.budgets.domain.BudgetOutcome
+import com.kipu.app.feature.budgets.domain.BudgetPeriodCalculator
 import com.kipu.app.feature.budgets.domain.BudgetPeriodType
 import com.kipu.app.feature.budgets.domain.BudgetRepository
 import com.kipu.app.feature.budgets.domain.BudgetSchedule
@@ -245,7 +247,10 @@ class AssistantActionExecutor @Inject constructor(
                 is AssistantAction.CloseBudget -> {
                     val row = data.filterIsInstance<AssistantToolData.Budgets>().flatMap { it.presupuestos }
                         .filter { it.id == action.budgetId }.distinct().singleOrNull() ?: return null
-                    ProposalReview(row.nombre, row.moneda, row.limite.minorUnits, row.hasta)
+                    val budget = budgets.getBudget(owner, action.budgetId)?.takeIf { it.isActive } ?: return null
+                    val (limit, endDate) = budgetReviewState(owner, budget)
+                    if (limit != row.limite.minorUnits || budget.currency != row.moneda || endDate != row.hasta) return null
+                    ProposalReview(row.nombre, row.moneda, row.limite.minorUnits, row.hasta, revision = budget.revision)
                 }
             }
         } catch (error: CancellationException) {
@@ -384,7 +389,12 @@ class AssistantActionExecutor @Inject constructor(
                     goals.deleteEmptyGoal(owner, goal.id, goal.revision).accepted()
                 }
                 is AssistantAction.CloseBudget -> {
-                    budgets.getBudget(owner, action.budgetId) ?: changed()
+                    val budget = budgets.getBudget(owner, action.budgetId) ?: changed()
+                    requireOwner(owner)
+                    if (!budget.isActive) changed()
+                    val (limit, endDate) = budgetReviewState(owner, budget)
+                    if (review == null || limit != review.amountMinor || budget.currency != review.currency ||
+                        endDate != review.date || (review.revision != null && budget.revision != review.revision)) changed()
                     requireOwner(owner)
                     if (finishBudget(owner, action.budgetId) !is BudgetOutcome.Success) reject()
                     AssistantActionResult.Done
@@ -646,6 +656,17 @@ class AssistantActionExecutor @Inject constructor(
     private fun requireOwner(owner: String) {
         if ((session.localAccess.value as? LocalAccess.Available)?.userId != owner ||
             session.currentOwner?.verifiedUserId != owner) changed()
+    }
+
+    private suspend fun budgetReviewState(owner: String, budget: Budget): Pair<Long, String?> {
+        val today = LocalDate.now(LIMA_BUSINESS_ZONE)
+        val periods = budgets.listPeriods(owner, budget.id)
+        val current = periods.firstOrNull { today in it.interval } ?: periods.lastOrNull()
+        val limit = current?.limitMinor ?: budget.limitMinor
+        val endDate = current?.interval?.lastDay?.toString()
+            ?: BudgetPeriodCalculator.periodContaining(budget.schedule, today)?.lastDay?.toString()
+            ?: (budget.schedule as? BudgetSchedule.CustomRange)?.end?.toString()
+        return limit to endDate
     }
 
     private suspend fun guarded(owner: String, operation: suspend () -> AssistantActionResult): AssistantActionResult =

@@ -134,6 +134,44 @@ class MovementRefundRoomTest {
         assertEquals("VOIDED", voided.transaction.status.name)
     }
 
+    @Test
+    fun findSimilarTransactionsIncludesConfirmedAndRevisedAndExcludesVoided() = runBlocking {
+        listOf(
+            "tx-active" to "ACTIVE",
+            "tx-confirmed" to "CONFIRMED",
+            "tx-revised" to "REVISED",
+            "tx-voided" to "VOIDED",
+            "tx-failed" to "FAILED",
+        ).forEach { (id, status) ->
+            dao.insertTransaction(
+                TransactionEntity(
+                    id = id,
+                    userId = userId,
+                    type = "EXPENSE",
+                    amountMinor = 5_000L,
+                    currencyCode = "PEN",
+                    sourceAccountId = ACCOUNT_ID,
+                    categoryId = CATEGORY_ID,
+                    occurredAt = 10_000L,
+                    status = status,
+                    syncStatus = "SYNCED",
+                ),
+            )
+        }
+
+        val similarIds = dao.findSimilarTransactions(
+            userId = userId,
+            sourceAccountId = ACCOUNT_ID,
+            type = "EXPENSE",
+            amountMinor = 5_000L,
+            currencyCode = "PEN",
+            occurredAt = 10_500L,
+            windowMillis = 300_000L,
+        ).map { it.id }.toSet()
+
+        assertEquals(setOf("tx-active", "tx-confirmed", "tx-revised"), similarIds)
+    }
+
     private suspend fun insertPurchaseAndRefund(purchaseAmount: Long, refundAmount: Long): String {
         val purchaseId = insertPurchase(purchaseAmount)
         insertLinkedRefund(purchaseId, refundAmount, "SYNCED")

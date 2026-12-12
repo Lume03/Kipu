@@ -523,12 +523,14 @@ class OfflineFirstCategoriesRepository @Inject constructor(
     override suspend fun getMerchantById(id: MerchantId): MerchantCatalogEntry? =
         merchantDao.getMerchantById(id.value, currentUserId())?.let(::toMerchantCatalogEntry)
 
-    override fun observeMerchantCategoryFilters(): Flow<List<MerchantCategoryFilter>> {
-        val userId = currentUserId() ?: return flowOf(emptyList())
-        return merchantDao.observeMerchantCategoryFilters(userId).map { filters ->
-            filters.map { MerchantCategoryFilter(CategoryId(it.categoryId), it.name) }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    override fun observeMerchantCategoryFilters(): Flow<List<MerchantCategoryFilter>> =
+        sessionCoordinator.localAccess.flatMapLatest { access ->
+            val userId = (access as? LocalAccess.Available)?.userId ?: return@flatMapLatest flowOf(emptyList())
+            merchantDao.observeMerchantCategoryFilters(userId).map { filters ->
+                filters.map { MerchantCategoryFilter(CategoryId(it.categoryId), it.name) }
+            }
         }
-    }
 
     private fun toMerchantCatalogEntry(entity: MerchantCatalogEntity) = MerchantCatalogEntry(
         id = MerchantId(entity.id),
@@ -550,10 +552,12 @@ class OfflineFirstCategoriesRepository @Inject constructor(
         domain = entity.domain,
     )
 
-    override fun observeMerchantAliasRules(userId: UserId): Flow<List<MerchantAliasRule>> {
-        if (currentUserId() != userId.value) return flowOf(emptyList())
-        return merchantRulesDao.observeAliasRules(userId.value).map { rows -> rows.map { it.toDomain() } }
-    }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    override fun observeMerchantAliasRules(userId: UserId): Flow<List<MerchantAliasRule>> =
+        sessionCoordinator.localAccess.flatMapLatest { access ->
+            if ((access as? LocalAccess.Available)?.userId != userId.value) flowOf(emptyList())
+            else merchantRulesDao.observeAliasRules(userId.value).map { rows -> rows.map { it.toDomain() } }
+        }
 
     override suspend fun saveMerchantAliasRule(
         rule: MerchantAliasRule,
@@ -664,10 +668,12 @@ class OfflineFirstCategoriesRepository @Inject constructor(
         if (currentUserId() == userId) syncScheduler.scheduleSync(userId)
     }
 
-    override fun observeMerchantCategoryPreferences(userId: UserId): Flow<List<MerchantCategoryPreference>> {
-        if (currentUserId() != userId.value) return flowOf(emptyList())
-        return merchantRulesDao.observePreferences(userId.value).map { rows -> rows.map { it.toDomain() } }
-    }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    override fun observeMerchantCategoryPreferences(userId: UserId): Flow<List<MerchantCategoryPreference>> =
+        sessionCoordinator.localAccess.flatMapLatest { access ->
+            if ((access as? LocalAccess.Available)?.userId != userId.value) flowOf(emptyList())
+            else merchantRulesDao.observePreferences(userId.value).map { rows -> rows.map { it.toDomain() } }
+        }
 
     override suspend fun saveMerchantCategoryPreference(
         preference: MerchantCategoryPreference,
@@ -783,20 +789,22 @@ class OfflineFirstCategoriesRepository @Inject constructor(
         if (currentUserId() == userId) syncScheduler.scheduleSync(userId)
     }
 
-    override fun observeMovementClassification(movementId: MovementId): Flow<MovementClassification?> {
-        val userId = currentUserId() ?: return kotlinx.coroutines.flow.flowOf(null)
-        return categoryDao.observeMovementClassification(movementId.value, userId).map { tuple ->
-            tuple?.let {
-                MovementClassification(
-                    movementId = MovementId(it.id),
-                    categoryId = it.category_id?.let { cid -> CategoryId(cid) },
-                    merchantId = it.merchant_id?.let { mid -> MerchantId(mid) },
-                    merchantProvisionalText = it.merchant_provisional_text,
-                    merchantRawText = it.merchant_raw_text,
-                )
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    override fun observeMovementClassification(movementId: MovementId): Flow<MovementClassification?> =
+        sessionCoordinator.localAccess.flatMapLatest { access ->
+            val userId = (access as? LocalAccess.Available)?.userId ?: return@flatMapLatest kotlinx.coroutines.flow.flowOf(null)
+            categoryDao.observeMovementClassification(movementId.value, userId).map { tuple ->
+                tuple?.let {
+                    MovementClassification(
+                        movementId = MovementId(it.id),
+                        categoryId = it.category_id?.let { cid -> CategoryId(cid) },
+                        merchantId = it.merchant_id?.let { mid -> MerchantId(mid) },
+                        merchantProvisionalText = it.merchant_provisional_text,
+                        merchantRawText = it.merchant_raw_text,
+                    )
+                }
             }
         }
-    }
 
     override suspend fun preserveMerchantSourceText(
         movementId: MovementId,

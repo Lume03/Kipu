@@ -397,7 +397,7 @@ fun MerchantCategoryPreferenceContent(
                                 message,
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (message.contains("no se pudo", ignoreCase = true) || message.contains("ya no está disponible", ignoreCase = true)) {
+                                color = if (state.isError) {
                                     colors.expenseText
                                 } else {
                                     colors.secondaryMuted

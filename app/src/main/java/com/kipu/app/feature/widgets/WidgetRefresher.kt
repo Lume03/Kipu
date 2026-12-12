@@ -7,6 +7,7 @@ import androidx.glance.appwidget.updateAll
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.kipu.app.core.logging.SecureLog
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.accounts.domain.usecase.ObserveFinancialDashboard
@@ -14,6 +15,7 @@ import com.kipu.app.feature.capture.data.local.CaptureCandidateDao
 import com.kipu.app.feature.debts.domain.usecase.ObserveUpcomingDues
 import com.kipu.app.feature.goals.domain.GoalRepository
 import com.kipu.app.feature.settings.data.local.ProfilePreferencesDao
+import com.kipu.app.feature.widgets.data.WidgetDataProvider
 import com.kipu.app.feature.widgets.data.WidgetSessionStore
 import com.kipu.app.feature.widgets.ui.BudgetsWidget
 import com.kipu.app.feature.widgets.ui.CamayocWidget
@@ -35,7 +37,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -43,6 +45,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 
 /**
@@ -55,6 +58,7 @@ class WidgetRefresher @Inject constructor(
     @ApplicationContext private val context: Context,
     private val session: SessionCoordinator,
     private val store: WidgetSessionStore,
+    private val dataProvider: WidgetDataProvider,
     private val dashboard: ObserveFinancialDashboard,
     private val dues: ObserveUpcomingDues,
     private val goals: GoalRepository,
@@ -64,15 +68,7 @@ class WidgetRefresher @Inject constructor(
     @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
     fun start(scope: CoroutineScope) {
         scope.launch { trackOwner() }
-        scope.launch {
-            session.localAccess
-                .map { (it as? LocalAccess.Available)?.userId }
-                .distinctUntilChanged()
-                .flatMapLatest { owner -> if (owner == null) flowOf(Unit) else changes(owner) }
-                .debounce(DEBOUNCE_MILLIS)
-                .catch { if (it is CancellationException) throw it }
-                .collect { updateAll() }
-        }
+        scope.launch { observeLiveUpdates() }
         // A dark/light switch changes the palette of every widget; redraw while the process is alive.
         context.registerComponentCallbacks(object : ComponentCallbacks2 {
             override fun onConfigurationChanged(newConfig: Configuration) { scope.launch { updateAll() } }
@@ -80,6 +76,34 @@ class WidgetRefresher @Inject constructor(
             override fun onTrimMemory(level: Int) = Unit
         })
         ensurePeriodic()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+    internal suspend fun observeLiveUpdates(
+        debounceMillis: Long = DEBOUNCE_MILLIS,
+        retryDelayMillis: Long = RETRY_DELAY_MILLIS,
+        onRefresh: suspend () -> Unit = { updateAll() },
+    ) {
+        session.localAccess
+            .map { (it as? LocalAccess.Available)?.userId }
+            .distinctUntilChanged()
+            .flatMapLatest { owner -> if (owner == null) flowOf(Unit) else changes(owner) }
+            .debounce(debounceMillis)
+            .retryWhen { cause, _ ->
+                if (cause is CancellationException) throw cause
+                SecureLog.w(TAG, "Widget live refresh failed: ${cause.javaClass.simpleName}")
+                delay(retryDelayMillis)
+                true
+            }
+            .collect {
+                try {
+                    onRefresh()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    SecureLog.w(TAG, "Widget redraw failed: ${error.javaClass.simpleName}")
+                }
+            }
     }
 
     /** Remember the verified owner so widgets can be redrawn when the app is closed; forget it on sign-out. */
@@ -103,7 +127,7 @@ class WidgetRefresher @Inject constructor(
         runCatching { UUID.fromString(owner) }.getOrNull()?.let { profileDao.observeProfile(it) } ?: flowOf(null),
     ) { _, _, _, _, _ -> Unit }
 
-    suspend fun updateAll() {
+    suspend fun updateAll() = dataProvider.withSharedLoad {
         CamayocWidget.refreshAll(context)
         FreeToSpendWidget().updateAll(context)
         BudgetsWidget().updateAll(context)
@@ -123,7 +147,9 @@ class WidgetRefresher @Inject constructor(
     }
 
     private companion object {
+        const val TAG = "WidgetRefresher"
         const val WORK_NAME = "kipu_widgets_refresh"
         const val DEBOUNCE_MILLIS = 1_500L
+        const val RETRY_DELAY_MILLIS = 5_000L
     }
 }

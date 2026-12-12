@@ -447,7 +447,7 @@ fun MerchantAliasRulesContent(
                             Text(
                                 message,
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                                color = if (message.contains("no pudo", ignoreCase = true) || message.contains("no se pudo", ignoreCase = true)) {
+                                color = if (state.isError) {
                                     colors.expenseText
                                 } else {
                                     colors.secondaryMuted

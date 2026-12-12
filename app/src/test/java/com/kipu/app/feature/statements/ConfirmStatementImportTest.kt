@@ -282,7 +282,7 @@ class ConfirmStatementImportTest {
             debit.copy(id = "earlier", lineFingerprint = "earlier", position = 6, occurredDate = statementDate.minusDays(1)))
         assertTrue(confirm(owner, "import").completed)
         val expected = listOf("earlier", "first", "credit", "second", "debit", "later").map { id ->
-            StatementResolutionKey.of("import", if (id in listOf("debit", "credit")) "fingerprint-$id" else id)
+            StatementResolutionKey.of(snapshot.statement.statementFingerprint, if (id in listOf("debit", "credit")) "fingerprint-$id" else id)
         }
         assertEquals(expected, accountCommands.map { it.idempotencyKey })
     }
@@ -600,5 +600,84 @@ class ConfirmStatementImportTest {
         use(line(kind = StatementLineKind.CARD_PAYMENT).copy(sourceAccountId = "61000000-0000-4000-8000-000000000020"))
         try { confirm(owner, "import"); fail("Cancellation expected") } catch (_: CancellationException) { }
         coVerify(exactly = 0) { store.markLineRegistered(any(), any(), any()) }
+    }
+
+    @Test fun `savings reimport with a new import id reuses stable registration key and avoids duplicate`() = runTest {
+        deposit()
+        val debitLine = line("debit-1", StatementLineKind.ACCOUNT_DEBIT)
+        use(debitLine)
+        val first = confirm(owner, "import")
+        assertTrue(first.completed)
+        assertEquals(1, accountCommands.size)
+        val expectedKey = StatementResolutionKey.of(snapshot.statement.statementFingerprint, debitLine.lineFingerprint)
+        assertEquals(expectedKey, accountCommands.single().idempotencyKey)
+
+        // Simulate a re-import after purge with a brand-new importId but identical statement & line fingerprints.
+        val reimportId = "import-reimport"
+        val reimportedLine = debitLine.copy(id = "debit-2", importId = reimportId, status = StatementImportLineStatus.PENDING, selected = true, registeredMovementId = null)
+        snapshot = StatementImportSnapshot(
+            statement = snapshot.statement.copy(id = reimportId, status = StatementImportStatus.PENDING),
+            lines = listOf(reimportedLine),
+        )
+        every { store.observe(owner, reimportId) } answers { flowOf(snapshot) }
+        coEvery { store.readForConfirmation(owner, reimportId, any()) } answers { snapshot }
+        coEvery { store.complete(owner, reimportId) } answers {
+            snapshot = snapshot.copy(statement = snapshot.statement.copy(status = StatementImportStatus.COMPLETED))
+            true
+        }
+
+        val second = confirm(owner, reimportId)
+        assertTrue(second.completed)
+        assertEquals(1, accountCommands.size)
+    }
+
+    @Test fun `reimporting legacy savings statement registered under purged import id recognizes existing movements without duplicates`() = runTest {
+        deposit()
+        val occurredAt = statementDate.atTime(12, 0).atZone(ZoneId.of("America/Lima")).toInstant().toEpochMilli()
+        // Simulate two identical lines already registered in an older app version under a random purged importId
+        // (no receipt exists for the new statementFingerprint key or the new importId).
+        purchases += Transaction(
+            id = "legacy-tx-1",
+            userId = owner,
+            type = MovementType.EXPENSE,
+            amountMinor = 1000L,
+            currency = "PEN",
+            sourceAccountId = "linked-account",
+            categoryId = "category",
+            merchantProvisionalText = "YAPE CAFETERIA",
+            occurredAt = occurredAt,
+            note = "YAPE CAFETERIA",
+            status = TransactionStatus.CONFIRMED,
+        )
+        purchases += Transaction(
+            id = "legacy-tx-2",
+            userId = owner,
+            type = MovementType.EXPENSE,
+            amountMinor = 1000L,
+            currency = "PEN",
+            sourceAccountId = "linked-account",
+            categoryId = "category",
+            merchantProvisionalText = "YAPE CAFETERIA",
+            occurredAt = occurredAt,
+            note = "YAPE CAFETERIA",
+            status = TransactionStatus.ACTIVE,
+        )
+
+        val line1 = line("dup-1", StatementLineKind.ACCOUNT_DEBIT).copy(position = 0, description = "YAPE CAFETERIA", originalDescription = "YAPE CAFETERIA")
+        val line2 = line("dup-2", StatementLineKind.ACCOUNT_DEBIT).copy(position = 1, description = "YAPE CAFETERIA", originalDescription = "YAPE CAFETERIA")
+        val line3 = line("new-3", StatementLineKind.ACCOUNT_DEBIT).copy(position = 2, description = "YAPE CAFETERIA", originalDescription = "YAPE CAFETERIA")
+        use(line1, line2, line3)
+
+        val result = confirm(owner, "import")
+        assertTrue(result.completed)
+        assertEquals(1, accountCommands.size)
+        assertEquals(
+            StatementResolutionKey.of(snapshot.statement.statementFingerprint, line3.lineFingerprint),
+            accountCommands.single().idempotencyKey,
+        )
+        val registeredIds = snapshot.lines.map { it.registeredMovementId }
+        assertTrue(registeredIds.contains("legacy-tx-1"))
+        assertTrue(registeredIds.contains("legacy-tx-2"))
+        assertEquals(3, registeredIds.toSet().size)
     }
 }

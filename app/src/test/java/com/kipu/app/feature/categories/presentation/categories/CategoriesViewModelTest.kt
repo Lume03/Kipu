@@ -51,6 +51,7 @@ class CategoriesViewModelTest {
         secondUser.value to MutableStateFlow(emptySet<CategoryId>()),
     )
 
+    private lateinit var setCategoryActive: SetCategoryActive
     private lateinit var viewModel: CategoriesViewModel
 
     @Before
@@ -59,6 +60,7 @@ class CategoriesViewModelTest {
         val observeCategories = mockk<ObserveCategories>()
         val observeSelectedRoots = mockk<ObserveSelectedFreeCategoryRoots>()
         val ensureInitialCatalog = mockk<EnsureInitialCategoryCatalog>()
+        setCategoryActive = mockk<SetCategoryActive>(relaxed = true)
         every { observeCategories.invoke(firstUser) } returns categoryFlows.getValue(firstUser.value)
         every { observeCategories.invoke(secondUser) } returns categoryFlows.getValue(secondUser.value)
         every { observeCategories.observePremiumVerified(firstUser) } returns MutableStateFlow(false)
@@ -71,7 +73,7 @@ class CategoriesViewModelTest {
         viewModel = CategoriesViewModel(
             observeCategories = observeCategories,
             createCategory = mockk<CreateCategory>(relaxed = true),
-            setCategoryActive = mockk<SetCategoryActive>(relaxed = true),
+            setCategoryActive = setCategoryActive,
             updateCategoryPresentation = mockk<UpdateCategoryPresentation>(relaxed = true),
             observeSelectedFreeCategoryRoots = observeSelectedRoots,
             saveSelectedFreeCategoryRoots = mockk<SaveSelectedFreeCategoryRoots>(relaxed = true),
@@ -181,6 +183,21 @@ class CategoriesViewModelTest {
         viewModel.toggleQuotaSelection(generalRoot.category.id)
         assertEquals(5, viewModel.uiState.value.quotaSelectionDraft.size)
         assertEquals("Solo puedes seleccionar hasta 5 categorías de gasto en el plan Free", viewModel.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun `repository failures map raw English errors to Spanish copy`() = runTest {
+        session.localAccess.value = LocalAccess.Available(firstUser.value, RemoteSession.Absent)
+        advanceUntilIdle()
+        val id = CategoryId.generate()
+        coEvery { setCategoryActive(id, false) } returns Result.failure(
+            IllegalStateException("Category does not belong to the active owner"),
+        )
+
+        viewModel.toggleCategoryActive(id, currentActive = true)
+        advanceUntilIdle()
+
+        assertEquals("Esta categoría no se puede modificar.", viewModel.uiState.value.errorMessage)
     }
 
     private fun categoryItem(

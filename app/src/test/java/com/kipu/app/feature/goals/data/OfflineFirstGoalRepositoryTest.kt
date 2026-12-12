@@ -2,6 +2,7 @@ package com.kipu.app.feature.goals.data
 
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
+import com.kipu.app.feature.goals.data.local.GoalBackingAccountRow
 import com.kipu.app.feature.goals.data.local.GoalEntity
 import com.kipu.app.feature.goals.data.local.GoalEventEntity
 import com.kipu.app.feature.goals.data.local.GoalEventWithTransactionStatusRow
@@ -9,6 +10,7 @@ import com.kipu.app.feature.goals.data.local.GoalLocalDataSource
 import com.kipu.app.feature.goals.data.sync.GoalsSyncScheduler
 import com.kipu.app.feature.goals.domain.model.GoalCommandEnvelope
 import com.kipu.app.feature.goals.domain.model.GoalCommandResult
+import com.kipu.app.feature.goals.domain.model.GoalCommandType
 import com.kipu.app.feature.goals.domain.model.GoalStatus
 import com.kipu.app.feature.goals.domain.usecase.UpdateGoalCommand
 import java.time.Clock
@@ -16,8 +18,10 @@ import java.time.Instant
 import java.time.ZoneOffset
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -205,6 +209,86 @@ class OfflineFirstGoalRepositoryTest {
         seedReassignmentReserve()
         coEvery { local.countOperationalGoals(USER_ID) } returns 2
         assertTrue(repository.reassignGoalReserve(USER_ID, "completed", "active-1", "backing", Money(10, Currency.PEN), true) is GoalCommandResult.Applied)
+    }
+
+    @Test fun deleteWithReservesSchedulesSyncOnlyAfterAtomicCommandCommits() = runTest {
+        var inTransaction = false
+        var scheduledInsideTransaction = false
+        coEvery { local.atomicCommand(any()) } coAnswers {
+            inTransaction = true
+            try {
+                firstArg<suspend () -> GoalCommandResult>()()
+            } finally {
+                inTransaction = false
+            }
+        }
+        every { scheduler.schedule(USER_ID) } answers {
+            if (inTransaction) scheduledInsideTransaction = true
+        }
+        coEvery { local.getBackingAccountPosition(USER_ID, "backing") } returns GoalBackingAccountRow(
+            accountId = "backing",
+            accountName = "Ahorro",
+            currencyCode = "PEN",
+            confirmedBalanceMinor = 500L,
+            reservedMinor = 100L,
+        )
+
+        var released = false
+        coEvery { local.getGoal(USER_ID, "active-1") } answers {
+            if (released) activeOne.copy(revision = 8L) else activeOne
+        }
+        coEvery { local.getEvents(USER_ID, "active-1") } answers {
+            if (released) {
+                emptyList()
+            } else {
+                listOf(
+                    GoalEventWithTransactionStatusRow(
+                        event = GoalEventEntity(
+                            id = "evt-1",
+                            userId = USER_ID,
+                            goalId = "active-1",
+                            eventType = "ALLOCATION",
+                            deltaMinor = 100L,
+                            currencyCode = "PEN",
+                            backingAccountId = "backing",
+                            operationId = "op-alloc",
+                            occurredAt = 1L,
+                            createdAt = 1L,
+                        ),
+                        linkedTransactionStatus = null,
+                    ),
+                )
+            }
+        }
+
+        // First: archive step rejects (rollback); scheduler must NOT be invoked at all.
+        coEvery { local.stageCommand(USER_ID, any(), any(), any(), any()) } coAnswers {
+            val command = secondArg<GoalCommandEnvelope>()
+            val stagedGoals = thirdArg<List<com.kipu.app.feature.goals.domain.model.Goal>>()
+            if (command.type == GoalCommandType.RELEASE_GOAL) {
+                released = true
+                GoalCommandResult.Applied(command.goalId, stagedGoals.first { it.id == command.goalId }.revision)
+            } else {
+                GoalCommandResult.Rejected("ARCHIVE_REJECTED")
+            }
+        }
+        val rejected = repository.deleteWithReserves(USER_ID, "active-1", null, hasPremiumAccess = true)
+        assertTrue(rejected is GoalCommandResult.Rejected)
+        assertFalse(scheduledInsideTransaction)
+        verify(exactly = 0) { scheduler.schedule(USER_ID) }
+
+        // Second: both release and archive apply; scheduler must run exactly once AFTER atomicCommand commits.
+        released = false
+        coEvery { local.stageCommand(USER_ID, any(), any(), any(), any()) } coAnswers {
+            val command = secondArg<GoalCommandEnvelope>()
+            val stagedGoals = thirdArg<List<com.kipu.app.feature.goals.domain.model.Goal>>()
+            if (command.type == GoalCommandType.RELEASE_GOAL) released = true
+            GoalCommandResult.Applied(command.goalId, stagedGoals.first { it.id == command.goalId }.revision)
+        }
+        val applied = repository.deleteWithReserves(USER_ID, "active-1", null, hasPremiumAccess = true)
+        assertTrue(applied is GoalCommandResult.Applied)
+        assertFalse(scheduledInsideTransaction)
+        verify(exactly = 1) { scheduler.schedule(USER_ID) }
     }
 
     private fun seedReassignmentReserve() {

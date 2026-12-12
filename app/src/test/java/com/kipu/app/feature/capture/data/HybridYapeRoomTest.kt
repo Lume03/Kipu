@@ -98,6 +98,17 @@ class HybridYapeRoomTest {
         assertTrue(receipts.import(owner, "rollback-image", fields("new-reference"), true) is ReceiptCandidateSaveResult.Saved)
     }
 
+    @Test fun referenceAttachSkipsSeparatedRoots() = runBlocking {
+        val n = notification("00999")
+        assertTrue(captures.insertIfAbsent(n))
+        val service = RoomCaptureCorrelation(db)
+        service.separate(owner, "capture:${n.id}")
+
+        val imported = receipts.import(owner, "separated-image", fields("00999"), true)
+        assertTrue("Expected separated root not to absorb a new reference match, got $imported", imported is ReceiptCandidateSaveResult.Saved)
+        assertEquals(2, db.captureEvidenceDao().all(owner).map { it.root }.distinct().size)
+    }
+
     @Test fun migrationAddsOnlyEvidenceAndUniqueReferenceIsPerOwnerAndSource() {
         val sql = db.openHelper.writableDatabase
         sql.execSQL("DROP TABLE capture_evidence")

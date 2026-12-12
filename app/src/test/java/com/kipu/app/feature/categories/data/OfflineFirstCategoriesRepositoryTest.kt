@@ -178,6 +178,7 @@ class FakeCategoryDao : CategoryDao {
 
 class FakeMerchantCatalogDao : MerchantCatalogDao {
     val merchants = mutableMapOf<String, MerchantCatalogEntity>()
+    val categoryFilters = mutableMapOf<String, List<MerchantCategoryFilterRow>>()
 
     override suspend fun insertMerchants(merchants: List<MerchantCatalogEntity>) {
         merchants.forEach { this.merchants[it.id] = it }
@@ -198,7 +199,7 @@ class FakeMerchantCatalogDao : MerchantCatalogDao {
         })
 
     override fun observeMerchantCategoryFilters(userId: String): Flow<List<MerchantCategoryFilterRow>> =
-        flowOf(emptyList())
+        flowOf(categoryFilters[userId].orEmpty())
 
     override fun observeMerchants(userId: String?): Flow<List<MerchantCatalogEntity>> = flowOf(merchants.values.filter { it.userId == null || it.userId == userId })
 
@@ -660,5 +661,50 @@ class OfflineFirstCategoriesRepositoryTest {
         // Attempting 6 expense roots fails
         val overLimit = repository.saveSelectedFreeCategoryRoots(testUserId, expenseIds.toSet() + incomeIds.take(2).toSet())
         assertTrue(overLimit.isFailure)
+    }
+
+    @Test
+    fun `four reactive flows follow sessionCoordinator localAccess changes`() = runTest {
+        sessionCoordinator.localAccess.value = LocalAccess.NoOwner
+        val movementId = MovementId.generate()
+        val catId = CategoryId.generate()
+        val merchantId = MerchantId.generate()
+        merchantDao.categoryFilters[testUserId.value] = listOf(MerchantCategoryFilterRow(catId.value, "Comida"))
+        merchantRulesDao.aliases[testUserId.value to "alias-1"] = MerchantAliasRuleEntity(
+            id = "alias-1", userId = testUserId.value, normalizedPattern = "tambo",
+            merchantId = merchantId.value, remoteRevision = 1L, deletedAt = null,
+            updatedAt = 1L, syncState = "SYNCED",
+        )
+        merchantRulesDao.preferences[testUserId.value to merchantId.value] = MerchantCategoryPreferenceEntity(
+            userId = testUserId.value, merchantId = merchantId.value, id = "pref-1",
+            categoryId = catId.value, remoteRevision = 1L, deletedAt = null,
+            updatedAt = 1L, syncState = "SYNCED",
+        )
+        categoryDao.movements[movementId.value] = MovementClassificationTuple(
+            id = movementId.value, category_id = catId.value, merchant_id = merchantId.value,
+            merchant_provisional_text = null, merchant_raw_text = null,
+        )
+
+        val filtersFlow = repository.observeMerchantCategoryFilters()
+        val aliasesFlow = repository.observeMerchantAliasRules(testUserId)
+        val prefsFlow = repository.observeMerchantCategoryPreferences(testUserId)
+        val classFlow = repository.observeMovementClassification(movementId)
+
+        assertTrue(filtersFlow.first().isEmpty())
+        assertTrue(aliasesFlow.first().isEmpty())
+        assertTrue(prefsFlow.first().isEmpty())
+        assertEquals(null, classFlow.first())
+
+        sessionCoordinator.localAccess.value = LocalAccess.Available(testUserId.value, RemoteSession.Absent)
+        assertEquals(1, filtersFlow.first().size)
+        assertEquals(1, aliasesFlow.first().size)
+        assertEquals(1, prefsFlow.first().size)
+        assertEquals(catId, classFlow.first()?.categoryId)
+
+        sessionCoordinator.localAccess.value = LocalAccess.NoOwner
+        assertTrue(filtersFlow.first().isEmpty())
+        assertTrue(aliasesFlow.first().isEmpty())
+        assertTrue(prefsFlow.first().isEmpty())
+        assertEquals(null, classFlow.first())
     }
 }

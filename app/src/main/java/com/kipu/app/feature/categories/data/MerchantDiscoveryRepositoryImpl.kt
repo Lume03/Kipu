@@ -88,7 +88,13 @@ class MerchantDiscoveryRepositoryImpl @Inject constructor(
             }
             check(sessions.currentSession()?.userId == session.userId) { "La sesi\u00f3n cambi\u00f3" }
             if (response.status.value !in 200..299) {
-                val code = response.body<DiscoveryError>().code
+                val code = try {
+                    response.body<DiscoveryError>().code
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    "SERVICE_UNAVAILABLE"
+                }
                 error(when (code) {
                     "SHARED_MERCHANT_ADDS_DISABLED" -> "Las altas compartidas est\u00e1n desactivadas. Puedes crear un comercio privado"
                     "MERCHANT_RATE_LIMITED" -> "Alcanzaste el l\u00edmite de b\u00fasquedas o altas. Int\u00e9ntalo m\u00e1s tarde"

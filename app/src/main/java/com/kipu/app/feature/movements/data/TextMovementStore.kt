@@ -166,8 +166,8 @@ class TextMovementStore @Inject constructor(
                 draft.merchantDiscovery !is DraftMerchantDiscovery.Choices
         })
         val context = loadContext(owner)
-        val now = ZonedDateTime.now()
-        val zone = now.zone
+        val zone = com.kipu.app.core.di.LIMA_BUSINESS_ZONE
+        val now = ZonedDateTime.now(zone)
         val dao = database.movementDao()
         val register: suspend () -> List<String> = {
             drafts.map { draft ->

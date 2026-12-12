@@ -54,4 +54,19 @@ class BcpSavingsStatementParserTest {
         val s = (BcpSavingsStatementParser().parse(pages("106.00")) as StatementParseResult.Parsed).statement
         assertFalse(s.reconciliation.getValue(Currency.PEN).matches)
     }
+
+    @Test fun `distinct accounts sharing last four digits produce distinct statement and line fingerprints`() {
+        val first = (BcpSavingsStatementParser().parse(pages()) as StatementParseResult.Parsed).statement
+        val secondInput = pages().map { page ->
+            page.copy(words = page.words.map { word ->
+                if (word.text == "123-45678900-0-11") word.copy(text = "191-98765400-0-11") else word
+            })
+        }
+        val second = (BcpSavingsStatementParser().parse(secondInput) as StatementParseResult.Parsed).statement
+
+        assertEquals("0011", first.accountReference)
+        assertEquals("0011", second.accountReference)
+        assertNotEquals(first.fingerprint, second.fingerprint)
+        assertNotEquals(first.lines.first().fingerprint, second.lines.first().fingerprint)
+    }
 }

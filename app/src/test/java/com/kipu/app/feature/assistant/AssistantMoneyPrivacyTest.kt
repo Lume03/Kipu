@@ -1,5 +1,6 @@
 package com.kipu.app.feature.assistant
 
+import com.kipu.app.feature.assistant.presentation.currencySymbolOf
 import com.kipu.app.feature.assistant.presentation.maskAssistantAmounts
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -20,5 +21,14 @@ class AssistantMoneyPrivacyTest {
     @Test fun masksDictationTyposAndAmountsWithoutAUnit() {
         assertEquals("eh gaste S/ •••••• en alimetacion", maskAssistantAmounts("eh gaste 7.65 soless en alimetacion", true))
         assertEquals("Gasté S/ •••••• en Metro. Pagué 6 cuotas.", maskAssistantAmounts("Gasté 7.65 en Metro. Pagué 6 cuotas.", true))
+    }
+
+    @Test fun currencySymbolOfFormatsKnownCurrenciesAndKeepsUnknownCode() {
+        assertEquals("S/", currencySymbolOf("PEN"))
+        assertEquals("$", currencySymbolOf("USD"))
+        assertEquals("EUR", currencySymbolOf("EUR"))
+        assertEquals("CLP", currencySymbolOf("CLP"))
+        assertEquals("S/", currencySymbolOf(null))
+        assertEquals("S/", currencySymbolOf("  "))
     }
 }

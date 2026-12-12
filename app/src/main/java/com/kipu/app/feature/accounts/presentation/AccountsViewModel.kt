@@ -429,6 +429,7 @@ class AccountsViewModel @Inject constructor(
         network: com.kipu.app.feature.accounts.domain.model.CardNetwork? = null,
     ) {
         viewModelScope.launch {
+            val debitChanged = (card != null && digits != card.lastFourDigits) || (card == null && digits.isNotEmpty())
             val cardResult = when {
                 card != null && digits != card.lastFourDigits -> financialInstrumentsRepository.updateDebitCardIdentity(card.id, digits, OperationId.generate())
                 card == null -> registerDebitForEditedAccount(account, alias, preset, colorToken, iconToken, digits, bankCode, network) { registerDebitCardUseCase(it).map { } }
@@ -440,7 +441,15 @@ class AccountsViewModel @Inject constructor(
             }
             updateInstrumentAppearanceUseCase(account.id, alias, preset, colorToken, iconToken).fold(
                 onSuccess = { _eventChannel.send(AccountUiEvent.ShowMessage("Cambios guardados · Pendientes de sincronización")) },
-                onFailure = { _eventChannel.send(AccountUiEvent.Error(it.message ?: "Error al actualizar la cuenta")) },
+                onFailure = { error ->
+                    val detail = error.message ?: "Error al actualizar la cuenta"
+                    val message = if (debitChanged) {
+                        "La tarjeta de débito se guardó, pero no se pudo actualizar la cuenta: $detail"
+                    } else {
+                        detail
+                    }
+                    _eventChannel.send(AccountUiEvent.Error(message))
+                },
             )
         }
     }

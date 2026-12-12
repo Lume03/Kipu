@@ -153,7 +153,10 @@ import kotlin.math.abs
 
 // ---------------------------------------------------------------- shared helpers
 
-internal fun currencyOf(code: String?): Currency = Currency.entries.firstOrNull { it.name == code } ?: Currency.PEN
+internal fun currencySymbolOf(code: String?): String {
+    val trimmed = code?.trim()?.takeIf(String::isNotBlank) ?: return Currency.PEN.symbol()
+    return Currency.entries.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }?.symbol() ?: trimmed
+}
 
 private fun Double.toMinor(): Long = BigDecimal.valueOf(this).movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()
 
@@ -187,7 +190,7 @@ internal fun Amount(
 ) {
     MoneyText(
         amount = prefix + formatMinorUnits(abs(minor)),
-        currencySymbol = currencyOf(currency).symbol(),
+        currencySymbol = currencySymbolOf(currency),
         color = color,
         style = style,
         fontWeight = fontWeight,
@@ -197,7 +200,7 @@ internal fun Amount(
 
 @Composable
 internal fun plainAmount(minor: Long, currency: String?): String =
-    formatMoneyTextDisplay(formatMinorUnits(minor), currencyOf(currency).symbol(), LocalBalanceMasked.current)
+    formatMoneyTextDisplay(formatMinorUnits(minor), currencySymbolOf(currency), LocalBalanceMasked.current)
         .replace(' ', '\u00A0')
 
 @Composable
@@ -1164,7 +1167,7 @@ private fun proposalView(proposal: AssistantBlock.Proposal, phrase: String): Pro
                                 val sign = if (movement.tipo == "ingreso") "+" else "−"
                                 val amount = movement.monto?.let {
                                     formatMoneyTextDisplay(sign + formatMinorUnits(it.toMinor()),
-                                        currencyOf(phraseCurrency).symbol(), LocalBalanceMasked.current)
+                                        currencySymbolOf(phraseCurrency), LocalBalanceMasked.current)
                                 }
                                 name to (amount ?: "—")
                             },
