@@ -86,7 +86,7 @@ class AnalyticsPresentationTest {
         assertEquals(listOf("food", "home", null), shares.map { it.categoryId })
         assertEquals("Comida", shares.first().name)
         assertEquals(Money(4_000, Currency.PEN), shares[1].amount)
-        assertEquals(listOf("50", "33.3", "16.7"), shares.map { it.percentText })
+        assertEquals(listOf("50.00", "33.33", "16.67"), shares.map { it.percentText })
         assertEquals(Money(12_000, Currency.PEN), result.totals[Currency.PEN])
         assertEquals(1, result.categoryShares(Currency.USD, emptyMap()).size)
     }

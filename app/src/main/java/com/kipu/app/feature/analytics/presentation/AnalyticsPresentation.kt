@@ -53,7 +53,7 @@ sealed interface PercentLabel {
     data class Text(val value: String) : PercentLabel
 }
 
-private val percentFormat get() = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
+private val percentFormat = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
 
 fun PercentageChange.toLabel(): PercentLabel = when (this) {
     PercentageChange.SinBaseDeComparacion -> PercentLabel.NoBase
@@ -99,13 +99,13 @@ fun PeriodResult.categoryShares(currency: Currency, names: Map<String, String>):
     if (total <= 0L) return emptyList()
     return entries.entries.sortedByDescending { it.value.minorUnits }.map { (id, money) ->
         val percent = BigDecimal.valueOf(money.minorUnits).multiply(BigDecimal.valueOf(100))
-            .divide(BigDecimal.valueOf(total), 1, RoundingMode.HALF_UP)
+            .divide(BigDecimal.valueOf(total), 2, RoundingMode.HALF_UP)
         CategoryShareUi(
             categoryId = id,
             name = id?.let(names::get),
             amount = money,
             share = (money.minorUnits.toDouble() / total).toFloat().coerceIn(0f, 1f),
-            percentText = DecimalFormat("0.#", DecimalFormatSymbols(Locale.US)).format(percent),
+            percentText = percentFormat.format(percent),
         )
     }
 }

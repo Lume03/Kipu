@@ -74,7 +74,10 @@ internal fun BudgetConsumption.needsAttention(thresholdsBps: List<Int>): Boolean
     !isExceeded && thresholdsBps.any { percentBps >= it }
 
 internal fun BudgetConsumption.nearLimit(thresholdsBps: List<Int>): Boolean =
-    thresholdsBps.filter { it < 10000 }.sorted().getOrNull(1)?.let { percentBps >= it } == true
+    thresholdsBps.filter { it < 10000 }.let { warnings ->
+        if (warnings.size == 1) percentBps >= warnings.single()
+        else warnings.sorted().getOrNull(1)?.let { percentBps >= it } == true
+    }
 
 internal fun BudgetConsumption.statusLabel(thresholdsBps: List<Int> = emptyList()): String = when {
     isExceeded -> "Excedido"

@@ -176,9 +176,9 @@ fun BudgetListScreen(
                 // Premium has no quota to show; an empty item would still add a gap above the list.
                 if (!state.quota.isPremium) item { QuotaCard(state.quota) }
                 if (visible.isEmpty()) {
-                    if (state.items.isEmpty() && !embedded) item { CreateButton(state.quota.isAtLimit, requestCreate) }
+                    if (!embedded) item { CreateButton(state.quota.isAtLimit, requestCreate) }
                     item { EmptyBudgets() }
-                    if (state.items.isEmpty()) item { BudgetIdeasSection(onPick = requestIdea, onOther = requestCreate) }
+                    if (finished.isEmpty()) item { BudgetIdeasSection(onPick = requestIdea, onOther = requestCreate) }
                 }
                 items(visible, key = { it.id }) { item ->
                     BudgetSummaryCard(item, onOpen = { onOpenBudget(item.id) }, onOptions = { optionsId = item.id })

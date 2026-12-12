@@ -45,7 +45,7 @@ class ObserveCalendarMonth @Inject constructor(
         movements(userId, month, zone),
         instruments.observeCards(activeOnly = false),
         debtsWithInstallments(userId),
-        recurrenceEvents(userId, month),
+        recurrenceEvents(userId, month, zone),
         instruments.observeUpcomingCardInstallments(userId),
     ) { movements, cards, (debts, installments), recurrences, cardInstallments ->
         CalendarEventProjector.buildMonth(
@@ -58,7 +58,7 @@ class ObserveCalendarMonth @Inject constructor(
         ).copy(movementsTruncated = movements.second)
     }
 
-    private fun recurrenceEvents(userId: String, month: YearMonth): Flow<List<CalendarEvent>> = combine(
+    private fun recurrenceEvents(userId: String, month: YearMonth, zone: ZoneId): Flow<List<CalendarEvent>> = combine(
         recurrenceRepository.observeAll(userId),
         expectedPayments?.observeByOwner(userId) ?: flowOf(emptyList()),
         categories.observeMerchantCatalog()
@@ -66,7 +66,7 @@ class ObserveCalendarMonth @Inject constructor(
             .onStart { emit(emptyMap()) }
             .catch { emit(emptyMap()) },
     ) { rules, payments, merchants ->
-        CalendarEventProjector.fromRecurrences(rules, month, payments, merchants)
+        CalendarEventProjector.fromRecurrences(rules, month, payments, merchants, zone)
     }
 
     private fun movements(userId: String, month: YearMonth, zone: ZoneId): Flow<Pair<List<TransactionItem>, Boolean>> =

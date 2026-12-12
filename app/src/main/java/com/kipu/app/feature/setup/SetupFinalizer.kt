@@ -83,7 +83,7 @@ class SetupFinalizer @Inject constructor(
     }
 
     private suspend fun applyPlan(draft: SetupDraft) {
-        val eligibility = runCatching { planPreferences.getTrialEligibility() }.getOrDefault(TrialEligibilitySnapshot.UNKNOWN)
+        val eligibility = try { planPreferences.getTrialEligibility() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { TrialEligibilitySnapshot.UNKNOWN }
         confirmPlan(draft.plan, eligibility)
     }
 

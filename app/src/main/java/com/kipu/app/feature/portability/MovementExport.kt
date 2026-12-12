@@ -16,7 +16,7 @@ object MovementExport {
         }
     }
 
-    private fun escape(value: String): String = if (value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
+    private fun escape(value: String): String = (if (value.firstOrNull() in listOf('=', '+', '-', '@')) "'" else "") + if (value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
         "\"" + value.replace("\"", "\"\"") + "\""
     } else value
 }

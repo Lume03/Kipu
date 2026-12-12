@@ -16,6 +16,13 @@ class MovementExportTest {
         assertFalse(csv.contains("other-id"))
     }
 
+    @Test fun csvNeutralizesSpreadsheetFormulaPrefixes() {
+        listOf("=1+1", "+cmd", "-2", "@SUM(A1)").forEach { value ->
+            val csv = MovementExport.csv("owner", listOf(movement.copy(note = value)))
+            assertTrue(csv.contains("'" + value))
+        }
+    }
+
     @Test fun emptyCsvContainsStableHeader() {
         assertEquals("id,type,amount_minor,currency_code,occurred_at,note,source_account_id,destination_account_id,card_id,category_id,merchant_id\r\n", MovementExport.csv("owner", emptyList()))
     }

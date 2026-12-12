@@ -256,6 +256,7 @@
     <string name="purchase_unavailable_title">Ofertas no disponibles</string>
     <string name="purchase_unavailable_body">No pudimos cargar las ofertas de Google Play. Inténtalo de nuevo cuando tengas conexión.</string>
     <string name="purchase_retry_catalog">Volver a cargar ofertas</string>
+    <string name="plan_retry_mode">Reintentar</string>
     <string name="purchase_verifying">Verificando tu compra&#8230;</string>
     <string name="purchase_success_title">Compra verificada</string>
     <string name="purchase_success_body">Premium está activo en tu cuenta.</string>

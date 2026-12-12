@@ -37,6 +37,7 @@ class PortabilityViewModel @Inject constructor(
     private val movementAiConsent: MovementAiConsent,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(PortabilityState())
+    private var operationRunning = false
     val state = mutableState.asStateFlow()
     private val owner = session.currentOwner?.verifiedUserId
     val movementAiEnabled by lazy { owner?.let(movementAiConsent::observe) ?: flowOf(false) }
@@ -91,12 +92,16 @@ class PortabilityViewModel @Inject constructor(
     }
 
     private fun runOperation(block: suspend () -> Unit) {
-        if (mutableState.value.busy && mutableState.value.pending != null) return
+        if (operationRunning) return
+        operationRunning = true
         mutableState.value = mutableState.value.copy(busy = true, message = null, messageKind = null)
         viewModelScope.launch {
             try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) {
-                mutableState.value = mutableState.value.copy(restore = null, message = "No se pudo completar. Comprueba tu conexión y vuelve a intentarlo.", messageKind = PortabilityMessageKind.ERROR)
-            } finally { mutableState.value = mutableState.value.copy(busy = false) }
+                mutableState.value = mutableState.value.copy(message = "No se pudo completar. Comprueba tu conexión y vuelve a intentarlo.", messageKind = PortabilityMessageKind.ERROR)
+            } finally {
+                operationRunning = false
+                mutableState.value = mutableState.value.copy(busy = false)
+            }
         }
     }
 }

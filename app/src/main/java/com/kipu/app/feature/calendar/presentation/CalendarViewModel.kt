@@ -50,8 +50,9 @@ class CalendarViewModel @Inject constructor(
     clock: Clock,
 ) : ViewModel() {
     private val zone: ZoneId = ZoneId.systemDefault()
-    private val today: LocalDate = LocalDate.now(clock.withZone(zone))
-    private val selectedMonth = MutableStateFlow(YearMonth.from(today))
+    private val clock: Clock = clock.withZone(zone)
+    private fun today(): LocalDate = LocalDate.now(clock)
+    private val selectedMonth = MutableStateFlow(YearMonth.from(today()))
     private val retryTick = MutableStateFlow(0)
 
     val state: StateFlow<CalendarUiState> = combine(
@@ -60,12 +61,12 @@ class CalendarViewModel @Inject constructor(
         retryTick,
     ) { access, month, _ -> access to month }
         .flatMapLatest { (access, month) ->
-            contentFor(access, month).map { CalendarUiState(month, today, it) }
+            contentFor(access, month).map { CalendarUiState(month, today(), it) }
         }
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5_000),
-            CalendarUiState(selectedMonth.value, today),
+            CalendarUiState(selectedMonth.value, today()),
         )
 
     fun previousMonth() {
@@ -77,7 +78,7 @@ class CalendarViewModel @Inject constructor(
     }
 
     fun goToToday() {
-        selectedMonth.value = YearMonth.from(today)
+        selectedMonth.value = YearMonth.from(today())
     }
 
     fun retry() {

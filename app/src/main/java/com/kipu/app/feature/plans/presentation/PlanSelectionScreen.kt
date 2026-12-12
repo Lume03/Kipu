@@ -48,7 +48,7 @@ fun PlanSelectionScreen(
         bottomBar = {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(if (state.developmentMode) R.string.plan_dev_mode_notice else R.string.plan_preference_notice), Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (state.modeError) TextButton(onClick = onRetryMode) { Text(stringResource(R.string.purchase_retry_catalog)) }
+                if (state.modeError) TextButton(onClick = onRetryMode) { Text(stringResource(R.string.plan_retry_mode)) }
                 if (state.error != null) Text(stringResource(R.string.plan_confirmation_failed), color = MaterialTheme.colorScheme.error)
                 KipuPrimaryButton(
                     text = stringResource(if (state.isConfirming) R.string.plan_confirming else if (state.developmentMode) R.string.plan_dev_activate else if (isFree) R.string.plan_continue_free else R.string.plan_confirm),

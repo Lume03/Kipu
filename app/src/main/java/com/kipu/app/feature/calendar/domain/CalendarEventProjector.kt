@@ -158,6 +158,7 @@ object CalendarEventProjector {
         month: YearMonth,
         payments: List<com.kipu.app.feature.capture.domain.ExpectedPayment> = emptyList(),
         merchants: Map<String, MerchantCatalogEntry> = emptyMap(),
+        zone: ZoneId = ZoneId.systemDefault(),
     ): List<CalendarEvent> =
         rules.filter { it.status == RecurrenceStatus.ACTIVE }.flatMap { rule ->
             val merchantLogo = rule.templateTransaction.paymentTemplateValue("merchant_id")
@@ -169,7 +170,7 @@ object CalendarEventProjector {
             val currency = (rule.templateTransaction["currency_code"] as? JsonPrimitive)?.content?.let(::currencyOrNull)
             val amount = if (amountMinor != null && currency != null) Money(amountMinor, currency) else null
             val byDate = payments.filter { it.recurrenceId == rule.id }.associateBy { it.dueDate }
-            val today = LocalDate.now(com.kipu.app.core.di.LIMA_BUSINESS_ZONE)
+            val today = LocalDate.now(zone)
             (1..month.lengthOfMonth()).map { month.atDay(it) }
                 .filter { day -> byDate[day]?.status.let { it == null || it == com.kipu.app.feature.capture.domain.ExpectedPaymentStatus.EXPECTED } }
                 .filter { day -> day >= rule.nextDueDate && RecurrenceScheduleCalculator.nextOccurrence(rule.startDate, rule.frequency, rule.intervalCount,
@@ -206,13 +207,6 @@ object CalendarEventProjector {
         return CalendarMonth(month, days)
     }
 
-    private fun isOccurrence(rule: RecurrenceRule, day: LocalDate): Boolean = try {
-        RecurrenceScheduleCalculator.isOccurrence(
-            rule.startDate, rule.frequency, rule.intervalCount, rule.customIntervalUnit, day,
-        )
-    } catch (_: IllegalArgumentException) {
-        false
-    }
 
     private fun debtVerb(debt: DebtSummary) =
         if (debt.obligationType == DebtObligationType.RECEIVABLE) "Cobrar" else "Pagar"

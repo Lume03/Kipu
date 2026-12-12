@@ -15,6 +15,12 @@ class BudgetVisualStateTest {
         assertEquals("music_note", budgetIconId(null, "music_note", categories))
         assertEquals(null, budgetIconId("unavailable", "music_note", categories))
     }
+    @Test fun oneWarningThresholdStillMarksNearLimit() {
+        val consumption = BudgetConsumption(10000, 8500)
+        assertEquals(true, consumption.nearLimit(listOf(8000)))
+        assertEquals("Casi al límite", consumption.statusLabel(listOf(8000)))
+    }
+
     @Test fun warningLabelsFollowTheConfiguredThresholds() {
         val thresholds = listOf(7000, 9000, 10000)
         assertEquals("Dentro del límite", BudgetConsumption(10000, 6900).statusLabel(thresholds))
