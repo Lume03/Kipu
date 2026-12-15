@@ -21,9 +21,6 @@ import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.core.sync.OutboxPolicy
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import com.kipu.app.feature.accounts.data.remote.FinancialApiResponse
-import com.kipu.app.feature.accounts.data.remote.FinancialInstrumentsApi
-import com.kipu.app.feature.accounts.data.remote.PullChangesRequestDto
 import com.kipu.app.feature.debts.data.local.DebtDao
 import com.kipu.app.feature.debts.data.local.DebtOutboxDao
 import com.kipu.app.feature.debts.data.local.DebtOutboxEntity
@@ -81,7 +78,6 @@ class SyncDebtChangesWorker @AssistedInject constructor(
     private val outboxDao: DebtOutboxDao,
     private val movementDao: MovementDao,
     private val debtApi: DebtApi,
-    private val financialApi: FinancialInstrumentsApi,
     private val changeFeedApplier: DebtChangeFeedApplier,
     private val sessionCoordinator: SessionCoordinator,
     private val sessionProvider: AuthenticatedSessionProvider,
@@ -270,7 +266,6 @@ class SyncDebtChangesWorker @AssistedInject constructor(
         const val KEY_USER_ID = "debt_sync_user_id"
         const val WORK_PREFIX = "debt-sync"
         private const val TAG = "SyncDebtChangesWorker"
-        private const val MAX_PAGES_PER_RUN = 10
         private const val BASE_RETRY_DELAY_MS = 30_000L
         private const val MAX_RETRY_DELAY_MS = 3_600_000L
     }

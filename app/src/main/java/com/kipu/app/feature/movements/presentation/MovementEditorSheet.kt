@@ -895,7 +895,7 @@ fun MovementEditorContent(
     if (showDatePicker) {
         val initialMillis = uiState.occurredAt.takeIf { it > 0 } ?: System.currentTimeMillis()
         KipuDatePickerDialog(
-            initialDate = Instant.ofEpochMilli(initialMillis).atZone(ZoneId.of("America/Lima")).toLocalDate(),
+            initialDate = Instant.ofEpochMilli(initialMillis).atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).toLocalDate(),
             onConfirm = { selected ->
                 onDateChanged(editorPickerDateToInstant(localDateToUtcMidnightMillis(selected), uiState.occurredAt))
                 showDatePicker = false
@@ -1156,7 +1156,7 @@ private fun editorChangeCount(s: MovementEditorUiState): Int {
 
 private fun editorDateLabel(epochMilli: Long): String {
     if (epochMilli <= 0L) return "Seleccionar fecha"
-    val zone = ZoneId.of("America/Lima")
+    val zone = com.kipu.app.core.di.LIMA_BUSINESS_ZONE
     val date = Instant.ofEpochMilli(epochMilli).atZone(zone).toLocalDate()
     val today = LocalDate.now(zone)
     val text = formatShortSpanishDate(date, includeYear = true)
@@ -1183,10 +1183,10 @@ private fun editorSubtitle(s: MovementEditorUiState): String {
 }
 
 internal fun editorPickerInitialMillis(occurredAt: Long): Long =
-    localDateToUtcMidnightMillis(Instant.ofEpochMilli(occurredAt).atZone(ZoneId.of("America/Lima")).toLocalDate())
+    localDateToUtcMidnightMillis(Instant.ofEpochMilli(occurredAt).atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).toLocalDate())
 
 internal fun editorPickerDateToInstant(selected: Long, occurredAt: Long): Long {
-    val zone = ZoneId.of("America/Lima")
+    val zone = com.kipu.app.core.di.LIMA_BUSINESS_ZONE
     val date = utcMidnightMillisToLocalDate(selected)
     val time = Instant.ofEpochMilli(occurredAt).atZone(zone).toLocalTime()
     return date.atTime(time).atZone(zone).toInstant().toEpochMilli()

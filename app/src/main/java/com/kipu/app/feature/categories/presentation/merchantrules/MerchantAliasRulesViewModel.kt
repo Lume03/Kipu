@@ -12,9 +12,11 @@ import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
 import com.kipu.app.feature.categories.domain.model.SourceMerchantText
 import com.kipu.app.feature.categories.domain.usecase.DeleteMerchantAliasRule
 import com.kipu.app.feature.categories.domain.usecase.SaveMerchantAliasRule
+import com.kipu.app.feature.categories.presentation.components.MERCHANT_SEARCH_DEBOUNCE_MS
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -95,6 +97,7 @@ class MerchantAliasRulesViewModel @Inject constructor(
         }
         if (value.isBlank()) return
         merchantSearchJob = viewModelScope.launch {
+            delay(MERCHANT_SEARCH_DEBOUNCE_MS)
             repository.searchMerchants(value).collectLatest { matches ->
                 _uiState.update { it.copy(merchants = matches.filter(MerchantCatalogEntry::isActive) ) }
             }

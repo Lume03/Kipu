@@ -37,11 +37,4 @@ class UpdateMovementClassification @Inject constructor(
         return repository.updateMovementClassification(classification)
     }
 
-    suspend fun clearCategory(movementId: MovementId): Result<Unit> {
-        return repository.clearCategoryClassification(movementId)
-    }
-
-    suspend fun clearMerchant(movementId: MovementId): Result<Unit> {
-        return repository.clearMerchantClassification(movementId)
-    }
 }

@@ -45,7 +45,7 @@ class DebtSyncWorkerAuthTest {
             every { inputData } returns workDataOf(SyncDebtChangesWorker.KEY_USER_ID to owner)
         }
         val worker = SyncDebtChangesWorker(ApplicationProvider.getApplicationContext<Application>(), params,
-            mockk(), mockk(), outbox, mockk(), mockk(), mockk(), mockk(), coordinator, provider, mockk())
+            mockk(), mockk(), outbox, mockk(), mockk(), mockk(), coordinator, provider, mockk())
         assertEquals(ListenableWorker.Result.retry(), worker.doWork())
         coVerify(exactly = 0) { outbox.waitForAuth(owner) }
         revoked = true

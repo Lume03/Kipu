@@ -202,7 +202,7 @@ private class PeruNotificationParser : NotificationCaptureParser {
                 rawHour % 12 + if (suffix == "pm") 12 else 0
             }
             localDate.atTime(LocalTime.of(hour, time.groupValues[2].toInt()))
-                .atZone(ZoneId.of("America/Lima")).toInstant().toEpochMilli()
+                .atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).toInstant().toEpochMilli()
         }.getOrNull()
     }
 

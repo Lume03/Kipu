@@ -1639,7 +1639,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                     "Credit card limit cannot be negative"
                 }
 
-                val peruDate = effectiveAt.atZone(ZoneId.of("America/Lima")).toLocalDate()
+                val peruDate = effectiveAt.atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).toLocalDate()
                 require(!historical || card.openingDateInLima()?.let { peruDate < it } == true) {
                     "Historical purchase must precede the card opening date"
                 }
@@ -1654,7 +1654,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                         cycleDateBasis = CycleDateBasis.fromValue(card.cycleDateBasis),
                     ),
                     operationDate = peruDate,
-                    processingDate = processedAt?.atZone(ZoneId.of("America/Lima"))?.toLocalDate(),
+                    processingDate = processedAt?.atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE)?.toLocalDate(),
                     terms = terms,
                 )
                 // Validate the aggregate obligation before any financial write, including interest.
@@ -1849,7 +1849,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 }
                 requireCardRegistrationWritable(owner, cardId.value)
                 val card = requireNotNull(cardDao.getById(owner, cardId.value))
-                val date = effectiveAt.atZone(ZoneId.of("America/Lima")).toLocalDate()
+                val date = effectiveAt.atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).toLocalDate()
                 require(card.deletedAt == null && !card.isArchived && card.openingDateInLima()?.let { date < it } == true)
                 val links = database.transactionLinkDao()
                 val purchase = purchaseId?.let { requireNotNull(movements.getTransactionById(owner, it)) }
@@ -2298,7 +2298,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
             historical = statementHistorical,
             statementBilledAt = installment.statementBilledAt?.let(java.time.LocalDate::ofEpochDay),
             statementAmountVerified = installment.statementAmountVerified,
-        ).atDate(java.time.LocalDate.now(ZoneId.of("America/Lima")))
+        ).atDate(java.time.LocalDate.now(com.kipu.app.core.di.LIMA_BUSINESS_ZONE))
     }
 
     override fun observeCardDebt(cardId: CardId): Flow<Money> {
@@ -2365,7 +2365,8 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                             ) { list, presentations, merchants ->
                                 val presentationsById = presentations.associateBy { it.categoryId }
                                 val merchantsById = merchants.associateBy { it.id }
-                                list.map { entity ->
+                                list.map { row ->
+                                    val entity = row.movement
                                     val merchant = entity.merchantId?.let(merchantsById::get)
                                     val category = entity.categoryId?.let(presentationsById::get)
                                     val merchantName =
@@ -2405,6 +2406,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                                         },
                                         merchantBrandColor = merchant?.brandColor,
                                         categoryIcon = category?.icon,
+                                        statementHistorical = row.statementHistorical,
                                     )
                                 }
                             }

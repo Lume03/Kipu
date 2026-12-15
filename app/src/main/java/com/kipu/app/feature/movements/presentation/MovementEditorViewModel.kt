@@ -196,18 +196,8 @@ class MovementEditorViewModel @Inject constructor(
                 observeCategories(UserId(ownerId)).collect { items ->
                     val options = items.filter { it.category.isActive }
                         .flatMap { root -> listOf(root to null) + root.subcategories.map { it to root } }
-                        .filter { (item, _) -> item.category.isActive }
-                        .map { (item, parent) ->
-                            CategoryOption(
-                                id = item.category.id.value,
-                                name = item.displayName,
-                                icon = item.icon,
-                                categoryType = item.category.categoryType,
-                                parentCategoryId = parent?.category?.id?.value,
-                                parentName = parent?.displayName,
-                                color = item.color,
-                            )
-                        }
+                        .filter { (item, _) -> item.category.isActive && !item.category.isPlanLocked }
+                        .map { (item, parent) -> item.toCategoryOption(parent) }
                     _uiState.update { current ->
                         val matchingCat = options.firstOrNull { it.id == current.selectedCategoryId }
                         current.copy(

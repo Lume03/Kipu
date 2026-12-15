@@ -6,6 +6,7 @@ import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.categories.domain.CategoriesRepository
+import com.kipu.app.feature.categories.presentation.components.MERCHANT_SEARCH_DEBOUNCE_MS
 import com.kipu.app.feature.categories.domain.CategoryRules
 import com.kipu.app.feature.categories.domain.model.Category
 import com.kipu.app.feature.categories.domain.model.CategoryPresentation
@@ -19,6 +20,7 @@ import com.kipu.app.feature.movements.presentation.toCategoryOption
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -99,6 +101,7 @@ class MerchantCategoryPreferenceViewModel @Inject constructor(
         }
         if (value.isBlank()) return
         merchantSearchJob = viewModelScope.launch {
+            delay(MERCHANT_SEARCH_DEBOUNCE_MS)
             repository.searchMerchants(value).collectLatest { results ->
                 _uiState.update { it.copy(merchants = results.filter(MerchantCatalogEntry::isActive)) }
             }

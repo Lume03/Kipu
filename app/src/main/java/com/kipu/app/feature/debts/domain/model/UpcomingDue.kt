@@ -60,7 +60,7 @@ fun buildUpcomingDues(
     cards: List<CardInstallment>,
     today: LocalDate,
 ): UpcomingDuesSnapshot {
-    val zone = ZoneId.of("America/Lima")
+    val zone = com.kipu.app.core.di.LIMA_BUSINESS_ZONE
     fun status(remaining: Long, date: LocalDate) = when {
         remaining == 0L -> DueStatus.PAID
         date < today -> DueStatus.OVERDUE

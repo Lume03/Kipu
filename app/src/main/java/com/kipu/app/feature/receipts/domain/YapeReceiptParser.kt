@@ -560,7 +560,7 @@ class YapeReceiptParser @Inject constructor() {
     }
 
     companion object {
-        val LIMA_ZONE: ZoneId = ZoneId.of("America/Lima")
+        val LIMA_ZONE: ZoneId = com.kipu.app.core.di.LIMA_BUSINESS_ZONE
         const val MAX_AMOUNT_MINOR: Long = 99_999_999_999_999L
 
         const val ISSUE_EMPTY_TEXT = "EMPTY_TEXT"

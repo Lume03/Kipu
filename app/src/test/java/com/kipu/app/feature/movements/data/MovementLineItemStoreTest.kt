@@ -128,6 +128,10 @@ class MovementLineItemStoreTest {
     @Test fun editorRoundTripsDiscountsAndRejectsInvalidAmounts() {
         lines.forEach { assertEquals(it, MovementLineItemInput.from(it).toItem()) }
         assertEquals(125, MovementLineItemInput("Pan", "0,125", "1,25").toItem()?.amountMinor?.toInt())
+        assertEquals(5_000L, MovementLineItemInput("Pan", "1", "50.").toItem()?.amountMinor)
+        assertNull(MovementLineItemInput("Pan", "1", "50.000").toItem())
+        assertNull(MovementLineItemInput("Pan", "1", "1,000").toItem())
+        assertEquals(-550L, MovementLineItemInput("Pan", "1", "-5.50").toItem()?.amountMinor)
         assertNull(MovementLineItemInput("Pan", "1", "1,259").toItem())
         assertNull(MovementLineItemInput("Pan", "0", "1,25").toItem())
     }

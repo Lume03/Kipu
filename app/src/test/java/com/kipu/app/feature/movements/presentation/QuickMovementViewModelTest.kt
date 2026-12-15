@@ -1228,8 +1228,6 @@ class QuickMovementViewModelTest {
         }
         override fun observeMovementClassification(movementId: MovementId): Flow<MovementClassification?> = flowOf(null)
         override suspend fun updateMovementClassification(classification: MovementClassification): Result<Unit> = Result.failure(UnsupportedOperationException())
-        override suspend fun clearCategoryClassification(movementId: MovementId): Result<Unit> = Result.failure(UnsupportedOperationException())
-        override suspend fun clearMerchantClassification(movementId: MovementId): Result<Unit> = Result.failure(UnsupportedOperationException())
         override fun observeConflicts(userId: UserId): Flow<List<CategoryConflict>> = flowOf(emptyList())
         override suspend fun resolveConflict(conflictId: ConflictId, chosenVersion: String): Result<Unit> = Result.failure(UnsupportedOperationException())
     }

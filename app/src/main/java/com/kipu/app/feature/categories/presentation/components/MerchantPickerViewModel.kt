@@ -14,12 +14,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 enum class CatalogStatus {
     AVAILABLE,
     STALE,
     UNAVAILABLE
 }
+
+internal const val MERCHANT_SEARCH_DEBOUNCE_MS = 300L
 
 data class MerchantPickerState(
     val query: String = "",
@@ -80,6 +83,7 @@ class MerchantPickerViewModel @Inject constructor(
         }
 
         searchJob = viewModelScope.launch {
+            delay(MERCHANT_SEARCH_DEBOUNCE_MS)
             searchMerchantCatalog(newQuery).collectLatest { results ->
                 _uiState.update { current ->
                     current.copy(
@@ -90,6 +94,7 @@ class MerchantPickerViewModel @Inject constructor(
             }
         }
     }
+
 
     fun selectMerchant(merchant: MerchantCatalogEntry) {
         _uiState.update {

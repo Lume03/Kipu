@@ -81,7 +81,7 @@ fun MovementRefundSheet(
     var occurredAt by remember { mutableLongStateOf(today) }
     var amountInput by remember { mutableStateOf("") }
     var showDatePicker by remember { mutableStateOf(false) }
-    val localZone = remember { ZoneId.of("America/Lima") }
+    val localZone = remember { com.kipu.app.core.di.LIMA_BUSINESS_ZONE }
     val pickerToday = remember(today, localZone) {
         localDateToUtcMidnightMillis(Instant.ofEpochMilli(today).atZone(localZone).toLocalDate())
     }

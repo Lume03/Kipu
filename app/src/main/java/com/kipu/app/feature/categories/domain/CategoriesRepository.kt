@@ -55,9 +55,6 @@ interface CategoriesRepository {
     ): Result<Unit> = Result.failure(UnsupportedOperationException("Merchant category preferences are unavailable"))
     suspend fun deleteMerchantCategoryPreference(merchantId: MerchantId, expectedRevision: Long): Result<Unit> =
         Result.failure(UnsupportedOperationException("Merchant category preferences are unavailable"))
-    suspend fun clearCategoryClassification(movementId: MovementId): Result<Unit>
-    suspend fun clearMerchantClassification(movementId: MovementId): Result<Unit>
-
     fun observeConflicts(userId: UserId): Flow<List<CategoryConflict>>
     suspend fun resolveConflict(conflictId: ConflictId, chosenVersion: String): Result<Unit>
 }

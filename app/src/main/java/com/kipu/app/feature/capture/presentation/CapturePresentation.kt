@@ -14,7 +14,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-internal val CAPTURE_ZONE: ZoneId = ZoneId.of("America/Lima")
+internal val CAPTURE_ZONE: ZoneId = com.kipu.app.core.di.LIMA_BUSINESS_ZONE
 private val CAPTURE_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale("es", "PE"))
 
 internal fun CaptureProvider.displayName(): String = when (this) {

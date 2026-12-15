@@ -147,22 +147,6 @@ class FakeCategoryDao : CategoryDao {
         return 1
     }
 
-    override suspend fun clearCategoryClassification(movementId: String, userId: String): Int {
-        val existing = movements[movementId]
-        if (existing != null) {
-            movements[movementId] = existing.copy(category_id = null)
-        }
-        return 1
-    }
-
-    override suspend fun clearMerchantClassification(movementId: String, userId: String): Int {
-        val existing = movements[movementId]
-        if (existing != null) {
-            movements[movementId] = existing.copy(merchant_id = null, merchant_provisional_text = null)
-        }
-        return 1
-    }
-
     override suspend fun insertOutboxCommand(command: CategorySyncOutboxEntity) {
         outbox.add(command)
     }

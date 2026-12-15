@@ -114,25 +114,4 @@ class MovementClassificationIntegrityTest {
         assertNull(updatedClassification?.merchant_provisional_text)
     }
 
-    @Test
-    fun `clearing merchant classification leaves category and ledger intact`() = runTest {
-        val movementId = MovementId.generate()
-        val categoryId = CategoryId.generate()
-        categoryDao.insertCategory(CategoryEntity(categoryId.value, testUserId.value, null, "CUSTOM", true, 1L, 1L, 1L))
-
-        updateMovementClassification.assignClassification(
-            movementId = movementId,
-            categoryId = categoryId,
-            merchantId = MerchantId("merchant-456"),
-            provisionalText = null,
-        )
-
-        val clearRes = updateMovementClassification.clearMerchant(movementId)
-        assertTrue(clearRes.isSuccess)
-
-        val classification = categoryDao.movements[movementId.value]
-        assertEquals(categoryId.value, classification?.category_id)
-        assertNull(classification?.merchant_id)
-        assertNull(classification?.merchant_provisional_text)
-    }
 }

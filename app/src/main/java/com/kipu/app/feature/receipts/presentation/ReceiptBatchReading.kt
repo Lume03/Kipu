@@ -172,7 +172,7 @@ internal fun ReceiptCandidate.signedAmount(full: Boolean, masked: Boolean = fals
     return "${sign}S/ ${if (full) BigDecimal.valueOf(minor, 2).toPlainString() else minor.shortSoles()}"
 }
 
-private val Lima = ZoneId.of("America/Lima")
+private val Lima = com.kipu.app.core.di.LIMA_BUSINESS_ZONE
 private val DayTime = com.kipu.app.ui.component.kipuDateFormatter("d MMM · hh:mm a")
 
 private fun Long.limaDayTime(): String = Instant.ofEpochMilli(this).atZone(Lima).format(DayTime)

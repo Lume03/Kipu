@@ -41,9 +41,9 @@
     <string name="text_movement_quota_exhausted">Alcanzaste la cuota de IA del mes. Puedes completar el borrador a mano.</string>
     <string name="text_movement_daily_limit">La IA alcanzó su límite de hoy. Puedes completar el borrador a mano.</string>
     <string name="text_movement_ai_unavailable">La IA no completó el borrador. Puedes editarlo a mano.</string>
-    <string name="text_movement_ai_consent_off">Puedes activar la ayuda de IA en Ajustes → Datos y privacidad.</string>
+    <string name="text_movement_ai_consent_off">Puedes activar Asistente Camayoc en Ajustes → Datos y privacidad.</string>
     <string name="text_movement_ai_disabled">La IA aún no está disponible para esta cuenta. Puedes completar el borrador a mano.</string>
-    <string name="text_movement_ai_consent_title">Interpretar frases con IA</string>
+    <string name="text_movement_ai_consent_title">Asistente Camayoc</string>
     <string name="text_movement_ai_consent_description">Si faltan datos, Kipu puede enviar tu frase escrita o dictada a Google Gemini, junto con la fecha, la moneda, los nombres y tipos de tus cuentas y los nombres de categorías. Si mencionas a quién le debes o quién te debe, su nombre viaja en la frase. Usa solo los datos personales necesarios.</string>
     <string name="text_movement_discard">Descartar</string>
     <string name="text_movement_save">Guardar</string>

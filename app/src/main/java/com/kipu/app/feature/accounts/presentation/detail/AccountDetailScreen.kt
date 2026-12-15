@@ -2354,7 +2354,7 @@ private fun CreditCardMovementsSection(
             .withZone(ZoneId.systemDefault())
     }
 
-    val today = java.time.LocalDate.now(ZoneId.of("America/Lima"))
+    val today = java.time.LocalDate.now(com.kipu.app.core.di.LIMA_BUSINESS_ZONE)
     val filteredMovements = remember(movements, selectedTypeFilter, selectedPeriodFilter, cycleConfiguration, today) {
         val cycle = currentCardCycle(cycleConfiguration, today)
         movements.filter { item ->
@@ -2365,7 +2365,7 @@ private fun CreditCardMovementsSection(
                 else -> true
             }
             val matchesPeriod = when (selectedPeriodFilter) {
-                "CYCLE" -> m.effectiveAt.atZone(ZoneId.of("America/Lima")).toLocalDate() in cycle.consumptionStartDate..cycle.consumptionEndDate
+                "CYCLE" -> m.effectiveAt.atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).toLocalDate() in cycle.consumptionStartDate..cycle.consumptionEndDate
                 else -> true
             }
             matchesType && matchesPeriod
@@ -2853,6 +2853,19 @@ private fun CreditCardMovementRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = emeraldColors.secondaryMuted,
                 )
+                if (display.statementHistorical && movement.kind == MovementKind.CREDIT_PURCHASE) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    ) {
+                        Text(
+                            text = "Histórico",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                        )
+                    }
+                }
                 if (badgeText != null) {
                     Surface(
                         shape = RoundedCornerShape(4.dp),

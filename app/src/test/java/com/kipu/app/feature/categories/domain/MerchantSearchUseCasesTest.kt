@@ -188,48 +188,4 @@ class MerchantSearchUseCasesTest {
         assertTrue(result.exceptionOrNull() is IllegalArgumentException)
     }
 
-    @Test
-    fun `clearCategory leaves merchant intact`() = runTest {
-        val movementId = MovementId.generate()
-        val categoryId = CategoryId.generate()
-        val merchantId = MerchantId("m1")
-        seedActiveRoot(categoryId)
-
-        updateMovementClassification.assignClassification(
-            movementId = movementId,
-            categoryId = categoryId,
-            merchantId = merchantId,
-            provisionalText = null,
-        )
-
-        val clearRes = updateMovementClassification.clearCategory(movementId)
-        assertTrue(clearRes.isSuccess)
-
-        val saved = categoryDao.movements[movementId.value]
-        assertNull(saved?.category_id)
-        assertEquals("m1", saved?.merchant_id)
-    }
-
-    @Test
-    fun `clearMerchant leaves category intact`() = runTest {
-        val movementId = MovementId.generate()
-        val categoryId = CategoryId.generate()
-        val merchantId = MerchantId("m1")
-        seedActiveRoot(categoryId)
-
-        updateMovementClassification.assignClassification(
-            movementId = movementId,
-            categoryId = categoryId,
-            merchantId = merchantId,
-            provisionalText = null,
-        )
-
-        val clearRes = updateMovementClassification.clearMerchant(movementId)
-        assertTrue(clearRes.isSuccess)
-
-        val saved = categoryDao.movements[movementId.value]
-        assertEquals(categoryId.value, saved?.category_id)
-        assertNull(saved?.merchant_id)
-        assertNull(saved?.merchant_provisional_text)
-    }
 }

@@ -413,7 +413,7 @@ class DebtChangeFeedApplier @Inject constructor(
 
     private fun parseInstantMillis(value: String): Long =
         runCatching { parseFeedInstant(value).toEpochMilli() }.getOrElse {
-            runCatching { LocalDate.parse(value).atStartOfDay(java.time.ZoneId.of("America/Lima")).toInstant().toEpochMilli() }
+            runCatching { LocalDate.parse(value).atStartOfDay(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).toInstant().toEpochMilli() }
                 .getOrElse { throw InvalidDebtChangePage("INVALID_REMOTE_TIMESTAMP") }
         }
 

@@ -435,7 +435,7 @@ class ConfirmStatementImport @Inject constructor(
     }
 
     private companion object {
-        val LIMA: ZoneId = ZoneId.of("America/Lima")
+        val LIMA: ZoneId = com.kipu.app.core.di.LIMA_BUSINESS_ZONE
         val ACTIVE_DEPOSIT_STATUSES = setOf(TransactionStatus.ACTIVE, TransactionStatus.CONFIRMED, TransactionStatus.REVISED)
     }
 }

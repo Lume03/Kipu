@@ -82,5 +82,5 @@ data class CardEntity(
 internal fun CardEntity.openingDateInLima(): LocalDate? = createdAt.takeIf { it > 0 }?.let {
     // Local instrument creation stores microseconds. The pull feed hydrates milliseconds.
     Instant.ofEpochMilli(if (it >= 100_000_000_000_000L) it / 1_000L else it)
-        .atZone(ZoneId.of("America/Lima")).toLocalDate()
+        .atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).toLocalDate()
 }

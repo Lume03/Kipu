@@ -805,7 +805,7 @@ private fun LiquidatedDebtSuccessView(
 ) {
     val payable = debt.obligationType == DebtObligationType.PAYABLE
     val closedOn = closure.closedAt?.let {
-        java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.of("America/Lima")).toLocalDate()
+        java.time.Instant.ofEpochMilli(it).atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).toLocalDate()
     }
 
     Column(

@@ -155,7 +155,7 @@ class WorkManagerDebtReminderScheduler @Inject constructor(
     }
 
     private companion object {
-        val LIMA_ZONE: ZoneId = ZoneId.of("America/Lima")
+        val LIMA_ZONE: ZoneId = com.kipu.app.core.di.LIMA_BUSINESS_ZONE
     }
 }
 

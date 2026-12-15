@@ -25,7 +25,7 @@ data class StatementMovementMatch(
 enum class StatementDuplicateDecision { LINK, IMPORT_ANYWAY, SKIP }
 enum class StatementLineResolution { NEW, HISTORICAL, LINKED }
 
-internal val STATEMENT_ZONE: java.time.ZoneId = java.time.ZoneId.of("America/Lima")
+internal val STATEMENT_ZONE: java.time.ZoneId = com.kipu.app.core.di.LIMA_BUSINESS_ZONE
 
 internal fun StatementImportCard.isHistorical(date: LocalDate): Boolean = openedAt?.let { date < it } == true
 

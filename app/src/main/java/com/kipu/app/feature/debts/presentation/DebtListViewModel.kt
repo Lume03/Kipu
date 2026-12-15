@@ -13,10 +13,8 @@ import com.kipu.app.feature.debts.domain.model.DueStatus
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.domain.model.withDueBalance
-import com.kipu.app.feature.plans.data.entitlement.EffectiveEntitlementEvaluator
-import com.kipu.app.feature.plans.data.local.FeatureAccessCacheDao
-import com.kipu.app.feature.plans.domain.model.OfflineEntitlementLeaseDecision
-import java.util.UUID
+import com.kipu.app.feature.plans.domain.FreePlanAccess
+import com.kipu.app.feature.plans.domain.VerifiedPlanAccess
 import com.kipu.app.feature.debts.domain.model.DebtScheduleItem
 import com.kipu.app.feature.debts.domain.model.DebtSummary
 import com.kipu.app.feature.debts.domain.usecase.ObserveUpcomingDues
@@ -57,9 +55,8 @@ class DebtListViewModel @Inject constructor(
     repository: DebtRepository,
     debtDao: DebtDao,
     private val sessionCoordinator: SessionCoordinator,
-    private val featureAccessCacheDao: FeatureAccessCacheDao,
-    private val entitlementEvaluator: EffectiveEntitlementEvaluator,
     private val observeUpcomingDues: ObserveUpcomingDues,
+    private val planAccess: VerifiedPlanAccess = FreePlanAccess,
 ) : ViewModel() {
     private var userId: String? = null
 
@@ -123,17 +120,11 @@ class DebtListViewModel @Inject constructor(
     fun refreshPlanAccess() {
         val ownerId = userId ?: return
         viewModelScope.launch {
-            val premium = runCatching { hasVerifiedPremium(ownerId) }.getOrDefault(false)
+            val premium = runCatching { planAccess.isPremiumVerified(ownerId) }.getOrDefault(false)
             _state.update { it.copy(hasPremiumAccess = premium) }
         }
     }
 
-    private suspend fun hasVerifiedPremium(userId: String): Boolean {
-        val uuid = runCatching { UUID.fromString(userId) }.getOrNull() ?: return false
-        val cache = featureAccessCacheDao.get(uuid) ?: return false
-        if (!cache.effectiveTier.equals("PREMIUM", ignoreCase = true)) return false
-        return entitlementEvaluator.evaluate(userId, cache) is OfflineEntitlementLeaseDecision.Allowed
-    }
 }
 
 internal fun DebtSummary.repaymentProgress(): Float {

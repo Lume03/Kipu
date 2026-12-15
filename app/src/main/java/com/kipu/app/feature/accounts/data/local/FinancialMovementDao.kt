@@ -1,6 +1,8 @@
 package com.kipu.app.feature.accounts.data.local
 
 import androidx.room.Dao
+import androidx.room.Embedded
+import androidx.room.ColumnInfo
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -138,11 +140,13 @@ interface FinancialMovementDao {
     fun observeByAccount(userId: String, accountId: String): Flow<List<FinancialMovementEntity>>
 
     @Query("""
-        SELECT * FROM financial_movements 
-        WHERE user_id = :userId AND card_id = :cardId AND status IN ('POSTED','REJECTED')
-        ORDER BY effective_at DESC, operation_sequence DESC
+        SELECT movement.*, COALESCE(tx.statement_historical, 0) AS statement_historical
+        FROM financial_movements movement
+        LEFT JOIN transactions tx ON tx.user_id = movement.user_id AND tx.id = movement.id
+        WHERE movement.user_id = :userId AND movement.card_id = :cardId AND movement.status IN ('POSTED','REJECTED')
+        ORDER BY movement.effective_at DESC, movement.operation_sequence DESC
     """)
-    fun observeByCard(userId: String, cardId: String): Flow<List<FinancialMovementEntity>>
+    fun observeByCard(userId: String, cardId: String): Flow<List<CardMovementRow>>
 
     @Query("""
         SELECT COALESCE((SELECT balance_minor FROM balance_projections
@@ -156,15 +160,11 @@ interface FinancialMovementDao {
     """)
     suspend fun getAccountBalance(userId: String, accountId: String): Long
 
-    @Query("""
-        SELECT COALESCE(SUM(amount_minor_units), 0) FROM financial_movements 
-        WHERE user_id = :userId AND card_id = :cardId AND status = 'POSTED'
-    """)
-    fun observeCardDebt(userId: String, cardId: String): Flow<Long>
-
-
-
-
     @Query("SELECT COUNT(*) FROM financial_movements WHERE user_id = :userId AND card_id = :cardId")
     suspend fun countByCard(userId: String, cardId: String): Int
 }
+
+data class CardMovementRow(
+    @Embedded val movement: FinancialMovementEntity,
+    @ColumnInfo(name = "statement_historical") val statementHistorical: Boolean,
+)

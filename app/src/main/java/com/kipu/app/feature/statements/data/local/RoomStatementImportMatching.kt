@@ -46,7 +46,7 @@ class RoomStatementImportMatching @Inject constructor(
             StatementLineKind.ACCOUNT_CREDIT -> "INCOME"
             else -> return false
         }
-        val zone = ZoneId.of("America/Lima")
+        val zone = com.kipu.app.core.di.LIMA_BUSINESS_ZONE
         return dao.hasAccountDuplicate(ownerId, accountId, amountMinor, currency.name, type,
             date.atStartOfDay(zone).toInstant().toEpochMilli(), date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
     }

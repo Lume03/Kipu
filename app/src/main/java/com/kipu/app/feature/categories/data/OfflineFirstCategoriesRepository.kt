@@ -914,18 +914,6 @@ class OfflineFirstCategoriesRepository @Inject constructor(
         return Result.success(Unit)
     }
 
-    override suspend fun clearCategoryClassification(movementId: MovementId): Result<Unit> {
-        val userId = currentUserId() ?: return Result.failure(IllegalStateException("No active owner session"))
-        categoryDao.clearCategoryClassification(movementId.value, userId)
-        return Result.success(Unit)
-    }
-
-    override suspend fun clearMerchantClassification(movementId: MovementId): Result<Unit> {
-        val userId = currentUserId() ?: return Result.failure(IllegalStateException("No active owner session"))
-        categoryDao.clearMerchantClassification(movementId.value, userId)
-        return Result.success(Unit)
-    }
-
     override fun observeConflicts(userId: UserId): Flow<List<CategoryConflict>> {
         return categoryDao.observeOpenConflicts(userId.value).map { entities ->
             entities.map { entity ->

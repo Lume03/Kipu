@@ -1425,7 +1425,7 @@ val MIGRATION_31_32 = object : Migration(31, 32) {
                         rows.getInt(4), rows.getInt(5), rows.getInt(6) != 0,
                         com.kipu.app.core.finance.domain.CycleDateBasis.fromValue(rows.getString(7)),
                     )
-                    val date = java.time.Instant.ofEpochMilli(rows.getLong(3)).atZone(java.time.ZoneId.of("America/Lima")).toLocalDate()
+                    val date = java.time.Instant.ofEpochMilli(rows.getLong(3)).atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).toLocalDate()
                     val first = com.kipu.app.core.finance.domain.BillingCycleCalculator.cycleForPurchase(config, date)
                     com.kipu.app.core.finance.domain.BillingCycleCalculator.nextCycle(config, first, (rows.getInt(2) - 1).coerceAtLeast(0)).closingDate
                 } catch (_: Exception) {

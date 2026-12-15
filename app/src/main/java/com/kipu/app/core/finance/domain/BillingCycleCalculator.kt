@@ -62,7 +62,7 @@ object BillingCycleCalculator {
 
     fun currentCycle(
         configuration: BillingCycleConfiguration,
-        today: LocalDate = LocalDate.now(ZoneId.of("America/Lima")),
+        today: LocalDate = LocalDate.now(com.kipu.app.core.di.LIMA_BUSINESS_ZONE),
     ): BillingCycle = cycleForPurchase(configuration, today)
 
     /** Advances by closing months, preserving the preferred day through short months. */

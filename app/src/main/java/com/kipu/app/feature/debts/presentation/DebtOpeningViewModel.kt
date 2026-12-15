@@ -20,9 +20,8 @@ import com.kipu.app.feature.debts.domain.model.DebtOpeningMode
 import com.kipu.app.feature.debts.domain.model.OpenDebtCommand
 import com.kipu.app.feature.movements.data.local.MovementDao
 import com.kipu.app.feature.movements.domain.ActionProposal
-import com.kipu.app.feature.plans.data.entitlement.EffectiveEntitlementEvaluator
-import com.kipu.app.feature.plans.data.local.FeatureAccessCacheDao
-import com.kipu.app.feature.plans.domain.model.OfflineEntitlementLeaseDecision
+import com.kipu.app.feature.plans.domain.FreePlanAccess
+import com.kipu.app.feature.plans.domain.VerifiedPlanAccess
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -53,9 +52,8 @@ class DebtOpeningViewModel @Inject constructor(
     private val accountDao: AccountDao,
     private val movementDao: MovementDao,
     private val sessionCoordinator: SessionCoordinator,
-    private val featureAccessCacheDao: FeatureAccessCacheDao,
-    private val entitlementEvaluator: EffectiveEntitlementEvaluator,
     private val actionDraftHandoff: ActionDraftHandoff,
+    private val planAccess: VerifiedPlanAccess = FreePlanAccess,
 ) : ViewModel() {
     private val initialObligationType: DebtObligationType = runCatching {
         DebtObligationType.valueOf(savedStateHandle.get<String>("obligationType") ?: "PAYABLE")
@@ -200,7 +198,7 @@ class DebtOpeningViewModel @Inject constructor(
                 fixedLoan = fixedLoan,
             )
             val result = runCatching {
-                repository.openDebt(ownerId, command, hasVerifiedPremium(ownerId))
+                repository.openDebt(ownerId, command, planAccess.isPremiumVerified(ownerId))
             }.getOrElse {
                 _state.update { it.copy(isSaving = false, errorMessage = "No se pudo guardar. Conservamos los datos para que reintentes.") }
                 return@launch
@@ -357,13 +355,6 @@ class DebtOpeningViewModel @Inject constructor(
                 openedOn = LocalDate.now(),
             )
         }
-    }
-
-    private suspend fun hasVerifiedPremium(userId: String): Boolean {
-        val uuid = runCatching { UUID.fromString(userId) }.getOrNull() ?: return false
-        val cache = featureAccessCacheDao.get(uuid) ?: return false
-        if (!cache.effectiveTier.equals("PREMIUM", ignoreCase = true)) return false
-        return entitlementEvaluator.evaluate(userId, cache) is OfflineEntitlementLeaseDecision.Allowed
     }
 
     private fun activeUserId(): String? =

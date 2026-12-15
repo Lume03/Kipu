@@ -516,7 +516,7 @@ private fun receiptInitials(name: String?): String {
 private fun formatReceiptAmount(amountMinor: Long, isMasked: Boolean = false): String =
     formatMoney(amountMinor, Currency.PEN, isMasked = isMasked)
 
-private val LIMA_ZONE: ZoneId = ZoneId.of("America/Lima")
+private val LIMA_ZONE: ZoneId = com.kipu.app.core.di.LIMA_BUSINESS_ZONE
 
 /** "Hoy · 12:41" and "Ayer · 20:03" for registered rows, "24 oct · 12:41" for pending ones. */
 private fun receiptWhen(timestamp: Long, relative: Boolean): String {

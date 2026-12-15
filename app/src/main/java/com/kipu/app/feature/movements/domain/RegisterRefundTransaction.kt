@@ -110,7 +110,7 @@ fun Transaction.isRefundEligible(): Boolean {
 }
 
 internal fun isValidRefundDate(purchaseAt: Long, refundAt: Long): Boolean {
-    val zone = java.time.ZoneId.of("America/Lima")
+    val zone = com.kipu.app.core.di.LIMA_BUSINESS_ZONE
     val date = java.time.Instant.ofEpochMilli(refundAt).atZone(zone).toLocalDate()
     return !date.isBefore(java.time.Instant.ofEpochMilli(purchaseAt).atZone(zone).toLocalDate()) &&
         !date.isAfter(java.time.LocalDate.now(zone))

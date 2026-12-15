@@ -419,7 +419,7 @@ internal fun ReceiptMetadataEditor(
     showNotice: Boolean = true,
     onDiscard: (() -> Unit)? = null,
 ) {
-    val lima = remember { ZoneId.of("America/Lima") }
+    val lima = remember { com.kipu.app.core.di.LIMA_BUSINESS_ZONE }
     val timestamp = candidate.occurredAt?.let { Instant.ofEpochMilli(it).atZone(lima) }
     var amount by rememberSaveable(candidate.id) { mutableStateOf(candidate.amountMinor?.let { BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty()) }
     var date by rememberSaveable(candidate.id) { mutableStateOf(timestamp?.toLocalDate()?.toString().orEmpty()) }

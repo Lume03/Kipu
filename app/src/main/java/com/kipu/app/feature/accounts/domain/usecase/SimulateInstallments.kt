@@ -29,14 +29,14 @@ class SimulateInstallments @Inject constructor() {
             teaBps != null -> RateSource.REFERENTIAL_CATALOG
             else -> RateSource.NONE
         }
-        val purchaseDateInPeru = candidate.occurredAt.atZone(ZoneId.of("America/Lima")).toLocalDate()
+        val purchaseDateInPeru = candidate.occurredAt.atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).toLocalDate()
         val simulation = InstallmentCalculator.simulateForPurchase(
             cardId = card.id,
             principal = candidate.amount,
             installmentsCount = terms?.installmentsCount ?: installmentsCount,
             configuration = card.billingCycleConfiguration,
             operationDate = purchaseDateInPeru,
-            processingDate = candidate.processedAt?.atZone(ZoneId.of("America/Lima"))?.toLocalDate(),
+            processingDate = candidate.processedAt?.atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE)?.toLocalDate(),
             teaBps = teaBps,
             rateSource = rateSource,
             candidateId = candidate.id,

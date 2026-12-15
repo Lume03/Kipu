@@ -21,8 +21,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -35,6 +37,39 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MerchantAliasRulesViewModelTest {
+    @Test
+    fun `merchant lookup waits for the settled query`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val owner = UserId.generate()
+            val queries = mutableListOf<String>()
+            val repository = mockk<CategoriesRepository>()
+            every { repository.observeMerchantAliasRules(owner) } returns flowOf(emptyList())
+            every { repository.observePremiumVerified(owner) } returns flowOf(true)
+            every { repository.observeMerchantCatalog() } returns flowOf(emptyList())
+            every { repository.searchMerchants(any()) } answers {
+                val query = firstArg<String>()
+                flow { queries += query; emit(emptyList()) }
+            }
+            val session = mockk<SessionCoordinator>()
+            every { session.localAccess } returns MutableStateFlow(LocalAccess.Available(owner.value, RemoteSession.Absent))
+            val viewModel = MerchantAliasRulesViewModel(repository, session, mockk(), mockk())
+            runCurrent()
+
+            viewModel.onMerchantQueryChange("ca")
+            advanceTimeBy(100)
+            viewModel.onMerchantQueryChange("cafe")
+            advanceTimeBy(299)
+            assertEquals(emptyList<String>(), queries)
+            advanceTimeBy(1)
+            runCurrent()
+
+            assertEquals(listOf("cafe"), queries)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
     @Test
     fun `english exception maps to Spanish message with explicit error flag and double tap is ignored`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))

@@ -162,7 +162,7 @@ fun InstallmentSimulatorScreen(
     }
     val simulation = preview?.getOrNull()
     val date = remember(candidate.occurredAt) {
-        candidate.occurredAt.atZone(ZoneId.of("America/Lima")).format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
+        candidate.occurredAt.atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
     }
     val overLimitMinor = availableCredit?.minorUnits?.coerceAtLeast(0L)?.let { available ->
         (candidate.amount.minorUnits - available).takeIf { it > 0L }

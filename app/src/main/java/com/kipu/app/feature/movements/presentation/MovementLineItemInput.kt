@@ -1,6 +1,7 @@
 package com.kipu.app.feature.movements.presentation
 
 import com.kipu.app.feature.movements.domain.model.MovementLineItem
+import com.kipu.app.core.finance.domain.MoneyInputParser
 import java.math.BigDecimal
 import kotlinx.serialization.Serializable
 
@@ -10,8 +11,13 @@ data class MovementLineItemInput(
     val quantity: String = "1",
     val amount: String = "",
 ) {
-    internal fun amountMinor(): Long? =
-        runCatching { amount.decimal()?.movePointRight(2)?.longValueExact() }.getOrNull()
+    internal fun amountMinor(): Long? {
+        val value = amount.trim()
+        val negative = value.startsWith('-')
+        val unsigned = if (negative) value.drop(1) else value
+        val minor = MoneyInputParser.parseMinorUnits(unsigned) ?: return null
+        return if (negative) -minor else minor
+    }
 
     fun toItem(): MovementLineItem? {
         val units = quantity.decimal() ?: return null

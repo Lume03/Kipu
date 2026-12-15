@@ -41,7 +41,7 @@ class ObserveUpcomingCardInstallments @Inject constructor(
     ) { installments, today ->
         installments.filter {
             if (it.outstanding.minorUnits > 0) includeAllDues || it.dueDate <= today.plusDays(7)
-            else includeAllDues && it.settledAt?.atZone(ZoneId.of("America/Lima"))?.toLocalDate()
+            else includeAllDues && it.settledAt?.atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE)?.toLocalDate()
                 ?.let { paidOn -> paidOn in today.minusDays(29)..today } == true
         }.map { it.atDate(today) }
             .sortedWith(compareBy({ it.dueDate }, { it.cardId.value }, { it.purchaseId }, { it.installmentNumber }))
@@ -50,7 +50,7 @@ class ObserveUpcomingCardInstallments @Inject constructor(
 
 /** Date-based labels also refresh while an unchanged Room result stays on screen overnight. */
 internal fun observeLimaCivilDate(clock: Clock): Flow<LocalDate> = flow {
-    val zone = ZoneId.of("America/Lima")
+    val zone = com.kipu.app.core.di.LIMA_BUSINESS_ZONE
     while (true) {
         val now = clock.instant()
         val today = now.atZone(zone).toLocalDate()

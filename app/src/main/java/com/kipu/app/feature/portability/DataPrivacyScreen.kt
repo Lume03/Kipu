@@ -305,12 +305,11 @@ fun DataPrivacyScreen(
     }
 
     confirmation?.let { action ->
+        val copy = privacyConfirmationCopy(action, state.pending?.total ?: 0)
         AlertDialog(
             onDismissRequest = { confirmation = null },
-            title = { Text(if (action == "restore") "Restaurar mis datos" else "Exportar mis datos") },
-            text = {
-                Text("Hay ${state.pending?.total ?: 0} cambios locales sin sincronizar. No están en el servidor. La restauración recupera únicamente datos sincronizados; los cambios locales pendientes se conservan.")
-            },
+            title = { Text(copy.title) },
+            text = { Text(copy.message) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmation = null
@@ -319,11 +318,34 @@ fun DataPrivacyScreen(
                         "json" -> json.launch("kipu-datos.json")
                         else -> viewModel.restore()
                     }
-                }) { Text("Continuar") }
+                }) { Text(copy.confirmLabel) }
             },
             dismissButton = { TextButton(onClick = { confirmation = null }) { Text("Cancelar") } },
         )
     }
+}
+
+internal data class PrivacyConfirmationCopy(val title: String, val message: String, val confirmLabel: String)
+
+internal fun privacyConfirmationCopy(action: String, pendingCount: Int): PrivacyConfirmationCopy = when (action) {
+    "csv" -> PrivacyConfirmationCopy(
+        title = "Exportar movimientos (CSV)",
+        message = "Descargarás tus movimientos de Kipu en formato CSV. Incluye los cambios guardados en este dispositivo; " +
+            "$pendingCount cambios locales aún no se han sincronizado con el servidor.",
+        confirmLabel = "Exportar movimientos CSV",
+    )
+    "json" -> PrivacyConfirmationCopy(
+        title = "Exportar todos mis datos (JSON)",
+        message = "Descargarás una copia de todos los datos de tu cuenta en formato JSON. Incluye los cambios guardados en este dispositivo; " +
+            "$pendingCount cambios locales aún no se han sincronizado con el servidor.",
+        confirmLabel = "Exportar todos mis datos",
+    )
+    else -> PrivacyConfirmationCopy(
+        title = "Restaurar datos sincronizados",
+        message = "Se recuperarán en este dispositivo los datos de tu cuenta que ya están sincronizados con el servidor. " +
+            "Los cambios locales pendientes no se reemplazan.",
+        confirmLabel = "Restaurar datos",
+    )
 }
 
 /** Compact brand header: screen purpose plus live sync status that gates export and restore. */

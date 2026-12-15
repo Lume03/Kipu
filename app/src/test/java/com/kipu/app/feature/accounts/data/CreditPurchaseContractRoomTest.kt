@@ -47,6 +47,24 @@ class CreditPurchaseContractRoomTest {
         assertEquals(before, f.db.cardDao().getById(f.owner, f.cardId.value))
         assertEquals(pending, f.db.instrumentSyncDao().getPendingCount(f.owner))
     }
+    @Test fun `historical statement purchase is labeled in the card movement display model`() = runBlocking {
+        ConfirmCreditPurchase(f.repository).fromStatement(
+            cardId = f.cardId,
+            amount = Money(120000, Currency.PEN),
+            merchant = "Compra anterior",
+            effectiveAt = Instant.parse("1969-01-01T12:00:00Z"),
+            processedAt = null,
+            operationId = f.operation(),
+            categoryId = f.categoryId,
+            merchantId = null,
+            historical = true,
+            bill = null,
+        ).getOrThrow()
+
+        val displayed = f.repository.observeMovementsByCard(f.cardId).first().single()
+        assertTrue(displayed.statementHistorical)
+        assertEquals(MovementKind.CREDIT_PURCHASE, displayed.movement.kind)
+    }
     @Test fun `archived card rejects purchases and payments`() = runBlocking {
         f.repository.archiveInstrument(f.cardId.value, true, f.operation()).getOrThrow()
         assertTrue(requireNotNull(f.db.cardDao().getById(f.owner, f.cardId.value)).isArchived)

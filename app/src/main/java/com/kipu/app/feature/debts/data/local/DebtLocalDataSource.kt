@@ -297,7 +297,7 @@ class DebtLocalDataSource @Inject constructor(
         } else null
 
         val now = clock.millis()
-        val occurredAt = command.openedOn.atStartOfDay(ZoneId.of("America/Lima")).toInstant().toEpochMilli()
+        val occurredAt = command.openedOn.atStartOfDay(com.kipu.app.core.di.LIMA_BUSINESS_ZONE).toInstant().toEpochMilli()
         val transactionId = command.identity.operationId.takeIf { needsCashMovement }
         val debt = DebtEntity(
             id = command.debtId,

@@ -49,7 +49,7 @@ class DebtOpeningViewModelTest {
     private fun viewModel(state: SavedStateHandle) = DebtOpeningViewModel(
         state, mockk(), mockk { every { observeActive(any()) } returns flowOf(emptyList()) },
         mockk { every { observeBalanceProjections(any()) } returns flowOf(emptyList()) },
-        session, mockk(), mockk(), handoff,
+        session, handoff,
     )
 
     @Test fun `manual open receives quota event without losing its form`() = runTest(dispatcher) {
@@ -60,7 +60,7 @@ class DebtOpeningViewModelTest {
         val vm = DebtOpeningViewModel(
             SavedStateHandle(), repository, mockk { every { observeActive(any()) } returns flowOf(emptyList()) },
             mockk { every { observeBalanceProjections(any()) } returns flowOf(emptyList()) }, session,
-            mockk(), mockk(), handoff,
+            handoff,
         )
         vm.onCounterpartyNameChange("Bank")
         vm.onPrincipalAmountChange("50")

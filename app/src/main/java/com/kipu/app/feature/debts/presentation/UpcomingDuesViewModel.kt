@@ -34,7 +34,7 @@ data class UpcomingDuesUiState(
     val originCounts: Map<DueOriginFilter, Int> = emptyMap(),
     val isLoading: Boolean = true,
     val error: String? = null,
-    val today: java.time.LocalDate = java.time.LocalDate.now(java.time.ZoneId.of("America/Lima")),
+    val today: java.time.LocalDate = java.time.LocalDate.now(com.kipu.app.core.di.LIMA_BUSINESS_ZONE),
 )
 
 /** What the pending payments and receivables add up to: shared by the Debts entry row and the dues summary card. */
@@ -146,7 +146,7 @@ class UpcomingDuesViewModel @Inject constructor(
                 )
             },
             isLoading = data.loading, error = data.error,
-            today = snapshot?.today ?: java.time.LocalDate.now(java.time.ZoneId.of("America/Lima")),
+            today = snapshot?.today ?: java.time.LocalDate.now(com.kipu.app.core.di.LIMA_BUSINESS_ZONE),
         )
     }.catch { emit(UpcomingDuesUiState(isLoading = false, error = "No se pudieron mostrar los vencimientos. Intenta de nuevo.")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UpcomingDuesUiState())

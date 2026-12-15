@@ -367,7 +367,7 @@ private fun ReceiptCandidate.registeredReceiptMessage(): String = buildString {
     reference?.takeIf(String::isNotBlank)?.let { append(" con el N.º $it") }
     amountMinor?.let { append(" por S/ ${java.math.BigDecimal.valueOf(it, 2).toPlainString()}") }
     occurredAt?.let {
-        val date = java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.of("America/Lima"))
+        val date = java.time.Instant.ofEpochMilli(it).atZone(com.kipu.app.core.di.LIMA_BUSINESS_ZONE)
         append(" el ${date.format(java.time.format.DateTimeFormatter.ofPattern("d 'de' MMMM", java.util.Locale.forLanguageTag("es-PE")))}")
     }
     append(". Revisa tus movimientos antes de registrar otra vez.")

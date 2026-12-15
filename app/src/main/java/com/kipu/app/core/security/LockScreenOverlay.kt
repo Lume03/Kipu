@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhonelinkLock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.kipu.app.R
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
+import com.kipu.app.ui.component.KipuBottomSheet
 import kotlinx.coroutines.delay
 
 @Composable
@@ -124,7 +126,7 @@ fun LockScreenOverlay(
             modifier = modifier,
         )
         if (confirmSignOut) {
-            KipuConfirmSheet(
+            LockConfirmationSheet(
                 title = "¿Cerrar sesión?",
                 body = "Saldrás de tu cuenta en este teléfono. Para volver a entrar necesitarás tu correo y contraseña.",
                 confirmLabel = "Cerrar sesión",
@@ -274,7 +276,7 @@ private fun PinLockContent(
     }
 
     if (confirmForgot) {
-        KipuConfirmSheet(
+        LockConfirmationSheet(
             title = "¿Olvidaste tu PIN?",
             body = "Cierra sesión y vuelve a entrar con tu correo y contraseña. Luego podrás crear un PIN nuevo. Tus datos sincronizados no se pierden.",
             confirmLabel = "Cerrar sesión y restablecer",
@@ -283,12 +285,56 @@ private fun PinLockContent(
         )
     }
     if (confirmSignOut) {
-        KipuConfirmSheet(
+        LockConfirmationSheet(
             title = "¿Cerrar sesión?",
             body = "Saldrás de tu cuenta en este teléfono. Para volver a entrar necesitarás tu correo y contraseña.",
             confirmLabel = "Cerrar sesión",
             onConfirm = { confirmSignOut = false; onSignOutRequested() },
             onDismiss = { confirmSignOut = false },
+        )
+    }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun LockConfirmationSheet(
+    title: String,
+    body: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = rememberCalmEmeraldColors()
+    KipuBottomSheet(
+        onDismissRequest = onDismiss,
+        header = {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold,
+                color = colors.primaryText,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+        },
+        footer = {
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                Button(
+                    onClick = onConfirm,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB42F2F), contentColor = Color.White),
+                    shape = RoundedCornerShape(27.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
+                ) { Text(confirmLabel, fontWeight = FontWeight.Bold) }
+                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                    Text("Cancelar", color = colors.primaryText, fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+    ) {
+        Text(
+            body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.secondaryMuted,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
         )
     }
 }

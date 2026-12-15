@@ -146,12 +146,6 @@ interface CategoryDao {
         provisionalText: String?
     ): Int
 
-    @Query("UPDATE financial_movements SET category_id = NULL WHERE id = :movementId AND user_id = :userId")
-    suspend fun clearCategoryClassification(movementId: String, userId: String): Int
-
-    @Query("UPDATE financial_movements SET merchant_id = NULL, merchant_provisional_text = NULL WHERE id = :movementId AND user_id = :userId")
-    suspend fun clearMerchantClassification(movementId: String, userId: String): Int
-
     // Outbox
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOutboxCommand(command: CategorySyncOutboxEntity)

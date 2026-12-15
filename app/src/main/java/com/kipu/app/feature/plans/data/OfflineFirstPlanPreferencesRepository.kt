@@ -1,6 +1,7 @@
 package com.kipu.app.feature.plans.data
 
 import com.kipu.app.core.network.AuthenticatedSessionProvider
+import com.kipu.app.core.logging.SecureLog
 import com.kipu.app.feature.plans.data.local.PlanPreferencesDao
 import com.kipu.app.feature.plans.data.remote.*
 import com.kipu.app.feature.plans.data.sync.PlanSyncScheduler
@@ -33,7 +34,14 @@ class OfflineFirstPlanPreferencesRepository @Inject constructor(private val dao:
     override suspend fun confirmSelection(selection: PlanSelection, operationId: UUID) {
         val session = requireNotNull(sessions.currentSession())
         dao.confirmSelection(session.userId, selection, clock.instant(), operationId)
-        planOnboarding.completed(session.userId.toString())
+        try {
+            planOnboarding.completed(session.userId.toString())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            // The onboarding marker is advisory; a failed preferences commit must not undo plan selection.
+            SecureLog.e("OfflineFirstPlanPreferencesRepository", "Could not persist the completed plan onboarding marker", error)
+        }
         scheduler.enqueue(session.userId)
     }
 }
