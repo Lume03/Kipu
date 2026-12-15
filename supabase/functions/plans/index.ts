@@ -182,11 +182,15 @@ export function createPlansHandler(deps: Dependencies) {
     }
 
     if (result.error) {
-      const code = result.error.code === "UNAVAILABLE" &&
-          result.error.status >= 400 &&
-          result.error.status < 500 &&
-          result.error.status !== 408 &&
-          result.error.status !== 429
+      const isQuotaConflict = name === "apply_plan_quota_selection" &&
+        result.error.status === 409;
+      const code = isQuotaConflict
+        ? "UNAVAILABLE"
+        : result.error.code === "UNAVAILABLE" &&
+            result.error.status >= 400 &&
+            result.error.status < 500 &&
+            result.error.status !== 408 &&
+            result.error.status !== 429
         ? mapRpcErrorCode(result.error.status)
         : result.error.code;
       const retryable = code === "UNAUTHENTICATED" ||
@@ -246,7 +250,9 @@ export function createSupabaseRpc(
     });
     if (!response.ok) {
       const status = response.status;
-      const code = mapRpcErrorCode(status);
+      const code = name === "apply_plan_quota_selection" && status === 409
+        ? "UNAVAILABLE"
+        : mapRpcErrorCode(status);
       const retryAfter = response.headers.get("retry-after");
       const retryAfterSeconds = retryAfter == null
         ? undefined

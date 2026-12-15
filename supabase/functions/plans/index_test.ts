@@ -458,3 +458,37 @@ Deno.test("handler maps 400, 409, and 422 RPC errors to non-retryable responses 
     assertEquals(await response.json(), expectedBody, `handler response for ${status}`);
   }
 });
+
+Deno.test("quota-selection keeps UNAVAILABLE retryable code for 409 conflicts", async () => {
+  const rpc = createSupabaseRpc(
+    () => Promise.resolve(new Response("{}", { status: 409 })),
+    {
+      get: (name) =>
+        name === "SUPABASE_URL"
+          ? "https://kipu.test"
+          : name === "SUPABASE_ANON_KEY"
+          ? "anon-key"
+          : undefined,
+    },
+  );
+  const rpcResult = await rpc({
+    name: "apply_plan_quota_selection",
+    args: quotaSelectionRequest,
+    authorization: `Bearer ${validJwt}`,
+  });
+  assertEquals(rpcResult.error, { code: "UNAVAILABLE", status: 409 });
+
+  for (const error of [{ code: "CONFLICT", status: 409 }, { code: "UNAVAILABLE", status: 409 }]) {
+    const { handler } = harness({ error });
+    const response = await handler(request("/quota-selection", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${validJwt}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(quotaSelectionRequest),
+    }));
+    assertEquals(response.status, 409);
+    assertEquals(await response.json(), { code: "UNAVAILABLE", retryable: true });
+  }
+});

@@ -586,12 +586,18 @@ Deno.test("RTDN failed acknowledgement returns RETRYABLE without finalizing rece
   });
 
   assert(result.outcome === "RETRYABLE", "failed RTDN ack must not return VERIFIED");
-  assert(result.rtdnFinalized === false, "failed RTDN ack must not finalize receipt or job");
+  assert(result.rtdnFinalized === true, "retryable RTDN persistence updates receipt and job atomically");
   assert(result.safeResultCode === "ACK_PENDING", "failed RTDN ack reports ACK_PENDING");
   assert(released === 1, "failed RTDN ack releases the acknowledgement claim");
   assert(persistedInputs.length === 1, "purchase is still persisted with ack pending");
   assert(persistedInputs[0].acknowledgementState === "PENDING", "persisted acknowledgement state stays PENDING");
-  assert(persistedInputs[0].rtdnContext === undefined, "persistence must not finalize the RTDN receipt");
+  assert(
+    persistedInputs[0].rtdnContext?.receiptId === "receipt-1" &&
+      persistedInputs[0].rtdnContext?.jobId === "job-1" &&
+      persistedInputs[0].rtdnContext?.leaseOwner === "lease-1",
+    "retryable RTDN persistence keeps the event lease context for atomic validation",
+  );
+  assert(persistedInputs[0].rtdnRetryableCode === "ACK_PENDING", "retryable RTDN persistence specifies ACK_PENDING");
 });
 
 Deno.test("RTDN unclaimable acknowledgement returns RETRYABLE without finalizing receipt", async () => {
@@ -633,9 +639,16 @@ Deno.test("RTDN unclaimable acknowledgement returns RETRYABLE without finalizing
     },
   });
 
-  assert(result.outcome === "RETRYABLE" && result.rtdnFinalized === false, "unacknowledged purchase stays retryable");
+  assert(result.outcome === "RETRYABLE" && result.rtdnFinalized === true, "unacknowledged purchase updates receipt atomically as retryable");
   assert(result.safeResultCode === "ACK_PENDING", "unclaimed ack reports ACK_PENDING");
-  assert(persistedInputs.length === 1 && persistedInputs[0].rtdnContext === undefined, "receipt is not finalized while ack is still pending");
+  assert(
+    persistedInputs.length === 1 &&
+      persistedInputs[0].rtdnContext?.receiptId === "receipt-2" &&
+      persistedInputs[0].rtdnContext?.jobId === "job-2" &&
+      persistedInputs[0].rtdnContext?.leaseOwner === "lease-2" &&
+      persistedInputs[0].rtdnRetryableCode === "ACK_PENDING",
+    "unclaimed retry preserves event lease context and requests retryable persistence",
+  );
 });
 
 Deno.test("client failed acknowledgement persists PENDING and keeps acknowledgementState PENDING", async () => {

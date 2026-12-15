@@ -98,7 +98,9 @@ export function createPurchaseStore(
       p_event_payload: input.sanitizedPayload,
     };
     const rpcName = input.rtdnContext
-      ? "persist_verified_rtdn_billing_purchase"
+      ? input.rtdnRetryableCode
+        ? "persist_retryable_rtdn_billing_purchase"
+        : "persist_verified_rtdn_billing_purchase"
       : input.restoreCandidate
       ? "persist_verified_restored_billing_purchase"
       : "persist_verified_billing_purchase";
@@ -106,6 +108,9 @@ export function createPurchaseStore(
       body.p_receipt_id = input.rtdnContext.receiptId;
       body.p_job_id = input.rtdnContext.jobId;
       body.p_lease_owner = input.rtdnContext.leaseOwner;
+      if (input.rtdnRetryableCode) {
+        body.p_safe_result_code = input.rtdnRetryableCode;
+      }
     }
     const result = await rpc<unknown>(rpcName, body);
     const row = Array.isArray(result) ? result[0] : result;

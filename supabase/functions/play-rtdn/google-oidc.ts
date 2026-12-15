@@ -54,24 +54,33 @@ async function loadGoogleKeys(
   forceRefresh = false,
 ): Promise<GoogleJwk[]> {
   const cached = keyCache.get(fetchImpl);
-  if (cached && cached.expiresAt > nowMs && !forceRefresh) {
+  const hasValidCache = cached !== undefined && cached.keys.length > 0 && cached.expiresAt > nowMs;
+  if (hasValidCache && !forceRefresh) {
     return cached.keys;
   }
   const existingInFlight = inFlightFetches.get(fetchImpl);
   if (existingInFlight) {
-    return await existingInFlight;
+    const result = await existingInFlight;
+    if (result.length > 0) {
+      const current = keyCache.get(fetchImpl);
+      if (current && current.keys.length > 0 && current.expiresAt > nowMs) {
+        return current.keys;
+      }
+    }
+    throw new Error("Google OIDC keys unavailable");
   }
-  if (
-    forceRefresh &&
-    cached &&
-    nowMs - cached.lastFetchAttemptAt < KEY_REFRESH_COOLDOWN_MS
-  ) {
-    return cached.keys;
+  if (cached && nowMs - cached.lastFetchAttemptAt < KEY_REFRESH_COOLDOWN_MS) {
+    if (hasValidCache) {
+      return cached.keys;
+    }
+    throw new Error("Google OIDC keys unavailable");
   }
-  if (cached) {
-    // Record the attempt before awaiting so concurrent unknown-kid bursts cannot amplify fetches.
-    keyCache.set(fetchImpl, { ...cached, lastFetchAttemptAt: nowMs });
-  }
+  // Record the attempt before awaiting so concurrent bursts and failed refreshes respect cooldown.
+  keyCache.set(fetchImpl, {
+    keys: hasValidCache ? cached.keys : [],
+    expiresAt: hasValidCache ? cached.expiresAt : 0,
+    lastFetchAttemptAt: nowMs,
+  });
   const promise = (async () => {
     try {
       const response = await fetchImpl(GOOGLE_JWKS_URL, {
@@ -97,7 +106,7 @@ async function loadGoogleKeys(
       });
       return keys;
     } catch (error) {
-      if (cached) {
+      if (hasValidCache) {
         // Preserve valid cached keys on refresh failure to prevent cache-eviction DoS.
         return cached.keys;
       }

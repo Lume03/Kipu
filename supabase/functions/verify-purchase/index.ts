@@ -48,6 +48,7 @@ export type PersistInput = {
     jobId: string;
     leaseOwner: string;
   };
+  rtdnRetryableCode?: string;
 };
 
 export type PersistResult = {
@@ -282,12 +283,12 @@ export async function verifyCurrentPurchaseForOwner(
       }
     }
     if (provider.purchaseState === "PURCHASED" && provider.acknowledgementState === "PENDING") {
-      // Persist the verified purchase without finalizing the RTDN receipt/job so Pub/Sub
-      // redelivers with the ephemeral purchase token and retries acknowledgement.
-      const { rtdnContext: _rtdnContext, ...basePersistInput } = persistInput;
+      // Persist the verified purchase while validating the RTDN lease and leaving the
+      // receipt/job retryable so Pub/Sub redelivers with the ephemeral purchase token.
       persisted = await dependencies.persistPurchase({
-        ...basePersistInput,
+        ...persistInput,
         acknowledgementState: "PENDING",
+        rtdnRetryableCode: "ACK_PENDING",
       });
       if (persisted.result === "TOKEN_ACCOUNT_CONFLICT") {
         return {
@@ -296,7 +297,7 @@ export async function verifyCurrentPurchaseForOwner(
           provider,
           persisted,
           offlineEntitlementGrant: null,
-          rtdnFinalized: false,
+          rtdnFinalized: true,
         };
       }
       return {
@@ -305,7 +306,7 @@ export async function verifyCurrentPurchaseForOwner(
         provider,
         persisted,
         offlineEntitlementGrant: null,
-        rtdnFinalized: false,
+        rtdnFinalized: true,
         safeResultCode: "ACK_PENDING",
       };
     }
