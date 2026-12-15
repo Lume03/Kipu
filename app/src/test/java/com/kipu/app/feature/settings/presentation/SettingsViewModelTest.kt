@@ -322,4 +322,69 @@ class SettingsViewModelTest {
             Dispatchers.resetMain()
         }
     }
+
+    @Test
+    fun `profile emission between edit and save does not replace the dirty name`() = runTest(testDispatcher) {
+        Dispatchers.setMain(testDispatcher)
+        try {
+            val repository = FakeProfilePreferencesRepository()
+            repository.profileFlow.value = UserProfile(userId = userId, displayName = "Old", monthStart = 1)
+            val viewModel = SettingsViewModel(
+                repository = repository,
+                sessionCoordinator = FakeSessionCoordinator(LocalOwner(userId.toString(), false)),
+                profileSyncScheduler = FakeProfileSyncScheduler(),
+            )
+            advanceUntilIdle()
+
+            viewModel.onDisplayNameChanged("Mine")
+            repository.profileFlow.value = repository.profileFlow.value!!.copy(displayName = "Remote", monthStart = 9)
+            advanceUntilIdle()
+
+            assertEquals("Mine", viewModel.uiState.value.displayName)
+            assertEquals(9, viewModel.uiState.value.monthStart)
+            viewModel.savePreferences()
+            advanceUntilIdle()
+            assertEquals("Mine", repository.lastUpdatedDelta?.displayName)
+            assertEquals(null, repository.lastUpdatedDelta?.monthStart)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `failed save keeps the dirty name protected from emissions until retry succeeds`() = runTest(testDispatcher) {
+        Dispatchers.setMain(testDispatcher)
+        try {
+            val fake = FakeProfilePreferencesRepository()
+            fake.profileFlow.value = UserProfile(userId = userId, displayName = "Old", monthStart = 1)
+            var failNext = true
+            val repository = object : ProfilePreferencesRepository by fake {
+                override suspend fun updatePreferences(userId: UUID, delta: ProfilePreferenceDelta): Result<UserProfile> =
+                    if (failNext) { failNext = false; Result.failure(IllegalStateException("offline")) }
+                    else fake.updatePreferences(userId, delta)
+            }
+            val viewModel = SettingsViewModel(
+                repository = repository,
+                sessionCoordinator = FakeSessionCoordinator(LocalOwner(userId.toString(), false)),
+                profileSyncScheduler = FakeProfileSyncScheduler(),
+            )
+            advanceUntilIdle()
+
+            viewModel.onDisplayNameChanged("Mine")
+            viewModel.savePreferences()
+            advanceUntilIdle()
+            fake.profileFlow.value = fake.profileFlow.value!!.copy(displayName = "Remote")
+            advanceUntilIdle()
+            assertEquals("Mine", viewModel.uiState.value.displayName)
+
+            viewModel.savePreferences()
+            advanceUntilIdle()
+            assertEquals("Mine", fake.lastUpdatedDelta?.displayName)
+            fake.profileFlow.value = fake.profileFlow.value!!.copy(displayName = "Later remote")
+            advanceUntilIdle()
+            assertEquals("Later remote", viewModel.uiState.value.displayName)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
 }

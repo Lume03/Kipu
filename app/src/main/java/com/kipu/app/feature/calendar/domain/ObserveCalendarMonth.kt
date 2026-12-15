@@ -104,7 +104,8 @@ class ObserveCalendarMonth @Inject constructor(
                     },
                     debtRepository.observeDueBalances(userId),
                 ) { byDebt, balances ->
-                    debts to byDebt.mapValues { (_, items) -> items.applyDueBalances(balances) }
+                    val debtsById = debts.associateBy { it.debtId }
+                    debts to byDebt.mapValues { (debtId, items) -> items.applyDueBalances(balances, debtsById[debtId]) }
                 }
             }
         }

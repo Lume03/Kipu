@@ -134,7 +134,7 @@ class DebtScheduleViewModel @Inject constructor(
                             repository.observeInstallments(userId, debtId),
                             repository.observeDueBalances(userId),
                         ) { debt, installments, balances ->
-                            debt to installments.applyDueBalances(balances)
+                            debt to installments.applyDueBalances(balances, debt)
                         }.catch {
                             _state.update { it.copy(isLoading = false, errorMessage = "No se pudo cargar el cronograma.") }
                         }.collect { (debt, installments) ->

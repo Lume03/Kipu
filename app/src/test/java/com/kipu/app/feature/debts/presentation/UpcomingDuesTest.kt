@@ -86,6 +86,39 @@ class UpcomingDuesTest {
         assertEquals(today.minusDays(1), rows.first().settledOn)
         assertEquals(listOf(1000L, 1000L, 1000L), schedule.map { it.remainingMinor })
     }
+    @Test fun `general payment adjusts detail schedule calendar upcoming and settlement the same way`() {
+        // Two installments of 100 principal (+10 planned interest); a general payment of 100 leaves 100 owed.
+        val debt = debtFixture(remaining = 100)
+        val balances = listOf(
+            balance("a", 1, 100).copy(plannedMinor = 100, remainingPlannedInterestMinor = 10),
+            balance("b", 2, 100).copy(plannedMinor = 100, remainingPlannedInterestMinor = 10),
+        )
+        val items = listOf(
+            DebtScheduleItem("a", 1, today.plusDays(1), 100L, status = "PENDING", plannedInterestMinor = 10L),
+            DebtScheduleItem("b", 2, today.plusDays(2), 100L, status = "PENDING", plannedInterestMinor = 10L),
+        )
+        val detail = items.applyDueBalances(balances, debt)
+        assertEquals(listOf(0L, 100L), detail.map { it.principalMinor })
+        assertEquals(listOf(0L, 10L), detail.map { it.plannedInterestMinor })
+        assertEquals(listOf(0L, 110L), detail.map { it.dueAmountMinor() })
+        val calendar = com.kipu.app.feature.calendar.domain.CalendarEventProjector.fromDebts(
+            listOf(debt), mapOf("debt" to items), java.time.YearMonth.from(today), balances)
+        assertEquals(listOf(110L), calendar.map { it.amount!!.minorUnits })
+        val upcoming = buildUpcomingDues(listOf(debt), balances, emptyList(), today).rows
+        assertEquals(listOf(0L, 110L), upcoming.map { it.outstanding.minorUnits })
+        assertEquals(2, nextInstallmentShortcut(debt, balances, today)?.installmentNumber)
+    }
+
+    @Test fun `general payment combined with a partial linked payment covers the oldest rows only`() {
+        val debt = debtFixture(remaining = 100)
+        val balances = listOf(balance("a", 1, 60), balance("b", 2, 100))
+        val adjusted = balances.applyGeneralPayments(debt)
+        assertEquals(listOf(0L, 100L), adjusted.map { it.remainingMinor })
+        assertEquals(listOf(60L, 0L), adjusted.map { it.generalCoveredMinor })
+        assertEquals(adjusted, adjusted.applyGeneralPayments(debt))
+        assertEquals(listOf(60L, 100L), balances.map { it.remainingMinor })
+    }
+
     @Test fun `settled debt removes all outstanding even if schedule still says pending`() {
         val rows = buildUpcomingDues(listOf(debtFixture(remaining = 0)), listOf(balance("a", 1), balance("b", 2)), emptyList(), today).rows
         assertEquals(0L, rows.sumOf { it.outstanding.minorUnits })

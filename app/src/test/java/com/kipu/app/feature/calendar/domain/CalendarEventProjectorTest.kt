@@ -86,7 +86,7 @@ class CalendarEventProjectorTest {
             CalendarEventProjector.fromCardInstallments(listOf(item), october)
         val due = events.filter { it.date == october.atDay(5) }
         assertEquals(1, due.size)
-        assertEquals("Comercio ? Cuota 2/6", due.single().title)
+        assertEquals("Comercio · Cuota 2/6", due.single().title)
         assertEquals(item.outstanding, due.single().amount)
     }
 

@@ -6,7 +6,11 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 class PlanSyncScheduler @Inject constructor(private val workManager: WorkManager) {
-    fun enqueue(userId: UUID) = workManager.enqueueUniqueWork(uniqueWorkName(userId), ExistingWorkPolicy.KEEP, oneShotRequest(userId))
+    /**
+     * Appends instead of keeping: a run that already started may have read the session before a remote
+     * transition (for example a delayed token refresh), so each signal must guarantee a follow-up run.
+     */
+    fun enqueue(userId: UUID) = workManager.enqueueUniqueWork(uniqueWorkName(userId), ExistingWorkPolicy.APPEND_OR_REPLACE, oneShotRequest(userId))
     fun ensurePeriodic() = workManager.enqueueUniquePeriodicWork("plan-selection-reconcile", ExistingPeriodicWorkPolicy.KEEP, PeriodicWorkRequestBuilder<SyncPlanSelectionWorker>(15, TimeUnit.MINUTES).setConstraints(network()).build())
     companion object {
         const val USER_ID = "user_id"

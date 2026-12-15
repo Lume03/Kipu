@@ -38,7 +38,16 @@ internal fun CaptureConfidenceLevel.displayName(): String = when (this) {
 internal fun formatCaptureAmount(amountMinor: Long?, currency: String?): String? =
     amountMinor?.let { formatMoney(it, currency) }
 
-private val SNIPPET_AMOUNT = Regex("""(?i)((?:US\$|S/\.?|\$|USD|PEN)\s*)\d[\d.,]*|\d[\d,]*\.\d{2}""")
+/**
+ * Amount tokens as NotificationCaptureParser reads them: optional sign, digits with '.' or ',' separators and
+ * space-grouped thousands ("1 250,50"). Redaction covers the complete token, never a partial match.
+ */
+private const val SNIPPET_NUMBER = """-?\d[\d.,]*(?:[ \t]+\d[\d.,]*)*"""
+private val SNIPPET_AMOUNT = Regex(
+    """(?i)((?:US\$|S/\.?|\$|USD\b|PEN\b)\s*)$SNIPPET_NUMBER""" +
+        """|$SNIPPET_NUMBER(?=\s*(?:PEN\b|USD\b|US\$|S/))""" +
+        """|-?(?:\d{1,3}(?:[ \t]\d{3})+|\d+)(?:[.,]\d{3})*[.,]\d{1,2}(?!\d)""",
+)
 
 /** Hides amounts inside the raw notification text while balances are masked. */
 internal fun maskCaptureSnippetAmounts(snippet: String, isMasked: Boolean): String =

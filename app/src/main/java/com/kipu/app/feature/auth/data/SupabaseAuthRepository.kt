@@ -351,6 +351,10 @@ class SupabaseAuthRepository @Inject constructor(
                             val refreshed = withAuthTimeout { supabaseClient.auth.refreshSession(current.refreshToken) }
                             check(refreshed.user?.id == current.userId) { "Auth user mismatch" }
                             StoredAuthSession.fromUserSession(refreshed, current.userId, Instant.now())
+                                .copy(verifiedUser = current.verifiedUser).also { rotated ->
+                                    // Persist the rotated refresh token before verification so a retry never reuses the old one.
+                                    sessionStorage.save(StoredAuthSession.encode(rotated))
+                                }
                         }
                         val verified = verifyStoredSession(candidate)
                         // Owner might have changed while Auth was in flight.
@@ -460,7 +464,19 @@ class SupabaseAuthRepository @Inject constructor(
             }
             if (refreshed != null && refreshed.user?.id == userId) {
                 val now = Instant.now()
-                val updated = verifyStoredSession(StoredAuthSession.fromUserSession(refreshed, userId, now))
+                val rotated = StoredAuthSession.fromUserSession(refreshed, userId, now)
+                var unverifiedRotation = false
+                val updated = try {
+                    verifyStoredSession(rotated)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    // The refresh already matched the owner; an outage only postpones verification. Keep the
+                    // previously verified principal and the rotated credentials so revalidation can retry.
+                    if (stored.verifiedUser?.id != userId || !isTransportFailure(error)) throw error
+                    unverifiedRotation = true
+                    rotated.copy(verifiedUser = stored.verifiedUser)
+                }
                 try {
                     sessionStorage.save(StoredAuthSession.encode(updated))
                     supabaseClient.auth.importSession(updated.toUserSession(), autoRefresh = false)
@@ -469,6 +485,7 @@ class SupabaseAuthRepository @Inject constructor(
                     throw error
                 }
                 sessionCoordinator.setActiveOwner(userId)
+                if (unverifiedRotation) scheduleRevalidation(updated)
                 sessionCoordinator.updateRemoteSession(RemoteSession.Valid(userId, now.plusSeconds(updated.expiresIn)))
             } else {
                 if (refreshError?.let(::requiresReauthentication) == true) {

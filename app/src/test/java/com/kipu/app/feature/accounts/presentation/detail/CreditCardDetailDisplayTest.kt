@@ -84,8 +84,15 @@ class CreditCardDetailDisplayTest {
             dashboardHasError = false,
             observedDebt = null,
         )
-        assertNotNull(resolvedBeforeEmission)
-        assertEquals(0L, resolvedBeforeEmission!!.debt.minorUnits)
+        assertNull("an archived debt that is not observed yet or failed is not zero", resolvedBeforeEmission)
+
+        val nonZero = resolveCreditCardSummary(
+            card = archived,
+            dashboardSummaries = emptyList(),
+            dashboardHasError = false,
+            observedDebt = Money(12_345L, Currency.PEN),
+        )
+        assertEquals(12_345L, nonZero!!.debt.minorUnits)
 
         val activeMissing = resolveCreditCardSummary(
             card = creditCard(archived = false),

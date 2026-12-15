@@ -239,6 +239,64 @@ class SupabaseAuthRepositoryTest {
         coVerify(exactly = 0) { storage.delete(); coordinator.clearActiveOwner(any()) }
     }
 
+    private fun rotatedSession(subject: String = owner) = UserSession(
+        accessToken = token(subject), refreshToken = "rotated", expiresIn = 3600, tokenType = "bearer",
+        user = io.github.jan.supabase.auth.user.UserInfo(aud = "authenticated", id = subject),
+        expiresAt = kotlin.time.Instant.fromEpochSeconds(java.time.Instant.now().epochSecond + 3600))
+
+    @Test fun `expired token refreshed for same owner then auth 503 keeps verified owner and rotated credentials`() = runTest {
+        val repo = repository()
+        coEvery { storage.load() } returns StoredAuthSession.encode(stored().copy(expiresAtEpochSeconds = 1))
+        coEvery { auth.refreshSession(any()) } returns rotatedSession()
+        coEvery { verifier.retrieveUser(any()) } throws authRest("unexpected_failure", io.ktor.http.HttpStatusCode.ServiceUnavailable)
+        assertTrue(repo.restoreSession().isSuccess)
+        coVerify { coordinator.setActiveOwner(owner) }
+        coVerify(exactly = 0) { storage.delete(); coordinator.clearActiveOwner(any()) }
+        coVerify { storage.save(match { StoredAuthSession.parse(it)?.let { s -> s.refreshToken == "rotated" && s.verifiedUser == verifiedUser } == true }) }
+        verify { verifier.whenOnline(any()) }
+    }
+
+    @Test fun `background revalidation after refresh then 503 retries with the rotated refresh token`() = runTest {
+        val repo = repository()
+        every { verifier.isOnline() } returns false
+        val persisted = java.util.concurrent.atomic.AtomicReference(StoredAuthSession.encode(stored().copy(expiresAtEpochSeconds = 1)))
+        coEvery { storage.load() } answers { persisted.get() }
+        coEvery { storage.save(any()) } answers { persisted.set(firstArg()) }
+        val action = slot<suspend () -> Unit>()
+        every { verifier.whenOnline(capture(action)) } returns kotlinx.coroutines.Job()
+        assertTrue(repo.restoreSession().isSuccess)
+        coEvery { auth.refreshSession("refresh") } returns rotatedSession()
+        coEvery { verifier.retrieveUser(any()) } throws authRest("unexpected_failure", io.ktor.http.HttpStatusCode.ServiceUnavailable)
+        val job = async { action.captured.invoke() }
+        runCurrent()
+        // Auth calls run on Dispatchers.IO (withIsolatedNetworkCall), so runCurrent() alone does not wait for them.
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            kotlinx.coroutines.withTimeout(10_000) {
+                while (StoredAuthSession.parse(persisted.get())?.refreshToken != "rotated") kotlinx.coroutines.delay(10)
+            }
+        }
+        job.cancel()
+        assertEquals("rotated", StoredAuthSession.parse(persisted.get())?.refreshToken)
+        coVerify(exactly = 0) { storage.delete(); coordinator.clearActiveOwner(any()) }
+    }
+
+    @Test fun `expired token refreshed for same owner then auth 401 still clears the session`() = runTest {
+        val repo = repository()
+        coEvery { storage.load() } returns StoredAuthSession.encode(stored().copy(expiresAtEpochSeconds = 1))
+        coEvery { auth.refreshSession(any()) } returns rotatedSession()
+        coEvery { verifier.retrieveUser(any()) } throws authRest("bad_jwt", io.ktor.http.HttpStatusCode.Unauthorized)
+        assertTrue(repo.restoreSession().isFailure)
+        coVerify { storage.delete() }
+    }
+
+    @Test fun `expired token refreshed for a different owner clears the session`() = runTest {
+        val repo = repository()
+        coEvery { storage.load() } returns StoredAuthSession.encode(stored().copy(expiresAtEpochSeconds = 1))
+        coEvery { auth.refreshSession(any()) } returns rotatedSession("22222222-2222-4222-8222-222222222222")
+        assertTrue(repo.restoreSession().isFailure)
+        coVerify { storage.delete() }
+    }
+
     @Test fun `owner stays inactive until Auth verification finishes during welcome`() = runTest {
         val repo = repository()
         val verification = kotlinx.coroutines.CompletableDeferred<io.github.jan.supabase.auth.user.UserInfo>()

@@ -226,7 +226,7 @@ fun AccountDetailScreen(
         } ?: flowOf(DetailLoadState<Money>(isLoading = false))
     }.collectAsStateWithLifecycle(initialValue = DetailLoadState())
     val currentBalance = accountBalanceState.value
-    val archivedCardDebtState by remember(card?.id, summaryRetry) {
+    val archivedCardDebtState by remember(card?.id, (card as? CreditCard)?.isArchived, summaryRetry) {
         (card as? CreditCard)?.takeIf { it.isArchived }?.let { target ->
             viewModel.observeCardDebt(target.id)
                 .map { DetailLoadState(value = it, isLoading = false) }
@@ -359,7 +359,7 @@ fun AccountDetailScreen(
         cardMovementsLoading = cardMovements == null && movementsState.isLoading,
         cardMovementsError = cardMovements == null && movementsState.failed,
         onRetryCardMovements = { movementsRetry++ },
-        summaryError = accountBalanceState.failed || dashboard.errorMessage != null,
+        summaryError = accountBalanceState.failed || archivedCardDebtState.failed || dashboard.errorMessage != null,
         onRetrySummary = { summaryRetry++; viewModel.retryDashboard() },
         cardInstallmentsState = cardInstallmentsState,
         focusInstallments = focusInstallments,
@@ -1136,7 +1136,8 @@ fun AccountDetailContent(
                     onSave = {
                         if (alias.isBlank() && account.type != AccountType.TRANSPORT_CARD) {
                             aliasError = "Escribe un alias para identificar la cuenta."
-                        } else if (com.kipu.app.feature.accounts.domain.model.Card.isForbiddenSensitiveCardInput(alias)) {
+                        } else if (aliasNeedsCardSafetyCheck(account.type, selectedPreset?.requiresCardLastFour == true, linkedDebitCard != null, debitDigits) &&
+                            com.kipu.app.feature.accounts.domain.model.Card.isForbiddenSensitiveCardInput(alias)) {
                             aliasError = "No ingreses el número completo de la tarjeta ni el CVV."
                         } else if (selectedPreset?.requiresCardLastFour == true) {
                             if (FinancialCard.isValidLastFourDigits(walletDigits)) {
@@ -1676,11 +1677,7 @@ private fun CreditCardPeriodPanel(
     modifier: Modifier = Modifier,
 ) {
     val emeraldColors = rememberCalmEmeraldColors()
-    val resolvedSummary = summary ?: if (card.isArchived) {
-        card.toSummary(Money(0L, card.currency))
-    } else {
-        null
-    }
+    val resolvedSummary = summary // an unobserved archived debt is never shown as zero
     if (resolvedSummary == null) {
         Text("Sin datos del resumen de la tarjeta", modifier = modifier.fillMaxWidth())
         return
@@ -2956,7 +2953,8 @@ internal fun resolveCreditCardSummary(
     val fromDashboard = if (dashboardHasError) null else dashboardSummaries.firstOrNull { it.card.id == card.id }
     if (fromDashboard != null) return fromDashboard
     return if (card.isArchived) {
-        card.toSummary(observedDebt ?: Money(0L, card.currency))
+        // An unavailable debt (still loading or failed) is not a zero debt: leave the summary unresolved.
+        observedDebt?.let { card.toSummary(it) }
     } else {
         null
     }
@@ -2977,3 +2975,15 @@ internal fun currentCardCycle(
     today: java.time.LocalDate,
 ): com.kipu.app.core.finance.domain.BillingCycle =
     com.kipu.app.core.finance.domain.BillingCycleCalculator.currentCycle(configuration, today)
+
+/**
+ * The PAN/CVV-like alias guard mirrors the Card constructor, so it only applies when a card is created or
+ * registered (wallet card digits, debit card digits or an existing card); a plain account name such as "2026" is allowed.
+ */
+internal fun aliasNeedsCardSafetyCheck(
+    type: AccountType,
+    presetRequiresCardDigits: Boolean,
+    hasLinkedDebitCard: Boolean,
+    debitDigits: String,
+): Boolean = presetRequiresCardDigits || type == AccountType.CREDIT_LIABILITY ||
+    ((type == AccountType.SAVINGS || type == AccountType.BANK) && (hasLinkedDebitCard || debitDigits.isNotEmpty()))

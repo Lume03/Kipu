@@ -7,6 +7,7 @@ import com.kipu.app.feature.accounts.domain.model.Card
 import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
 import com.kipu.app.feature.debts.domain.model.DebtDueBalance
+import com.kipu.app.feature.debts.domain.model.applyGeneralPayments
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.domain.model.DebtScheduleItem
@@ -68,7 +69,7 @@ object CalendarEventProjector {
     fun fromCardInstallments(items: List<com.kipu.app.feature.accounts.domain.model.CardInstallment>, month: YearMonth): List<CalendarEvent> =
         items.filter { it.outstanding.minorUnits > 0 && YearMonth.from(it.dueDate) == month && (!it.historical || it.statementBilledAt == null) }.map {
             CalendarEvent(id = "card-installment:${it.id}", date = it.dueDate, kind = CalendarEventKind.CARD_DUE,
-                status = CalendarEventStatus.PLANNED, title = "${it.merchant ?: it.description ?: it.cardName} ? Cuota ${it.installmentNumber}/${it.installmentsCount}",
+                status = CalendarEventStatus.PLANNED, title = "${it.merchant ?: it.description ?: it.cardName} · Cuota ${it.installmentNumber}/${it.installmentsCount}",
                 amount = it.outstanding, source = CalendarEventSource.Card(it.cardId.value), moneyDirection = MovementType.EXPENSE)
         }
 
@@ -114,15 +115,17 @@ object CalendarEventProjector {
         dueBalances: List<DebtDueBalance> = emptyList(),
     ): List<CalendarEvent> {
         val debtsById = debts.associateBy { it.debtId }
-        val balancesById = dueBalances.associateBy { it.installmentId }
+        val balancesById = dueBalances.applyGeneralPayments(debts).associateBy { it.installmentId }
         val installmentEvents = installmentsByDebtId.flatMap { (debtId, installments) ->
             val debt = debtsById[debtId]
             installments
                 .filter { it.status == "PENDING" || it.status == "PARTIAL" }
                 .filter { YearMonth.from(it.dueDate) == month }
                 .filter { debt == null || debt.status == DebtLifecycleStatus.ACTIVE }
-                .map { rawItem ->
+                .mapNotNull { rawItem ->
                     val item = rawItem.withDueBalance(balancesById[rawItem.id])
+                    // An open row fully covered by payments (including unassigned ones) has nothing left to pay.
+                    if (item.dueAmountMinor() == 0L) return@mapNotNull null
                     CalendarEvent(
                         id = "debt-installment:${item.id}",
                         date = item.dueDate,

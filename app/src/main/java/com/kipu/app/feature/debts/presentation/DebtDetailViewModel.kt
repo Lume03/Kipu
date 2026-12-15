@@ -109,7 +109,7 @@ class DebtDetailViewModel @Inject constructor(
                                 hasFinancialHistory = hasHistory,
                                 activities = mappedActivities,
                                 closure = summarizeClosure(mappedActivities),
-                                installments = installments.applyDueBalances(balances),
+                                installments = installments.applyDueBalances(balances, debt),
                                 isLoading = false,
                             )
                         }

@@ -8,6 +8,7 @@ import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.debts.data.local.DebtDao
 import com.kipu.app.feature.debts.domain.DebtRepository
 import com.kipu.app.feature.debts.domain.model.DebtDueBalance
+import com.kipu.app.feature.debts.domain.model.applyGeneralPayments
 import com.kipu.app.feature.debts.domain.model.DueStatus
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
@@ -84,7 +85,7 @@ class DebtListViewModel @Inject constructor(
                         .map { snapshot -> snapshot.rows.takeIf { rows -> rows.any { it.status != DueStatus.PAID } }?.dueHeadline(snapshot.today) }
                         .catch { emit(null) },
                 ) { debts, installments, balances, headline ->
-                    val balancesById = balances.associateBy { it.installmentId }
+                    val balancesById = balances.applyGeneralPayments(debts).associateBy { it.installmentId }
                     val highlights = installments.groupBy { it.debtId }.mapValues { (_, items) ->
                         val selected = items.firstOrNull { it.status == "PENDING" || it.status == "PARTIAL" }
                             ?: items.lastOrNull { it.status == "PAID" }

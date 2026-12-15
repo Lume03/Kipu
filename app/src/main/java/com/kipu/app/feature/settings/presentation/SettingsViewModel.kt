@@ -76,6 +76,9 @@ class SettingsViewModel @Inject constructor(
     private val dirtyFields = mutableSetOf<ProfileField>()
     private enum class ProfileField { DISPLAY_NAME, CURRENCY, MONTH_START, THEME }
 
+    /** Edited values stay until the save acknowledges them; a profile emission must not replace them. */
+    private fun keep(field: ProfileField, current: SettingsUiState): Boolean = current.isSaving || field in dirtyFields
+
     private val currentUserId: UUID?
         get() = sessionCoordinator.currentOwner?.verifiedUserId?.let {
             runCatching { UUID.fromString(it) }.getOrNull()
@@ -109,11 +112,11 @@ class SettingsViewModel @Inject constructor(
                         _uiState.update { current ->
                             current.copy(
                                 isLoading = false,
-                                displayName = if (current.isSaving) current.displayName else profile.displayName,
-                                currencyCode = if (current.isSaving) current.currencyCode else profile.currencyCode,
-                                monthStart = if (current.isSaving) current.monthStart else profile.monthStart,
+                                displayName = if (keep(ProfileField.DISPLAY_NAME, current)) current.displayName else profile.displayName,
+                                currencyCode = if (keep(ProfileField.CURRENCY, current)) current.currencyCode else profile.currencyCode,
+                                monthStart = if (keep(ProfileField.MONTH_START, current)) current.monthStart else profile.monthStart,
                                 hideBalances = profile.hideBalances,
-                                themeMode = if (current.isSaving) current.themeMode else profile.themeMode,
+                                themeMode = if (keep(ProfileField.THEME, current)) current.themeMode else profile.themeMode,
                                 syncState = profile.syncState,
                             )
                         }

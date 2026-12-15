@@ -70,7 +70,7 @@ fun buildUpcomingDues(
     fun recent(date: LocalDate?) = date != null && date in today.minusDays(29)..today
     val debtRows = debts.filter { it.status != DebtLifecycleStatus.CANCELLED }.flatMap { debt ->
         val currency = Currency.fromCode(debt.currencyCode)
-        val entries = balances.filter { it.debtId == debt.debtId }
+        val entries = balances.applyGeneralPayments(debt).filter { it.debtId == debt.debtId }
         val schedule = entries.filter { it.installmentId != null && it.dueDate != null }
             .sortedWith(compareBy({ it.dueDate }, { it.installmentNumber }, { it.installmentId }))
         if (schedule.isEmpty()) {
@@ -85,15 +85,10 @@ fun buildUpcomingDues(
                 canSettle = debt.status == DebtLifecycleStatus.ACTIVE && remaining > 0,
             ))
         } else {
-            val scheduleRemaining = schedule.fold(0L) { sum, item -> Math.addExact(sum, item.remainingMinor?.coerceAtLeast(0L) ?: 0L) }
-            var generalReduction = (scheduleRemaining - debt.remainingPrincipalMinor.coerceAtLeast(0L)).coerceAtLeast(0L)
             schedule.mapNotNull { item ->
-                val linkedRemaining = item.remainingMinor?.coerceAtLeast(0L) ?: 0L
-                val applied = minOf(generalReduction, linkedRemaining)
-                generalReduction -= applied
-                val remaining = linkedRemaining - applied
+                val remaining = item.remainingMinor?.coerceAtLeast(0L) ?: 0L
                 val outstanding = item.installmentOutstandingMinor(remaining)
-                val settledOn = (if (applied > 0L) item.lastGeneralSettlementAt else item.lastSettlementAt)?.atZone(zone)?.toLocalDate()
+                val settledOn = (if (item.generalCoveredMinor > 0L) item.lastGeneralSettlementAt else item.lastSettlementAt)?.atZone(zone)?.toLocalDate()
                 if (outstanding == 0L && !recent(settledOn)) return@mapNotNull null
                 val due = requireNotNull(item.dueDate)
                 UpcomingDue(
