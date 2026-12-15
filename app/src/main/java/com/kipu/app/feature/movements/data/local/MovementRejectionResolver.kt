@@ -138,6 +138,15 @@ internal class MovementRejectionResolver(
         for ((accountId, currency) in entries.map { it.accountId to it.currencyCode }.distinct()) {
             BalanceProjectionStore(dao).rebuildBalanceFromLedger(userId, accountId, currency)
         }
+        // A rejected revision must not leave its receipt (line item) edit as a stranded sidecar:
+        // drop it so the next refresh pulls the server snapshot of the restored movement.
+        val lineItems = database.movementLineItemDao()
+        rejectedCommands.filter { it.commandType == "REVISE_TRANSACTION" }.forEach { rejected ->
+            if (lineItems.command(userId, transaction.id)?.requestId == rejected.idempotencyKey) {
+                lineItems.delete(userId, transaction.id)
+                lineItems.acknowledge(userId, transaction.id, rejected.idempotencyKey)
+            }
+        }
         rejectedCommands.forEach { rejected ->
             dao.updateOutboxResult(userId, rejected.id, if (rejected.id == command.id) "FAILED_PERMANENT" else "BLOCKED", null,
                 if (rejected.id == command.id) errorCode else "BLOCKED_BY_PREVIOUS", now)

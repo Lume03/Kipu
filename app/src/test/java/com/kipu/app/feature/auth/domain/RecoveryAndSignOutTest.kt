@@ -31,11 +31,11 @@ class RecoveryAndSignOutTest {
 
         coEvery { planPreferencesDao.pendingCount(ownerA) } returns 1
         coEvery { profilePreferencesDao.pendingOutboxCount(ownerA) } returns 2
-        coEvery { instrumentSyncDao.getPendingCount(ownerA.toString()) } returns 3
+        coEvery { instrumentSyncDao.countUnsynced(ownerA.toString()) } returns 3
 
         coEvery { planPreferencesDao.pendingCount(ownerB) } returns 0
         coEvery { profilePreferencesDao.pendingOutboxCount(ownerB) } returns 0
-        coEvery { instrumentSyncDao.getPendingCount(ownerB.toString()) } returns 0
+        coEvery { instrumentSyncDao.countUnsynced(ownerB.toString()) } returns 0
 
         val repo = PendingChangesRepositoryImpl(
             planPreferencesDao = planPreferencesDao,

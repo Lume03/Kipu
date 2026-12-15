@@ -132,7 +132,8 @@ class SyncRecoveryRepository @Inject constructor(
             } else if (issue.retryable) {
                 database.withTransaction {
                     val cmd = database.goalOutboxDao().get(owner, issue.commandId) ?: return@withTransaction false
-                    if (cmd.state != "RETRYABLE") return@withTransaction false
+                    // Same set the notice offers as retryable (RETRYABLE is stored as RETRY for the policy).
+                    if (!OutboxPolicy.canRetry(if (cmd.state == "RETRYABLE") "RETRY" else cmd.state)) return@withTransaction false
                     database.goalOutboxDao().updateResult(owner, issue.commandId, "PENDING", null, null, cmd.resultPayload, System.currentTimeMillis())
                     true
                 }.also { if (it) goalScheduler.schedule(owner) }

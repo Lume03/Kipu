@@ -156,4 +156,8 @@ interface InstrumentSyncDao {
 
     @Query("SELECT COUNT(*) FROM instrument_sync_outbox WHERE user_id = :userId AND state IN ('PENDING', 'IN_FLIGHT', 'ERROR')")
     suspend fun getPendingCount(userId: String): Int
+
+    /** Unsynced rows for the sign-out warning; unlike [getPendingCount] it includes rows waiting for re-auth. */
+    @Query("SELECT COUNT(*) FROM instrument_sync_outbox WHERE user_id = :userId AND state IN ('PENDING', 'IN_FLIGHT', 'ERROR', 'WAITING_FOR_AUTH')")
+    suspend fun countUnsynced(userId: String): Int
 }

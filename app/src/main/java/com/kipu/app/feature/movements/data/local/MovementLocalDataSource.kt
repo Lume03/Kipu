@@ -42,6 +42,10 @@ class MovementLocalDataSource @Inject constructor(
     suspend fun discardLocal(userId: String, commandId: String): Boolean = database.withTransaction {
         val cmd = movementDao.getOutboxById(userId, commandId) ?: return@withTransaction false
         if (!com.kipu.app.core.sync.OutboxPolicy.isTerminal(cmd.state)) return@withTransaction false
+        // Rejected refunds carry their own compensation (reversal + outbox discard).
+        if (cmd.commandType == "CREATE_REFUND") {
+            return@withTransaction voidRejectedRefund(userId, cmd.aggregateId) is RefundTransactionResult.Success
+        }
         val transaction = movementDao.getTransactionById(userId, cmd.aggregateId)
         if (cmd.commandType == "REGISTER" && transaction?.source == "LOCAL_REJECTION") {
             movementDao.getAllOutboxForTransaction(userId, cmd.aggregateId).filter { com.kipu.app.core.sync.OutboxPolicy.isTerminal(it.state) }.forEach {
@@ -269,7 +273,9 @@ class MovementLocalDataSource @Inject constructor(
                 refund.syncStatus != MovementSyncStatus.FAILED_PERMANENT.name ||
                 movementDao.getRefundOutboxForTransaction(userId, refundTransactionId)?.state != "FAILED_PERMANENT"
             ) return@withTransaction RefundTransactionResult.Rejected(RefundTransactionError.REFUND_NOT_REJECTED)
+            val rejectedAt = System.currentTimeMillis()
             if (refund.status == TransactionStatus.VOIDED.name) {
+                discardRefundOutbox(userId, refundTransactionId, rejectedAt)
                 return@withTransaction RefundTransactionResult.Success(refund.toDomain(), isDuplicate = true)
             }
             val entries = movementDao.getLedgerEntriesForTransaction(userId, refundTransactionId)
@@ -296,8 +302,16 @@ class MovementLocalDataSource @Inject constructor(
                 balanceProjectionStore.rebuildBalanceFromLedger(userId, entry.accountId, entry.currencyCode)
             }
             movementDao.updateRefundReceiptStatus(userId, refundTransactionId, "VOIDED", now)
+            discardRefundOutbox(userId, refundTransactionId, now)
             RefundTransactionResult.Success(voided.toDomain())
         }
+
+    /** The rejected refund is neutralized, so its outbox row must leave Sync Recovery. */
+    private suspend fun discardRefundOutbox(userId: String, refundTransactionId: String, now: Long) {
+        movementDao.getAllOutboxForTransaction(userId, refundTransactionId)
+            .filter { it.commandType == "CREATE_REFUND" && it.state == "FAILED_PERMANENT" }
+            .forEach { movementDao.updateOutboxResult(userId, it.id, "DISCARDED", null, it.lastErrorCode, now) }
+    }
 
     suspend fun findSimilarTransactions(
         userId: String,
@@ -1609,6 +1623,9 @@ class MovementLocalDataSource @Inject constructor(
             movementDao.updateConflictProposalResolution(userId, proposalId, "DISCARDED", now)
             val pendingOutbox = movementDao.getPendingOutboxForTransaction(userId, proposal.transactionId)
                 .firstOrNull { it.idempotencyKey == proposal.commandId }
+            // Hydration skipped the remote revision while this command was pending; pull it again
+            // so the discarded local value is reconciled to the server head.
+            movementDao.rewindSkippedDebtOpening(userId, proposal.commandId)
             if (pendingOutbox != null) {
                 movementDao.updateOutboxResult(userId, pendingOutbox.id, "DISCARDED", null, "PROPOSAL_DISCARDED", now)
             }
@@ -1668,6 +1685,14 @@ class MovementLocalDataSource @Inject constructor(
         if (result is MovementMutationResult.Success) {
             database.withTransaction {
                 movementDao.updateConflictProposalResolution(userId, proposalId, "RESOLVED_REDO")
+                // The superseded CONFLICT command must not linger in Sync Recovery (provenance stays in revisions).
+                val now = System.currentTimeMillis()
+                movementDao.getAllOutboxForTransaction(userId, proposal.transactionId)
+                    .filter { it.idempotencyKey == proposal.commandId && it.state == "CONFLICT" }
+                    .forEach {
+                        movementDao.updateOutboxResult(userId, it.id, "DISCARDED", null, it.lastErrorCode, now)
+                        movementDao.updateCommandReceiptStatus(userId, it.idempotencyKey, "REJECTED", now)
+                    }
             }
         }
 

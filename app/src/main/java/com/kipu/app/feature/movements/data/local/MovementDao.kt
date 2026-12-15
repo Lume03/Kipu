@@ -18,7 +18,9 @@ interface MovementDao {
     @Query("""
         SELECT DISTINCT i.transaction_id FROM credit_installments i
         JOIN credit_payment_allocations a ON a.user_id=i.user_id AND a.installment_id=i.id
+        JOIN transactions payment ON payment.user_id=a.user_id AND payment.id=a.payment_transaction_id
         WHERE i.user_id=:userId AND i.transaction_id IN (:ids)
+          AND payment.status IN ('ACTIVE','CONFIRMED','REVISED') AND payment.sync_status NOT IN ('CONFLICT','FAILED_PERMANENT')
         GROUP BY i.transaction_id, i.id HAVING SUM(a.allocated_minor)>0
     """)
     suspend fun getPurchasesWithPayments(userId: String, ids: List<String>): List<String>
@@ -187,6 +189,10 @@ interface MovementDao {
 
     @Query("UPDATE transactions SET status = 'VOIDED', sync_status = 'FAILED_PERMANENT', revision = :revision, current_revision_id = :revisionId, updated_at = :updatedAt WHERE user_id = :userId AND id = :transactionId AND status NOT IN ('VOIDED','FAILED')")
     suspend fun markTransactionVoidedAfterRejection(userId: String, transactionId: String, revision: Long, revisionId: String, updatedAt: Long = System.currentTimeMillis()): Int
+
+    /** Neutralizes the account-stream fact of a rejected/discarded transaction (fact id equals the transaction id). */
+    @Query("UPDATE financial_movements SET status = 'VOIDED' WHERE user_id = :userId AND id = :transactionId AND status = 'POSTED'")
+    suspend fun voidFinancialMovementFact(userId: String, transactionId: String): Int
 
     @Query("UPDATE local_command_receipts SET status = 'REJECTED', updated_at = :updatedAt WHERE user_id = :userId AND transaction_id = :transactionId")
     suspend fun markReceiptsRejectedForTransaction(userId: String, transactionId: String, updatedAt: Long = System.currentTimeMillis()): Int

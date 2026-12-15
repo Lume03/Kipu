@@ -13,6 +13,8 @@ interface GoalOutboxDao {
     suspend fun retryConflicts(userId: String, operationIds: List<String>, now: Long): Int
     @Query("UPDATE goal_command_outbox SET state='PENDING', next_attempt_at=NULL, last_error_code=NULL, updated_at=:now WHERE user_id=:userId AND state='WAITING_FOR_AUTH'")
     suspend fun resumeAuth(userId: String, now: Long): Int
+    @Query("UPDATE goal_command_outbox SET state='WAITING_FOR_AUTH' WHERE user_id=:userId AND state IN ('PENDING','RETRYABLE')")
+    suspend fun waitForAuth(userId: String)
     @Query("SELECT * FROM goal_command_outbox WHERE user_id=:userId AND state NOT IN ('APPLIED','DUPLICATE','DISCARDED')")
     suspend fun getUnresolvedForUser(userId: String): List<GoalOutboxEntity>
     @Insert(onConflict = OnConflictStrategy.ABORT)

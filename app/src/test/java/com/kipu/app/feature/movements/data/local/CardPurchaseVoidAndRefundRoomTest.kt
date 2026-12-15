@@ -198,6 +198,24 @@ class CardPurchaseVoidAndRefundRoomTest {
         assertTrue(db.movementDao().getConflictProposals(owner,id).isEmpty())
     }
 
+    @Test fun redoingAConflictProposalDiscardsTheSupersededConflictRow() = runTest {
+        val id = UUID.randomUUID().toString()
+        db.movementDao().insertTransaction(TransactionEntity(id=id,userId=owner,type="INCOME",amountMinor=100,currencyCode="PEN",
+            sourceAccountId="liability",occurredAt=1,status="CONFIRMED",syncStatus="SYNCED",revision=1))
+        db.movementDao().insertLedgerEntries(listOf(LedgerEntryEntity(UUID.randomUUID().toString(),owner,id,"liability","DESTINATION",100,"PEN",1)))
+        val cmd = MovementRevisionCommand.Revise(UUID.randomUUID().toString(), id, 1, payload=requireNotNull(local.getRevisionHead(owner,id)).payload.copy(amountMinor=220))
+        assertTrue(local.commitRevisionAtomic(owner,cmd,MovementRevisionRequestHasher().computeHash(cmd)) is MovementMutationResult.Success)
+        val pending = db.movementDao().getPendingOutboxForTransaction(owner,id).single()
+        db.movementDao().updateOutboxResult(owner,pending.id,"CONFLICT",null,"CONFLICT")
+        db.movementDao().insertConflictProposal(MovementConflictProposalEntity(owner,"proposal-redo",id,pending.idempotencyKey,
+            1,requireNotNull(pending.revisionId),pending.payload,requireNotNull(pending.revisionId),null,"UNRESOLVED",1,1))
+
+        assertTrue(local.redoProposal(owner,"proposal-redo",UUID.randomUUID().toString()) is MovementMutationResult.Success)
+
+        assertEquals("DISCARDED",db.movementDao().getOutboxById(owner,pending.id)?.state)
+        assertTrue(db.movementDao().getAllOutboxForTransaction(owner,id).none { it.state == "CONFLICT" })
+    }
+
     @Test fun hydratedProposalsCanBeDiscardedAndRedone() = runTest {
         for (discard in listOf(true,false)) {
             val id=UUID.randomUUID().toString()
@@ -215,8 +233,11 @@ class CardPurchaseVoidAndRefundRoomTest {
             assertEquals(pending.idempotencyKey,proposal.commandId)
             assertEquals(pending.payload,proposal.proposedSnapshot)
             if(discard) {
+                val skipped = db.movementDao().getSyncCheckpoint(owner)?.sequence
                 assertTrue(local.discardProposal(owner,proposal.proposalId))
                 assertTrue(db.movementDao().getPendingOutboxForTransaction(owner,id).isEmpty())
+                // The skipped remote revision must be pulled again to reconcile the discarded local edit.
+                assertEquals(requireNotNull(skipped) - 1L, db.movementDao().getSyncCheckpoint(owner)?.sequence)
             } else assertTrue(local.redoProposal(owner,proposal.proposalId,UUID.randomUUID().toString()) is MovementMutationResult.Success)
         }
     }

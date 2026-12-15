@@ -32,6 +32,12 @@ abstract class AuthModule {
         impl: com.kipu.app.core.session.PendingChangesRepositoryImpl,
     ): com.kipu.app.core.session.PendingChangesRepository
 
+    @Binds
+    @dagger.multibindings.IntoSet
+    abstract fun bindModuleOutboxPendingChanges(
+        impl: com.kipu.app.core.session.ModuleOutboxPendingChanges,
+    ): com.kipu.app.core.session.PendingChangesSource
+
     @dagger.multibindings.Multibinds
     abstract fun bindPendingChangesSources(): Set<com.kipu.app.core.session.PendingChangesSource>
 }

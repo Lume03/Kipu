@@ -32,6 +32,8 @@ internal class LocalRejectionCompensator(private val database: KipuDatabase) {
             }
         }
         dao.updateTransaction(next)
+        // The account-stream fact (id == transaction id) must not stay POSTED as a ghost row.
+        dao.voidFinancialMovementFact(userId, tx.id)
         entries.map { it.accountId }.distinct().forEach {
             database.financialMovementDao().rebuildAccountProjection(userId, it, now)
         }

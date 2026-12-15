@@ -18,7 +18,7 @@ class PendingChangesRepositoryImpl @Inject constructor(
     override suspend fun count(userId: UUID): Int {
         val plansPending = planPreferencesDao.pendingCount(userId)
         val profilePending = profilePreferencesDao.pendingOutboxCount(userId)
-        val instrumentPending = instrumentSyncDao.getPendingCount(userId.toString())
+        val instrumentPending = instrumentSyncDao.countUnsynced(userId.toString())
         val customPending = customSources.sumOf { it.count(userId) }
         return plansPending + profilePending + instrumentPending + customPending
     }
@@ -26,6 +26,7 @@ class PendingChangesRepositoryImpl @Inject constructor(
     override suspend fun markWaitingForAuth(userId: UUID) {
         planPreferencesDao.markAllWaitingForAuth(userId)
         profilePreferencesDao.markOutboxWaitingForAuth(userId)
+        instrumentSyncDao.waitForAuth(userId.toString())
         customSources.forEach { it.markWaitingForAuth(userId) }
     }
 }
