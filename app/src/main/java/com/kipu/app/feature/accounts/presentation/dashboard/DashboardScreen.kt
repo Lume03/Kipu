@@ -58,8 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.R
-import com.kipu.app.feature.accounts.domain.usecase.availableMoneyByCurrency
-import com.kipu.app.feature.accounts.domain.usecase.sumByCurrency
+import com.kipu.app.feature.accounts.domain.usecase.dashboardMoneyBreakdown
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.accounts.domain.model.Account
@@ -434,13 +433,11 @@ private fun DashboardContent(
     }
 
     // Affiliated wallets share their account's balance, so they never add to these figures.
-    val bankByCurrency = remember(accounts) {
-        sumByCurrency(accounts) { it.account.type != AccountType.CASH && it.account.linkedAccountId == null }
-    }
-    val cashByCurrency = remember(liquidAccounts) {
-        sumByCurrency(liquidAccounts) { it.account.type == AccountType.CASH }
-    }
-    val availableByCurrency = remember(liquidAccounts) { availableMoneyByCurrency(liquidAccounts) }
+    val breakdown = remember(liquidAccounts) { dashboardMoneyBreakdown(liquidAccounts) }
+    val bankByCurrency = breakdown.bankByCurrency
+    val cashByCurrency = breakdown.cashByCurrency
+    val transportByCurrency = breakdown.transportByCurrency
+    val availableByCurrency = breakdown.totalByCurrency
     val hasUsd =
         liquidAccounts.any { it.balance.currency == Currency.USD } ||
         instruments.activeAccounts.any { it.currency == Currency.USD }
@@ -487,6 +484,7 @@ private fun DashboardContent(
                 totalUsd = if (hasUsd) Money(availableByCurrency[Currency.USD] ?: 0L, Currency.USD) else null,
                 bankByCurrency = bankByCurrency,
                 cashByCurrency = cashByCurrency,
+                transportByCurrency = transportByCurrency,
                 isMasked = isMasked,
                 onToggleMasked = onToggleMasked,
                 modifier = if (isFirstUse) Modifier.testTag("dashboard_empty_balance") else Modifier,

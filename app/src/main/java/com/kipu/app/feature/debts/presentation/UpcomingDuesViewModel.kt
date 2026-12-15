@@ -37,7 +37,7 @@ data class UpcomingDuesUiState(
     val today: java.time.LocalDate = java.time.LocalDate.now(java.time.ZoneId.of("America/Lima")),
 )
 
-/** What the pending payments add up to: shared by the Debts entry row and the dues summary card. */
+/** What the pending payments and receivables add up to: shared by the Debts entry row and the dues summary card. */
 data class DueHeadline(
     val count: Int,
     val overdueCount: Int,
@@ -45,22 +45,35 @@ data class DueHeadline(
     val toPayTotals: List<Money>,
     val overdueToPayTotals: List<Money>,
     val nextDue: java.time.LocalDate?,
+    val receivableCount: Int = 0,
+    val overdueReceivableCount: Int = 0,
+    /** Outstanding receivable balances, kept separate by currency. */
+    val toReceiveTotals: List<Money> = emptyList(),
+    val overdueToReceiveTotals: List<Money> = emptyList(),
+    val nextReceivableDue: java.time.LocalDate? = null,
 )
 
 /** Pending and overdue rows only; paid rows never count. */
 fun List<UpcomingDue>.dueHeadline(today: java.time.LocalDate): DueHeadline {
-    val pending = filter { it.status != DueStatus.PAID && it.obligationType == DebtObligationType.PAYABLE }
-    fun List<UpcomingDue>.payableTotals(): List<Money> = groupBy { it.outstanding.currency }
+    fun List<UpcomingDue>.totals(): List<Money> = groupBy { it.outstanding.currency }
         .map { (currency, rows) -> Money(rows.sumOf { it.outstanding.minorUnits }, currency) }
         .filter { it.minorUnits > 0 }
         .sortedBy { it.currency.name }
-    val overdue = pending.filter { it.status == DueStatus.OVERDUE }
+    val pendingPayable = filter { it.status != DueStatus.PAID && it.obligationType == DebtObligationType.PAYABLE }
+    val overduePayable = pendingPayable.filter { it.status == DueStatus.OVERDUE }
+    val pendingReceivable = filter { it.status != DueStatus.PAID && it.obligationType == DebtObligationType.RECEIVABLE }
+    val overdueReceivable = pendingReceivable.filter { it.status == DueStatus.OVERDUE }
     return DueHeadline(
-        count = pending.size,
-        overdueCount = overdue.size,
-        toPayTotals = pending.payableTotals(),
-        overdueToPayTotals = overdue.payableTotals(),
-        nextDue = pending.filter { it.dueDate >= today }.minOfOrNull { it.dueDate },
+        count = pendingPayable.size,
+        overdueCount = overduePayable.size,
+        toPayTotals = pendingPayable.totals(),
+        overdueToPayTotals = overduePayable.totals(),
+        nextDue = pendingPayable.filter { it.dueDate >= today }.minOfOrNull { it.dueDate },
+        receivableCount = pendingReceivable.size,
+        overdueReceivableCount = overdueReceivable.size,
+        toReceiveTotals = pendingReceivable.totals(),
+        overdueToReceiveTotals = overdueReceivable.totals(),
+        nextReceivableDue = pendingReceivable.filter { it.dueDate >= today }.minOfOrNull { it.dueDate },
     )
 }
 

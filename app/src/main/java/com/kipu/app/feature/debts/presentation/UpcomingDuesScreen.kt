@@ -86,7 +86,10 @@ fun UpcomingDuesScreen(
         DueOriginFilter.CARDS -> pending.count { it.origin == DueOrigin.CARD }
     }
     val totalCount = countFor(DueOriginFilter.ALL)
-    val nothingAtAll = totalCount == 0 || (state.origin == DueOriginFilter.ALL && pending.isEmpty())
+    val nothingAtAll = totalCount == 0 || (state.origin == DueOriginFilter.ALL && state.obligationType == null && pending.isEmpty())
+    val showTypeFilter = state.obligationType != null ||
+        state.receivableTotals.isNotEmpty() ||
+        pending.any { it.obligationType == DebtObligationType.RECEIVABLE }
     Scaffold(
         modifier = modifier.testTag("upcoming_dues_screen"), containerColor = colors.background,
         topBar = {
@@ -126,8 +129,23 @@ fun UpcomingDuesScreen(
                 item("filters") {
                     DueOriginSegmented(state.origin, ::countFor, onOriginSelected, colors)
                 }
+                if (showTypeFilter) {
+                    item("type_filter") {
+                        DueObligationFilterRow(state.obligationType, onTypeSelected, colors)
+                    }
+                }
                 if (pending.isEmpty()) item("filter_empty") {
-                    val debts = state.origin == DueOriginFilter.DEBTS
+                    val title = when {
+                        state.obligationType == DebtObligationType.RECEIVABLE -> "Sin cobros pendientes"
+                        state.obligationType == DebtObligationType.PAYABLE -> "Sin pagos pendientes"
+                        state.origin == DueOriginFilter.DEBTS -> "Sin vencimientos de deudas"
+                        else -> "Sin vencimientos de tarjetas"
+                    }
+                    val body = when {
+                        state.obligationType == DebtObligationType.RECEIVABLE -> "Cuando registres una cuenta por cobrar con fecha, aparecerá aquí."
+                        state.origin == DueOriginFilter.DEBTS -> "Cuando registres una deuda con cuotas, sus fechas aparecerán aquí."
+                        else -> "Las cuotas de tus compras con tarjeta aparecerán aquí."
+                    }
                     Surface(
                         shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, colors.borderSubtle),
@@ -138,13 +156,12 @@ fun UpcomingDuesScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
-                                if (debts) "Sin vencimientos de deudas" else "Sin vencimientos de tarjetas",
+                                title,
                                 style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = colors.primaryText,
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                if (debts) "Cuando registres una deuda con cuotas, sus fechas aparecerán aquí."
-                                else "Las cuotas de tus compras con tarjeta aparecerán aquí.",
+                                body,
                                 style = MaterialTheme.typography.bodyMedium, color = colors.secondaryMuted, textAlign = TextAlign.Center,
                             )
                         }
@@ -165,35 +182,124 @@ fun UpcomingDuesScreen(
 }
 
 @Composable
+private fun DueObligationFilterRow(
+    selected: DebtObligationType?,
+    onSelect: (DebtObligationType?) -> Unit,
+    colors: CalmEmeraldColors,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        listOf(
+            null to "Todos",
+            DebtObligationType.PAYABLE to "Por pagar",
+            DebtObligationType.RECEIVABLE to "Por cobrar",
+        ).forEach { (type, label) ->
+            FilterChip(
+                selected = selected == type,
+                onClick = { onSelect(type) },
+                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = colors.pillTrack,
+                    selectedLabelColor = colors.primaryDeep,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
 private fun DuesSummaryCard(headline: DueHeadline, colors: CalmEmeraldColors) {
     val masked = LocalBalanceMasked.current
+    val receivableOnly = headline.count == 0 && headline.receivableCount > 0
     Surface(
         shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, colors.borderSubtle), modifier = Modifier.fillMaxWidth().testTag("upcoming_dues_summary"),
     ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("POR PAGAR", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, letterSpacing = 0.8.sp)
-            headline.toPayTotals.ifEmpty { listOf(Money(0L, Currency.PEN)) }.forEach { total ->
-                MoneyText(
-                    total,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp),
-                    fontWeight = FontWeight.ExtraBold, color = colors.primaryText,
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!receivableOnly) {
+                DueSummarySection(
+                    heading = "POR PAGAR",
+                    headingColor = MaterialTheme.colorScheme.primary,
+                    totals = headline.toPayTotals.ifEmpty { listOf(Money(0L, Currency.PEN)) },
+                    count = headline.count,
+                    singularLabel = "pago",
+                    pluralLabel = "pagos",
+                    overdueCount = headline.overdueCount,
+                    overdueSingular = "1 vencida",
+                    overduePlural = "${headline.overdueCount} vencidas",
+                    overdueTotals = headline.overdueToPayTotals,
+                    nextDue = headline.nextDue,
+                    masked = masked,
+                    colors = colors,
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val payments = if (headline.count == 1) "1 pago" else "${headline.count} pagos"
-                val next = headline.nextDue?.takeIf { headline.overdueCount == 0 }
-                    ?.let { " · el próximo, ${it.format(nextDueFormatter).trimEnd('.')}" }.orEmpty()
-                Text(payments + next, style = MaterialTheme.typography.bodyMedium, color = colors.secondaryMuted)
-                if (headline.overdueCount > 0) {
-                    val late = if (headline.overdueCount == 1) "1 vencida" else "${headline.overdueCount} vencidas"
-                    val amount = headline.overdueToPayTotals.joinToString("") { " · ${moneyLabel(it, masked)}" }
-                    Surface(shape = RoundedCornerShape(50), color = colors.expenseBg) {
-                        Text(
-                            late + amount, Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = colors.expenseText,
-                        )
-                    }
+            if (headline.receivableCount > 0) {
+                if (!receivableOnly) {
+                    HorizontalDivider(color = colors.borderSubtle)
+                }
+                DueSummarySection(
+                    heading = "POR COBRAR",
+                    headingColor = colors.incomeText,
+                    totals = headline.toReceiveTotals.ifEmpty { listOf(Money(0L, Currency.PEN)) },
+                    count = headline.receivableCount,
+                    singularLabel = "cobro",
+                    pluralLabel = "cobros",
+                    overdueCount = headline.overdueReceivableCount,
+                    overdueSingular = "1 vencido",
+                    overduePlural = "${headline.overdueReceivableCount} vencidos",
+                    overdueTotals = headline.overdueToReceiveTotals,
+                    nextDue = headline.nextReceivableDue,
+                    masked = masked,
+                    colors = colors,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DueSummarySection(
+    heading: String,
+    headingColor: Color,
+    totals: List<Money>,
+    count: Int,
+    singularLabel: String,
+    pluralLabel: String,
+    overdueCount: Int,
+    overdueSingular: String,
+    overduePlural: String,
+    overdueTotals: List<Money>,
+    nextDue: LocalDate?,
+    masked: Boolean,
+    colors: CalmEmeraldColors,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(heading, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = headingColor, letterSpacing = 0.8.sp)
+        totals.forEach { total ->
+            MoneyText(
+                total,
+                style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp),
+                fontWeight = FontWeight.ExtraBold, color = colors.primaryText,
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val itemsLabel = if (count == 1) "1 $singularLabel" else "$count $pluralLabel"
+            val next = nextDue?.takeIf { overdueCount == 0 }
+                ?.let { " · el próximo, ${it.format(nextDueFormatter).trimEnd('.')}" }.orEmpty()
+            Text(itemsLabel + next, style = MaterialTheme.typography.bodyMedium, color = colors.secondaryMuted)
+            if (overdueCount > 0) {
+                val late = if (overdueCount == 1) overdueSingular else overduePlural
+                val amount = overdueTotals.joinToString("") { " · ${moneyLabel(it, masked)}" }
+                Surface(shape = RoundedCornerShape(50), color = colors.expenseBg) {
+                    Text(
+                        late + amount,
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp).semantics {
+                            if (masked) contentDescription = "$late · monto oculto"
+                        },
+                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = colors.expenseText,
+                    )
                 }
             }
         }
@@ -272,17 +378,36 @@ private fun DueGroupCard(
     }
 }
 
+internal fun upcomingDueRowDescription(row: UpcomingDue, isMasked: Boolean): String {
+    val installment = row.installmentNumber?.let { "Cuota $it/${row.installmentCount}" }
+    val direction = when {
+        row.origin == DueOrigin.CARD -> row.origin.label
+        row.obligationType == DebtObligationType.RECEIVABLE -> "Te deben"
+        else -> "Debes"
+    }
+    val amountPart = if (isMasked) {
+        "monto oculto"
+    } else {
+        "pendiente ${row.outstanding.toDisplay(isMasked = false)}"
+    }
+    return "$direction, ${row.title}${installment?.let { ", $it" }.orEmpty()}, ${row.status.label}, " +
+        "vence ${row.dueDate.format(upcomingDueDateFormatter)}, $amountPart"
+}
+
 @Composable
 private fun UpcomingDueRow(row: UpcomingDue, today: LocalDate, colors: CalmEmeraldColors, onOpen: () -> Unit) {
+    val masked = LocalBalanceMasked.current
     val overdue = row.status == DueStatus.OVERDUE
-    val amountLabel = java.math.BigDecimal.valueOf(row.outstanding.minorUnits, 2).toPlainString()
+    val isReceivable = row.origin == DueOrigin.DEBT && row.obligationType == DebtObligationType.RECEIVABLE
     val installment = row.installmentNumber?.let { "Cuota $it/${row.installmentCount}" }
     // Card rows are titled "Comercio · Tarjeta": the store leads, the card goes below.
     val name = if (row.origin == DueOrigin.CARD) row.title.substringBefore(" · ") else row.title
-    val subtitle = listOfNotNull(
-        if (row.origin == DueOrigin.CARD) row.title.substringAfter(" · ", "").takeIf(String::isNotBlank) else "Deuda",
-        installment,
-    ).joinToString(" · ")
+    val directionLabel = when {
+        row.origin == DueOrigin.CARD -> row.title.substringAfter(" · ", "").takeIf(String::isNotBlank)
+        isReceivable -> "Te deben"
+        else -> "Debes"
+    }
+    val subtitle = listOfNotNull(directionLabel, installment).joinToString(" · ")
     val days = ChronoUnit.DAYS.between(today, row.dueDate)
     val relative = when {
         days < 0 -> if (days == -1L) "Hace 1 día" else "Hace ${-days} días"
@@ -290,8 +415,7 @@ private fun UpcomingDueRow(row: UpcomingDue, today: LocalDate, colors: CalmEmera
         days == 1L -> "Mañana"
         else -> "En $days días"
     }
-    val description = "${row.origin.label}, ${row.title}${installment?.let { ", $it" }.orEmpty()}, ${row.status.label}, " +
-        "vence ${row.dueDate.format(upcomingDueDateFormatter)}, pendiente $amountLabel ${row.outstanding.currency.name}"
+    val description = upcomingDueRowDescription(row, isMasked = masked)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 68.dp)
             .testTag("upcoming_due_${row.id}")
@@ -316,10 +440,26 @@ private fun UpcomingDueRow(row: UpcomingDue, today: LocalDate, colors: CalmEmera
             )
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.primaryText,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.primaryText,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                )
+                if (row.origin == DueOrigin.DEBT) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (isReceivable) colors.incomeBg else colors.expenseBg,
+                    ) {
+                        Text(
+                            if (isReceivable) "Te deben" else "Debes",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isReceivable) colors.incomeText else colors.expenseText,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
             Text(subtitle, fontSize = 12.sp, color = colors.secondaryMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {

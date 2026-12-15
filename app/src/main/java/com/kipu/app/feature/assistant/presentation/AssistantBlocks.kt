@@ -425,8 +425,7 @@ private fun ProductsContent(data: AssistantToolData.Products) {
                     verticalAlignment = Alignment.CenterVertically) {
                     ChatAvatar(row.avatar, Icons.AutoMirrored.Rounded.ReceiptLong, tone.tile, tone.ink)
                     Column(Modifier.weight(1f)) {
-                        Text(row.nombre, style = MaterialTheme.typography.bodyMedium, color = colors.primaryText,
-                            fontWeight = FontWeight.SemiBold)
+                        RowName(row.nombre)
                         Muted(stringResource(R.string.assistant_product_prices,
                             row.cantidad.toBigDecimal().stripTrailingZeros().toPlainString(),
                             plainAmount(row.promedio.minorUnits, row.moneda),

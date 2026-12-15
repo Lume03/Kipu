@@ -10,6 +10,7 @@ import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.feature.accounts.domain.model.CreditCardWithSummary
 import com.kipu.app.feature.accounts.domain.model.DebitCard
 import com.kipu.app.feature.accounts.domain.model.FinancialDashboardData
+import com.kipu.app.feature.accounts.domain.model.toSummary
 import com.kipu.app.feature.plans.domain.VerifiedPlanAccess
 import com.kipu.app.feature.plans.domain.FreePlanAccess
 import javax.inject.Inject
@@ -116,18 +117,7 @@ class ObserveFinancialDashboard @Inject constructor(
 
                     val creditCardsWithSummary = creditCards.mapIndexed { index, card ->
                         val debt = debts.getOrElse(index) { Money(0L, card.currency) }
-                        val availableMinor = Math.max(0L, card.creditLimitMinorUnits - debt.minorUnits)
-                        val utilization = if (card.creditLimitMinorUnits > 0L) {
-                            (debt.minorUnits.toDouble() / card.creditLimitMinorUnits.toDouble()) * 100.0
-                        } else {
-                            0.0
-                        }
-                        CreditCardWithSummary(
-                            card = card,
-                            debt = debt,
-                            availableCredit = Money(availableMinor, card.currency),
-                            utilizationPercentage = utilization,
-                        )
+                        card.toSummary(debt)
                     }
 
                     // Per data-model.md:L353 and quickstart.md:L116,L219:

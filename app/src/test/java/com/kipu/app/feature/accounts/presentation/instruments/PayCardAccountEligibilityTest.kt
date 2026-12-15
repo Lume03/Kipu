@@ -20,6 +20,7 @@ class PayCardAccountEligibilityTest {
             accountWithBalance("savings", AccountType.SAVINGS, 50_00L),
             accountWithBalance("empty", AccountType.BANK, 0L),
             accountWithBalance("archived", AccountType.SAVINGS, 100_00L, archived = true),
+            accountWithBalance("locked", AccountType.BANK, 100_00L, planLocked = true),
             accountWithBalance("usd", AccountType.BANK, 100_00L, currency = Currency.USD),
         )
 
@@ -29,11 +30,32 @@ class PayCardAccountEligibilityTest {
         )
     }
 
+    @Test
+    fun `initial pay card amount hides exact debt when balance masking is enabled`() {
+        assertEquals("", initialPayCardAmountInput(123_450L, isMasked = true))
+        assertEquals("1,234.50", initialPayCardAmountInput(123_450L, isMasked = false))
+    }
+
+    @Test
+    fun `selected payment account resolves fresh instance by id and falls back when removed`() {
+        val bank = accountWithBalance("bank", AccountType.BANK, 100_00L)
+        val savings = accountWithBalance("savings", AccountType.SAVINGS, 50_00L)
+        val refreshedSavings = savings.copy(balance = Money(75_00L, Currency.PEN))
+
+        val kept = resolveSelectedPayCardAccount(listOf(bank, refreshedSavings), savings.account.id)
+        assertEquals(savings.account.id, kept?.account?.id)
+        assertEquals(75_00L, kept?.balance?.minorUnits)
+
+        val fallback = resolveSelectedPayCardAccount(listOf(bank), savings.account.id)
+        assertEquals(bank.account.id, fallback?.account?.id)
+    }
+
     private fun accountWithBalance(
         id: String,
         type: AccountType,
         balance: Long,
         archived: Boolean = false,
+        planLocked: Boolean = false,
         currency: Currency = Currency.PEN,
     ) = AccountWithBalance(
         account = Account(
@@ -45,6 +67,7 @@ class PayCardAccountEligibilityTest {
             initialBalance = Money(balance, currency),
             openedAt = Instant.EPOCH,
             isArchived = archived,
+            isPlanLocked = planLocked,
         ),
         balance = Money(balance, currency),
     )

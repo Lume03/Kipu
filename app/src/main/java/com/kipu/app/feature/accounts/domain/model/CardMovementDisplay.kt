@@ -11,4 +11,5 @@ data class CardMovementDisplay(
     val merchantBrandColor: String? = null,
     val categoryIcon: String? = null,
     val merchantId: String? = null,
+    val installmentCount: Int? = null,
 )

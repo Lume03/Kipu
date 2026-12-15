@@ -6,6 +6,7 @@ import com.kipu.app.feature.debts.domain.DebtRepository
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtScheduleItem
 import com.kipu.app.feature.debts.domain.model.DebtSummary
+import com.kipu.app.feature.debts.domain.model.applyDueBalances
 import com.kipu.app.feature.movements.domain.QueryMovementHistory
 import com.kipu.app.feature.movements.domain.model.MovementHistoryQuery
 import com.kipu.app.feature.movements.domain.model.TransactionItem
@@ -97,8 +98,13 @@ class ObserveCalendarMonth @Inject constructor(
             if (active.isEmpty()) {
                 flowOf(debts to emptyMap())
             } else {
-                combine(active.map { debt -> debtRepository.observeInstallments(userId, debt.debtId).map { debt.debtId to it } }) {
-                    debts to it.toMap()
+                combine(
+                    combine(active.map { debt -> debtRepository.observeInstallments(userId, debt.debtId).map { debt.debtId to it } }) {
+                        it.toMap()
+                    },
+                    debtRepository.observeDueBalances(userId),
+                ) { byDebt, balances ->
+                    debts to byDebt.mapValues { (_, items) -> items.applyDueBalances(balances) }
                 }
             }
         }

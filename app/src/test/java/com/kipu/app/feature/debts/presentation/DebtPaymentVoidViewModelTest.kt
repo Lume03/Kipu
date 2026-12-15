@@ -38,6 +38,7 @@ class DebtPaymentVoidViewModelTest {
         every { session.localAccess } returns MutableStateFlow(LocalAccess.Available("owner", RemoteSession.Absent))
         every { repository.observeDebt("owner", "debt") } returns flowOf(null)
         every { repository.observeInstallments("owner", "debt") } returns flowOf(emptyList())
+        every { repository.observeDueBalances("owner") } returns flowOf(emptyList())
         every { dao.observeHasFinancialHistory("owner", "debt") } returns flowOf(true)
         every { dao.observeSettlementActivities("owner", "debt") } returns flowOf(emptyList())
         coEvery { maintenance.getRevisionHead("owner", "principal") } returns head

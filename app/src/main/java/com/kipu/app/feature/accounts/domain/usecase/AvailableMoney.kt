@@ -1,6 +1,7 @@
 package com.kipu.app.feature.accounts.domain.usecase
 
 import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.accounts.domain.model.AccountWithBalance
 import java.math.BigInteger
 
@@ -22,3 +23,26 @@ internal fun sumByCurrency(accounts: List<AccountWithBalance>, include: (Account
  */
 internal fun availableMoneyByCurrency(accounts: List<AccountWithBalance>): Map<Currency, Long> =
     sumByCurrency(accounts) { !it.account.isArchived && it.account.linkedAccountId == null }
+
+internal data class DashboardMoneyBreakdown(
+    val totalByCurrency: Map<Currency, Long>,
+    val bankByCurrency: Map<Currency, Long>,
+    val cashByCurrency: Map<Currency, Long>,
+    val transportByCurrency: Map<Currency, Long>,
+)
+
+/**
+ * Splits active spendable money into Banco, Efectivo and Transporte so the dashboard
+ * hero breakdown rows always add up to the headline total for every currency.
+ */
+internal fun dashboardMoneyBreakdown(accounts: List<AccountWithBalance>): DashboardMoneyBreakdown {
+    val active = accounts.filter { !it.account.isArchived && it.account.linkedAccountId == null }
+    return DashboardMoneyBreakdown(
+        totalByCurrency = sumByCurrency(active) { true },
+        bankByCurrency = sumByCurrency(active) {
+            it.account.type != AccountType.CASH && it.account.type != AccountType.TRANSPORT_CARD
+        },
+        cashByCurrency = sumByCurrency(active) { it.account.type == AccountType.CASH },
+        transportByCurrency = sumByCurrency(active) { it.account.type == AccountType.TRANSPORT_CARD },
+    )
+}

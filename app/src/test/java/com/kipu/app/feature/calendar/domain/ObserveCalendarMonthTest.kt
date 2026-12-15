@@ -84,6 +84,7 @@ class ObserveCalendarMonthTest {
             "observeInstallments" to {
                 flowOf(listOf(DebtScheduleItem("i1", 1, LocalDate.of(2026, 10, 15), 30_000L)))
             },
+            "observeDueBalances" to { flowOf(emptyList<com.kipu.app.feature.debts.domain.model.DebtDueBalance>()) },
         )
         val recurrences = readOnly<RecurrenceRepository>(RecurrenceRepository::class.java, "observeAll" to { flowOf(emptyList<Any>()) })
         val categories = readOnly(CategoriesRepository::class.java, "observeMerchantCatalog" to { flowOf(emptyList<Any>()) })
@@ -141,5 +142,42 @@ class ObserveCalendarMonthTest {
 
         assertTrue(past.days.all { YearMonth.from(it.date) == YearMonth.of(2024, 1) })
         assertEquals(1, movements.queries.size)
+    }
+
+    @Test
+    fun `cuota parcial en el mes usa saldo pendiente e interes restante de dueBalances`() = runTest {
+        val instruments = FakeFinancialInstrumentsRepository()
+        val dueDate = LocalDate.of(2026, 10, 18)
+        val debts = readOnly<DebtRepository>(
+            DebtRepository::class.java,
+            "observeDebts" to { flowOf(listOf(debt("d1"))) },
+            "observeInstallments" to {
+                flowOf(listOf(DebtScheduleItem("i1", 1, dueDate, 30_000L, status = "PARTIAL", plannedInterestMinor = 3_000L)))
+            },
+            "observeDueBalances" to {
+                flowOf(
+                    listOf(
+                        com.kipu.app.feature.debts.domain.model.DebtDueBalance(
+                            debtId = "d1",
+                            installmentId = "i1",
+                            installmentNumber = 1,
+                            dueDate = dueDate,
+                            plannedMinor = 30_000L,
+                            remainingMinor = 12_000L,
+                            lastSettlementAt = null,
+                            lastGeneralSettlementAt = null,
+                            remainingPlannedInterestMinor = 900L,
+                        ),
+                    ),
+                )
+            },
+        )
+        val recurrences = readOnly<RecurrenceRepository>(RecurrenceRepository::class.java, "observeAll" to { flowOf(emptyList<Any>()) })
+        val categories = readOnly(CategoriesRepository::class.java, "observeMerchantCatalog" to { flowOf(emptyList<Any>()) })
+        val useCase = ObserveCalendarMonth(QueryMovementHistory(RecordingMovements(emptyList())), instruments, debts, recurrences, categories)
+
+        val month = useCase(user.value, october, zone).first()
+        val event = month.days.single { it.date == dueDate }.events.single()
+        assertEquals(com.kipu.app.core.finance.domain.model.Money(12_900L, Currency.PEN), event.amount)
     }
 }

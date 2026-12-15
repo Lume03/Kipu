@@ -82,6 +82,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import com.kipu.app.ui.component.LocalBalanceMasked
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -164,9 +165,10 @@ private fun Long.shortSoles(): String {
     return if (this % 100 == 0L) value.setScale(0).toPlainString() else value.toPlainString()
 }
 
-private fun ReceiptCandidate.signedAmount(full: Boolean): String {
+internal fun ReceiptCandidate.signedAmount(full: Boolean, masked: Boolean = false): String {
     val sign = when (isIncome) { true -> "+"; false -> "−"; null -> "" }
     val minor = amountMinor ?: return "Sin monto"
+    if (masked) return "${sign}S/ ••••"
     return "${sign}S/ ${if (full) BigDecimal.valueOf(minor, 2).toPlainString() else minor.shortSoles()}"
 }
 
@@ -566,6 +568,7 @@ private fun DecisionSheet(
                     ?: return@forEach
                 val recovered = row is ReceiptBatchOutcome.Discarded && row.recovered
                 val isRegistered = row is ReceiptBatchOutcome.Registered
+                val masked = LocalBalanceMasked.current
                 Row(Modifier.fillMaxWidth().heightIn(min = SHEET_ROW.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     val tone = when { recovered -> Tone(Color(0xFFDCFCE7), Color(0xFF15803D), Color.Transparent); isRegistered -> RegisteredTone; else -> DiscardedTone }
                     Box(Modifier.size(40.dp).background(tone.background, CircleShape), contentAlignment = Alignment.Center) {
@@ -574,7 +577,7 @@ private fun DecisionSheet(
                             color = tone.content, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
                     }
                     Column(Modifier.weight(1f)) {
-                        Text("${candidate.signedAmount(full = true)} · ${candidate.recipient ?: "Yape"}", color = Color(0xFF0F172A), fontSize = 14.5.sp,
+                        Text("${candidate.signedAmount(full = true, masked = masked)} · ${candidate.recipient ?: "Yape"}", color = Color(0xFF0F172A), fontSize = 14.5.sp,
                             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(when {
                             recovered -> "Recuperado · vuelve a Por revisar"
@@ -587,7 +590,7 @@ private fun DecisionSheet(
                         recovered -> Unit
                         row is ReceiptBatchOutcome.Discarded -> Surface(onClick = { onRecover(listOf(candidate.id)) }, shape = RoundedCornerShape(19.dp),
                             color = Color.White, contentColor = Color(0xFF0F766E), border = BorderStroke(1.5.dp, Color(0xFF0F766E)),
-                            modifier = Modifier.heightIn(min = 40.dp).semantics { contentDescription = "Recuperar ${candidate.signedAmount(true)} de ${candidate.recipient ?: "Yape"}" }) {
+                            modifier = Modifier.heightIn(min = 40.dp).semantics { contentDescription = "Recuperar ${candidate.signedAmount(true, masked)} de ${candidate.recipient ?: "Yape"}" }) {
                             Box(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
                                 Text("Recuperar", fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
                             }
@@ -632,7 +635,7 @@ private fun Knot(
     val x by animateFloatAsState(knotX(slot, slots), tween(if (reduced) 0 else 350), label = "knotX")
     if (appear <= 0f) return
     val y = cordBase + cordOffset(x)
-    val amount = candidate.signedAmount(full = false)
+    val amount = candidate.signedAmount(full = false, masked = LocalBalanceMasked.current)
     val name = candidate.recipient?.trim()?.substringBefore(' ')?.takeIf(String::isNotBlank) ?: "Yape"
     Column(Modifier.offset((x * s - 34f).dp, (y - 9f).dp).width(68.dp).graphicsLayer {
         alpha = min(1f, appear * 1.6f); val sc = popScale(appear); scaleX = sc; scaleY = sc

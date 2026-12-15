@@ -76,6 +76,7 @@ import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.domain.model.DebtScheduleItem
 import com.kipu.app.feature.debts.domain.model.DebtSummary
+import com.kipu.app.feature.debts.domain.model.dueAmountMinor
 import com.kipu.app.ui.component.FilterOption
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
@@ -362,25 +363,49 @@ private fun DebtEmptyCard() {
     )
 }
 
+internal fun upcomingDuesEntrySubtitle(headline: DueHeadline, isMasked: Boolean): String {
+    fun formatTotals(totals: List<com.kipu.app.core.finance.domain.model.Money>, suffix: String): String =
+        totals.takeIf { it.isNotEmpty() }
+            ?.joinToString(" + ", prefix = " · ", postfix = " $suffix") {
+                formatMoneyTextDisplay(formatMinorUnits(it.minorUnits), it.currency.symbol(), isMasked)
+            }.orEmpty()
+
+    if (headline.count == 0 && headline.receivableCount > 0) {
+        val amount = formatTotals(headline.toReceiveTotals, "por cobrar")
+        return if (headline.overdueReceivableCount > 0) {
+            val late = if (headline.overdueReceivableCount == 1) "1 cobro vencido" else "${headline.overdueReceivableCount} cobros vencidos"
+            late + amount
+        } else {
+            val label = if (headline.receivableCount == 1) "1 cobro" else "${headline.receivableCount} cobros"
+            label + amount
+        }
+    }
+
+    val payments = when (headline.count) {
+        0 -> "Sin vencimientos pendientes"
+        1 -> "1 pago"
+        else -> "${headline.count} pagos"
+    }
+    val amount = formatTotals(headline.toPayTotals, "por pagar")
+    val receivableSuffix = if (headline.receivableCount > 0) {
+        val label = if (headline.receivableCount == 1) "1 por cobrar" else "${headline.receivableCount} por cobrar"
+        " · $label"
+    } else ""
+    return if (headline.overdueCount > 0) {
+        val late = if (headline.overdueCount == 1) "1 vencida" else "${headline.overdueCount} vencidas"
+        late + amount + receivableSuffix
+    } else {
+        payments + amount + receivableSuffix
+    }
+}
+
 /** Entry to the dues screen: neutral calendar tile, count and amount, overdue in red. */
 @Composable
 private fun UpcomingDuesEntry(headline: DueHeadline, onClick: () -> Unit) {
     val colors = rememberPlanningColors()
     val masked = LocalBalanceMasked.current
-    val overdue = headline.overdueCount > 0
-    val payments = when (headline.count) {
-        0 -> "Sin pagos pendientes"
-        1 -> "1 pago"
-        else -> "${headline.count} pagos"
-    }
-    val amount = headline.toPayTotals.takeIf { it.isNotEmpty() }
-        ?.joinToString(" + ", prefix = " · ", postfix = " por pagar") {
-            formatMoneyTextDisplay(formatMinorUnits(it.minorUnits), it.currency.symbol(), masked)
-        }.orEmpty()
-    val subtitle = if (overdue) {
-        val late = if (headline.overdueCount == 1) "1 vencida" else "${headline.overdueCount} vencidas"
-        late + amount
-    } else payments + amount
+    val overdue = headline.overdueCount > 0 || headline.overdueReceivableCount > 0
+    val subtitle = upcomingDuesEntrySubtitle(headline, masked)
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
@@ -556,7 +581,7 @@ private fun DebtStatusLine(debt: DebtSummary, installment: DebtScheduleItem?, cu
         if (dueDate != null) {
             val days = ChronoUnit.DAYS.between(today, dueDate)
             val amountPrefix = if (pendingInstallment != null) {
-                if (masked) "Cuota" else "Cuota ${currency.symbol()} ${formatMinorUnits(pendingInstallment.principalMinor + (pendingInstallment.plannedInterestMinor ?: 0L))} ·"
+                if (masked) "Cuota" else "Cuota ${currency.symbol()} ${formatMinorUnits(pendingInstallment.dueAmountMinor())} ·"
             } else null
             val (text, tone) = when {
                 days < 0 -> listOfNotNull(amountPrefix, "vencida hace ${-days} ${if (days == -1L) "día" else "días"}")

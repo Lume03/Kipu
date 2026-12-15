@@ -73,6 +73,7 @@ import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.domain.model.DebtScheduleItem
 import com.kipu.app.feature.debts.domain.model.DebtSummary
+import com.kipu.app.feature.debts.domain.model.dueAmountMinor
 import com.kipu.app.ui.theme.rememberPlanningColors
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import androidx.compose.ui.semantics.contentDescription
@@ -488,7 +489,7 @@ private fun ActiveDebtDetailView(
                             color = accent,
                         )
                         val nextAmt = formatMoneyTextDisplay(
-                            amount = formatMinorUnits((nextInstallment?.principalMinor ?: 0L) + (plannedInterest ?: 0L)),
+                            amount = formatMinorUnits(nextInstallment?.dueAmountMinor() ?: 0L),
                             currencySymbol = currency.symbol(),
                             isMasked = isMasked,
                         )
@@ -762,7 +763,7 @@ internal fun DebtInstallmentRow(
             }
         }
         MoneyText(
-            minorUnits = installment.principalMinor + (interest ?: 0L),
+            minorUnits = installment.dueAmountMinor(),
             currency = KipuCurrency.fromCode(currencyCode),
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Bold,

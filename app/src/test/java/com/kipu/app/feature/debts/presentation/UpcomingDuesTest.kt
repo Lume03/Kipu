@@ -150,4 +150,53 @@ class UpcomingDuesTest {
         assertEquals(3100L, vm.state.value.payableTotals.single().minorUnits)
     }
 
+    @Test fun `upcoming due accessibility description hides digits when balance masking is enabled`() {
+        val payableRow = buildUpcomingDues(listOf(debtFixture("pen", 123_45, due = today.plusDays(2))), emptyList(), emptyList(), today).rows.single()
+        val maskedDesc = upcomingDueRowDescription(payableRow, isMasked = true)
+        assertTrue(maskedDesc.contains("monto oculto", ignoreCase = true))
+        assertFalse(maskedDesc.contains("123.45"))
+        assertFalse(maskedDesc.contains("123"))
+        assertTrue(maskedDesc.startsWith("Debes"))
+
+        val visibleDesc = upcomingDueRowDescription(payableRow, isMasked = false)
+        assertTrue(visibleDesc.contains("123.45"))
+
+        val receivableRow = buildUpcomingDues(
+            listOf(debtFixture("rec", 50_00, type = DebtObligationType.RECEIVABLE, due = today.plusDays(2))),
+            emptyList(),
+            emptyList(),
+            today,
+        ).rows.single()
+        assertTrue(upcomingDueRowDescription(receivableRow, isMasked = true).startsWith("Te deben"))
+    }
+
+    @Test fun `receivable only snapshot populates receivable headline and debt list entry subtitle`() {
+        val debts = listOf(debtFixture("receive", 30_00, type = DebtObligationType.RECEIVABLE, due = today.plusDays(3)))
+        val headline = buildUpcomingDues(debts, emptyList(), emptyList(), today).rows.dueHeadline(today)
+        assertEquals(0, headline.count)
+        assertEquals(1, headline.receivableCount)
+        assertEquals(0, headline.overdueReceivableCount)
+        assertEquals(listOf(30_00L), headline.toReceiveTotals.map { it.minorUnits })
+        assertEquals(today.plusDays(3), headline.nextReceivableDue)
+
+        val subtitle = upcomingDuesEntrySubtitle(headline, isMasked = false)
+        assertTrue(subtitle.contains("cobro", ignoreCase = true))
+        assertTrue(subtitle.contains("por cobrar", ignoreCase = true))
+        assertTrue(subtitle.contains("30.00"))
+        assertFalse(subtitle.contains("Sin pagos pendientes"))
+        assertFalse(subtitle.contains("por pagar"))
+
+        val maskedSubtitle = upcomingDuesEntrySubtitle(headline, isMasked = true)
+        assertFalse(maskedSubtitle.contains("30.00"))
+        assertTrue(maskedSubtitle.contains("por cobrar", ignoreCase = true))
+    }
+
+    @Test fun `scheduled installment outstanding includes remaining planned interest`() {
+        val schedule = listOf(
+            balance("i1", 1, remaining = 700L).copy(remainingPlannedInterestMinor = 60L),
+        )
+        val rows = buildUpcomingDues(listOf(debtFixture(remaining = 700L)), schedule, emptyList(), today).rows
+        assertEquals(760L, rows.single().outstanding.minorUnits)
+    }
+
 }

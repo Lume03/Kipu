@@ -325,8 +325,16 @@ class AccountsViewModel @Inject constructor(
     fun observeCardInstallments(cardId: CardId): Flow<com.kipu.app.feature.accounts.domain.model.CardInstallmentsSummary> =
         observeCardInstallmentsUseCase(cardId)
 
+    fun observeCardDebt(cardId: CardId): Flow<Money> =
+        financialInstrumentsRepository.observeCardDebt(cardId)
+
     fun observeCardMovements(cardId: CardId): Flow<List<CardMovementDisplay>> =
-        financialInstrumentsRepository.observeMovementsByCard(cardId)
+        combine(
+            financialInstrumentsRepository.observeMovementsByCard(cardId),
+            financialInstrumentsRepository.observeCardInstallments(cardId),
+        ) { movements, installments ->
+            enrichCardMovementInstallments(movements, installments)
+        }
 
     fun observeAccountBalance(accountId: AccountId): Flow<Money> =
         financialInstrumentsRepository.observeAccountBalance(accountId)
@@ -431,6 +439,8 @@ class AccountsViewModel @Inject constructor(
         viewModelScope.launch {
             val debitChanged = (card != null && digits != card.lastFourDigits) || (card == null && digits.isNotEmpty())
             val cardResult = when {
+                isUnsupportedNetworkChange(card, network, digits) ->
+                    Result.failure(IllegalArgumentException("No se puede cambiar la red de una tarjeta ya registrada."))
                 card != null && digits != card.lastFourDigits -> financialInstrumentsRepository.updateDebitCardIdentity(card.id, digits, OperationId.generate())
                 card == null -> registerDebitForEditedAccount(account, alias, preset, colorToken, iconToken, digits, bankCode, network) { registerDebitCardUseCase(it).map { } }
                 else -> Result.success(Unit)
@@ -749,7 +759,7 @@ internal suspend fun registerDebitForEditedAccount(
             com.kipu.app.feature.accounts.presentation.components.CardStyleType.DEBIT
         ).firstOrNull()?.id
 
-    val card = com.kipu.app.feature.accounts.domain.model.DebitCard(
+    val card = runCatching { com.kipu.app.feature.accounts.domain.model.DebitCard(
         id = com.kipu.app.core.finance.domain.model.CardId.generate(),
         userId = account.userId,
         alias = alias,
@@ -762,6 +772,25 @@ internal suspend fun registerDebitForEditedAccount(
         stylePresetId = stylePresetId,
         colorToken = colorToken ?: bank.cardPreset.defaultColorToken,
         iconToken = iconToken ?: bank.cardPreset.defaultIconToken,
-    )
+    ) }.getOrElse { return Result.failure(it) }
     return register(card)
+}
+
+/** Existing cards keep their network: a network-only edit has no write path, so it must not report success. */
+internal fun isUnsupportedNetworkChange(
+    card: com.kipu.app.feature.accounts.domain.model.DebitCard?,
+    network: com.kipu.app.feature.accounts.domain.model.CardNetwork?,
+    digits: String,
+): Boolean = card != null && network != null && network != card.network && digits == card.lastFourDigits
+
+internal fun enrichCardMovementInstallments(
+    movements: List<CardMovementDisplay>,
+    installments: List<com.kipu.app.feature.accounts.domain.model.CardInstallment>,
+): List<CardMovementDisplay> {
+    if (movements.isEmpty() || installments.isEmpty()) return movements
+    val countsByPurchase = installments.associate { it.purchaseId to it.installmentsCount }
+    return movements.map { display ->
+        val resolved = display.installmentCount ?: countsByPurchase[display.movement.id.value]
+        if (resolved == display.installmentCount) display else display.copy(installmentCount = resolved)
+    }
 }

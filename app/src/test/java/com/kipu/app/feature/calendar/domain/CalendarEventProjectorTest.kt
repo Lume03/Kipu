@@ -156,6 +156,36 @@ class CalendarEventProjectorTest {
     }
 
     @Test
+    fun `cuota de deuda con interes planificado y abono parcial muestra monto total pendiente`() {
+        val debts = listOf(debt("d1"))
+        val installments = mapOf(
+            "d1" to listOf(
+                DebtScheduleItem("i1", 1, LocalDate.of(2026, 10, 15), 23_895L, status = "PENDING", plannedInterestMinor = 2_949L),
+                DebtScheduleItem("i2", 2, LocalDate.of(2026, 10, 20), 30_000L, status = "PARTIAL", plannedInterestMinor = 3_000L),
+            ),
+        )
+        val balances = listOf(
+            com.kipu.app.feature.debts.domain.model.DebtDueBalance(
+                debtId = "d1",
+                installmentId = "i2",
+                installmentNumber = 2,
+                dueDate = LocalDate.of(2026, 10, 20),
+                plannedMinor = 30_000L,
+                remainingMinor = 10_000L,
+                lastSettlementAt = null,
+                lastGeneralSettlementAt = null,
+                remainingPlannedInterestMinor = 1_200L,
+            ),
+        )
+
+        val events = CalendarEventProjector.fromDebts(debts, installments, october, balances)
+        val byId = events.associateBy { it.id }
+
+        assertEquals(Money(26_844L, Currency.PEN), byId["debt-installment:i1"]?.amount)
+        assertEquals(Money(11_200L, Currency.PEN), byId["debt-installment:i2"]?.amount)
+    }
+
+    @Test
     fun `cuota cuya deuda ya no existe se muestra como no disponible`() {
         val events = CalendarEventProjector.fromDebts(
             debts = emptyList(),

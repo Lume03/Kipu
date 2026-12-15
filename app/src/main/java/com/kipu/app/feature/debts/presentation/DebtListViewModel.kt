@@ -11,6 +11,7 @@ import com.kipu.app.feature.debts.domain.model.DebtDueBalance
 import com.kipu.app.feature.debts.domain.model.DueStatus
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
+import com.kipu.app.feature.debts.domain.model.withDueBalance
 import com.kipu.app.feature.plans.data.entitlement.EffectiveEntitlementEvaluator
 import com.kipu.app.feature.plans.data.local.FeatureAccessCacheDao
 import com.kipu.app.feature.plans.domain.model.OfflineEntitlementLeaseDecision
@@ -133,12 +134,6 @@ class DebtListViewModel @Inject constructor(
         return entitlementEvaluator.evaluate(userId, cache) is OfflineEntitlementLeaseDecision.Allowed
     }
 }
-
-internal fun DebtScheduleItem.withDueBalance(balance: DebtDueBalance?): DebtScheduleItem =
-    if (balance == null) this else copy(
-        principalMinor = balance.remainingMinor ?: principalMinor,
-        plannedInterestMinor = balance.remainingPlannedInterestMinor ?: plannedInterestMinor,
-    )
 
 internal fun DebtSummary.repaymentProgress(): Float {
     val original = originalLoanPrincipalMinor ?: principalMinor

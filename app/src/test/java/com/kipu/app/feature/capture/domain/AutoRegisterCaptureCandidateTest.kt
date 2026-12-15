@@ -4,6 +4,8 @@ import com.kipu.app.feature.accounts.domain.usecase.ConfirmCreditPurchase
 import com.kipu.app.feature.accounts.data.local.AccountDao
 import com.kipu.app.feature.capture.data.CaptureSavedNotifier
 import com.kipu.app.feature.movements.domain.RegisterTransaction
+import com.kipu.app.feature.settings.data.local.ProfilePreferencesDao
+import com.kipu.app.feature.settings.data.local.UserProfileCacheEntity
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.model.RegisterTransactionCommand
 import com.kipu.app.feature.movements.domain.model.RegisterTransactionResult
@@ -14,13 +16,14 @@ import io.mockk.mockk
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.UUID
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AutoRegisterCaptureCandidateTest {
-    private val owner = "owner-1"
+    private val owner = "6f1c2d3e-0000-4000-8000-000000000001"
     private val store = FakeCaptureCandidateStore()
     private val gate = FakeCaptureAccessGate(owner)
     private val clock = Clock.fixed(Instant.ofEpochMilli(CAPTURE_NOW), ZoneOffset.UTC)
@@ -28,6 +31,9 @@ class AutoRegisterCaptureCandidateTest {
     private val receipts = mutableMapOf<String, Transaction>()
     private val savedNotices = mutableListOf<String>()
     private val accounts = mockk<AccountDao>()
+    private val profiles = mockk<ProfilePreferencesDao> {
+        coEvery { findProfile(any()) } returns UserProfileCacheEntity(UUID.fromString(owner), "Ana", hideBalances = false)
+    }
     private val registerTransaction = mockk<RegisterTransaction> {
         coEvery { this@mockk.invoke(any()) } answers {
             val command = firstArg<RegisterTransactionCommand>()
@@ -42,7 +48,7 @@ class AutoRegisterCaptureCandidateTest {
     }
     private val creditPurchase = mockk<ConfirmCreditPurchase>(relaxed = true)
     private val receiptStore = CaptureRegistrationReceipts { _, key -> receipts[key] }
-    private val savedNotifier = CaptureSavedNotifier(receiptStore, accounts) { _, _, body -> savedNotices += body }
+    private val savedNotifier = CaptureSavedNotifier(receiptStore, accounts, profiles) { _, _, body -> savedNotices += body }
     private val confirm = testConfirmCaptureCandidate(store, gate, registerTransaction, creditPurchase, { _, _, _ -> null },
         clock, setOf(savedNotifier), receipts = receiptStore)
     private val autoRegister = AutoRegisterCaptureCandidate(store, confirm, clock)

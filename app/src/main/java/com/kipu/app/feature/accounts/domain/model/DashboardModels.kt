@@ -16,6 +16,21 @@ data class CreditCardWithSummary(
     val utilizationPercentage: Double,
 )
 
+fun CreditCard.toSummary(debt: Money): CreditCardWithSummary {
+    val availableMinor = Math.max(0L, creditLimitMinorUnits - debt.minorUnits)
+    val utilization = if (creditLimitMinorUnits > 0L) {
+        (debt.minorUnits.toDouble() / creditLimitMinorUnits.toDouble()) * 100.0
+    } else {
+        0.0
+    }
+    return CreditCardWithSummary(
+        card = this,
+        debt = debt,
+        availableCredit = Money(availableMinor, currency),
+        utilizationPercentage = utilization,
+    )
+}
+
 data class FinancialDashboardData(
     val totalPen: Money,
     val totalUsd: Money,

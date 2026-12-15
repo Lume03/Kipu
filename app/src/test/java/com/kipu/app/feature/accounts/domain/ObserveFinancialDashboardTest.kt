@@ -160,4 +160,59 @@ class ObserveFinancialDashboardTest {
         assertEquals(cardWithDebtId, dashboard.creditCards[0].card.id)
         assertEquals(200_00L, dashboard.creditCards[0].debt.minorUnits)
     }
+
+    @Test
+    fun `dashboard money breakdown includes transport cards and sums to hero total`() {
+        val bank = com.kipu.app.feature.accounts.domain.model.AccountWithBalance(
+            account = Account(
+                id = AccountId.generate(),
+                userId = testUserId,
+                alias = "BCP",
+                type = AccountType.SAVINGS,
+                currency = Currency.PEN,
+                preset = AccountPreset.BCP,
+                initialBalance = Money(100_00L, Currency.PEN),
+                openedAt = java.time.Instant.EPOCH,
+            ),
+            balance = Money(100_00L, Currency.PEN),
+        )
+        val cash = com.kipu.app.feature.accounts.domain.model.AccountWithBalance(
+            account = Account(
+                id = AccountId.generate(),
+                userId = testUserId,
+                alias = "Efectivo",
+                type = AccountType.CASH,
+                currency = Currency.PEN,
+                preset = AccountPreset.CASH,
+                initialBalance = Money(30_00L, Currency.PEN),
+                openedAt = java.time.Instant.EPOCH,
+            ),
+            balance = Money(30_00L, Currency.PEN),
+        )
+        val transport = com.kipu.app.feature.accounts.domain.model.AccountWithBalance(
+            account = Account(
+                id = AccountId.generate(),
+                userId = testUserId,
+                alias = "Metropolitano",
+                type = AccountType.TRANSPORT_CARD,
+                currency = Currency.PEN,
+                preset = AccountPreset.METROPOLITANO,
+                initialBalance = Money(20_00L, Currency.PEN),
+                openedAt = java.time.Instant.EPOCH,
+            ),
+            balance = Money(20_00L, Currency.PEN),
+        )
+
+        val breakdown = com.kipu.app.feature.accounts.domain.usecase.dashboardMoneyBreakdown(listOf(bank, cash, transport))
+        val penTotal = breakdown.totalByCurrency.getValue(Currency.PEN)
+        val penBank = breakdown.bankByCurrency[Currency.PEN] ?: 0L
+        val penCash = breakdown.cashByCurrency[Currency.PEN] ?: 0L
+        val penTransport = breakdown.transportByCurrency[Currency.PEN] ?: 0L
+
+        assertEquals(150_00L, penTotal)
+        assertEquals(100_00L, penBank)
+        assertEquals(30_00L, penCash)
+        assertEquals(20_00L, penTransport)
+        assertEquals(penTotal, penBank + penCash + penTransport)
+    }
 }

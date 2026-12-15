@@ -1,0 +1,133 @@
+package com.kipu.app.feature.debts.presentation
+
+import androidx.lifecycle.SavedStateHandle
+import com.kipu.app.core.session.LocalAccess
+import com.kipu.app.core.session.RemoteSession
+import com.kipu.app.core.session.SessionCoordinator
+import com.kipu.app.feature.debts.data.local.DebtDao
+import com.kipu.app.feature.debts.domain.DebtRepository
+import com.kipu.app.feature.debts.domain.model.DebtDueBalance
+import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
+import com.kipu.app.feature.debts.domain.model.DebtObligationType
+import com.kipu.app.feature.debts.domain.model.DebtScheduleItem
+import com.kipu.app.feature.debts.domain.model.DebtSummary
+import com.kipu.app.feature.debts.domain.model.dueAmountMinor
+import com.kipu.app.feature.movements.domain.MovementMaintenanceRepository
+import com.kipu.app.feature.movements.domain.VoidTransaction
+import io.mockk.every
+import io.mockk.mockk
+import java.time.Instant
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DebtDetailViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `partial installment reflects remaining principal and planned interest while paid installment keeps historical values`() = runTest(dispatcher) {
+        val owner = "owner-1"
+        val debtId = "debt-1"
+        val due1 = LocalDate.of(2026, 11, 15)
+        val due2 = LocalDate.of(2026, 12, 15)
+        val debt = DebtSummary(
+            debtId = debtId,
+            userId = owner,
+            obligationType = DebtObligationType.PAYABLE,
+            counterpartyName = "Banco",
+            principalMinor = 50_000L,
+            remainingPrincipalMinor = 35_000L,
+            currencyCode = "PEN",
+            openedOn = LocalDate.of(2026, 10, 1),
+            dueDate = due2,
+            reminderLeadDays = 2,
+            notes = null,
+            status = DebtLifecycleStatus.ACTIVE,
+            syncState = "SYNCED",
+            revision = 1L,
+        )
+        val rawInstallments = listOf(
+            DebtScheduleItem("i1", 1, due1, 20_000L, status = "PAID", plannedInterestMinor = 2_000L),
+            DebtScheduleItem("i2", 2, due2, 30_000L, status = "PARTIAL", plannedInterestMinor = 3_000L),
+        )
+        val dueBalances = listOf(
+            DebtDueBalance(
+                debtId = debtId,
+                installmentId = "i1",
+                installmentNumber = 1,
+                dueDate = due1,
+                plannedMinor = 20_000L,
+                remainingMinor = 0L,
+                lastSettlementAt = Instant.parse("2026-11-15T12:00:00Z"),
+                lastGeneralSettlementAt = null,
+                remainingPlannedInterestMinor = 0L,
+            ),
+            DebtDueBalance(
+                debtId = debtId,
+                installmentId = "i2",
+                installmentNumber = 2,
+                dueDate = due2,
+                plannedMinor = 30_000L,
+                remainingMinor = 15_000L,
+                lastSettlementAt = Instant.parse("2026-12-01T12:00:00Z"),
+                lastGeneralSettlementAt = null,
+                remainingPlannedInterestMinor = 1_200L,
+            ),
+        )
+
+        val repository = mockk<DebtRepository>()
+        val dao = mockk<DebtDao>()
+        val session = mockk<SessionCoordinator>()
+        val maintenance = mockk<MovementMaintenanceRepository>(relaxed = true)
+        every { session.localAccess } returns MutableStateFlow(LocalAccess.Available(owner, RemoteSession.Absent))
+        every { repository.observeDebt(owner, debtId) } returns flowOf(debt)
+        every { repository.observeInstallments(owner, debtId) } returns flowOf(rawInstallments)
+        every { repository.observeDueBalances(owner) } returns flowOf(dueBalances)
+        every { dao.observeHasFinancialHistory(owner, debtId) } returns flowOf(true)
+        every { dao.observeSettlementActivities(owner, debtId) } returns flowOf(emptyList())
+
+        val vm = DebtDetailViewModel(
+            SavedStateHandle(mapOf("debtId" to debtId)),
+            repository,
+            dao,
+            session,
+            maintenance,
+            VoidTransaction(maintenance),
+        )
+        advanceUntilIdle()
+
+        val loaded = vm.state.value.installments
+        assertEquals(2, loaded.size)
+
+        val paidRow = loaded.first { it.id == "i1" }
+        assertEquals(20_000L, paidRow.principalMinor)
+        assertEquals(2_000L, paidRow.plannedInterestMinor)
+
+        val partialRow = loaded.first { it.id == "i2" }
+        assertEquals(15_000L, partialRow.principalMinor)
+        assertEquals(1_200L, partialRow.plannedInterestMinor)
+        assertEquals(16_200L, partialRow.dueAmountMinor())
+    }
+}

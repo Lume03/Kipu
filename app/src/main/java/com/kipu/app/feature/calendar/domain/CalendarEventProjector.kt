@@ -6,10 +6,13 @@ import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.accounts.domain.model.Card
 import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
+import com.kipu.app.feature.debts.domain.model.DebtDueBalance
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.domain.model.DebtScheduleItem
 import com.kipu.app.feature.debts.domain.model.DebtSummary
+import com.kipu.app.feature.debts.domain.model.dueAmountMinor
+import com.kipu.app.feature.debts.domain.model.withDueBalance
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.model.TransactionItem
 import com.kipu.app.feature.movements.domain.model.TransactionStatus
@@ -108,15 +111,18 @@ object CalendarEventProjector {
         debts: List<DebtSummary>,
         installmentsByDebtId: Map<String, List<DebtScheduleItem>>,
         month: YearMonth,
+        dueBalances: List<DebtDueBalance> = emptyList(),
     ): List<CalendarEvent> {
         val debtsById = debts.associateBy { it.debtId }
+        val balancesById = dueBalances.associateBy { it.installmentId }
         val installmentEvents = installmentsByDebtId.flatMap { (debtId, installments) ->
             val debt = debtsById[debtId]
             installments
                 .filter { it.status == "PENDING" || it.status == "PARTIAL" }
                 .filter { YearMonth.from(it.dueDate) == month }
                 .filter { debt == null || debt.status == DebtLifecycleStatus.ACTIVE }
-                .map { item ->
+                .map { rawItem ->
+                    val item = rawItem.withDueBalance(balancesById[rawItem.id])
                     CalendarEvent(
                         id = "debt-installment:${item.id}",
                         date = item.dueDate,
@@ -127,7 +133,7 @@ object CalendarEventProjector {
                         } else {
                             "${debtVerb(debt)} cuota ${item.installmentNumber} · ${debt.counterpartyName}"
                         },
-                        amount = debt?.let { currencyOrNull(it.currencyCode) }?.let { Money(item.principalMinor, it) },
+                        amount = debt?.let { currencyOrNull(it.currencyCode) }?.let { Money(item.dueAmountMinor(), it) },
                         source = CalendarEventSource.Debt(debtId),
                         isSourceAvailable = debt != null,
                         moneyDirection = debt?.let(::debtDirection),

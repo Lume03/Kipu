@@ -9,9 +9,11 @@ import com.kipu.app.feature.capture.domain.CaptureCandidateStatus
 import com.kipu.app.feature.capture.domain.CaptureFollowup
 import com.kipu.app.feature.capture.domain.CaptureRegistrationReceipts
 import com.kipu.app.feature.capture.presentation.displayName
-import com.kipu.app.feature.capture.presentation.formatCaptureAmount
 import com.kipu.app.feature.movements.domain.model.MovementType
+import com.kipu.app.feature.settings.data.local.ProfilePreferencesDao
+import com.kipu.app.ui.component.formatMoney
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.UUID
 import javax.inject.Inject
 
 fun interface CaptureSavedSystemNotifier {
@@ -21,6 +23,7 @@ fun interface CaptureSavedSystemNotifier {
 class CaptureSavedNotifier @Inject constructor(
     private val receipts: CaptureRegistrationReceipts,
     private val accounts: AccountDao,
+    private val profiles: ProfilePreferencesDao,
     private val system: CaptureSavedSystemNotifier,
 ) : CaptureCandidateResolvedListener {
     override val followupFlag = CaptureFollowup.SAVED_NOTICE
@@ -30,7 +33,10 @@ class CaptureSavedNotifier @Inject constructor(
         // Only the registering leg has a ledger receipt.
         val transaction = candidate.resolutionKey?.let { receipts.find(candidate.ownerId, it) }
             ?.takeIf { it.id == transactionId } ?: return
-        val amount = formatCaptureAmount(transaction.amountMinor, transaction.currency) ?: return
+        // Unknown preference defaults to masked, like the Camayoc notices.
+        val masked = runCatching { UUID.fromString(candidate.ownerId) }.getOrNull()
+            ?.let { profiles.findProfile(it)?.hideBalances } ?: true
+        val amount = formatMoney(transaction.amountMinor, transaction.currency, isMasked = masked)
         val body = when (transaction.type) {
             MovementType.TRANSFER -> {
                 val source = transaction.sourceAccountId?.let { accounts.getById(candidate.ownerId, it)?.alias }

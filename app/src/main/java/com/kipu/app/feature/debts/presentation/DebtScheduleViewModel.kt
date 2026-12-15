@@ -16,11 +16,13 @@ import com.kipu.app.feature.debts.domain.model.CloseDebtAction
 import com.kipu.app.feature.debts.domain.model.DebtClosureCommand
 import com.kipu.app.feature.debts.domain.model.DebtCommandIdentity
 import com.kipu.app.feature.debts.domain.model.DebtCommandResult
+import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtOpeningMode
 import com.kipu.app.feature.debts.domain.model.DebtPlanResult
 import com.kipu.app.feature.debts.domain.model.DebtScheduleItem
 import com.kipu.app.feature.debts.domain.model.DebtSummary
 import com.kipu.app.feature.debts.domain.model.SetDebtScheduleCommand
+import com.kipu.app.feature.debts.domain.model.applyDueBalances
 import com.kipu.app.feature.debts.domain.usecase.SetDebtSchedule
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
@@ -127,8 +129,12 @@ class DebtScheduleViewModel @Inject constructor(
                     .distinctUntilChanged().collectLatest { userId ->
                         _state.value = DebtScheduleUiState()
                         if (userId == null) return@collectLatest
-                        combine(repository.observeDebt(userId, debtId), repository.observeInstallments(userId, debtId)) { debt, installments ->
-                            debt to installments
+                        combine(
+                            repository.observeDebt(userId, debtId),
+                            repository.observeInstallments(userId, debtId),
+                            repository.observeDueBalances(userId),
+                        ) { debt, installments, balances ->
+                            debt to installments.applyDueBalances(balances)
                         }.catch {
                             _state.update { it.copy(isLoading = false, errorMessage = "No se pudo cargar el cronograma.") }
                         }.collect { (debt, installments) ->
@@ -609,18 +615,33 @@ internal fun buildFixedLoanScheduleProjection(
     }
 
     val allRows = preKipuRows + kipuRows
-    val nextRow = kipuRows.firstOrNull {
-        it.status in setOf(
-            FixedLoanInstallmentRowStatus.NEXT,
-            FixedLoanInstallmentRowStatus.OVERDUE,
-            FixedLoanInstallmentRowStatus.PARTIAL,
-        )
-    }
-    val pendingRows = kipuRows.filter { it.status != FixedLoanInstallmentRowStatus.PAID }
-    val pendingPrincipal = if (hasInconsistentSchedule) {
-        debt.remainingPrincipalMinor
+    val isActiveLoan = debt.status == DebtLifecycleStatus.ACTIVE
+    val nextRow = if (!isActiveLoan) {
+        null
     } else {
-        debt.remainingPrincipalMinor.takeIf { it > 0L } ?: pendingRows.sumOf { it.principalMinor }
+        kipuRows.firstOrNull {
+            it.status in setOf(
+                FixedLoanInstallmentRowStatus.NEXT,
+                FixedLoanInstallmentRowStatus.OVERDUE,
+                FixedLoanInstallmentRowStatus.PARTIAL,
+            )
+        }
+    }
+    val pendingRows = if (!isActiveLoan) {
+        emptyList()
+    } else {
+        kipuRows.filter {
+            it.status !in setOf(
+                FixedLoanInstallmentRowStatus.PAID,
+                FixedLoanInstallmentRowStatus.CANCELLED,
+                FixedLoanInstallmentRowStatus.PAID_BEFORE_KIPU,
+            )
+        }
+    }
+    val pendingPrincipal = if (!isActiveLoan) {
+        0L
+    } else {
+        debt.remainingPrincipalMinor.coerceAtLeast(0L)
     }
     val pendingInterest = pendingRows.sumOf { it.interestMinor }
 

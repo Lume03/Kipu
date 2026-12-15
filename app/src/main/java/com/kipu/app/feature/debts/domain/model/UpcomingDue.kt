@@ -92,19 +92,20 @@ fun buildUpcomingDues(
                 val applied = minOf(generalReduction, linkedRemaining)
                 generalReduction -= applied
                 val remaining = linkedRemaining - applied
+                val outstanding = item.installmentOutstandingMinor(remaining)
                 val settledOn = (if (applied > 0L) item.lastGeneralSettlementAt else item.lastSettlementAt)?.atZone(zone)?.toLocalDate()
-                if (remaining == 0L && !recent(settledOn)) return@mapNotNull null
+                if (outstanding == 0L && !recent(settledOn)) return@mapNotNull null
                 val due = requireNotNull(item.dueDate)
                 UpcomingDue(
                     id = "debt:${debt.debtId}:${item.installmentId}", origin = DueOrigin.DEBT, destinationId = debt.debtId,
                     title = debt.counterpartyName, description = debt.notes, dueDate = due,
-                    outstanding = Money(remaining, currency), total = Money(item.plannedMinor ?: 0L, currency),
-                    status = status(remaining, due), obligationType = debt.obligationType,
+                    outstanding = Money(outstanding, currency), total = Money(item.plannedMinor ?: 0L, currency),
+                    status = status(outstanding, due), obligationType = debt.obligationType,
                     installmentNumber = item.installmentNumber,
                     installmentCount = if (item.remainingPlannedInterestMinor != null) debt.loanInstallmentCount ?: schedule.size
                         else schedule.size,
                     settledOn = settledOn,
-                    canSettle = debt.status == DebtLifecycleStatus.ACTIVE && remaining > 0,
+                    canSettle = debt.status == DebtLifecycleStatus.ACTIVE && outstanding > 0,
                 )
             }
         }

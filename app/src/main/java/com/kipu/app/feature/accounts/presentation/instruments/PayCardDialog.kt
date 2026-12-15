@@ -25,6 +25,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.kipu.app.core.finance.domain.MoneyInputParser
 import com.kipu.app.core.finance.domain.model.AccountId
@@ -72,8 +74,9 @@ fun PayCardDialog(
         eligibleCardPaymentAccounts(eligibleAccounts, card.currency)
     }
 
-    var selectedAccount by remember { mutableStateOf(matchingAccounts.firstOrNull()) }
-    var amountInput by remember { mutableStateOf(formatMinorUnits(debt.minorUnits)) }
+    var selectedAccountId by remember(card.id) { mutableStateOf(matchingAccounts.firstOrNull()?.account?.id) }
+    val selectedAccount = resolveSelectedPayCardAccount(matchingAccounts, selectedAccountId)
+    var amountInput by remember(card.id, isMasked) { mutableStateOf(initialPayCardAmountInput(debt.minorUnits, isMasked)) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
 
@@ -142,7 +145,7 @@ fun PayCardDialog(
                                 preset = acc.account.preset,
                                 balance = acc.balance,
                                 isSelected = selectedAccount?.account?.id == acc.account.id,
-                                onSelect = { selectedAccount = acc },
+                                onSelect = { selectedAccountId = acc.account.id },
                                 testTag = "card_payment_account_${acc.account.id.value}",
                             )
                         }
@@ -162,12 +165,17 @@ fun PayCardDialog(
                     },
                     label = { Text("Monto (${card.currency.name})") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    visualTransformation = if (isMasked) PasswordVisualTransformation('•') else VisualTransformation.None,
                     singleLine = true,
                     isError = errorMessage != null,
                     supportingText = {
                         errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().semantics {
+                        if (isMasked) {
+                            contentDescription = "Monto a pagar oculto"
+                        }
+                    },
                 )
 
                 val totalLabel = if (isMasked) "Pagar total ••••••" else "Pagar total ${card.currency.symbol()} ${formatMinorUnits(debt.minorUnits)}"
@@ -251,12 +259,24 @@ fun PayCardDialog(
     )
 }
 
+internal fun initialPayCardAmountInput(debtMinorUnits: Long, isMasked: Boolean): String =
+    if (isMasked) "" else formatMinorUnits(debtMinorUnits)
+
+internal fun resolveSelectedPayCardAccount(
+    matchingAccounts: List<AccountWithBalance>,
+    selectedAccountId: AccountId?,
+): AccountWithBalance? =
+    matchingAccounts.firstOrNull { it.account.id == selectedAccountId } ?: matchingAccounts.firstOrNull()
+
 internal fun eligibleCardPaymentAccounts(
     accounts: List<AccountWithBalance>,
     cardCurrency: com.kipu.app.core.finance.domain.model.Currency,
 ): List<AccountWithBalance> = accounts.filter {
     it.account.type in setOf(AccountType.BANK, AccountType.SAVINGS) &&
-        it.account.currency == cardCurrency && !it.account.isArchived && it.balance.minorUnits > 0L
+        it.account.currency == cardCurrency &&
+        !it.account.isArchived &&
+        !it.account.isPlanLocked &&
+        it.balance.minorUnits > 0L
 }
 
 private fun parseAmountToMinorUnits(input: String): Long? {

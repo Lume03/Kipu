@@ -12,6 +12,7 @@ import com.kipu.app.feature.debts.domain.model.DebtCommandIdentity
 import com.kipu.app.feature.debts.domain.model.DebtDeleteResult
 import com.kipu.app.feature.debts.domain.model.DebtSummary
 import com.kipu.app.feature.debts.domain.model.DebtScheduleItem
+import com.kipu.app.feature.debts.domain.model.applyDueBalances
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.map
@@ -94,7 +95,8 @@ class DebtDetailViewModel @Inject constructor(
                             debtDao.observeHasFinancialHistory(userId, debtId),
                             debtDao.observeSettlementActivities(userId, debtId),
                             repository.observeInstallments(userId, debtId),
-                        ) { debt, hasHistory, activities, installments ->
+                            repository.observeDueBalances(userId),
+                        ) { debt, hasHistory, activities, installments, balances ->
                             val mappedActivities = activities.map { row ->
                                 DebtSettlementActivity(
                                     eventId = row.eventId, principalMinor = row.principalMinor, interestMinor = row.interestMinor,
@@ -107,7 +109,7 @@ class DebtDetailViewModel @Inject constructor(
                                 hasFinancialHistory = hasHistory,
                                 activities = mappedActivities,
                                 closure = summarizeClosure(mappedActivities),
-                                installments = installments,
+                                installments = installments.applyDueBalances(balances),
                                 isLoading = false,
                             )
                         }

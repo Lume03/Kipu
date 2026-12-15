@@ -99,4 +99,25 @@ class EditAccountDebitRegistrationTest {
         val card = requireNotNull(registered)
         assertEquals(CardNetwork.VISA, card.network)
     }
+
+    @Test fun `sensitive alias with new debit digits returns a failure instead of crashing`() = runBlocking {
+        var calls = 0
+        val result = registerDebitForEditedAccount(account, "2026", AccountPreset.BCP, null, null, "1234") {
+            calls++
+            Result.success(Unit)
+        }
+        assertTrue(result.isFailure)
+        assertEquals(0, calls)
+    }
+
+    @Test fun `network only change on an existing card is rejected and same network is not`() {
+        val card = DebitCard(
+            id = CardId.generate(), userId = account.userId, alias = "BCP", issuer = "BCP", network = CardNetwork.VISA,
+            lastFourDigits = "1234", currency = Currency.PEN, linkedAccountId = account.id, preset = CardPreset.BCP_VISA,
+        )
+        assertTrue(isUnsupportedNetworkChange(card, CardNetwork.MASTERCARD, "1234"))
+        assertFalse(isUnsupportedNetworkChange(card, CardNetwork.VISA, "1234"))
+        assertFalse(isUnsupportedNetworkChange(card, CardNetwork.MASTERCARD, "5678"))
+        assertFalse(isUnsupportedNetworkChange(null, CardNetwork.MASTERCARD, "1234"))
+    }
 }

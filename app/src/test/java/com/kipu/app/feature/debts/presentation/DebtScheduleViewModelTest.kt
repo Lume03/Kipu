@@ -41,6 +41,7 @@ class DebtScheduleViewModelTest {
         val repository = mockk<DebtRepository>()
         every { repository.observeDebt("owner", DEBT_ID) } returns flowOf(debt("owner"))
         every { repository.observeInstallments("owner", DEBT_ID) } returns flowOf(emptyList())
+        every { repository.observeDueBalances("owner") } returns flowOf(emptyList())
         val vm = DebtScheduleViewModel(SavedStateHandle(mapOf("debtId" to DEBT_ID)), repository, session)
         runCurrent()
         org.junit.Assert.assertNull(vm.state.value.debt)
@@ -61,6 +62,7 @@ class DebtScheduleViewModelTest {
         val repository = mockk<DebtRepository>()
         every { repository.observeDebt("owner", DEBT_ID) } returns flowOf(debt("owner"))
         every { repository.observeInstallments("owner", DEBT_ID) } returns flowOf(emptyList())
+        every { repository.observeDueBalances("owner") } returns flowOf(emptyList())
         val gate = CompletableDeferred<Unit>()
         coEvery { repository.setDebtSchedule("owner", any()) } coAnswers {
             gate.await()
@@ -143,6 +145,7 @@ class DebtScheduleViewModelTest {
         every { session.localAccess } returns MutableStateFlow(LocalAccess.Available(userId, RemoteSession.Absent))
         every { repository.observeDebt(userId, DEBT_ID) } returns flowOf(debt(userId))
         every { repository.observeInstallments(userId, DEBT_ID) } returns flowOf(emptyList())
+        every { repository.observeDueBalances(userId) } returns flowOf(emptyList())
 
         val firstCall = CompletableDeferred<Unit>()
         val firstResult = CompletableDeferred<DebtCommandResult>()
@@ -186,6 +189,7 @@ class DebtScheduleViewModelTest {
         every { session.localAccess } returns MutableStateFlow(LocalAccess.Available(userId, RemoteSession.Absent))
         every { repository.observeDebt(userId, DEBT_ID) } returns flowOf(debt(userId))
         every { repository.observeInstallments(userId, DEBT_ID) } returns flowOf(emptyList())
+        every { repository.observeDueBalances(userId) } returns flowOf(emptyList())
 
         val firstCall = CompletableDeferred<Unit>()
         val allowFailure = CompletableDeferred<Unit>()
@@ -267,6 +271,92 @@ class DebtScheduleViewModelTest {
         val cancelledInstallments = activeInstallments.map { it.copy(status = "CANCELLED") }
         val brokenProjection = requireNotNull(buildFixedLoanScheduleProjection(yapeDebt, cancelledInstallments, today = LocalDate.of(2026, 12, 1)))
         assertTrue(brokenProjection.hasInconsistentSchedule)
+        org.junit.Assert.assertEquals(0L, brokenProjection.pendingInterestMinor)
+        org.junit.Assert.assertEquals(74_557L, brokenProjection.pendingPrincipalMinor)
+        org.junit.Assert.assertEquals(74_557L, brokenProjection.pendingTotalMinor)
+    }
+
+    @Test
+    fun closedFixedLoanWithCancelledRowsReportsZeroPendingTotals() {
+        val nextDue = LocalDate.of(2026, 12, 15)
+        val closedDebt = debt("owner").copy(
+            principalMinor = 74_557L,
+            remainingPrincipalMinor = 0L,
+            dueDate = nextDue,
+            status = DebtLifecycleStatus.SETTLED,
+            originalLoanPrincipalMinor = 200_000L,
+            fixedPaymentMinor = 26_844L,
+            loanPeriodicRate = 0.039554334565,
+            loanInstallmentCount = 9,
+            loanPreviouslyPaid = 6,
+            loanFrequency = "MONTHLY",
+        )
+        val cancelledRows = listOf(
+            com.kipu.app.feature.debts.domain.model.DebtScheduleItem("i7", 7, nextDue, 23_895L, status = "CANCELLED", plannedInterestMinor = 2_949L),
+            com.kipu.app.feature.debts.domain.model.DebtScheduleItem("i8", 8, nextDue.plusMonths(1), 24_840L, status = "CANCELLED", plannedInterestMinor = 2_004L),
+            com.kipu.app.feature.debts.domain.model.DebtScheduleItem("i9", 9, nextDue.plusMonths(2), 25_822L, status = "CANCELLED", plannedInterestMinor = 1_021L),
+        )
+
+        val projection = requireNotNull(buildFixedLoanScheduleProjection(closedDebt, cancelledRows, today = LocalDate.of(2026, 12, 1)))
+        org.junit.Assert.assertEquals(0L, projection.pendingPrincipalMinor)
+        org.junit.Assert.assertEquals(0L, projection.pendingInterestMinor)
+        org.junit.Assert.assertEquals(0L, projection.pendingTotalMinor)
+        org.junit.Assert.assertNull(projection.nextRow)
+    }
+
+    @Test
+    fun partialFixedLoanInstallmentUsesRemainingBalanceInViewModelAndProjection() = runTest(dispatcher) {
+        val userId = "88000000-0000-4000-8000-000000000001"
+        val nextDue = LocalDate.of(2026, 12, 15)
+        val partialDebt = debt(userId).copy(
+            principalMinor = 74_557L,
+            remainingPrincipalMinor = 60_662L,
+            dueDate = nextDue,
+            originalLoanPrincipalMinor = 200_000L,
+            fixedPaymentMinor = 26_844L,
+            loanPeriodicRate = 0.039554334565,
+            loanInstallmentCount = 9,
+            loanPreviouslyPaid = 6,
+            loanFrequency = "MONTHLY",
+        )
+        val rawInstallments = listOf(
+            com.kipu.app.feature.debts.domain.model.DebtScheduleItem("i7", 7, nextDue, 23_895L, status = "PARTIAL", plannedInterestMinor = 2_949L),
+            com.kipu.app.feature.debts.domain.model.DebtScheduleItem("i8", 8, nextDue.plusMonths(1), 24_840L, status = "PENDING", plannedInterestMinor = 2_004L),
+            com.kipu.app.feature.debts.domain.model.DebtScheduleItem("i9", 9, nextDue.plusMonths(2), 25_822L, status = "PENDING", plannedInterestMinor = 1_021L),
+        )
+        val dueBalances = listOf(
+            com.kipu.app.feature.debts.domain.model.DebtDueBalance(
+                debtId = DEBT_ID,
+                installmentId = "i7",
+                installmentNumber = 7,
+                dueDate = nextDue,
+                plannedMinor = 23_895L,
+                remainingMinor = 10_000L,
+                lastSettlementAt = null,
+                lastGeneralSettlementAt = null,
+                remainingPlannedInterestMinor = 1_000L,
+            ),
+        )
+        val repository = mockk<DebtRepository>()
+        val session = mockk<SessionCoordinator> {
+            every { localAccess } returns MutableStateFlow(LocalAccess.Available(userId, RemoteSession.Absent))
+        }
+        every { repository.observeDebt(userId, DEBT_ID) } returns flowOf(partialDebt)
+        every { repository.observeInstallments(userId, DEBT_ID) } returns flowOf(rawInstallments)
+        every { repository.observeDueBalances(userId) } returns flowOf(dueBalances)
+
+        val vm = DebtScheduleViewModel(SavedStateHandle(mapOf("debtId" to DEBT_ID)), repository, session)
+        advanceUntilIdle()
+
+        val stateInstallment7 = vm.state.value.installments.first { it.id == "i7" }
+        org.junit.Assert.assertEquals(10_000L, stateInstallment7.principalMinor)
+        org.junit.Assert.assertEquals(1_000L, stateInstallment7.plannedInterestMinor)
+
+        val projection = requireNotNull(buildFixedLoanScheduleProjection(partialDebt, vm.state.value.installments, today = LocalDate.of(2026, 12, 1)))
+        org.junit.Assert.assertEquals(10_000L, projection.kipuRows[0].principalMinor)
+        org.junit.Assert.assertEquals(1_000L, projection.kipuRows[0].interestMinor)
+        org.junit.Assert.assertEquals(4_025L, projection.pendingInterestMinor)
+        org.junit.Assert.assertEquals(64_687L, projection.pendingTotalMinor)
     }
 
     @Test
@@ -289,6 +379,7 @@ class DebtScheduleViewModelTest {
         every { session.localAccess } returns MutableStateFlow(LocalAccess.Available(userId, RemoteSession.Absent))
         every { repository.observeDebt(userId, DEBT_ID) } returns flowOf(yapeDebt)
         every { repository.observeInstallments(userId, DEBT_ID) } returns flowOf(emptyList())
+        every { repository.observeDueBalances(userId) } returns flowOf(emptyList())
         coEvery { repository.setDebtSchedule(userId, any()) } returns DebtCommandResult.Applied(DEBT_ID, 2, 74_557L)
 
         val viewModel = DebtScheduleViewModel(SavedStateHandle(mapOf("debtId" to DEBT_ID)), repository, session)

@@ -141,6 +141,7 @@ internal fun DashboardHero(
     isMasked: Boolean,
     onToggleMasked: () -> Unit,
     modifier: Modifier = Modifier,
+    transportByCurrency: Map<Currency, Long> = emptyMap(),
 ) {
     val colors = rememberCalmEmeraldColors()
     val compact = isCompactAccountsLayout()
@@ -203,6 +204,10 @@ internal fun DashboardHero(
                         ) {
                             HeroBreakdown("Banco", bankByCurrency[money.currency] ?: 0L, money.currency, isMasked)
                             HeroBreakdown("Efectivo", cashByCurrency[money.currency] ?: 0L, money.currency, isMasked)
+                            val transportMinor = transportByCurrency[money.currency] ?: 0L
+                            if (transportMinor != 0L) {
+                                HeroBreakdown("Transporte", transportMinor, money.currency, isMasked)
+                            }
                         }
                     }
                 }

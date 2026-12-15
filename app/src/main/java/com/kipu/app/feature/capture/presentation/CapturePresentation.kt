@@ -38,6 +38,14 @@ internal fun CaptureConfidenceLevel.displayName(): String = when (this) {
 internal fun formatCaptureAmount(amountMinor: Long?, currency: String?): String? =
     amountMinor?.let { formatMoney(it, currency) }
 
+private val SNIPPET_AMOUNT = Regex("""(?i)((?:US\$|S/\.?|\$|USD|PEN)\s*)\d[\d.,]*|\d[\d,]*\.\d{2}""")
+
+/** Hides amounts inside the raw notification text while balances are masked. */
+internal fun maskCaptureSnippetAmounts(snippet: String, isMasked: Boolean): String =
+    if (!isMasked) snippet else SNIPPET_AMOUNT.replace(snippet) { match ->
+        (match.groups[1]?.value ?: "") + "\u2022\u2022\u2022\u2022"
+    }
+
 internal fun formatCaptureDay(millis: Long): String =
     formatShortSpanishDate(Instant.ofEpochMilli(millis).atZone(CAPTURE_ZONE).toLocalDate(), includeYear = true)
 

@@ -134,6 +134,7 @@ import com.kipu.app.feature.accounts.domain.model.CardNetwork
 import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.feature.accounts.domain.model.DebitCard
 import com.kipu.app.feature.accounts.domain.model.CreditCardWithSummary
+import com.kipu.app.feature.accounts.domain.model.toSummary
 import com.kipu.app.feature.accounts.presentation.FinancialTerminology
 import com.kipu.app.feature.accounts.presentation.isCompactAccountsLayout
 import com.kipu.app.feature.accounts.domain.model.CreditUtilizationNotification
@@ -225,10 +226,19 @@ fun AccountDetailScreen(
         } ?: flowOf(DetailLoadState<Money>(isLoading = false))
     }.collectAsStateWithLifecycle(initialValue = DetailLoadState())
     val currentBalance = accountBalanceState.value
-    val creditCardSummary = (card as? CreditCard)?.let { target ->
-        dashboard.dashboardData?.creditCards?.firstOrNull { it.card.id == target.id }
-            ?.takeIf { dashboard.errorMessage == null }
-    }
+    val archivedCardDebtState by remember(card?.id, summaryRetry) {
+        (card as? CreditCard)?.takeIf { it.isArchived }?.let { target ->
+            viewModel.observeCardDebt(target.id)
+                .map { DetailLoadState(value = it, isLoading = false) }
+                .catch { emit(DetailLoadState<Money>(isLoading = false, failed = true)) }
+        } ?: flowOf(DetailLoadState<Money>(isLoading = false))
+    }.collectAsStateWithLifecycle(initialValue = DetailLoadState())
+    val creditCardSummary = resolveCreditCardSummary(
+        card = card as? CreditCard,
+        dashboardSummaries = dashboard.dashboardData?.creditCards.orEmpty(),
+        dashboardHasError = dashboard.errorMessage != null,
+        observedDebt = archivedCardDebtState.value,
+    )
     var movementsRetry by rememberSaveable(instrumentId) { mutableStateOf(0) }
     val movementsState by remember(card?.id, movementsRetry) {
         (card as? CreditCard)?.let { target ->
@@ -910,7 +920,7 @@ fun AccountDetailContent(
                         )
                     } else CreditCardMovementsSection(
                         movements = cardMovements,
-                        closingDay = card.billingDay,
+                        cycleConfiguration = card.billingCycleConfiguration,
                     )
                 } else {
                     // Liquid account (C1-C9) or debit card view
@@ -1100,8 +1110,9 @@ fun AccountDetailContent(
                                         debitDigitsError = if (debitDigits.isNotEmpty() && !FinancialCard.isValidLastFourDigits(debitDigits)) "Deben ser exactamente 4 números" else null
                                     }, placeholder = "Últimos 4 dígitos", keyboardType = KeyboardType.Number,
                                         errorMessage = debitDigitsError, hint = "Solo se guardan los últimos 4 dígitos.")
-                                    AddFormLabel("Red de la tarjeta")
-                                    Row(
+                                    // The network of an existing card cannot be changed here; only new cards pick one.
+                                    if (linkedDebitCard == null) AddFormLabel("Red de la tarjeta")
+                                    if (linkedDebitCard == null) Row(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
@@ -1125,6 +1136,8 @@ fun AccountDetailContent(
                     onSave = {
                         if (alias.isBlank() && account.type != AccountType.TRANSPORT_CARD) {
                             aliasError = "Escribe un alias para identificar la cuenta."
+                        } else if (com.kipu.app.feature.accounts.domain.model.Card.isForbiddenSensitiveCardInput(alias)) {
+                            aliasError = "No ingreses el número completo de la tarjeta ni el CVV."
                         } else if (selectedPreset?.requiresCardLastFour == true) {
                             if (FinancialCard.isValidLastFourDigits(walletDigits)) {
                                 onSaveWalletAppearance(alias.trim(), selectedPreset, walletDigits)
@@ -1134,7 +1147,7 @@ fun AccountDetailContent(
                         } else if ((linkedDebitCard != null || debitDigits.isNotEmpty()) && !FinancialCard.isValidLastFourDigits(debitDigits)) {
                             debitDigitsError = "Deben ser exactamente 4 números"
                         } else if ((account.type == AccountType.SAVINGS || account.type == AccountType.BANK) &&
-                            debitDigits.isNotEmpty() && (debitDigits != linkedDebitCard?.lastFourDigits || (selectedDebitNetwork != null && selectedDebitNetwork != linkedDebitCard?.network))) {
+                            debitDigits.isNotEmpty() && (debitDigits != linkedDebitCard?.lastFourDigits)) {
                             // Only a new or changed card identity needs the combined command; plain edits keep the appearance path.
                             onSaveDebitIdentity(alias.trim(), selectedPreset, linkedDebitCard, debitDigits, selectedDebitNetwork ?: defaultDebitNetwork)
                         } else {
@@ -1663,13 +1676,18 @@ private fun CreditCardPeriodPanel(
     modifier: Modifier = Modifier,
 ) {
     val emeraldColors = rememberCalmEmeraldColors()
-    if (summary == null) {
+    val resolvedSummary = summary ?: if (card.isArchived) {
+        card.toSummary(Money(0L, card.currency))
+    } else {
+        null
+    }
+    if (resolvedSummary == null) {
         Text("Sin datos del resumen de la tarjeta", modifier = modifier.fillMaxWidth())
         return
     }
-    val debt = summary.debt
-    val available = summary.availableCredit
-    val utilization = summary.utilizationPercentage
+    val debt = resolvedSummary.debt
+    val available = resolvedSummary.availableCredit
+    val utilization = resolvedSummary.utilizationPercentage
 
     if (card.isArchived) {
         Card(
@@ -2322,7 +2340,7 @@ private fun CreditCardActionsSection(
 @OptIn(ExperimentalMaterial3Api::class)
 private fun CreditCardMovementsSection(
     movements: List<CardMovementDisplay>,
-    closingDay: Int,
+    cycleConfiguration: com.kipu.app.core.finance.domain.BillingCycleConfiguration,
     modifier: Modifier = Modifier,
 ) {
     val emeraldColors = rememberCalmEmeraldColors()
@@ -2340,8 +2358,8 @@ private fun CreditCardMovementsSection(
     }
 
     val today = java.time.LocalDate.now(ZoneId.of("America/Lima"))
-    val filteredMovements = remember(movements, selectedTypeFilter, selectedPeriodFilter, closingDay, today) {
-        val cycle = currentCardCycle(closingDay, today)
+    val filteredMovements = remember(movements, selectedTypeFilter, selectedPeriodFilter, cycleConfiguration, today) {
+        val cycle = currentCardCycle(cycleConfiguration, today)
         movements.filter { item ->
             val m = item.movement
             val matchesType = when (selectedTypeFilter) {
@@ -2769,11 +2787,7 @@ private fun CreditCardMovementRow(
         MovementKind.OPENING -> "Apertura"
     }
 
-    val badgeText = when (movement.kind) {
-        MovementKind.CARD_PAYMENT_LIABILITY, MovementKind.CARD_PAYMENT_CASH -> "Abono a la deuda"
-        MovementKind.CREDIT_PURCHASE -> "1 cuota"
-        else -> null
-    }
+    val badgeText = cardMovementBadgeText(display)
 
     val formattedDate = remember(movement.effectiveAt) { dateFormatter.format(movement.effectiveAt) }
 
@@ -2932,6 +2946,34 @@ private fun AccountType.toDetailLabel(): String = when (this) {
     AccountType.CREDIT_LIABILITY -> "Pasivo de tarjeta"
 }
 
-internal fun currentCardCycle(closingDay: Int, today: java.time.LocalDate): com.kipu.app.core.finance.domain.BillingCycle =
-    com.kipu.app.core.finance.domain.BillingCycleCalculator.currentCycle(
-        com.kipu.app.core.finance.domain.BillingCycleConfiguration(closingDay, if (closingDay == 1) 2 else 1, closingDayInclusive = true), today)
+internal fun resolveCreditCardSummary(
+    card: CreditCard?,
+    dashboardSummaries: List<CreditCardWithSummary>,
+    dashboardHasError: Boolean,
+    observedDebt: Money?,
+): CreditCardWithSummary? {
+    if (card == null) return null
+    val fromDashboard = if (dashboardHasError) null else dashboardSummaries.firstOrNull { it.card.id == card.id }
+    if (fromDashboard != null) return fromDashboard
+    return if (card.isArchived) {
+        card.toSummary(observedDebt ?: Money(0L, card.currency))
+    } else {
+        null
+    }
+}
+
+internal fun cardMovementBadgeText(display: CardMovementDisplay): String? = when (display.movement.kind) {
+    MovementKind.CARD_PAYMENT_LIABILITY, MovementKind.CARD_PAYMENT_CASH -> "Abono a la deuda"
+    MovementKind.CREDIT_PURCHASE -> when (val count = display.installmentCount) {
+        null -> null
+        1 -> "1 cuota"
+        else -> "$count cuotas"
+    }
+    else -> null
+}
+
+internal fun currentCardCycle(
+    configuration: com.kipu.app.core.finance.domain.BillingCycleConfiguration,
+    today: java.time.LocalDate,
+): com.kipu.app.core.finance.domain.BillingCycle =
+    com.kipu.app.core.finance.domain.BillingCycleCalculator.currentCycle(configuration, today)

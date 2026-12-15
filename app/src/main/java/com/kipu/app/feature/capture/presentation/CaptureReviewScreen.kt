@@ -125,6 +125,8 @@ import com.kipu.app.ui.component.KipuFieldRowDivider
 import com.kipu.app.ui.component.KipuIconTile
 import com.kipu.app.ui.component.KipuSegmentedControl
 import com.kipu.app.ui.component.KipuStatusChip
+import com.kipu.app.ui.component.LocalBalanceMasked
+import com.kipu.app.ui.component.formatMoney
 import com.kipu.app.ui.component.currencySymbol
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
@@ -1225,7 +1227,7 @@ private fun ExpectedPaymentChoice(state: CaptureReviewUiState, onChooseExpected:
                 Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CaptureProviderLogo(candidate.provider, 40.dp)
                     Text(
-                        listOfNotNull(candidate.merchantSourceText, formatCaptureAmount(candidate.amountMinor, candidate.currency)).joinToString(" · "),
+                        listOfNotNull(candidate.merchantSourceText, candidate.amountMinor?.let { formatMoney(it, candidate.currency, LocalBalanceMasked.current) }).joinToString(" · "),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = palette.primaryText,
@@ -1252,7 +1254,7 @@ private fun ExpectedPaymentChoice(state: CaptureReviewUiState, onChooseExpected:
                         Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = palette.primaryText)
                         Text("Vence ${payment.dueDate}", style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
                     }
-                    Text(formatCaptureAmount(payment.expectedAmountMinor, payment.currency).orEmpty(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = palette.primaryText)
+                    Text(payment.expectedAmountMinor?.let { formatMoney(it, payment.currency, LocalBalanceMasked.current) }.orEmpty(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = palette.primaryText)
                 }
             }
         }
@@ -1302,7 +1304,8 @@ private fun EvidenceSheet(provider: String, snippet: String?, onDismiss: () -> U
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(
-                snippet?.takeIf(String::isNotBlank) ?: "Sin texto guardado.",
+                snippet?.takeIf(String::isNotBlank)?.let { maskCaptureSnippetAmounts(it, LocalBalanceMasked.current) }
+                    ?: "Sin texto guardado.",
                 modifier = Modifier.padding(16.dp),
                 style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                 color = palette.primaryText,

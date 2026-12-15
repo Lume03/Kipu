@@ -75,7 +75,11 @@ class CalendarViewModelTest {
         val useCase = ObserveCalendarMonth(
             QueryMovementHistory(movements),
             FakeFinancialInstrumentsRepository(),
-            reader(DebtRepository::class.java, "observeDebts" to debts),
+            reader(
+                DebtRepository::class.java,
+                "observeDebts" to debts,
+                "observeDueBalances" to { flowOf(emptyList<Any>()) },
+            ),
             reader(RecurrenceRepository::class.java, "observeAll" to { flowOf(emptyList<Any>()) }),
             reader(CategoriesRepository::class.java, "observeMerchantCatalog" to { flowOf(emptyList<Any>()) }),
         )
