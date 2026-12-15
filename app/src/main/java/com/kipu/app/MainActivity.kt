@@ -280,6 +280,16 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
+            // Offline unlock makes local access available before the token refresh; the plan choice
+            // then waits for auth, so retry it when the remote session becomes valid for the same owner.
+            val remoteSession by sessionCoordinator.remoteSession.collectAsStateWithLifecycle()
+            LaunchedEffect(remoteSession) {
+                val valid = remoteSession as? com.kipu.app.core.session.RemoteSession.Valid ?: return@LaunchedEffect
+                val access = accessState as? LocalAccess.Available ?: return@LaunchedEffect
+                if (access.userId != valid.userId) return@LaunchedEffect
+                runCatching { UUID.fromString(valid.userId) }.getOrNull()?.let(planSyncScheduler::enqueue)
+            }
+
             val currentUserId = when (val access = accessState) {
                 is LocalAccess.Available -> access.userId
                 is LocalAccess.Protected -> access.userId
