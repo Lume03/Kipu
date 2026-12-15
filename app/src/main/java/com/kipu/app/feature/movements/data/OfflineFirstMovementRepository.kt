@@ -135,6 +135,7 @@ class OfflineFirstMovementRepository @Inject constructor(
         if (result is RefundTransactionResult.Success && !result.isDuplicate) {
             expenseChangeListener.onExpenseConsumptionChanged(userId)
         }
+        if (result is RefundTransactionResult.Success) syncScheduler.scheduleSync(userId)
         return result
     }
 
@@ -212,7 +213,9 @@ class OfflineFirstMovementRepository @Inject constructor(
         localDataSource.discardRejectedMovement(userId, transactionId)
 
     override suspend fun discardProposal(userId: String, proposalId: String): Boolean {
-        return localDataSource.discardProposal(userId, proposalId)
+        val discarded = localDataSource.discardProposal(userId, proposalId)
+        if (discarded) syncScheduler.scheduleSync(userId)
+        return discarded
     }
 
     override suspend fun redoProposal(userId: String, proposalId: String, newIdempotencyKey: String): MovementMutationResult {
@@ -222,6 +225,9 @@ class OfflineFirstMovementRepository @Inject constructor(
             if (result.head.payload.affectsBudgetConsumption()) {
                 expenseChangeListener.onExpenseConsumptionChanged(userId)
             }
+        }
+        if (result is MovementMutationResult.Rejected && result.code == "AUTHORITATIVE_HEAD_REQUIRED") {
+            syncScheduler.scheduleSync(userId)
         }
         return result
     }

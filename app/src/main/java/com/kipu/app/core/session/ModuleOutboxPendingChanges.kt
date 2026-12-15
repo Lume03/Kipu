@@ -26,12 +26,16 @@ class ModuleOutboxPendingChanges @Inject constructor(
     )
 
     override suspend fun count(userId: UUID): Int = withContext(Dispatchers.IO) {
-        queues.sumOf { queue ->
+        val owner = userId.toString()
+        val moduleCount = queues.sumOf { queue ->
             database.openHelper.readableDatabase.query(
                 "SELECT COUNT(*) FROM ${queue.table} WHERE user_id = ? AND state NOT IN ($SETTLED_STATES)${queue.extraFilter}",
-                arrayOf(userId.toString()),
+                arrayOf(owner),
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
         }
+        // These queues retain unsynced rows rather than changing a state on sign-out.
+        moduleCount + database.notificationSyncOutboxDao().pendingCount(owner) +
+            database.movementLineItemDao().pendingCount(owner)
     }
 
     override suspend fun markWaitingForAuth(userId: UUID) {

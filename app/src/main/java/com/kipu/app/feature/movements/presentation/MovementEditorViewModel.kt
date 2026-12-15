@@ -544,8 +544,9 @@ class MovementEditorViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, generalError = null) }
             try {
-                maintenanceRepository.discardProposal(userId, proposalId)
-                loadTransaction(_uiState.value.transactionId)
+                check(maintenanceRepository.discardProposal(userId, proposalId))
+                _uiState.update { it.copy(isLoading = false) }
+                _events.send(MovementEditorUiEvent.CloseEditor)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -570,9 +571,16 @@ class MovementEditorViewModel @Inject constructor(
                         _events.send(MovementEditorUiEvent.TransactionRevised("Propuesta reaplicada con éxito"))
                         _events.send(MovementEditorUiEvent.CloseEditor)
                     }
-                    else -> {
-                        loadTransaction(_uiState.value.transactionId)
+                    is MovementMutationResult.Rejected -> {
+                        if (res.code == "AUTHORITATIVE_HEAD_REQUIRED") {
+                            _uiState.update {
+                                it.copy(isLoading = false, generalError = "Sincroniza el movimiento antes de reaplicar la propuesta.")
+                            }
+                        } else {
+                            loadTransaction(_uiState.value.transactionId)
+                        }
                     }
+                    else -> loadTransaction(_uiState.value.transactionId)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

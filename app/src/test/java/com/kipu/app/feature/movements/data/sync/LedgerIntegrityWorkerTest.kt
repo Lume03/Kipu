@@ -199,6 +199,81 @@ class LedgerIntegrityWorkerTest {
     }
 
     @Test
+    fun workerCardRevisionRejectionUnblocksReceiptRefresh() = runBlocking {
+        val tx = register(command(MovementType.TRANSFER))
+        acceptRegistration(tx.id)
+        val head = requireNotNull(local.getRevisionHead(userId, tx.id))
+        val edit = MovementRevisionCommand.Revise(UUID.randomUUID().toString(), tx.id, head.commandBaseRevision,
+            payload = head.payload.copy(note = "Edited"))
+        assertTrue(local.commitRevisionAtomic(userId, edit, MovementRevisionRequestHasher().computeHash(edit)) is MovementMutationResult.Success)
+        val row = requireNotNull(dao.getTransactionById(userId, tx.id))
+        dao.updateTransaction(row.copy(cardId = "card"))
+        val items = database.movementLineItemDao()
+        items.insert(listOf(MovementLineItemEntity(userId, tx.id, 0, "Rejected draft", 1.0, 2000L, "PEN")))
+        items.enqueue(MovementLineItemCommand(userId, tx.id, edit.idempotencyKey))
+        coEvery { api.reviseOrVoidTransaction(any(), any()) } returns
+            MovementApiResponse.Success(ReviseOrVoidTransactionResponseDto(status = "REJECTED"))
+
+        worker().doWork()
+
+        assertNull(items.command(userId, tx.id))
+        assertTrue(items.list(userId, tx.id).isEmpty())
+        coEvery { api.fetchLineItems(userId, tx.id) } returns MovementApiResponse.Success(
+            listOf(RemoteMovementLineItem(0, "Server receipt", 1.0, 2000L, "PEN")),
+        )
+        val store = com.kipu.app.feature.movements.data.MovementLineItemStore(
+            database, session, api, mockk<MovementSyncScheduler>(relaxed = true),
+        )
+        assertTrue(store.refresh(userId, tx.id))
+        assertEquals("Server receipt", items.list(userId, tx.id).single().description)
+    }
+
+    @Test
+    fun refundHttpAndRpcConflictsRemainDistinctAndCanBeDiscarded() = runBlocking {
+        database.accountDao().insert(requireNotNull(database.accountDao().getById(userId, "cash")).copy(
+            id = "liability", creationOperationId = "liability-op", type = "CREDIT_LIABILITY",
+        ))
+        database.cardDao().insert(com.kipu.app.feature.accounts.data.local.CardEntity(
+            id = "card", userId = userId, creationOperationId = "card-op", type = "CREDIT",
+            accountId = "liability", network = "VISA", issuer = "BCP", lastFourDigits = "1234",
+            currency = "PEN", createdAt = 1L, updatedAt = 1L,
+        ))
+        for ((serverKeptRefund, response) in listOf(
+            false to MovementApiResponse.Error(409, null),
+            true to MovementApiResponse.Success(RefundTransactionResponseDto(status = "CONFLICT")),
+        )) {
+            val purchase = TransactionEntity(UUID.randomUUID().toString(), userId, "EXPENSE", 2000L, "PEN",
+                occurredAt = 1L, syncStatus = "SYNCED", status = "CONFIRMED",
+                cardId = "card", operationKind = "CARD_PURCHASE", installmentCount = 1, categoryId = "food")
+            dao.insertTransaction(purchase)
+            val refund = RegisterRefundTransaction(local)(RefundTransactionCommand(UUID.randomUUID().toString(), userId,
+                purchase.id, UUID.randomUUID().toString(), 100L, "PEN", purchase.occurredAt + 1000L)) as RefundTransactionResult.Success
+            val id = refund.transaction.id
+            coEvery { api.registerRefund(any(), userId) } returns response
+            coEvery { financialApi.pullChanges(any(), any()) } returns FinancialApiResponse.Error(503, null)
+            worker().doWork()
+
+            val outbox = requireNotNull(dao.getRefundOutboxForTransaction(userId, id))
+            assertEquals("CONFLICT", outbox.state)
+            assertEquals("CONFLICT", local.getTransactionById(userId, id)?.syncStatus)
+            assertFalse(local.discardLocal(userId, outbox.id))
+            coEvery { financialApi.pullChanges(any(), any()) } answers {
+                val cursor = firstArg<PullChangesRequestDto>().afterSequence
+                if (!serverKeptRefund || cursor >= 2L) FinancialApiResponse.Success(PullChangesResponseDto(emptyList(), cursor))
+                else FinancialApiResponse.Success(PullChangesResponseDto(listOf(SyncChangeItemDto(
+                    2L, "TRANSACTION", id, 1L, "UPSERT",
+                    Json.parseToJsonElement("""{"id":"$id","type":"INCOME","operation_kind":"REFUND","refund_purchase_id":"${purchase.id}","card_id":"card","amount_minor":100,"currency_code":"PEN","source_account_id":"liability","occurred_at":"2026-11-14T12:00:00Z","status":"CONFIRMED","ledger_entries":[{"account_id":"liability","role":"LIABILITY","signed_amount_minor":100,"currency_code":"PEN"}]}"""),
+                )), 2L))
+            }
+            worker().doWork()
+            assertTrue(local.discardLocal(userId, outbox.id))
+            assertEquals("DISCARDED", dao.getOutboxById(userId, outbox.id)?.state)
+            assertEquals(if (serverKeptRefund) "CONFIRMED" else "VOIDED", dao.getTransactionById(userId, id)?.status)
+            assertEquals(if (serverKeptRefund) 100L else 0L, dao.getLedgerEntriesForTransaction(userId,id).sumOf { it.signedAmountMinor })
+        }
+    }
+
+    @Test
     fun failedEligibleRepairDoesNotSaveMarkerAndNextPassRepairsExactlyOnce() = runBlocking {
         val tx = register(command())
         acceptRegistration(tx.id)

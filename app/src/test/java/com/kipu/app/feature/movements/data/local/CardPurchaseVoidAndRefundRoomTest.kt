@@ -198,7 +198,11 @@ class CardPurchaseVoidAndRefundRoomTest {
         assertTrue(db.movementDao().getConflictProposals(owner,id).isEmpty())
     }
 
-    @Test fun redoingAConflictProposalDiscardsTheSupersededConflictRow() = runTest {
+    @Test fun redoingAConflictProposalDiscardsTheSupersededConflictRow() = runTest { redoSupersededBranch("CONFLICT") }
+    @Test fun redoingOnAuthoritativeHeadDiscardsPendingBranch() = runTest { redoSupersededBranch("PENDING") }
+    @Test fun redoingOnAuthoritativeHeadDiscardsRetryBranch() = runTest { redoSupersededBranch("RETRY") }
+
+    private suspend fun redoSupersededBranch(replacedState: String) {
         val id = UUID.randomUUID().toString()
         db.movementDao().insertTransaction(TransactionEntity(id=id,userId=owner,type="INCOME",amountMinor=100,currencyCode="PEN",
             sourceAccountId="liability",occurredAt=1,status="CONFIRMED",syncStatus="SYNCED",revision=1))
@@ -210,7 +214,14 @@ class CardPurchaseVoidAndRefundRoomTest {
         db.movementDao().insertConflictProposal(MovementConflictProposalEntity(owner,"proposal-redo",id,pending.idempotencyKey,
             1,requireNotNull(pending.revisionId),pending.payload,requireNotNull(pending.revisionId),null,"UNRESOLVED",1,1))
 
+        assertEquals(MovementMutationResult.Rejected("AUTHORITATIVE_HEAD_REQUIRED"),
+            local.redoProposal(owner,"proposal-redo",UUID.randomUUID().toString()))
+        db.movementDao().updateTransactionSyncStatus(owner,id,"CONFLICT")
+        feed(id,"""{"id":"$id","type":"INCOME","operation_kind":"STANDARD","amount_minor":300,"currency_code":"PEN","source_account_id":"liability","occurred_at":"2026-10-01T12:00:00Z","status":"REVISED","ledger_entries":[{"account_id":"liability","role":"PRIMARY","signed_amount_minor":300,"currency_code":"PEN"}]}""",3)
+        assertTrue(hydration().hydrateFully(owner))
+        db.movementDao().updateOutboxResult(owner,pending.id,replacedState,null,null)
         assertTrue(local.redoProposal(owner,"proposal-redo",UUID.randomUUID().toString()) is MovementMutationResult.Success)
+        assertEquals(1, db.movementDao().getPendingOutboxForTransaction(owner,id).size)
 
         assertEquals("DISCARDED",db.movementDao().getOutboxById(owner,pending.id)?.state)
         assertTrue(db.movementDao().getAllOutboxForTransaction(owner,id).none { it.state == "CONFLICT" })
@@ -233,12 +244,35 @@ class CardPurchaseVoidAndRefundRoomTest {
             assertEquals(pending.idempotencyKey,proposal.commandId)
             assertEquals(pending.payload,proposal.proposedSnapshot)
             if(discard) {
+                val items = db.movementLineItemDao()
+                items.insert(listOf(MovementLineItemEntity(owner,id,0,"Discarded draft",1.0,200L,"PEN")))
+                items.enqueue(MovementLineItemCommand(owner,id,pending.idempotencyKey))
                 val skipped = db.movementDao().getSyncCheckpoint(owner)?.sequence
+                db.movementDao().saveSyncCheckpoint(MovementSyncCheckpointEntity(owner, 3L))
                 assertTrue(local.discardProposal(owner,proposal.proposalId))
                 assertTrue(db.movementDao().getPendingOutboxForTransaction(owner,id).isEmpty())
                 // The skipped remote revision must be pulled again to reconcile the discarded local edit.
                 assertEquals(requireNotNull(skipped) - 1L, db.movementDao().getSyncCheckpoint(owner)?.sequence)
-            } else assertTrue(local.redoProposal(owner,proposal.proposalId,UUID.randomUUID().toString()) is MovementMutationResult.Success)
+                val staleSuffix = PullChangesResponseDto(listOf(SyncChangeItemDto(
+                    sequence = 4, entityType = "CATEGORY", entityId = "suffix", operation = "UPSERT", revision = 1,
+                )), 4)
+                assertFalse(hydration().applyPage(owner, staleSuffix, 3))
+                assertTrue(hydration().hydrateFully(owner))
+                val restored = requireNotNull(db.movementDao().getTransactionById(owner,id))
+                assertEquals(300L, restored.amountMinor)
+                assertEquals(300L, db.movementDao().getLedgerEntriesForTransaction(owner,id).sumOf { it.signedAmountMinor })
+                assertEquals(300L, db.movementDao().getBalanceProjection(owner,"liability")?.balanceMinor)
+                assertEquals(3L, restored.acknowledgedRevision)
+                assertEquals("REMOTE", db.movementDao().getRevision(owner, requireNotNull(restored.currentRevisionId))?.provenance)
+                val api = mockk<com.kipu.app.feature.movements.data.remote.MovementApi>()
+                coEvery { api.fetchLineItems(owner, id) } returns com.kipu.app.feature.movements.data.remote.MovementApiResponse.Success(
+                    listOf(com.kipu.app.feature.movements.data.remote.RemoteMovementLineItem(0, "Server receipt", 1.0, 300L, "PEN")),
+                )
+                val store = com.kipu.app.feature.movements.data.MovementLineItemStore(db, session, api, mockk(relaxed = true))
+                assertTrue(store.refresh(owner,id))
+                assertEquals("Server receipt", items.list(owner,id).single().description)
+            } else assertEquals(MovementMutationResult.Rejected("AUTHORITATIVE_HEAD_REQUIRED"),
+                local.redoProposal(owner,proposal.proposalId,UUID.randomUUID().toString()))
         }
     }
 

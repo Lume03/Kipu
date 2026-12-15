@@ -49,7 +49,13 @@ internal class MovementRejectionResolver(
         if (transaction.cardId != null || transaction.installmentCount != null || !transaction.legacyKind.isNullOrBlank() ||
             (transaction.operationKind != null && !transaction.operationKind.equals("STANDARD", true))) {
             if (terminal) return@withTransaction false
-            return@withTransaction dao.completeClaimedOutbox(command, "FAILED_PERMANENT", null, errorCode, "FAILED_PERMANENT")
+            if (!dao.completeClaimedOutbox(command, "FAILED_PERMANENT", null, errorCode, "FAILED_PERMANENT")) {
+                return@withTransaction false
+            }
+            dao.getAllOutboxForTransaction(userId, transaction.id)
+                .filter { it.id == command.id || it.state == "BLOCKED" }
+                .asReversed().forEach { reconcileRejectedLineItems(database, it) }
+            return@withTransaction true
         }
         val pending = if (terminal) dao.getAllOutboxForTransaction(userId, transaction.id).filter { com.kipu.app.core.sync.OutboxPolicy.isTerminal(it.state) || it.state == "BLOCKED" }
             else dao.getPendingOutboxForTransaction(userId, transaction.id)
@@ -138,15 +144,7 @@ internal class MovementRejectionResolver(
         for ((accountId, currency) in entries.map { it.accountId to it.currencyCode }.distinct()) {
             BalanceProjectionStore(dao).rebuildBalanceFromLedger(userId, accountId, currency)
         }
-        // A rejected revision must not leave its receipt (line item) edit as a stranded sidecar:
-        // drop it so the next refresh pulls the server snapshot of the restored movement.
-        val lineItems = database.movementLineItemDao()
-        rejectedCommands.filter { it.commandType == "REVISE_TRANSACTION" }.forEach { rejected ->
-            if (lineItems.command(userId, transaction.id)?.requestId == rejected.idempotencyKey) {
-                lineItems.delete(userId, transaction.id)
-                lineItems.acknowledge(userId, transaction.id, rejected.idempotencyKey)
-            }
-        }
+        rejectedCommands.asReversed().forEach { reconcileRejectedLineItems(database, it) }
         rejectedCommands.forEach { rejected ->
             dao.updateOutboxResult(userId, rejected.id, if (rejected.id == command.id) "FAILED_PERMANENT" else "BLOCKED", null,
                 if (rejected.id == command.id) errorCode else "BLOCKED_BY_PREVIOUS", now)

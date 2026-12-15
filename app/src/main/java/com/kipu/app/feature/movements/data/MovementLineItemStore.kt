@@ -99,6 +99,7 @@ class MovementLineItemStore @Inject constructor(
             }
             val revision = save()
             if (revision is MovementMutationResult.Success && !revision.isDuplicate) {
+                com.kipu.app.feature.movements.data.local.savePreviousUnsentLineItems(db, owner, id, command.idempotencyKey)
                 replaceLocal(owner, id, replacement, requestId = command.idempotencyKey)
                 check((session.localAccess.value as? LocalAccess.Available)?.userId == owner)
             }

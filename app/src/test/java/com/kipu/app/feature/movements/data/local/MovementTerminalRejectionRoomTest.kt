@@ -131,6 +131,7 @@ class MovementTerminalRejectionRoomTest {
         dao.insertLedgerEffect(MovementLedgerEffectEntity(userId, "command", 0, original.id, "local", "delta", null, null))
         dao.insertOutbox(outbox(original.id).copy(commandType = "REVISE_TRANSACTION", revisionId = "local"))
         val items = database.movementLineItemDao()
+        items.insert(listOf(MovementLineItemEntity(userId, original.id, 0, "Rejected draft", 1.0, 150, "PEN")))
         items.enqueue(MovementLineItemCommand(userId, original.id, "command"))
 
         assertEquals(true, source.discardRejectedMovement(userId, original.id))
@@ -140,6 +141,14 @@ class MovementTerminalRejectionRoomTest {
     }
 
     @Test fun discardingPendingProposalRewindsSkippedRemoteSequenceAndDiscardsCommand() = runBlocking {
+        discardPendingProposal(restorePrevious = false)
+    }
+
+    @Test fun discardingReplacementRestoresPreviousUnsentReceipt() = runBlocking {
+        discardPendingProposal(restorePrevious = true)
+    }
+
+    private suspend fun discardPendingProposal(restorePrevious: Boolean) {
         val tx = transaction().copy(syncStatus = "CONFLICT")
         dao.insertTransaction(tx)
         dao.insertRevision(TransactionRevisionEntity(userId, "local", tx.id, "command", "REVISE", 1, 2, null,
@@ -150,7 +159,20 @@ class MovementTerminalRejectionRoomTest {
         dao.saveSyncCheckpoint(MovementSyncCheckpointEntity(userId, 10L))
         dao.insertConflictProposal(MovementConflictProposalEntity(userId, "proposal", tx.id, "command", 1L, "local", "{}", "local", null, "UNRESOLVED", 1, 1))
 
+        val items = database.movementLineItemDao()
+        val previous = MovementLineItemEntity(userId, tx.id, 0, "Prior receipt", 1.0, 90, "PEN")
+        if (restorePrevious) {
+            items.insert(listOf(previous))
+            items.enqueue(MovementLineItemCommand(userId, tx.id, "earlier-receipt"))
+            savePreviousUnsentLineItems(database, userId, tx.id, "command")
+            items.delete(userId, tx.id)
+        }
+        items.insert(listOf(MovementLineItemEntity(userId, tx.id, 0, "Discarded draft", 1.0, 100, "PEN")))
+        items.enqueue(MovementLineItemCommand(userId, tx.id, "command"))
+
         assertEquals(true, source.discardProposal(userId, "proposal"))
+        assertEquals(if (restorePrevious) "earlier-receipt" else null, items.command(userId, tx.id)?.requestId)
+        assertEquals(if (restorePrevious) listOf(previous) else emptyList<MovementLineItemEntity>(), items.list(userId, tx.id))
 
         assertEquals(6L, dao.getSyncCheckpoint(userId)?.sequence)
         assertEquals("DISCARDED", dao.getOutboxById(userId, "outbox")?.state)

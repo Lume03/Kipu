@@ -46,6 +46,13 @@ class MovementLocalDataSource @Inject constructor(
         if (cmd.commandType == "CREATE_REFUND") {
             return@withTransaction voidRejectedRefund(userId, cmd.aggregateId) is RefundTransactionResult.Success
         }
+        if (cmd.state == "CONFLICT" &&
+            movementDao.getReceipt(userId, cmd.idempotencyKey)?.let(::skippedRemoteSequence) != null
+        ) {
+            val proposal = movementDao.getConflictProposals(userId, cmd.aggregateId)
+                .firstOrNull { it.commandId == cmd.idempotencyKey }
+            if (proposal != null) return@withTransaction discardProposal(userId, proposal.proposalId)
+        }
         val transaction = movementDao.getTransactionById(userId, cmd.aggregateId)
         if (cmd.commandType == "REGISTER" && transaction?.source == "LOCAL_REJECTION") {
             movementDao.getAllOutboxForTransaction(userId, cmd.aggregateId).filter { com.kipu.app.core.sync.OutboxPolicy.isTerminal(it.state) }.forEach {
@@ -61,7 +68,8 @@ class MovementLocalDataSource @Inject constructor(
             head?.provenance == "REMOTE" && transaction.acknowledgedRevision == transaction.revision) {
             val commands = movementDao.getAllOutboxForTransaction(userId, cmd.aggregateId)
             if (commands.any { it.state in setOf("PENDING", "RETRY", "IN_FLIGHT") }) return@withTransaction false
-            commands.filter { com.kipu.app.core.sync.OutboxPolicy.isTerminal(it.state) || it.state == "BLOCKED" }.forEach {
+            commands.filter { com.kipu.app.core.sync.OutboxPolicy.isTerminal(it.state) || it.state == "BLOCKED" }.asReversed().forEach {
+                reconcileRejectedLineItems(database, it)
                 movementDao.updateOutboxResult(userId, it.id, "DISCARDED", null, it.lastErrorCode)
                 movementDao.updateCommandReceiptStatus(userId, it.idempotencyKey, "REJECTED", System.currentTimeMillis())
             }
@@ -262,18 +270,30 @@ class MovementLocalDataSource @Inject constructor(
 
     override suspend fun getRefundRejection(userId: String, refundTransactionId: String): String? =
         movementDao.getRefundOutboxForTransaction(userId, refundTransactionId)
-            ?.takeIf { it.state == "FAILED_PERMANENT" }
+            ?.takeIf { command ->
+                command.state == "FAILED_PERMANENT" || (command.state == "CONFLICT" &&
+                    movementDao.getReceipt(userId, command.idempotencyKey)?.status == "CONFLICT_RECONCILED")
+            }
             ?.lastErrorCode
 
     override suspend fun voidRejectedRefund(userId: String, refundTransactionId: String): RefundTransactionResult =
         database.withTransaction {
             val refund = movementDao.getTransactionById(userId, refundTransactionId)
                 ?: return@withTransaction RefundTransactionResult.Rejected(RefundTransactionError.PURCHASE_NOT_FOUND)
+            val command = movementDao.getRefundOutboxForTransaction(userId, refundTransactionId)
             if (refund.operationKind != "REFUND" || refund.type != MovementType.INCOME.name ||
-                refund.syncStatus != MovementSyncStatus.FAILED_PERMANENT.name ||
-                movementDao.getRefundOutboxForTransaction(userId, refundTransactionId)?.state != "FAILED_PERMANENT"
+                command == null || (command.state != "FAILED_PERMANENT" &&
+                    (command.state != "CONFLICT" ||
+                        movementDao.getReceipt(userId, command.idempotencyKey)?.status != "CONFLICT_RECONCILED"))
             ) return@withTransaction RefundTransactionResult.Rejected(RefundTransactionError.REFUND_NOT_REJECTED)
             val rejectedAt = System.currentTimeMillis()
+            if (command.state == "CONFLICT" && refund.syncStatus == MovementSyncStatus.SYNCED.name &&
+                refund.currentRevisionId?.let { movementDao.getRevision(userId, it)?.provenance } == "REMOTE"
+            ) {
+                movementDao.updateRefundReceiptStatus(userId, refundTransactionId, "SYNCED", rejectedAt)
+                discardRefundOutbox(userId, refundTransactionId, rejectedAt)
+                return@withTransaction RefundTransactionResult.Success(refund.toDomain(), isDuplicate = true)
+            }
             if (refund.status == TransactionStatus.VOIDED.name) {
                 discardRefundOutbox(userId, refundTransactionId, rejectedAt)
                 return@withTransaction RefundTransactionResult.Success(refund.toDomain(), isDuplicate = true)
@@ -309,7 +329,7 @@ class MovementLocalDataSource @Inject constructor(
     /** The rejected refund is neutralized, so its outbox row must leave Sync Recovery. */
     private suspend fun discardRefundOutbox(userId: String, refundTransactionId: String, now: Long) {
         movementDao.getAllOutboxForTransaction(userId, refundTransactionId)
-            .filter { it.commandType == "CREATE_REFUND" && it.state == "FAILED_PERMANENT" }
+            .filter { it.commandType == "CREATE_REFUND" && it.state in setOf("FAILED_PERMANENT", "CONFLICT") }
             .forEach { movementDao.updateOutboxResult(userId, it.id, "DISCARDED", null, it.lastErrorCode, now) }
     }
 
@@ -881,6 +901,9 @@ class MovementLocalDataSource @Inject constructor(
 
             val txEntity = movementDao.getTransactionById(userId, command.transactionId)
                 ?: return@withTransaction MovementMutationResult.Rejected("NOT_AUTHORIZED")
+            if (txEntity.cardId?.let { database.instrumentSyncDao().isCardRegistrationBlocked(userId, it) } == true) {
+                return@withTransaction MovementMutationResult.Rejected("CARD_REGISTRATION_BLOCKED")
+            }
 
             val pendingOutbox = movementDao.getPendingOutboxForTransaction(userId, txEntity.id)
             val currentHead = buildRevisionHead(txEntity, hasPendingOutbox = pendingOutbox.isNotEmpty())
@@ -1043,6 +1066,7 @@ class MovementLocalDataSource @Inject constructor(
                     idempotencyKey = command.idempotencyKey,
                     requestHash = requestHash,
                     transactionId = txEntity.id,
+                    commandType = "REVISE_TRANSACTION",
                     status = "APPLIED",
                     responsePayload = null,
                     createdAt = now,
@@ -1108,6 +1132,9 @@ class MovementLocalDataSource @Inject constructor(
 
             val txEntity = movementDao.getTransactionById(userId, command.transactionId)
                 ?: return@withTransaction MovementMutationResult.Rejected("NOT_AUTHORIZED")
+            if (txEntity.cardId?.let { database.instrumentSyncDao().isCardRegistrationBlocked(userId, it) } == true) {
+                return@withTransaction MovementMutationResult.Rejected("CARD_REGISTRATION_BLOCKED")
+            }
 
             val pendingOutbox = movementDao.getPendingOutboxForTransaction(userId, txEntity.id)
             val currentHead = buildRevisionHead(txEntity, hasPendingOutbox = pendingOutbox.isNotEmpty())
@@ -1296,6 +1323,7 @@ class MovementLocalDataSource @Inject constructor(
                     idempotencyKey = command.idempotencyKey,
                     requestHash = requestHash,
                     transactionId = txEntity.id,
+                    commandType = "VOID_TRANSACTION",
                     status = "APPLIED",
                     responsePayload = null,
                     createdAt = now,
@@ -1612,92 +1640,118 @@ class MovementLocalDataSource @Inject constructor(
     suspend fun discardRejectedMovement(userId: String, transactionId: String): Boolean =
         MovementRejectionResolver(database, movementDao).discardTerminal(userId, transactionId)
 
-    suspend fun discardProposal(userId: String, proposalId: String): Boolean {
-        return database.withTransaction {
-            val proposal = movementDao.getConflictProposalById(userId, proposalId) ?: return@withTransaction false
-            if (proposal.resolution != "UNRESOLVED") return@withTransaction false
-            val terminal = movementDao.getAllOutboxForTransaction(userId, proposal.transactionId)
-                .firstOrNull { it.idempotencyKey == proposal.commandId && it.state == "CONFLICT" }
-            if (terminal != null) return@withTransaction discardLocal(userId, terminal.id)
-            val now = System.currentTimeMillis()
-            movementDao.updateConflictProposalResolution(userId, proposalId, "DISCARDED", now)
-            val pendingOutbox = movementDao.getPendingOutboxForTransaction(userId, proposal.transactionId)
-                .firstOrNull { it.idempotencyKey == proposal.commandId }
-            // Hydration skipped the remote revision while this command was pending; pull it again
-            // so the discarded local value is reconciled to the server head.
-            movementDao.rewindSkippedDebtOpening(userId, proposal.commandId)
-            if (pendingOutbox != null) {
-                movementDao.updateOutboxResult(userId, pendingOutbox.id, "DISCARDED", null, "PROPOSAL_DISCARDED", now)
-            }
-            true
+    private suspend fun proposalBranch(
+        userId: String, proposal: MovementConflictProposalEntity,
+    ): List<MovementOutboxEntity> {
+        val commands = movementDao.getAllOutboxForTransaction(userId, proposal.transactionId)
+        val keys = mutableSetOf(proposal.commandId)
+        do {
+            val added = keys.addAll(commands.filter { it.dependsOnCommandId?.let(keys::contains) == true }
+                .map { it.idempotencyKey })
+        } while (added)
+        return commands.filter {
+            it.idempotencyKey in keys && it.state !in setOf("SYNCED", "DISCARDED")
         }
     }
 
-    suspend fun redoProposal(userId: String, proposalId: String, newIdempotencyKey: String): MovementMutationResult {
-        val proposal = database.withTransaction {
-            val p = movementDao.getConflictProposalById(userId, proposalId) ?: return@withTransaction null
-            if (p.resolution != "UNRESOLVED") return@withTransaction null
-            p
-        } ?: return MovementMutationResult.Rejected("PROPOSAL_NOT_FOUND")
-
-        val txEntity = movementDao.getTransactionById(userId, proposal.transactionId)
-            ?: return MovementMutationResult.Rejected("NOT_AUTHORIZED")
-        if (txEntity.status == "VOIDED") {
-            return MovementMutationResult.Rejected("ALREADY_VOIDED_FOR_EDIT")
+    private suspend fun retireProposalBranch(branch: List<MovementOutboxEntity>, reason: String) {
+        val now = System.currentTimeMillis()
+        // Reconcile descendants first so their saved receipt can be handed back to the parent.
+        branch.asReversed().forEach { command ->
+            reconcileRejectedLineItems(database, command)
+            movementDao.updateOutboxResult(command.userId, command.id, "DISCARDED", null, reason, now)
+            movementDao.updateCommandReceiptStatus(command.userId, command.idempotencyKey, "REJECTED", now)
         }
+    }
 
-        val proposedPayload = try {
-            val dto = kotlinx.serialization.json.Json.decodeFromString<com.kipu.app.feature.movements.data.remote.ReviseOrVoidTransactionRequestDto>(proposal.proposedSnapshot)
-            dto.revisedPayload?.let {
-                MovementRevisionPayload(
-                    type = MovementType.valueOf(it.type),
-                    operationKind = it.operationKind,
-                    amountMinor = it.amountMinor,
-                    currency = it.currencyCode,
-                    sourceAccountId = it.sourceAccountId,
-                    destinationAccountId = it.destinationAccountId,
-                    categoryId = it.categoryId,
-                    merchantId = it.merchantId,
-                    merchantProvisionalText = it.merchantProvisionalText,
-                    occurredAt = java.time.Instant.parse(it.occurredAt).toEpochMilli(),
-                    note = it.note,
-                )
+    suspend fun discardProposal(userId: String, proposalId: String): Boolean = database.withTransaction {
+        val proposal = movementDao.getConflictProposalById(userId, proposalId) ?: return@withTransaction false
+        if (proposal.resolution != "UNRESOLVED") return@withTransaction false
+        val branch = proposalBranch(userId, proposal)
+        if (branch.any { it.state == "IN_FLIGHT" }) return@withTransaction false
+        val hasSkippedHead = branch.any { movementDao.getReceipt(userId, it.idempotencyKey)?.let(::skippedRemoteSequence) != null }
+        if (hasSkippedHead) {
+            // Mark the receipts before rewinding, so an already downloaded suffix cannot leap over this replay.
+            retireProposalBranch(branch, "PROPOSAL_DISCARDED")
+            branch.forEach { movementDao.rewindSkippedDebtOpening(userId, it.idempotencyKey) }
+            movementDao.updateTransactionSyncStatus(userId, proposal.transactionId, "CONFLICT")
+        } else {
+            val terminal = branch.firstOrNull { it.idempotencyKey == proposal.commandId && it.state == "CONFLICT" }
+            if (terminal != null && !discardLocal(userId, terminal.id)) return@withTransaction false
+            if (terminal == null) {
+                val tx = movementDao.getTransactionById(userId, proposal.transactionId) ?: return@withTransaction false
+                if (branch.isNotEmpty() && !hasAuthoritativeHead(tx)) return@withTransaction false
+                retireProposalBranch(branch, "PROPOSAL_DISCARDED")
             }
-        } catch (_: Exception) { null } ?: return MovementMutationResult.Rejected("INVALID_PROPOSAL_SNAPSHOT")
+        }
+        movementDao.updateConflictProposalResolution(userId, proposalId, "DISCARDED")
+        true
+    }
 
-        val currentHead = getRevisionHead(userId, proposal.transactionId)
-            ?: return MovementMutationResult.Rejected("NOT_AUTHORIZED")
+    private suspend fun hasAuthoritativeHead(tx: TransactionEntity): Boolean {
+        if (tx.syncStatus != "SYNCED" || tx.acknowledgedRevision != tx.revision) return false
+        val official = tx.currentRevisionId?.let { movementDao.getRevision(tx.userId, it) } ?: return false
+        return official.provenance == "REMOTE" && official.localRevision == tx.revision
+    }
 
-        val redoCommand = MovementRevisionCommand.Revise(
-            idempotencyKey = newIdempotencyKey,
-            transactionId = proposal.transactionId,
-            expectedRevision = currentHead.commandBaseRevision,
-            payload = proposedPayload,
-            reason = "Redo proposal $proposalId",
-        )
+    private class RedoAborted(val result: MovementMutationResult) : RuntimeException()
 
-        val result = commitRevisionAtomic(
-            userId = userId,
-            command = redoCommand,
-            requestHash = com.kipu.app.feature.movements.domain.MovementRevisionRequestHasher().computeHash(redoCommand),
-        )
-
-        if (result is MovementMutationResult.Success) {
+    suspend fun redoProposal(userId: String, proposalId: String, newIdempotencyKey: String): MovementMutationResult =
+        try {
             database.withTransaction {
-                movementDao.updateConflictProposalResolution(userId, proposalId, "RESOLVED_REDO")
-                // The superseded CONFLICT command must not linger in Sync Recovery (provenance stays in revisions).
-                val now = System.currentTimeMillis()
-                movementDao.getAllOutboxForTransaction(userId, proposal.transactionId)
-                    .filter { it.idempotencyKey == proposal.commandId && it.state == "CONFLICT" }
-                    .forEach {
-                        movementDao.updateOutboxResult(userId, it.id, "DISCARDED", null, it.lastErrorCode, now)
-                        movementDao.updateCommandReceiptStatus(userId, it.idempotencyKey, "REJECTED", now)
-                    }
-            }
-        }
+                val proposal = movementDao.getConflictProposalById(userId, proposalId)
+                    ?.takeIf { it.resolution == "UNRESOLVED" }
+                    ?: return@withTransaction MovementMutationResult.Rejected("PROPOSAL_NOT_FOUND")
+                val tx = movementDao.getTransactionById(userId, proposal.transactionId)
+                    ?: return@withTransaction MovementMutationResult.Rejected("NOT_AUTHORIZED")
+                if (tx.status == "VOIDED") return@withTransaction MovementMutationResult.Rejected("ALREADY_VOIDED_FOR_EDIT")
+                val branch = proposalBranch(userId, proposal)
+                val retiredIds = branch.mapTo(mutableSetOf()) { it.id }
+                if (!hasAuthoritativeHead(tx) || branch.any { it.state == "IN_FLIGHT" } ||
+                    movementDao.getPendingOutboxForTransaction(userId, tx.id).any { it.id !in retiredIds }
+                ) return@withTransaction MovementMutationResult.Rejected("AUTHORITATIVE_HEAD_REQUIRED")
 
-        return result
-    }
+                val payload = try {
+                    val dto = kotlinx.serialization.json.Json.decodeFromString<com.kipu.app.feature.movements.data.remote.ReviseOrVoidTransactionRequestDto>(proposal.proposedSnapshot)
+                    dto.revisedPayload?.let {
+                        MovementRevisionPayload(
+                            type = MovementType.valueOf(it.type),
+                            operationKind = it.operationKind,
+                            amountMinor = it.amountMinor,
+                            currency = it.currencyCode,
+                            sourceAccountId = it.sourceAccountId,
+                            destinationAccountId = it.destinationAccountId,
+                            categoryId = it.categoryId,
+                            merchantId = it.merchantId,
+                            merchantProvisionalText = it.merchantProvisionalText,
+                            occurredAt = java.time.Instant.parse(it.occurredAt).toEpochMilli(),
+                            note = it.note,
+                        )
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) { null }
+                    ?: return@withTransaction MovementMutationResult.Rejected("INVALID_PROPOSAL_SNAPSHOT")
+
+                retireProposalBranch(branch, "PROPOSAL_REPLACED")
+                val command = MovementRevisionCommand.Revise(
+                    idempotencyKey = newIdempotencyKey,
+                    transactionId = tx.id,
+                    expectedRevision = tx.revision,
+                    payload = payload,
+                    reason = "Redo proposal $proposalId",
+                )
+                val result = commitRevisionAtomic(
+                    userId, command,
+                    com.kipu.app.feature.movements.domain.MovementRevisionRequestHasher().computeHash(command),
+                )
+                if (result !is MovementMutationResult.Success || result.isDuplicate) throw RedoAborted(result)
+                movementDao.updateConflictProposalResolution(userId, proposalId, "RESOLVED_REDO")
+                result
+            }
+        } catch (aborted: RedoAborted) {
+            aborted.result
+        }
 
     private suspend fun isPlanLockedCategory(
         userId: String,

@@ -40,6 +40,7 @@ import org.robolectric.RobolectricTestRunner
 class CreditCatalogAndTimestampRoomTest {
     private val owner = "61000000-0000-4000-8000-000000000001"
     private lateinit var db: KipuDatabase
+    private lateinit var session: SessionCoordinator
     private lateinit var api: FinancialInstrumentsApi
     private lateinit var repository: OfflineFirstFinancialInstrumentsRepository
 
@@ -51,7 +52,7 @@ class CreditCatalogAndTimestampRoomTest {
             .build()
         api = mockk(relaxed = true)
         val remote = RemoteSession.Valid(owner, Instant.now().plusSeconds(3600))
-        val session = mockk<SessionCoordinator> {
+        session = mockk<SessionCoordinator> {
             every { remoteSession } returns MutableStateFlow(remote)
             every { localAccess } returns MutableStateFlow(LocalAccess.Available(owner, remote))
             every { currentOwner } returns LocalOwner(owner)
@@ -122,6 +123,69 @@ class CreditCatalogAndTimestampRoomTest {
         assertTrue(dao.getPendingCommands(owner, Long.MAX_VALUE).isEmpty())
         assertNull(db.cardDao().getById(owner, companion.id.value))
         assertNull(db.accountDao().getById(owner, companion.liabilityAccountId.value))
+    }
+
+    @Test
+    fun workerRejectsPrimaryThenDiscardNeutralizesUsdPaymentAndPurchase() = runBlocking {
+        val primary = OperationId.generate()
+        repository.registerCreditCardWithUsd(creditCard(), 1000L, primary).getOrThrow()
+        val card = repository.observeCards(activeOnly = false).first().filterIsInstance<CreditCard>()
+            .single { it.currency == Currency.USD }
+        val bankId = com.kipu.app.core.finance.domain.model.AccountId(java.util.UUID.randomUUID().toString())
+        db.accountDao().insert(AccountEntity(bankId.value, owner, "bank-op", "Bank", "BANK", "USD",
+            null, null, null, 5000L, 1L, createdAt = 1L, updatedAt = 1L))
+        db.categoryDao().insertCategory(com.kipu.app.feature.categories.data.local.CategoryEntity(
+            "food", null, null, "SYSTEM", createdAt = 1, updatedAt = 1, categoryType = "EXPENSE",
+        ))
+        val purchase = OperationId.generate()
+        val payment = OperationId.generate()
+        val now = Instant.now()
+        val balance = db.financialMovementDao()
+        val movementDao = db.movementDao()
+        movementDao.insertTransaction(com.kipu.app.feature.movements.data.local.TransactionEntity(
+            "bank-funding", owner, "INCOME", 5000L, "USD", occurredAt = 1L,
+        ))
+        movementDao.insertLedgerEntries(listOf(com.kipu.app.feature.movements.data.local.LedgerEntryEntity(
+            "bank-funding-entry", owner, "bank-funding", bankId.value, "DESTINATION", 5000L, "USD", 1L,
+        )))
+        balance.rebuildAccountProjection(owner, bankId.value, 1L)
+        val before = balance.getAccountBalance(owner, bankId.value)
+        repository.confirmCreditPurchase(card.id, com.kipu.app.core.finance.domain.model.Money(400, Currency.USD),
+            "Store", now, 1, purchase, "food").getOrThrow()
+        repository.payCreditCard(card.id, bankId, com.kipu.app.core.finance.domain.model.Money(300, Currency.USD),
+            now, payment).getOrThrow()
+        assertEquals(before - 300L, balance.getAccountBalance(owner, bankId.value))
+
+        val params = mockk<androidx.work.WorkerParameters>(relaxed = true)
+        val workerType = com.kipu.app.feature.accounts.data.sync.SyncInstrumentCommandsWorker.KEY_USER_ID
+        every { params.inputData } returns androidx.work.workDataOf(workerType to owner)
+        coEvery { api.registerCard(any(), owner) } returns FinancialApiResponse.Error(400, "Rejected")
+        val worker = com.kipu.app.feature.accounts.data.sync.SyncInstrumentCommandsWorker(
+            ApplicationProvider.getApplicationContext(), params, db.instrumentSyncDao(), db.cardDao(), db.accountDao(),
+            db, api, db.movementDao(), session,
+        )
+        worker.doWork()
+        assertEquals("FAILED_PERMANENT", db.instrumentSyncDao().getByOperationId(owner, primary.value)?.state)
+        assertTrue(repository.payCreditCard(card.id, bankId, com.kipu.app.core.finance.domain.model.Money(100, Currency.USD),
+            now, OperationId.generate()).isFailure)
+
+        assertTrue(repository.discardLocal(owner, primary.value))
+        assertEquals(before, balance.getAccountBalance(owner, bankId.value))
+        for (operation in listOf(payment, purchase)) {
+            val receipt = requireNotNull(movementDao.getReceipt(owner, operation.value))
+            val tx = requireNotNull(movementDao.getTransactionById(owner, requireNotNull(receipt.transactionId)))
+            assertEquals("REJECTED", receipt.status)
+            assertEquals("VOIDED", tx.status)
+            assertTrue(movementDao.getLedgerEntriesForTransaction(owner, tx.id)
+                .groupBy { it.accountId }.values.all { rows -> rows.sumOf { it.signedAmountMinor } == 0L })
+            assertTrue(db.creditDao().getAllocationsForPayment(owner, tx.id).isEmpty())
+            assertTrue(db.creditDao().getInstallmentsForTransaction(owner, tx.id).all { it.status == "VOIDED" })
+        }
+        val purchaseId = requireNotNull(movementDao.getReceipt(owner, purchase.value)?.transactionId)
+        assertTrue(balance.getById(owner, purchaseId)?.status != "POSTED")
+        assertNull(db.cardDao().getById(owner, card.id.value))
+        assertTrue(!repository.discardLocal(owner, primary.value))
+        assertEquals(before, balance.getAccountBalance(owner, bankId.value))
     }
 
     @Test

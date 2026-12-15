@@ -129,24 +129,36 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
     override suspend fun discardLocal(userId: String, commandId: String): Boolean {
         if (currentUserId() != userId) return false
         val changed = database.withTransaction {
+            if (currentUserId() != userId) return@withTransaction false
             val cmd = syncDao.getByOperationId(userId, commandId) ?: return@withTransaction false
             if (!com.kipu.app.core.sync.OutboxPolicy.isTerminal(cmd.state)) return@withTransaction false
             syncDao.updateState(userId, commandId, "DISCARDED", null, cmd.errorCode, System.currentTimeMillis() * 1_000L)
             if (cmd.commandType in setOf("CREATE_ACCOUNT", "REGISTER_CARD")) {
                 if (cmd.commandType == "REGISTER_CARD") {
                     val companions = syncDao.getUnsentCompanionRegistrations(userId, commandId, cmd.aggregateId)
-                    for (registration in listOf(cmd) + companions) {
+                    val registrations = listOf(cmd) + companions
+                    // Compensate both currencies before deleting either aggregate.
+                    val removableLiabilities = registrations.associate { registration ->
+                        val cardId = registration.aggregateId
+                        val hasHistory = compensateRejectedCard(userId, cardId)
+                        val liability = cardDao.getById(userId, cardId)?.accountId
+                            ?.let { accountDao.getById(userId, it) }?.takeIf { it.type == "CREDIT_LIABILITY" }
+                        val canRemove = !hasHistory && movementDao.countByCard(userId, cardId) == 0
+                        if (liability != null && !canRemove) {
+                            val opening = CreditLiabilityAccountIds.openingMovementId(userId, liability.id)
+                            com.kipu.app.core.sync.LocalRejectionCompensator(database)
+                                .neutralize(userId, opening, "CARD_SYNC_FAILED")
+                            accountDao.update(liability.copy(initialBalanceMinorUnits = 0L, isArchived = true))
+                        }
+                        cardId to liability?.id?.takeIf { canRemove }
+                    }
+                    for (registration in registrations) {
                         syncDao.discardAggregate(userId, registration.aggregateType, registration.aggregateId)
-                        val card = cardDao.getById(userId, registration.aggregateId)
                         cardDao.delete(userId, registration.aggregateId)
-                        card?.accountId?.let { id ->
-                            if (accountDao.getById(userId, id)?.type == "CREDIT_LIABILITY" &&
-                                movementDao.countByCard(userId, registration.aggregateId) == 0
-                            ) {
-                                // Legacy opening mirrors reference the liability account; the composite SET NULL FK would null user_id.
-                                database.openHelper.writableDatabase.execSQL("UPDATE transactions SET source_account_id=NULL WHERE user_id=? AND source_account_id=?", arrayOf(userId, id))
-                                accountDao.delete(userId, id)
-                            }
+                        removableLiabilities[registration.aggregateId]?.let { id ->
+                            // Legacy opening mirrors reference the liability account; the composite SET NULL FK would null user_id.
+                            database.openHelper.writableDatabase.execSQL("UPDATE transactions SET source_account_id=NULL WHERE user_id=? AND source_account_id=?", arrayOf(userId, id))
+                            accountDao.delete(userId, id)
                         }
                     }
                 } else {
@@ -170,10 +182,41 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 }
                 syncDao.unblock(userId, cmd.aggregateType, cmd.aggregateId)
             }
+            check(currentUserId() == userId) { "Owner changed during discard" }
             true
         }
         if (changed) scheduleSyncBestEffort(userId)
         return changed
+    }
+
+    private suspend fun compensateRejectedCard(userId: String, cardId: String): Boolean {
+        val ids = database.openHelper.readableDatabase.query(
+            "SELECT id FROM transactions WHERE user_id=? AND card_id=?",
+            arrayOf(userId, cardId),
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+        val compensator = com.kipu.app.core.sync.LocalRejectionCompensator(database)
+        val credit = database.creditDao()
+        val now = System.currentTimeMillis()
+        val movements = database.movementDao()
+        for (id in ids) {
+            for (command in movements.getAllOutboxForTransaction(userId, id)) {
+                if (command.state in setOf("SYNCED", "DISCARDED")) continue
+                com.kipu.app.feature.movements.data.local.reconcileRejectedLineItems(database, command)
+                movements.updateOutboxResult(userId, command.id, "DISCARDED", null, "CARD_SYNC_FAILED", now)
+            }
+            compensator.neutralize(userId, id, "CARD_SYNC_FAILED")
+            credit.deleteAllocationsForPayment(userId, id)
+            val installments = credit.getInstallmentsForTransaction(userId, id)
+            if (installments.any { it.status != "VOIDED" }) {
+                credit.updateInstallments(installments.map { it.copy(status = "VOIDED", updatedAt = now) })
+            }
+        }
+        credit.refreshInstallmentStatuses(userId)
+        return ids.isNotEmpty()
+    }
+
+    private suspend fun requireCardRegistrationWritable(userId: String, cardId: String) {
+        check(!syncDao.isCardRegistrationBlocked(userId, cardId)) { "CARD_REGISTRATION_BLOCKED" }
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -392,6 +435,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 val liabilityCard = if (account.type == "CREDIT_LIABILITY") {
                     cardDao.getActive(userId).single { it.accountId == account.id && it.type == "CREDIT" }
                 } else null
+                if (liabilityCard != null) requireCardRegistrationWritable(userId, liabilityCard.id)
                 if (originalOpeningId == null && liabilityCard != null) {
                     insertCreditOpening(account)
                     originalOpeningId = CreditLiabilityAccountIds.openingMovementId(userId, account.id)
@@ -526,6 +570,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         require(currentUserId() == ownerId)
         database.withTransaction {
             for ((cardId, target) in targets) {
+                requireCardRegistrationWritable(ownerId, cardId.value)
                 val card = requireNotNull(cardDao.getById(ownerId, cardId.value))
                 require(card.type == "CREDIT" && !card.isArchived && card.deletedAt == null && card.currency == target.currency.name)
                 val account = requireNotNull(accountDao.getById(ownerId, requireNotNull(card.accountId)))
@@ -866,6 +911,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
 
         return runCatching {
             database.withTransaction {
+                requireCardRegistrationWritable(userId, cardId.value)
                 val card = cardDao.getById(userId, cardId.value)
                     ?: throw IllegalArgumentException("Card not found: ${cardId.value}")
                 require(card.type == "CREDIT" && !card.isArchived && card.deletedAt == null) { "Only an active credit card can have a personal TEA" }
@@ -923,6 +969,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         val nowMicros = System.currentTimeMillis() * 1_000L
         return runCatching {
             database.withTransaction {
+                requireCardRegistrationWritable(userId, cardId.value)
                 val card = cardDao.getById(userId, cardId.value) ?: error("Card not found")
                 require(card.type == "DEBIT" && !card.isArchived && card.deletedAt == null) { "Only active debit cards can be edited" }
                 check(cardDao.updateDebitDigits(userId, cardId.value, lastFourDigits, nowMicros) == 1)
@@ -960,6 +1007,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
 
         return runCatching {
             database.withTransaction {
+                requireCardRegistrationWritable(userId, cardId.value)
                 val card = cardDao.getById(userId, cardId.value)
                     ?: throw IllegalArgumentException("Card not found: ${cardId.value}")
                 require(card.type == "CREDIT" && !card.isArchived && card.deletedAt == null) { "Only an active credit card can have terms updated" }
@@ -1099,6 +1147,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
 
         return runCatching {
             database.withTransaction {
+                requireCardRegistrationWritable(userId, cardId.value)
                 val card = cardDao.getById(userId, cardId.value)
                     ?: throw IllegalArgumentException("Card not found: ${cardId.value}")
 
@@ -1292,6 +1341,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
 
                 val sourceAccount = accountDao.getById(userId, sourceAccountId.value)
                     ?: throw IllegalArgumentException("Source account not found: " + sourceAccountId.value)
+                requireCardRegistrationWritable(userId, cardId.value)
                 val creditCard = cardDao.getById(userId, cardId.value)
                     ?: throw IllegalArgumentException("Credit card not found: " + cardId.value)
                 require(!sourceAccount.isArchived && sourceAccount.deletedAt == null) { "Cannot pay from archived account" }
@@ -1551,6 +1601,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                     return@withTransaction
                 }
 
+                requireCardRegistrationWritable(userId, cardId.value)
                 val card = cardDao.getById(userId, cardId.value)
                     ?: throw IllegalArgumentException("Card not found: " + cardId.value)
                 require(card.type == "CREDIT") { "Only credit cards can record credit purchases" }
@@ -1748,6 +1799,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 require(purchase.cardId == cardId.value && purchase.operationKind == "CARD_PURCHASE" &&
                     purchase.status == "ACTIVE" && purchase.installmentCount == bill.count &&
                     purchase.amountMinor == amount.minorUnits && purchase.currencyCode == amount.currency.name)
+                requireCardRegistrationWritable(owner, cardId.value)
                 val card = requireNotNull(cardDao.getById(owner, cardId.value))
                 require(card.deletedAt == null && !card.isArchived)
                 val credit = database.creditDao()
@@ -1795,6 +1847,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                     require(it.requestHash == hash && it.status == "APPLIED")
                     return@withTransaction
                 }
+                requireCardRegistrationWritable(owner, cardId.value)
                 val card = requireNotNull(cardDao.getById(owner, cardId.value))
                 val date = effectiveAt.atZone(ZoneId.of("America/Lima")).toLocalDate()
                 require(card.deletedAt == null && !card.isArchived && card.openingDateInLima()?.let { date < it } == true)
@@ -1852,6 +1905,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         return runCatching {
             database.withTransaction {
                 val remoteRevision = if (isCard) {
+                    requireCardRegistrationWritable(userId, instrumentId)
                     val card = cardDao.getById(userId, instrumentId)
                         ?: throw IllegalArgumentException("Card not found: $instrumentId")
                     check(card.deletedAt == null) { "INSTRUMENT_ALREADY_DELETED" }
@@ -1910,6 +1964,7 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         return runCatching {
             database.withTransaction {
                 val remoteRevision = if (isCard) {
+                    requireCardRegistrationWritable(userId, instrumentId)
                     val card = cardDao.getById(userId, instrumentId)
                         ?: throw IllegalArgumentException("Card not found: $instrumentId")
                     check(card.deletedAt == null) { "INSTRUMENT_ALREADY_DELETED" }

@@ -103,6 +103,9 @@ interface MovementLineItemDao {
     @Query("SELECT * FROM movement_line_item_outbox WHERE owner_id = :owner AND transaction_id = :id")
     suspend fun command(owner: String, id: String): MovementLineItemCommand?
 
+    @Query("SELECT COUNT(*) FROM movement_line_item_outbox WHERE owner_id = :owner")
+    suspend fun pendingCount(owner: String): Int
+
     // For a revision, its idempotency key is also the receipt request ID.
     // A pull can mark the movement synced even when this specific revision was rejected.
     @Query("""

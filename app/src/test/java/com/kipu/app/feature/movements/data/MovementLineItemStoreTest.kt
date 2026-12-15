@@ -8,6 +8,7 @@ import com.kipu.app.feature.assistant.data.AssistantConversation
 import com.kipu.app.feature.assistant.data.AssistantMessageEntity
 import com.kipu.app.feature.assistant.presentation.AssistantProposalState
 import com.kipu.app.feature.assistant.presentation.proposalState
+import com.kipu.app.feature.movements.data.local.LocalCommandReceiptEntity
 import com.kipu.app.feature.movements.data.local.MovementOutboxEntity
 import com.kipu.app.feature.movements.data.local.TransactionEntity
 import com.kipu.app.feature.movements.data.remote.MovementApi
@@ -147,6 +148,15 @@ class MovementLineItemStoreTest {
             )
 
             assertEquals(success, store.revise(owner, revision, lines, emptyList()) {
+                // A successful local revision commits its receipt alongside the outbox row.
+                db.movementDao().insertOrUpdateReceipt(LocalCommandReceiptEntity(
+                    userId = owner,
+                    idempotencyKey = revision.idempotencyKey,
+                    requestHash = "revision-hash",
+                    transactionId = transaction.id,
+                    status = "APPLIED",
+                    commandType = "REVISE_TRANSACTION",
+                ))
                 db.movementDao().insertOutbox(outbox)
                 success
             })

@@ -46,7 +46,13 @@ class SyncRecoveryRepository @Inject constructor(
     private val sources = listOf(
         Source(SyncModule.ACCOUNT, "instrument_sync_outbox", "aggregate_id", filter = " AND aggregate_type='ACCOUNT'"),
         Source(SyncModule.CARD, "instrument_sync_outbox", "aggregate_id", filter = " AND aggregate_type='CARD'"),
-        Source(SyncModule.MOVEMENT, "movement_outbox", "aggregate_id", "id"),
+        Source(SyncModule.MOVEMENT, "movement_outbox", "aggregate_id", "id", filter = """
+            AND (command_type != 'CREATE_REFUND' OR state != 'CONFLICT' OR EXISTS (
+                SELECT 1 FROM local_command_receipts r
+                WHERE r.user_id = movement_outbox.user_id AND r.idempotency_key = movement_outbox.idempotency_key
+                  AND r.status = 'CONFLICT_RECONCILED'
+            ))
+        """.trimIndent()),
         Source(SyncModule.DEBT, "debt_command_outbox", "debt_id", filter = " AND command_type!='REMOTE_SNAPSHOT'"),
         Source(SyncModule.GOAL, "goal_command_outbox", "goal_id"),
         Source(SyncModule.BUDGET, "budget_sync_outbox", "aggregate_id"),
@@ -55,7 +61,7 @@ class SyncRecoveryRepository @Inject constructor(
         Source(SyncModule.PROFILE, "profile_preference_outbox", "user_id", state = "status"),
     )
     fun observe(userId: String): Flow<List<SyncIssue>> = callbackFlow {
-        val observer = object : InvalidationTracker.Observer(sources.map { it.table }.distinct().toTypedArray()) {
+        val observer = object : InvalidationTracker.Observer((sources.map { it.table } + "local_command_receipts").distinct().toTypedArray()) {
             override fun onInvalidated(tables: Set<String>) { trySend(Unit) }
         }
         database.invalidationTracker.addObserver(observer)

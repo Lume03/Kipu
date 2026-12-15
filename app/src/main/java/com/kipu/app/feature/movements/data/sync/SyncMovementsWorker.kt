@@ -157,6 +157,19 @@ class SyncMovementsWorker @AssistedInject constructor(
         currentCoroutineContext().ensureActive()
         val hadAppliedFeed = movementDao.getSyncCheckpoint(targetUserId) != null
         if (!sharedChangeFeed.pullChanges(targetUserId)) anyFailed = true
+        val refundConflicts = movementDao.getRefundConflictsToReconcile(targetUserId)
+        if (refundConflicts.isNotEmpty()) {
+            // A conflict alone does not prove the refund was rejected. Inspect the full feed
+            // before allowing a local reversal, including on devices with an advanced checkpoint.
+            if (hydration.hydrateFully(targetUserId)) ownerTransaction(targetUserId) {
+                for (conflict in refundConflicts) {
+                    if (movementDao.getOutboxById(targetUserId, conflict.id) == conflict) {
+                        movementDao.updateRefundReceiptStatus(targetUserId, conflict.aggregateId, "CONFLICT_RECONCILED",
+                            System.currentTimeMillis())
+                    }
+                }
+            } else anyFailed = true
+        }
         if (lineItems?.push(targetUserId) == false) anyFailed = true
 
         val hydrationRepairKey = "refund-links-conflict-head-20261114-v1:$targetUserId"
@@ -273,8 +286,9 @@ class SyncMovementsWorker @AssistedInject constructor(
                             return@ownerTransaction true
                         }
                         OutboxPolicy.Failure.CONFLICT -> {
-                            movementDao.completeClaimedOutbox(cmd, "CONFLICT", null, "HTTP_409", MovementSyncStatus.CONFLICT.name)
-                            return@ownerTransaction true
+                            return@ownerTransaction finishRefund(
+                                cmd, "CONFLICT", null, "HTTP_409", MovementSyncStatus.CONFLICT.name, "CONFLICT",
+                            )
                         }
                         else -> Unit
                     }

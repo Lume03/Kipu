@@ -87,7 +87,7 @@ class MovementHydration @javax.inject.Inject constructor(
         if (!SyncFeedCursor.isValidPage(checkpoint, page)) return false
         return try {
             ownerTransaction(userId) {
-                val replays = movementDao.getResolvedDebtOpeningReplayReceipts(userId).mapNotNull { receipt ->
+                val replays = movementDao.getResolvedFeedReplayReceipts(userId).mapNotNull { receipt ->
                     skippedRemoteSequence(receipt)?.let { receipt to it }
                 }
                 // A rewind can race with a suffix already sliced by the shared feed reader.
@@ -588,7 +588,8 @@ class MovementHydration @javax.inject.Inject constructor(
 
             if (isCardPayment) creditDao.refreshInstallmentStatuses(userId)
             if (isRefund && !applyRefundLink(userId, remote, occurredAt)) return@ownerTransaction false
-            if (movementDao.getAllOutboxForTransaction(userId, remote.id).any { it.state == "CONFLICT" }) {
+            if (existing.syncStatus == MovementSyncStatus.CONFLICT.name ||
+                movementDao.getAllOutboxForTransaction(userId, remote.id).any { it.state == "CONFLICT" }) {
                 val official = requireNotNull(movementDao.getTransactionById(userId, remote.id))
                 val headId = "remote:hydrated:${remote.id}:$revision"
                 if (movementDao.getRevision(userId, headId) == null) movementDao.insertRevision(

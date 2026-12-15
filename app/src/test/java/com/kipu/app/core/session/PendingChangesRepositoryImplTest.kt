@@ -35,6 +35,28 @@ class PendingChangesRepositoryImplTest {
         setOf(ModuleOutboxPendingChanges(db)),
     )
 
+    @Test fun notificationAndReceiptQueuesStaySendableAfterSignOutMarking() = runBlocking {
+        val id = owner.toString()
+        db.notificationSyncOutboxDao().upsert(
+            com.kipu.app.feature.notifications.data.local.NotificationSyncOutboxEntity(
+                "notice-op", id, "notice", true, null, createdAt = java.time.Instant.EPOCH,
+            ),
+        )
+        db.movementDao().insertTransaction(com.kipu.app.feature.movements.data.local.TransactionEntity(
+            "receipt-tx", id, "INCOME", 100L, "PEN", occurredAt = 1L, syncStatus = "SYNCED",
+        ))
+        val items = db.movementLineItemDao()
+        items.enqueue(com.kipu.app.feature.movements.data.local.MovementLineItemCommand(id, "receipt-tx", "receipt-op"))
+
+        assertEquals(2, repository().count(owner))
+        repository().markWaitingForAuth(owner)
+        assertEquals("notice-op", db.notificationSyncOutboxDao().getPending(id).single().operationId)
+        assertEquals("receipt-op", items.ready(id).single().requestId)
+        db.notificationSyncOutboxDao().delete("notice-op")
+        items.acknowledge(id, "receipt-tx", "receipt-op")
+        assertEquals(0, repository().count(owner))
+    }
+
     @Test fun unsyncedModuleOutboxesAreCountedAndMarkedWaitingForAuth() = runBlocking {
         val id = owner.toString()
         db.movementDao().insertOutbox(MovementOutboxEntity("m1", id, "key", "tx", "{}", state = "PENDING"))

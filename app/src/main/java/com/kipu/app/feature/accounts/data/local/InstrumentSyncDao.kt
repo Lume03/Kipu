@@ -160,6 +160,25 @@ interface InstrumentSyncDao {
     ): List<InstrumentSyncOutboxEntity>
 
     @Query("""
+        SELECT EXISTS(
+            SELECT 1 FROM instrument_sync_outbox r
+            LEFT JOIN instrument_sync_outbox p ON p.user_id = r.user_id
+              AND p.operation_id = r.predecessor_operation_id
+            WHERE r.user_id = :userId AND r.aggregate_type = 'CARD'
+              AND r.aggregate_id = :cardId AND r.command_type = 'REGISTER_CARD'
+              AND r.operation_id = (
+                SELECT latest.operation_id FROM instrument_sync_outbox latest
+                WHERE latest.user_id = :userId AND latest.aggregate_type = 'CARD'
+                  AND latest.aggregate_id = :cardId AND latest.command_type = 'REGISTER_CARD'
+                ORDER BY latest.created_at DESC, latest.rowid DESC LIMIT 1
+              )
+              AND (r.state IN ('BLOCKED', 'FAILED_PERMANENT', 'CONFLICT', 'DISCARDED')
+                OR p.state IN ('BLOCKED', 'FAILED_PERMANENT', 'CONFLICT', 'DISCARDED'))
+        )
+    """)
+    suspend fun isCardRegistrationBlocked(userId: String, cardId: String): Boolean
+
+    @Query("""
         UPDATE instrument_sync_outbox SET state = 'DISCARDED', lease_expires_at = NULL
         WHERE user_id = :userId AND aggregate_type = :type AND aggregate_id = :aggregateId AND state != 'SYNCED'
     """)

@@ -309,6 +309,14 @@ interface MovementDao {
     @Query("SELECT * FROM movement_outbox WHERE user_id = :userId AND aggregate_id = :transactionId AND command_type = 'CREATE_REFUND' ORDER BY created_at DESC LIMIT 1")
     suspend fun getRefundOutboxForTransaction(userId: String, transactionId: String): MovementOutboxEntity?
 
+    @Query("""
+        SELECT o.* FROM movement_outbox o
+        JOIN local_command_receipts r ON r.user_id = o.user_id AND r.idempotency_key = o.idempotency_key
+        WHERE o.user_id = :userId AND o.command_type = 'CREATE_REFUND' AND o.state = 'CONFLICT'
+          AND r.status NOT IN ('CONFLICT_RECONCILED', 'SYNCED', 'VOIDED')
+    """)
+    suspend fun getRefundConflictsToReconcile(userId: String): List<MovementOutboxEntity>
+
     // Balance Projections
     @Query("SELECT * FROM balance_projections WHERE user_id = :userId AND account_id = :accountId")
     suspend fun getBalanceProjection(userId: String, accountId: String): BalanceProjectionEntity?
@@ -330,12 +338,15 @@ interface MovementDao {
 
     @Query("""
         SELECT * FROM local_command_receipts
-        WHERE user_id = :userId AND command_type = 'CORRECT_DEBT_PRINCIPAL'
-          AND status IN ('SYNCED', 'REJECTED') AND response_payload LIKE '%"skipped_remote_sequence"%'
+        WHERE user_id = :userId
+          AND ((command_type = 'CORRECT_DEBT_PRINCIPAL' AND status IN ('SYNCED', 'REJECTED'))
+            OR (command_type IN ('REVISE_TRANSACTION', 'VOID_TRANSACTION', 'REGISTER') AND status = 'REJECTED')
+            OR (command_type = 'REFUND' AND status IN ('CONFLICT', 'CONFLICT_RECONCILED', 'VOIDED')))
+          AND response_payload LIKE '%"skipped_remote_sequence"%'
     """)
-    suspend fun getResolvedDebtOpeningReplayReceipts(userId: String): List<LocalCommandReceiptEntity>
+    suspend fun getResolvedFeedReplayReceipts(userId: String): List<LocalCommandReceiptEntity>
 
-    // Called inside the same Room transaction that resolves the debt command.
+    // Called inside the same Room transaction that resolves the local command.
     suspend fun rewindSkippedDebtOpening(userId: String, commandId: String) {
         val receipt = getReceipt(userId, commandId) ?: return
         val skipped = skippedRemoteSequence(receipt) ?: return
