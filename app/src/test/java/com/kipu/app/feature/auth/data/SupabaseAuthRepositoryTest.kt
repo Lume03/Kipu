@@ -45,6 +45,7 @@ class SupabaseAuthRepositoryTest {
         coEvery { auth.importSession(capture(imported), any(), any()) } returns Unit
         every { auth.currentSessionOrNull() } answers { if (imported.isCaptured) imported.captured else null }
         every { coordinator.currentOwner } returns LocalOwner(owner)
+        every { coordinator.remoteSession } returns MutableStateFlow(RemoteSession.Absent)
         every { coordinator.localAccess } returns MutableStateFlow(LocalAccess.Available(owner, RemoteSession.Absent))
         return SupabaseAuthRepository(api, storage, coordinator, client,
             mockk<PendingChangesRepository>(relaxed = true), gate, verifier, onboarding)
@@ -89,7 +90,7 @@ class SupabaseAuthRepositoryTest {
         assertTrue(repository().signIn(credentials).isSuccess)
         val provider = SupabaseAuthenticatedSessionProvider(client, storage, coordinator, gate)
         repeat(4) { assertEquals(owner, provider.currentSession()!!.userId.toString()) }
-        coVerify(exactly = 0) { storage.load() }
+        coVerify(exactly = 1) { storage.load() }
         coVerify(exactly = 1) { storage.save(any()) }
     }
 
@@ -97,7 +98,7 @@ class SupabaseAuthRepositoryTest {
         assertTrue(repository(token("22222222-2222-4222-8222-222222222222")).signIn(credentials).isFailure)
         coVerify(exactly = 0) { auth.importSession(any(), any(), any()) }
         coVerify(exactly = 0) { coordinator.setActiveOwner(any()) }
-        coVerify { auth.clearSession(); storage.delete(); coordinator.clearActiveOwner(false) }
+        coVerify(exactly = 0) { auth.clearSession(); storage.delete(); coordinator.clearActiveOwner(false) }
     }
 
     @Test fun `malformed token fails closed`() = runTest {
@@ -110,8 +111,8 @@ class SupabaseAuthRepositoryTest {
         coEvery { storage.save(any()) } throws java.io.IOException("disk full")
         assertTrue(repo.signIn(credentials).isFailure)
         coVerify(exactly = 1) { auth.importSession(any(), any(), any()) }
-        coVerify(exactly = 0) { coordinator.setActiveOwner(any()) }
-        coVerify { auth.clearSession(); storage.delete(); coordinator.clearActiveOwner(false) }
+        coVerify(exactly = 1) { coordinator.setActiveOwner(owner) }
+        coVerify { auth.clearSession(); storage.delete() }
     }
 
     @Test fun `restoration rejects stored owner inconsistent with token`() = runTest {
@@ -127,7 +128,7 @@ class SupabaseAuthRepositoryTest {
         coEvery { verifier.retrieveUser(any()) } throws IllegalStateException("Auth 401 invalid JWT signature/header")
         assertTrue(repo.signIn(credentials).isFailure)
         coVerify(exactly = 0) { coordinator.setActiveOwner(any()); auth.importSession(any(), any(), any()); storage.save(any()) }
-        coVerify { auth.clearSession(); storage.delete() }
+        coVerify(exactly = 0) { auth.clearSession(); storage.delete() }
     }
 
     @Test fun `Auth user id must match subject and envelope`() = runTest {
@@ -135,7 +136,7 @@ class SupabaseAuthRepositoryTest {
         coEvery { verifier.retrieveUser(any()) } returns verifiedUser.copy(id = "other")
         assertTrue(repo.signIn(credentials).isFailure)
         coVerify(exactly = 0) { coordinator.setActiveOwner(any()) }
-        coVerify { auth.clearSession(); storage.delete(); coordinator.clearActiveOwner(false) }
+        coVerify(exactly = 0) { auth.clearSession(); storage.delete(); coordinator.clearActiveOwner(false) }
     }
 
     @Test fun `returned Auth user is imported and persisted before owner activates`() = runTest {
@@ -232,7 +233,7 @@ class SupabaseAuthRepositoryTest {
         assertTrue(result.isFailure)
         assertEquals(0L, testScheduler.currentTime)
         coVerify(exactly = 0) { coordinator.setActiveOwner(any()); auth.importSession(any(), any(), any()) }
-        coVerify { auth.clearSession(); storage.delete(); coordinator.clearActiveOwner(false) }
+        coVerify(exactly = 0) { auth.clearSession(); storage.delete(); coordinator.clearActiveOwner(false) }
     }
 
     @Test fun `caller cancellation during verification propagates after cleanup`() = runTest {
@@ -244,7 +245,7 @@ class SupabaseAuthRepositoryTest {
         login.join()
         assertTrue(login.isCancelled)
         coVerify(exactly = 0) { coordinator.setActiveOwner(any()) }
-        coVerify { auth.clearSession(); storage.delete() }
+        coVerify(exactly = 0) { auth.clearSession(); storage.delete() }
     }
 
     @Test fun `sign out attempts local deletion when owner clearing fails`() = runTest {
@@ -273,6 +274,33 @@ class SupabaseAuthRepositoryTest {
         coEvery { verifier.retrieveUser(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
         assertTrue(repo.signIn(credentials).isFailure)
         coVerify(exactly = 0) { storage.delete(); coordinator.clearActiveOwner(any()); auth.clearSession() }
+    }
+
+    @Test fun `sign in verification timeout preserves verified local owner without SDK session`() = runTest {
+        val repo = repository()
+        every { auth.currentSessionOrNull() } returns null
+        every { coordinator.remoteSession } returns MutableStateFlow(RemoteSession.RefreshRequired(owner))
+        coEvery { storage.load() } returns StoredAuthSession.encode(stored())
+        coEvery { verifier.retrieveUser(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        assertTrue(repo.signIn(credentials).isFailure)
+        coVerify(exactly = 0) { storage.delete(); coordinator.clearActiveOwner(any()); auth.clearSession() }
+    }
+
+    @Test fun `sign in snapshot storage error returns failure preserving existing session`() = runTest {
+        val repo = repository()
+        every { auth.currentSessionOrNull() } returns mockk<UserSession>()
+        coEvery { storage.load() } throws java.io.IOException("unavailable")
+        assertTrue(repo.signIn(credentials).isFailure)
+        coVerify(exactly = 0) { auth.importSession(any(), any(), any()); auth.clearSession(); storage.delete(); coordinator.clearActiveOwner(any()) }
+    }
+
+    @Test fun `OTP snapshot storage error returns failure preserving existing session`() = runTest {
+        val repo = repository()
+        every { auth.currentSessionOrNull() } returns mockk<UserSession>()
+        coEvery { api.verifyOtp(any()) } returns ApiResponse.Success(SessionEnvelopeDto(token(owner), "refresh", 3600, "bearer", owner))
+        coEvery { storage.load() } throws java.io.IOException("unavailable")
+        assertTrue(repo.verifyOtp(credentials.email, "123456").isFailure)
+        coVerify(exactly = 0) { auth.importSession(any(), any(), any()); auth.clearSession(); storage.delete(); coordinator.clearActiveOwner(any()) }
     }
 
     @Test fun `revoked refresh reports reauthentication without deleting verified owner`() = runTest {

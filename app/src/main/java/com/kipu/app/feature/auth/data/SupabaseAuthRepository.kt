@@ -156,19 +156,28 @@ class SupabaseAuthRepository @Inject constructor(
     ): Result<AuthResult> {
         val previousSession = supabaseClient.auth.currentSessionOrNull()
         val previousOwner = sessionCoordinator.currentOwner
-        val previousRemote = if (previousSession != null) sessionCoordinator.remoteSession.value else null
-        val previousStored = if (previousSession != null) sessionStorage.load() else null
+        val previousRemote = sessionCoordinator.remoteSession.value
+        val previousStored = try {
+            sessionStorage.load()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return Result.failure(error)
+        }
         var importStarted = false
         suspend fun rollback() {
-            if (previousSession == null) {
-                clearFailedSession()
-            } else if (importStarted) {
+            if (!importStarted) return
+            if (previousSession != null) {
                 supabaseClient.auth.importSession(previousSession, autoRefresh = false)
-                if (previousStored != null) sessionStorage.save(previousStored) else sessionStorage.delete()
-                if (previousOwner != null) sessionCoordinator.setActiveOwner(previousOwner.verifiedUserId)
-                else sessionCoordinator.clearActiveOwner(false)
-                if (previousRemote != null) sessionCoordinator.updateRemoteSession(previousRemote)
+            } else {
+                supabaseClient.auth.clearSession()
             }
+            // Storage may still be failing (e.g. disk full); rollback must never throw past the Result contract.
+            runCatching { if (previousStored != null) sessionStorage.save(previousStored) else sessionStorage.delete() }
+                .onFailure { runCatching { sessionStorage.delete() } }
+            if (previousOwner != null) sessionCoordinator.setActiveOwner(previousOwner.verifiedUserId)
+            else sessionCoordinator.clearActiveOwner(false)
+            sessionCoordinator.updateRemoteSession(previousRemote)
         }
         return try {
             check(accessTokenSubject(envelope.accessToken) == envelope.userId) { "Auth subject mismatch" }
