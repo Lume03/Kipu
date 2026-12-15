@@ -102,7 +102,6 @@ import com.kipu.app.ui.component.KipuDatePickerDialog
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.component.currencySymbol
-import com.kipu.app.ui.component.formatLongSpanishDate
 import com.kipu.app.ui.component.formatMoneyTextDisplay
 import com.kipu.app.ui.component.formatMinorUnits
 import com.kipu.app.ui.component.formatShortSpanishDate
@@ -1502,7 +1501,7 @@ private fun ScheduleProjectionTab(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = emeraldColors.primaryDeep, modifier = Modifier.size(18.dp))
                         Text(
-                            formatReadableSpanishDate(state.firstDueDate),
+                            (runCatching { LocalDate.parse(state.firstDueDate) }.getOrNull()?.let { formatShortSpanishDate(it) } ?: state.firstDueDate),
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                         )
                     }
@@ -2458,10 +2457,6 @@ private fun calculateProjections(state: DebtScheduleUiState): List<ProjectedQuot
     }
 }
 
-private fun formatReadableSpanishDate(dateStr: String): String {
-    val date = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: return dateStr
-    return formatLongSpanishDate(date)
-}
 
 private fun currencyFormatter(currencyCode: String): NumberFormat =
     NumberFormat.getCurrencyInstance(Locale.Builder().setLanguage("es").setRegion("PE").build()).apply {

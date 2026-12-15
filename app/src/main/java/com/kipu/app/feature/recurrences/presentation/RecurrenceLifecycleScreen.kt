@@ -530,7 +530,7 @@ private fun RecurrenceCard(
                                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                val date = payment.dueDate.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                                val date = com.kipu.app.ui.component.formatShortSpanishDate(payment.dueDate)
                                 Text(
                                     text = "Pago pendiente · $date",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -578,8 +578,9 @@ internal fun recurrenceStateLabel(
         RecurrenceStatus.PAUSED -> "Pausada"
         RecurrenceStatus.CANCELLED -> "Cancelada"
     }
-    val pattern = if (nextDueDate.year == LocalDate.now(LIMA_BUSINESS_ZONE).year) "d MMM" else "d MMM yyyy"
-    val date = nextDueDate.format(DateTimeFormatter.ofPattern(pattern, Locale.forLanguageTag("es-PE")))
+    val date = com.kipu.app.ui.component.formatShortSpanishDate(
+        nextDueDate, includeYear = nextDueDate.year != LocalDate.now(LIMA_BUSINESS_ZONE).year,
+    )
     return if (status == RecurrenceStatus.CANCELLED) label else "$label · próximo $date"
 }
 
