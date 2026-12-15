@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(22);
+SELECT plan(24);
 
 INSERT INTO auth.users (id, email) VALUES
     ('71000000-0000-4000-8000-000000000001', 'owner@fixed-debt.kipu.test'),
@@ -110,6 +110,29 @@ SELECT is((SELECT array_agg(status::text ORDER BY installment_number) FROM publi
     ARRAY['PAID', 'PENDING', 'PENDING'], 'keeps paid installment 7 and restores installments 8 and 9 to PENDING');
 SELECT is((SELECT array_agg(planned_interest_minor::integer ORDER BY installment_number) FROM public.debt_installments WHERE debt_id = '71000000-0000-4000-8000-000000000007'),
     ARRAY[2949, 2004, 1021], 'restores planned interest breakdown on repaired installments');
+
+-- A partially paid installment must not be overwritten or cancelled by recalculation.
+SELECT public.settle_debt_v1(jsonb_build_object(
+    'contract_version',1,'operation_id','71000000-0000-4000-8000-000000000021',
+    'request_hash',repeat('e',64),'debt_id','71000000-0000-4000-8000-000000000007',
+    'expected_revision',(SELECT revision FROM public.debts WHERE id='71000000-0000-4000-8000-000000000007'),
+    'account_id','71000000-0000-4000-8000-000000000003',
+    'installment_id','71000000-0000-4000-8000-000000000009',
+    'principal_minor',100,'interest_minor',0,'occurred_at',now()-interval '1 second'));
+RESET ROLE;
+CREATE TEMP TABLE partial_before AS SELECT to_jsonb(i) AS row_data,
+  (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM public.debt_events e WHERE e.installment_id=i.id) AS events
+FROM public.debt_installments i WHERE id='71000000-0000-4000-8000-000000000009';
+GRANT SELECT ON partial_before TO authenticated;
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($$ SELECT public.recalculate_fixed_debt_schedule_v1(body || jsonb_build_object(
+  'operation_id','71000000-0000-4000-8000-000000000020',
+  'expected_revision',(SELECT revision FROM public.debts WHERE id='71000000-0000-4000-8000-000000000007'))) FROM fixed_loan_request $$,
+  'P0001','PARTIAL_INSTALLMENT_RECALCULATION_UNSUPPORTED','partial installments reject recalculation explicitly');
+SELECT ok((SELECT i.status='PARTIAL' AND to_jsonb(i)=p.row_data AND
+  (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM public.debt_events e WHERE e.installment_id=i.id)=p.events
+  FROM public.debt_installments i CROSS JOIN partial_before p WHERE i.id='71000000-0000-4000-8000-000000000009'),
+  'rejected recalculation preserves partial installment and recorded payment');
 
 SELECT throws_ok($$ SELECT public.open_fixed_debt_v1(
         (body - 'debt_id' - 'operation_id' - 'event_id') || jsonb_build_object(

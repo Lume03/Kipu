@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path=public,extensions;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(27);
+SELECT plan(28);
 SELECT ok(NOT has_function_privilege('anon','public.purge_account_data(uuid,uuid,text)','EXECUTE'),'anon cannot purge');
 SELECT ok(NOT has_function_privilege('authenticated','public.purge_account_data(uuid,uuid,text)','EXECUTE'),'authenticated cannot purge');
 SELECT ok(has_function_privilege('service_role','public.purge_account_data(uuid,uuid,text)','EXECUTE'),'service role can purge');
@@ -48,6 +48,11 @@ SELECT id,'SYSTEM','Fixture','Fixture' FROM auth.users WHERE email LIKE 'hu06-%@
 INSERT INTO private.auth_otp_guards(email_hash) VALUES(extensions.digest(convert_to('hu06-delete@kipu.test','UTF8'),'sha256'));
 INSERT INTO private.registration_rate_buckets(bucket_hash) VALUES(extensions.digest(convert_to('login:id:hu06-delete@kipu.test','UTF8'),'sha256'));
 
+INSERT INTO internal.movement_ai_monthly_usage(user_id,month_start,used)
+SELECT id,DATE '2026-12-01',1 FROM auth.users WHERE email LIKE 'hu06-%@kipu.test';
+INSERT INTO internal.agent_consumed_turns(token_hash,user_id,expires_at)
+SELECT repeat(CASE WHEN email='hu06-delete@kipu.test' THEN 'a' ELSE 'b' END,43),id,now()+interval '1 day' FROM auth.users WHERE email LIKE 'hu06-%@kipu.test';
+
 CREATE FUNCTION pg_temp.owner_snapshot(subject uuid) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE t record; rows jsonb; result jsonb:='{}'; BEGIN
  FOR t IN SELECT n.nspname,c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -76,6 +81,7 @@ SELECT is(public.purge_account_data('a0611111-1111-4111-8111-111111111111','a062
 SELECT is(public.purge_account_data('a0611111-1111-4111-8111-111111111111','a0622222-2222-4222-8222-222222222222',repeat('1',64))->>'state','data_deleted','repeat is idempotent');
 RESET ROLE;
 SELECT ok(NOT EXISTS(SELECT 1 FROM jsonb_each(pg_temp.owner_snapshot('a0611111-1111-4111-8111-111111111111')) WHERE value<>'[]'::jsonb),'no owned rows remain in any data schema');
+SELECT ok(NOT EXISTS(SELECT 1 FROM internal.movement_ai_monthly_usage WHERE user_id='a0611111-1111-4111-8111-111111111111') AND NOT EXISTS(SELECT 1 FROM internal.agent_consumed_turns WHERE user_id='a0611111-1111-4111-8111-111111111111'), 'purge removes AI usage and consumed turns');
 SELECT is(pg_temp.owner_snapshot('a0611111-1111-4111-8111-111111111112'),(SELECT data FROM before_other),'all tables of other user are byte-for-byte unchanged');
 SELECT is((SELECT count(*)::integer FROM internal.billing_events WHERE purchase_token_hash=repeat('a',64)),0,'unassociated billing events also deleted by purchase ownership');
 SELECT is((SELECT count(*)::integer FROM internal.billing_event_receipts WHERE purchase_token_hash=repeat('a',64)),0,'unassociated billing receipts deleted');

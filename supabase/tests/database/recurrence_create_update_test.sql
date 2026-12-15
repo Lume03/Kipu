@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(30);
+SELECT plan(31);
 \ir _recurrence_test_fixture.sql.inc
 
 SELECT ok(to_regprocedure('public.create_recurrence_v1(jsonb)') IS NOT NULL,
@@ -69,7 +69,7 @@ DECLARE
   v_command jsonb; v_update jsonb; v_bad_ref jsonb; v_bad_date jsonb;
   v_result jsonb; v_replay jsonb; v_changed jsonb; v_stale jsonb;
   v_oversized jsonb; v_base_canonical text; v_padding_length integer;
-  v_before_recurrence jsonb; v_before_receipts bigint; v_before_feed bigint;
+  v_before_recurrence jsonb; v_partial_before jsonb; v_before_receipts bigint; v_before_feed bigint;
   v_financial_before jsonb; v_financial_after jsonb;
   v_available boolean; v_create_receipts bigint; v_create_feed bigint;
   v_update_receipts bigint; v_update_feed bigint;
@@ -138,7 +138,9 @@ BEGIN
     'operation_id',v_update_op::text,'recurrence_id',v_id::text,'expected_revision',1,
     'request_hash','','payload',jsonb_build_object('reminder_lead_days',3));
   v_update := jsonb_set(v_update,'{request_hash}',to_jsonb(encode(extensions.digest(public._rec_json_canonical(v_update-ARRAY['operation_id','request_hash']),'sha256'),'hex')));
+  v_partial_before := (SELECT to_jsonb(r) - ARRAY['reminder_lead_days','revision','updated_at'] FROM public.recurrences r WHERE id=v_id);
   v_result := public.update_recurrence_v1(v_update);
+  INSERT INTO recurrence_create_update_assertions VALUES (16, COALESCE(v_result->>'status'='APPLIED' AND (SELECT to_jsonb(r) - ARRAY['reminder_lead_days','revision','updated_at'] = v_partial_before FROM public.recurrences r WHERE id=v_id), false), 'partial update preserves every omitted field');
   INSERT INTO recurrence_create_update_assertions VALUES (4,v_result->>'status'='APPLIED' AND (SELECT revision=2 AND reminder_lead_days=3 FROM public.recurrences WHERE id=v_id AND user_id=v_user),
     'UPDATE applies a valid patch and advances expected_revision');
   v_replay := public.update_recurrence_v1(v_update);
