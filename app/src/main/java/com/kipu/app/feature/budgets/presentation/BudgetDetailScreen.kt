@@ -175,7 +175,7 @@ private fun DetailContent(
                             Text(BudgetTexts.periodTypeShort(budget.schedule.type), Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                 style = MaterialTheme.typography.labelMedium, color = colors.secondaryMuted)
                         }
-                        Text(BudgetTexts.compactInterval(current.interval) + (days?.let { " · quedan $it ${if (it == 1L) "día" else "días"}" } ?: ""),
+                        Text(BudgetTexts.compactInterval(current.interval) + (days?.let { if (it == 1L) " · queda 1 día" else " · quedan $it días" } ?: ""),
                             style = MaterialTheme.typography.bodyMedium, color = colors.secondaryMuted)
                     }
                     val consumption = current.consumption
