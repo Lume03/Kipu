@@ -33,18 +33,22 @@ import androidx.compose.ui.unit.dp
 fun KipuBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    sheetState: SheetState? = null,
     shape: Shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
     containerColor: Color = MaterialTheme.colorScheme.surface,
     header: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
     dragHandle: @Composable (() -> Unit)? = { BottomSheetDefaults.DragHandle() },
+    skipPartiallyExpanded: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val resolvedSheetState = sheetState ?: rememberModalBottomSheetState(
+        skipPartiallyExpanded = skipPartiallyExpanded,
+    )
     ModalBottomSheet(
         properties = kipuBottomSheetProperties(),
         onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
+        sheetState = resolvedSheetState,
         shape = shape,
         containerColor = containerColor,
         dragHandle = dragHandle,

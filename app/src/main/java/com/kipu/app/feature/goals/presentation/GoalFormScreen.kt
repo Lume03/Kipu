@@ -345,7 +345,10 @@ fun GoalFormScreen(
 
     if (iconSheetVisible) {
         val columns = if (LocalDensity.current.fontScale >= 1.3f) 3 else 4
-        KipuBottomSheet(onDismissRequest = { iconSheetVisible = false }) {
+        KipuBottomSheet(
+            onDismissRequest = { iconSheetVisible = false },
+            skipPartiallyExpanded = false,
+        ) {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -548,7 +551,7 @@ private fun AccountChoice(
     }
 }
 
-private fun parseGoalTarget(raw: String, currency: Currency): Money? =
+internal fun parseGoalTarget(raw: String, currency: Currency): Money? =
     MoneyInputParser.parseMinorUnits(raw)?.takeIf { it > 0L }?.let { Money(it, currency) }
 
 private fun Long.formatAsMoney(): String = BigDecimal.valueOf(this, 2).toPlainString()

@@ -75,7 +75,13 @@ class BillingRepository @Inject constructor(
         val catalog = api.loadProducts(session)
         val offers = gateway.queryOffers(catalog)
         // The application collector is already active, independently of UI observers.
-        runCatching { gateway.requeryPurchases() }
+        try {
+            gateway.requeryPurchases()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // An auxiliary requery failure must not discard offers already loaded.
+        }
         return offers
     }
 

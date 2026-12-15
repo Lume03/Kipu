@@ -34,11 +34,13 @@ import java.time.Period
 @Singleton
 class PlayBillingGateway internal constructor(
     private val connectionTimeoutMillis: Long = DEFAULT_CONNECTION_TIMEOUT_MS,
+    private val queryTimeoutMillis: Long = connectionTimeoutMillis,
     clientFactory: (PurchasesUpdatedListener) -> BillingClient,
 ) {
     @Inject constructor(@ApplicationContext context: Context) : this(
-        DEFAULT_CONNECTION_TIMEOUT_MS,
-        { listener ->
+        connectionTimeoutMillis = DEFAULT_CONNECTION_TIMEOUT_MS,
+        queryTimeoutMillis = DEFAULT_QUERY_TIMEOUT_MS,
+        clientFactory = { listener ->
             BillingClient.newBuilder(context.applicationContext)
                 .setListener(listener)
                 .enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build())
@@ -142,30 +144,34 @@ class PlayBillingGateway internal constructor(
                     .build()
             })
             .build()
-        return suspendCancellableCoroutine { continuation ->
-            client.queryProductDetailsAsync(params) { result, queryResult ->
-                if (!continuation.isActive) return@queryProductDetailsAsync
-                if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                    continuation.resume(queryResult.productDetailsList)
-                } else {
-                    continuation.resumeWithException(BillingUnavailableException())
+        return withTimeoutOrNull(queryTimeoutMillis) {
+            suspendCancellableCoroutine { continuation ->
+                client.queryProductDetailsAsync(params) { result, queryResult ->
+                    if (!continuation.isActive) return@queryProductDetailsAsync
+                    if (result.responseCode == BillingClient.BillingResponseCode.OK) {
+                        continuation.resume(queryResult.productDetailsList)
+                    } else {
+                        continuation.resumeWithException(BillingUnavailableException())
+                    }
                 }
             }
-        }
+        } ?: throw BillingUnavailableException()
     }
 
     private suspend fun queryPurchases(type: String): List<Purchase> {
         val params = QueryPurchasesParams.newBuilder().setProductType(type).build()
-        return suspendCancellableCoroutine { continuation ->
-            client.queryPurchasesAsync(params) { result, queryResult ->
-                if (!continuation.isActive) return@queryPurchasesAsync
-                if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                    continuation.resume(queryResult)
-                } else {
-                    continuation.resumeWithException(BillingUnavailableException())
+        return withTimeoutOrNull(queryTimeoutMillis) {
+            suspendCancellableCoroutine { continuation ->
+                client.queryPurchasesAsync(params) { result, queryResult ->
+                    if (!continuation.isActive) return@queryPurchasesAsync
+                    if (result.responseCode == BillingClient.BillingResponseCode.OK) {
+                        continuation.resume(queryResult)
+                    } else {
+                        continuation.resumeWithException(BillingUnavailableException())
+                    }
                 }
             }
-        }
+        } ?: throw BillingUnavailableException()
     }
 
     private suspend fun ensureConnected() {
@@ -241,6 +247,7 @@ class PlayBillingGateway internal constructor(
 
     private companion object {
         const val DEFAULT_CONNECTION_TIMEOUT_MS = 15_000L
+        const val DEFAULT_QUERY_TIMEOUT_MS = 15_000L
     }
 }
 

@@ -404,6 +404,14 @@ class CaptureReviewViewModelTest {
         assertEquals("S/ 2,450.00", formatCaptureAmount(245_000L, "PEN"))
     }
 
+    @Test fun `amount parsing accepts trailing separator and mixed grouping while rejecting ambiguous or extra decimals`() {
+        assertEquals(5_000L, parseCaptureAmountMinor("50."))
+        assertEquals(125_000L, parseCaptureAmountMinor("1.250,00"))
+        assertNull(parseCaptureAmountMinor("0."))
+        assertNull(parseCaptureAmountMinor("50.000"))
+        assertNull(parseCaptureAmountMinor("50.005"))
+    }
+
     @Test fun `wallet instruments carry the account id and no card id`() = runTest(dispatcher) {
         val walletId = UUID.randomUUID().toString()
         val wallet = account(walletId, "Yape").copy(type = AccountType.DIGITAL_WALLET)

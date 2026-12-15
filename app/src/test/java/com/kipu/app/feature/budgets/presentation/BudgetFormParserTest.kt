@@ -36,6 +36,14 @@ class BudgetFormParserTest {
     }
 
     @Test
+    fun `accepts trailing separator and mixed grouping while rejecting ambiguous or extra decimals`() {
+        assertEquals(5_000L, BudgetFormParser.parseLimitMinor("50."))
+        assertEquals(125_000L, BudgetFormParser.parseLimitMinor("1.250,00"))
+        assertNull(BudgetFormParser.parseLimitMinor("50.000"))
+        assertNull(BudgetFormParser.parseLimitMinor("50.005"))
+    }
+
+    @Test
     fun `blank name zero limit and bad limit are field errors`() {
         val errors = invalid(BudgetFormInput(name = "  ", limitText = "0"))
         assertTrue(BudgetFormField.NAME in errors)

@@ -135,6 +135,55 @@ class DebtInstallmentBalanceRoomTest {
         } finally { db.close() }
     }
 
+    @Test fun `discarding a conflicting details edit preserves changed and new installments from a checkpointed remote recalculation`() = runBlocking {
+        val db = testDatabase()
+        try {
+            val dao = db.debtDao()
+            val debtId = java.util.UUID.randomUUID().toString()
+            val edit = identity()
+            dao.insertDebt(DebtEntity(debtId, "owner", "PAYABLE", "Vendor", 1000, "PEN", "2026-01-01",
+                syncState = "SYNCED", loanInstallmentCount = 1))
+            dao.insertInstallments(listOf(DebtInstallmentEntity("first", "owner", debtId, 1, "2026-02-01",
+                1000, status = "PENDING")))
+            val local = local(db)
+            assertTrue(local.editDebtDetails("owner", debtId, DebtDescriptionPatch("Local", null, null, 1), edit)
+                is DebtDetailsEditResult.Applied)
+
+            val recalculation = listOf(
+                SyncChangeItemDto(1, "DEBT_INSTALLMENT", "first", 2, "UPSERT", Json.parseToJsonElement(
+                    """{"id":"first","user_id":"owner","debt_id":"$debtId","installment_number":1,"due_date":"2026-02-01","amount_minor":600,"status":"PENDING"}""",
+                )),
+                SyncChangeItemDto(2, "DEBT_INSTALLMENT", "second", 1, "UPSERT", Json.parseToJsonElement(
+                    """{"id":"second","user_id":"owner","debt_id":"$debtId","installment_number":2,"due_date":"2026-03-01","amount_minor":600,"status":"PENDING"}""",
+                )),
+                debtChange(3, 2, 1200).let {
+                    it.copy(entityId = debtId, payload = Json.parseToJsonElement(
+                        it.payload.toString().replace("\"id\":\"debt\"", "\"id\":\"$debtId\"")
+                            .replace("\"loan_installment_count\":5", "\"loan_installment_count\":2"),
+                    ))
+                },
+            )
+            val applier = DebtChangeFeedApplier(db, dao, db.movementDao())
+            assertEquals(DebtChangeApplyResult.Applied(3, 3),
+                applier.applyPage("owner", PullChangesResponseDto(recalculation, 3)))
+            assertEquals(3L, dao.getSyncCheckpoint("owner")?.sequence)
+
+            db.debtOutboxDao().updateResult("owner", edit.operationId, "CONFLICT", 1, null, "STALE", 4)
+            assertTrue(local.recoverCommand("owner", edit.operationId, discard = true))
+            val restored = requireNotNull(dao.getDebt("owner", debtId))
+            assertEquals(1200L, restored.totalMinor)
+            assertEquals(2L, restored.revision)
+            assertEquals(2, restored.loanInstallmentCount)
+            assertEquals("Vendor", restored.counterpartyName)
+            val installments = dao.getInstallments("owner", debtId)
+            assertEquals(listOf("first", "second"), installments.map { it.id })
+            assertEquals(listOf(600L, 600L), installments.map { it.amountMinor })
+            assertEquals(listOf(2L, 1L), installments.map { it.revision })
+            assertEquals(listOf("PENDING", "PENDING"), installments.map { it.status })
+            assertEquals(3L, dao.getSyncCheckpoint("owner")?.sequence)
+        } finally { db.close() }
+    }
+
     @Test fun `discarding an edit rolls back a dependent principal correction but not in reverse order`() = runBlocking {
         val db = testDatabase()
         try {

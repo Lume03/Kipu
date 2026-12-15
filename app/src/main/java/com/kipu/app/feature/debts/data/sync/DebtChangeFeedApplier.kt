@@ -125,6 +125,7 @@ class DebtChangeFeedApplier @Inject constructor(
                 }
                 "DEBT_INSTALLMENT" -> {
                     val existing = debtDao.getInstallment(userId, debtId, change.entityId)
+                    // Rollback can cancel a newly applied installment without changing its revision.
                     if (existing == null || change.revision >= existing.revision) {
                         applyInstallmentChange(userId, change, acceptRemote = true)
                     }
@@ -342,23 +343,21 @@ class DebtChangeFeedApplier @Inject constructor(
         val payload = change.payload ?: throw InvalidDebtChangePage("DEBT_INSTALLMENT_PAYLOAD_REQUIRED")
         val remote = json.decodeFromJsonElement<RemoteDebtInstallmentDto>(payload)
         if (remote.userId != userId || remote.id != change.entityId ||
-            debtDao.getDebtIncludingDeleted(userId, remote.debtId) == null ||
             remote.installmentNumber <= 0 || remote.amountMinor < 0L
         ) throw InvalidDebtChangePage("INVALID_DEBT_INSTALLMENT")
+        val parent = debtDao.getDebtIncludingDeleted(userId, remote.debtId)
+            ?: throw InvalidDebtChangePage("INVALID_DEBT_INSTALLMENT")
         val dueDate = runCatching { LocalDate.parse(remote.dueDate) }.getOrNull()
             ?: throw InvalidDebtChangePage("INVALID_DEBT_INSTALLMENT_DATE")
         val existing = debtDao.getInstallment(userId, remote.debtId, remote.id)
-        val parent = debtDao.getDebtIncludingDeleted(userId, remote.debtId)
-        if (!acceptRemote && existing != null && change.revision <= existing.revision &&
-            parent?.syncState == "PENDING" &&
-            database.debtOutboxDao().hasUnresolvedDebtCommand(userId, parent.id)
-        ) {
-            // Installment revisions are independent of the parent's command base.
+        if (!acceptRemote && database.debtOutboxDao().hasUnresolvedDebtCommand(userId, parent.id)) {
+            // Rollback can overwrite or cancel even installments already applied from the feed.
             saveConflictSnapshot(userId, parent.id, change, deferred = true)
-            return
+            // Keep applying new/newer rows so feed events can reference them before resolution.
+            if (parent.syncState == "PENDING" && existing != null && change.revision <= existing.revision) return
         }
         if (!acceptRemote && existing != null && change.revision < existing.revision) {
-            if (parent?.syncState == "SYNCED") return
+            if (parent.syncState == "SYNCED") return
             throw StaleDebtRevision(remote.debtId, existing.revision, change.revision)
         }
         val installment = DebtInstallmentEntity(

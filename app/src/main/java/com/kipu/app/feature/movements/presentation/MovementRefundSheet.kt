@@ -223,5 +223,5 @@ fun MovementRefundSheet(
     }
 }
 
-private fun parseRefundAmount(input: String): Long? =
+internal fun parseRefundAmount(input: String): Long? =
     MoneyInputParser.parseMinorUnits(input)?.takeIf { it > 0L }

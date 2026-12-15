@@ -51,9 +51,21 @@ class MoneyInputParserTest {
         // Rejected on purpose by MoneyInputParser (previously accepted by raw BigDecimal parsers)
         assertNull(MoneyInputParser.parseMinorUnits("1e2"))
         assertNull(MoneyInputParser.parseMinorUnits("+50.00"))
-        assertNull(MoneyInputParser.parseMinorUnits("50."))
         assertNull(MoneyInputParser.parseMinorUnits("1000000000000.00"))
         assertNull(MoneyInputParser.parseMinorUnits("500.555"))
         assertNull(MoneyInputParser.parseMinorUnits("abc"))
+    }
+
+    @Test
+    fun `accepts trailing decimal separator and rejects ambiguous three-digit fractions`() {
+        assertEquals(5_000L, MoneyInputParser.parseMinorUnits("50."))
+        assertEquals(5_000L, MoneyInputParser.parseMinorUnits("50,"))
+        assertEquals(0L, MoneyInputParser.parseMinorUnits("0."))
+        assertEquals(125_000L, MoneyInputParser.parseMinorUnits("1.250,00"))
+
+        assertNull(MoneyInputParser.parseMinorUnits("."))
+        assertNull(MoneyInputParser.parseMinorUnits(","))
+        assertNull(MoneyInputParser.parseMinorUnits("50.000"))
+        assertNull(MoneyInputParser.parseMinorUnits("50.005"))
     }
 }

@@ -16,7 +16,12 @@ object MovementExport {
         }
     }
 
-    private fun escape(value: String): String = (if (value.firstOrNull() in listOf('=', '+', '-', '@')) "'" else "") + if (value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
-        "\"" + value.replace("\"", "\"\"") + "\""
-    } else value
+    private fun escape(value: String): String {
+        val safe = if (value.firstOrNull() in listOf('=', '+', '-', '@')) "'$value" else value
+        return if (safe.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
+            "\"" + safe.replace("\"", "\"\"") + "\""
+        } else {
+            safe
+        }
+    }
 }

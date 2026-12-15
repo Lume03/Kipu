@@ -32,6 +32,9 @@ object MoneyInputParser {
         val parts = value.split(separator)
         if (parts.size == 2) {
             val (whole, fraction) = parts
+            if (fraction.isEmpty() && digitsPattern.matches(whole)) {
+                return whole
+            }
             if (fraction.length in 1..2 && (whole.isEmpty() || digitsPattern.matches(whole))) {
                 return "${whole.ifEmpty { "0" }}.$fraction"
             }

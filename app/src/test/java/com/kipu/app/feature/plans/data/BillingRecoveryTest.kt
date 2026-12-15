@@ -1,6 +1,7 @@
 package com.kipu.app.feature.plans.data
 
 import com.kipu.app.feature.plans.data.billing.BillingRepository
+import com.kipu.app.feature.plans.data.billing.BillingUnavailableException
 import com.kipu.app.feature.plans.data.billing.PlayBillingGateway
 import com.kipu.app.feature.plans.data.entitlement.EffectiveEntitlementEvaluator
 import com.kipu.app.feature.plans.data.entitlement.InstallationPublicIdentity
@@ -14,8 +15,12 @@ import com.kipu.app.core.network.AuthenticatedSession
 import com.kipu.app.core.network.AuthenticatedSessionProvider
 import com.kipu.app.feature.plans.domain.model.*
 import io.mockk.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
+import org.junit.Assert.assertTrue
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runCurrent
@@ -223,5 +228,36 @@ class BillingRecoveryTest {
 
         assertEquals(BillingVerificationResult.Rejected("TOKEN_ACCOUNT_CONFLICT"), fixture.repository.restoreAndVerifyAccess())
         coVerify(exactly = 1) { fixture.api.verify(any(), any(), any()) }
+    }
+
+    @Test fun loadOffersReturnsLoadedOffersWhenAuxiliaryRequeryFails() = runTest {
+        val fixture = premiumRestoreFixture()
+        val product = BillingProduct("a", "kipu_pro_annual", "annual", "Annual", CommercialOption.ANNUAL, BillingProductKind.SUBSCRIPTION)
+        val offer = LocalizedBillingOffer(product, "S/ 27.10", "PEN", "offer-token", null, "P1Y")
+        coEvery { fixture.api.loadProducts(any()) } returns listOf(product)
+        coEvery { gateway.queryOffers(listOf(product)) } returns listOf(offer)
+        coEvery { gateway.requeryPurchases() } throws BillingUnavailableException()
+
+        assertEquals(listOf(offer), fixture.repository.loadOffers())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun loadOffersPropagatesCallerCancellationDuringAuxiliaryRequery() = runTest {
+        val fixture = premiumRestoreFixture()
+        val product = BillingProduct("a", "kipu_pro_annual", "annual", "Annual", CommercialOption.ANNUAL, BillingProductKind.SUBSCRIPTION)
+        val offer = LocalizedBillingOffer(product, "S/ 27.10", "PEN", "offer-token", null, "P1Y")
+        coEvery { fixture.api.loadProducts(any()) } returns listOf(product)
+        coEvery { gateway.queryOffers(listOf(product)) } returns listOf(offer)
+        coEvery { gateway.requeryPurchases() } coAnswers { awaitCancellation() }
+
+        var completionCause: Throwable? = null
+        val job = launch { fixture.repository.loadOffers() }
+        job.invokeOnCompletion { completionCause = it }
+        runCurrent()
+        assertTrue(job.isActive)
+        job.cancel()
+        runCurrent()
+
+        assertTrue(completionCause is CancellationException && completionCause !is TimeoutCancellationException)
     }
 }
