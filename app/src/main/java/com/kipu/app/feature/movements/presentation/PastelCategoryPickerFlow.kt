@@ -928,30 +928,32 @@ private fun BrowseCategoriesView(
                                 Spacer(modifier = Modifier.width(14.dp))
 
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = root.name,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 16.sp,
-                                            color = PastelDesignTokens.TextMain,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        if (isRootCurrent) {
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            CurrentCategoryTag()
-                                        }
-                                    }
                                     Text(
-                                        text = if (children.isNotEmpty()) {
-                                            children.take(2).joinToString(", ") { it.name } + if (children.size > 2) "…" else ""
-                                        } else {
-                                            "Categoría principal"
-                                        },
-                                        fontSize = 12.sp,
-                                        color = PastelDesignTokens.TextMuted,
+                                        text = root.name,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        color = PastelDesignTokens.TextMain,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    // The tag sits on the subtitle line so long names like "Suscripciones" keep the full width.
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (isRootCurrent) {
+                                            CurrentCategoryTag()
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                        }
+                                        Text(
+                                            text = if (children.isNotEmpty()) {
+                                                children.take(2).joinToString(", ") { it.name } + if (children.size > 2) "…" else ""
+                                            } else {
+                                                "Categoría principal"
+                                            },
+                                            fontSize = 12.sp,
+                                            color = PastelDesignTokens.TextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
 
                                 if (children.isNotEmpty()) {
@@ -1086,6 +1088,8 @@ private fun BrowseCategoriesView(
                                                 fontWeight = if (isChildSelected) FontWeight.Bold else FontWeight.Medium,
                                                 fontSize = 14.sp,
                                                 color = PastelDesignTokens.TextMain,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f),
                                             )
                                             if (isChildCurrent) {
@@ -1272,6 +1276,8 @@ private fun SearchResultsList(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 fontSize = 14.sp,
                                 color = PastelDesignTokens.TextMain,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
                             if (option.id in currentIds) {
@@ -1399,6 +1405,8 @@ private fun CurrentCategoryTag() {
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             color = PastelDesignTokens.Mint.contentColor,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }

@@ -2,6 +2,8 @@ package com.kipu.app.ui.component
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
@@ -91,6 +93,16 @@ fun KipuDatePickerDialog(
                 WithKipuPickerLocale {
                     DatePicker(
                         state = pickerState,
+                        headline = {
+                            // Material's headline uses the platform month ("16 dic."); keep Kipu's form.
+                            Text(
+                                text = pickerState.selectedDateMillis
+                                    ?.let { formatShortSpanishDate(utcMidnightMillisToLocalDate(it)) }
+                                    ?: "Elige una fecha",
+                                style = MaterialTheme.typography.headlineLarge,
+                                modifier = Modifier.padding(start = 24.dp, end = 12.dp, bottom = 12.dp),
+                            )
+                        },
                         showModeToggle = showModeToggle,
                         modifier = if (pickerTestTag != null) Modifier.testTag(pickerTestTag) else Modifier,
                     )

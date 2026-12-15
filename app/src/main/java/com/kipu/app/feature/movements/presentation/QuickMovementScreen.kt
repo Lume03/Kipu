@@ -131,19 +131,18 @@ import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.ui.component.KipuDatePickerDialog
 import com.kipu.app.ui.component.currencySymbol
 import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.formatShortSpanishDate
 import com.kipu.app.ui.component.formatMoney
 import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.component.toDisplay
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.KipuMotionTokens
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
-import java.text.SimpleDateFormat
 import java.time.Instant
 import com.kipu.app.core.di.LIMA_BUSINESS_ZONE
 import androidx.compose.runtime.saveable.rememberSaveable
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -1658,20 +1657,11 @@ private fun TransferAccountRow(
 }
 
 private fun formatTransactionDate(timestamp: Long): String {
-    val date = Date(timestamp)
-    val locale = Locale("es", "PE")
-    val tz = java.util.TimeZone.getTimeZone(LIMA_BUSINESS_ZONE)
-    val dateCalendar = java.util.Calendar.getInstance(tz).apply { time = date }
-    val nowCalendar = java.util.Calendar.getInstance(tz)
-    val isToday = dateCalendar.get(java.util.Calendar.YEAR) == nowCalendar.get(java.util.Calendar.YEAR) &&
-        dateCalendar.get(java.util.Calendar.DAY_OF_YEAR) == nowCalendar.get(java.util.Calendar.DAY_OF_YEAR)
-    val timeText = SimpleDateFormat("hh:mm a", Locale.US).apply { timeZone = tz }.format(date)
-    return if (isToday) {
-        "Hoy · $timeText"
-    } else {
-        val dateText = SimpleDateFormat("d MMM yyyy", locale).apply { timeZone = tz }.format(date)
-        "$dateText · $timeText"
-    }
+    val dateTime = Instant.ofEpochMilli(timestamp).atZone(LIMA_BUSINESS_ZONE).toLocalDateTime()
+    val timeText = "%02d:%02d".format(dateTime.hour, dateTime.minute)
+    val isToday = dateTime.toLocalDate() == java.time.LocalDate.now(LIMA_BUSINESS_ZONE)
+    val dateText = if (isToday) "Hoy" else formatShortSpanishDate(dateTime.toLocalDate())
+    return "$dateText · $timeText"
 }
 
 private fun accountTypeLabel(type: com.kipu.app.feature.accounts.domain.model.AccountType): String = when (type) {
