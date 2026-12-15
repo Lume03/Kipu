@@ -1,3 +1,4 @@
+import { isRecord } from "../_shared/utils.ts";
 import {
   createOfflineEntitlementGrantIssuer,
   type OfflineEntitlementGrant,
@@ -29,10 +30,6 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 function error(code: string, status: number, retryable = false): Response {
   return json({ outcome: retryable ? "RETRYABLE" : "REJECTED", code, retryable }, status);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function createRefreshEntitlementHandler(deps: Dependencies) {

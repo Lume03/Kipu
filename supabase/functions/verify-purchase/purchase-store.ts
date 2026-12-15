@@ -1,3 +1,4 @@
+import { isRecord } from "../_shared/utils.ts";
 import type {
   Dependencies,
   PersistInput,
@@ -34,10 +35,6 @@ function required(env: Env, name: string): string {
 
 async function readJson(response: Response): Promise<unknown> {
   return await response.json().catch(() => null);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function createPurchaseStore(

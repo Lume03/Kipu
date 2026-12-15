@@ -21,11 +21,9 @@ export type LogoUpdate = {
 
 export type LogoStore = {
   listMerchants(merchantIds: string[] | null): Promise<MerchantRow[]>;
-  nextVersion(): Promise<number>;
   updateMerchants(
     ids: string[],
     update: LogoUpdate,
-    version: number | null,
   ): Promise<void>;
   uploadImage(
     path: string,
@@ -99,19 +97,13 @@ export function createLogoStore(
       }
       return await (await rest(query)).json() as MerchantRow[];
     },
-    async nextVersion() {
-      const rows = await (await rest(
-        "merchant_services?select=version&order=version.desc&limit=1",
-      )).json() as { version: number }[];
-      return Number(rows[0]?.version ?? 0) + 1;
-    },
-    async updateMerchants(ids, update, version) {
+    async updateMerchants(ids, update) {
       if (!ids.every((id) => UUID.test(id))) {
         throw new Error("Invalid merchant id");
       }
-      const body = version === null
-        ? update
-        : { ...update, version, updated_at: new Date().toISOString() };
+      const body = update.logo_status === "READY"
+        ? { ...update, updated_at: new Date().toISOString() }
+        : update;
       await rest(
         `merchant_services?id=in.(${ids.join(",")})&logo_source=neq.MANUAL`,
         {

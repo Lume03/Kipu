@@ -158,6 +158,7 @@ type Counts = { calls: number; blocks: number };
 type AgentDependencies = Dependencies<Counts> & {
   turnSecret: string;
   consumeTurn(hash: string, user: string, expires: number): Promise<boolean>;
+  releaseTurn?(hash: string, user: string): Promise<void>;
   articles: Article[];
   now?: () => number;
 };
@@ -354,14 +355,16 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
     const hash = await requestHash(input);
     const history: Round[] = [];
     let round = 0;
+    let turnHash: string | null = null;
     if (ronda) {
       const turn = await signer.verify(ronda.turn_token, user, hash, now());
       if (!turn) return error("INVALID_TURN_TOKEN", 400);
       const results = parseResults(ronda.resultados, turn.phoneCalls);
       if (!results) return error("INVALID_TOOL_RESULTS", 400);
+      turnHash = await sha256(ronda.turn_token);
       try {
         const consumed = await deps.consumeTurn(
-          await sha256(ronda.turn_token),
+          turnHash,
           user,
           turn.expires,
         );
@@ -386,7 +389,12 @@ export function createKipuAgentHandler(deps: AgentDependencies) {
       ronda ? "retry" : "consume",
       adjuntos && adjuntos.length > 1 ? adjuntos.length : undefined,
     );
-    if (initialQuota instanceof Response) return initialQuota;
+    if (initialQuota instanceof Response) {
+      if (turnHash) {
+        await deps.releaseTurn?.(turnHash, user).catch(() => undefined);
+      }
+      return initialQuota;
+    }
     let quota = initialQuota;
     if (budget?.merchant && !budget.draft && !ronda) {
       return json({ tipo: "respuesta", bloques: [{
@@ -708,6 +716,12 @@ if (import.meta.main) {
         throw new Error("Invalid turn consumption response");
       }
       return consumed;
+    },
+    releaseTurn: async (hash, user) => {
+      await serviceRpc("release_agent_turn", {
+        p_hash: hash,
+        p_user: user,
+      });
     },
     articles: await loadHelp(),
   }));

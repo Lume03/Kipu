@@ -23,7 +23,7 @@ export function recentPassword(jwt: string, subject: string, now: number): boole
     const claims = JSON.parse(atob(part));
     return claims.sub === subject && Array.isArray(claims.amr) && claims.amr.some(
       (a: { method: string; timestamp: number }) => a.method === "password" &&
-        Number.isFinite(a.timestamp) && now - a.timestamp >= 0 && now - a.timestamp <= 300,
+        Number.isFinite(a.timestamp) && now - a.timestamp >= -30 && now - a.timestamp <= 300,
     );
   } catch { return false; }
 }

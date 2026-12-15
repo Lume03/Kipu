@@ -1,5 +1,6 @@
 import {
   cleanSuggestedDomain,
+  createDefaultAuthenticate,
   createMerchantSearchHandler,
   type Dependencies,
   normalizeQuery,
@@ -316,4 +317,42 @@ Deno.test("unverified or unrelated suggested domain is never fabricated", async 
   assert(
     p.candidates.length === 1 && p.candidates[0].domain === "go-maestro.com",
   );
+});
+
+Deno.test("provider failure clears inflight row and internet search filters catalog by query", async () => {
+  const rpcBodies: Record<string, unknown>[] = [];
+  const catalogQueries: string[] = [];
+  const f = fixture({
+    rpc: (_name, body) => {
+      rpcBodies.push(body);
+      return Promise.resolve(null);
+    },
+    catalog: (query) => {
+      catalogQueries.push(query);
+      return Promise.resolve([]);
+    },
+    fetchImpl: () => Promise.resolve(new Response("down", { status: 503 })),
+  });
+  const res = await f.request({ query: "brand", internet: true });
+  assert(res.status === 503);
+  assert(catalogQueries.length === 1 && catalogQueries[0] === "brand");
+  assert(rpcBodies.some((body) => body.p_clear_inflight === true && body.p_query === "brand"));
+});
+
+Deno.test("createDefaultAuthenticate returns 503 on Auth 5xx and rejects anonymous users", async () => {
+  const auth503 = createDefaultAuthenticate("https://example.test", "key", () =>
+    Promise.resolve(new Response("err", { status: 503 }))
+  );
+  let threw = false;
+  try {
+    await auth503("tok");
+  } catch {
+    threw = true;
+  }
+  assert(threw);
+
+  const authAnon = createDefaultAuthenticate("https://example.test", "key", () =>
+    Promise.resolve(Response.json({ id: "u1", is_anonymous: true }))
+  );
+  assert((await authAnon("tok")) === null);
 });

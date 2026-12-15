@@ -1,5 +1,5 @@
 import { createMerchantLogoSyncHandler, etagSlug } from "./index.ts";
-import { downloadVariant, parseLogoPayload } from "./logo-dev.ts";
+import { downloadVariant, lookupLogo, parseLogoPayload } from "./logo-dev.ts";
 import type { LogoStore, LogoUpdate, MerchantRow } from "./store.ts";
 
 const SERVICE_KEY = "service-role-key-0123456789abcdef0123456789";
@@ -29,7 +29,7 @@ function merchant(
 }
 
 type Recorded = {
-  updates: { ids: string[]; update: LogoUpdate; version: number | null }[];
+  updates: { ids: string[]; update: LogoUpdate }[];
   uploads: { path: string; upsert: boolean }[];
   logoDevCalls: string[];
   downloads: string[];
@@ -99,9 +99,8 @@ function setup(scenario: Scenario) {
   const store: LogoStore = {
     listMerchants: () =>
       Promise.resolve(scenario.rows.filter((row) => row.domain)),
-    nextVersion: () => Promise.resolve(42),
-    updateMerchants: (ids, update, version) => {
-      recorded.updates.push({ ids, update, version });
+    updateMerchants: (ids, update) => {
+      recorded.updates.push({ ids, update });
       return Promise.resolve();
     },
     uploadImage: (path, _bytes, _type, upsert) => {
@@ -202,15 +201,14 @@ Deno.test("new etag downloads both themes, uploads without upsert and updates th
     recorded.uploads[1].path === "logo-dev/tambo.pe/etag-1-dark.webp",
     "dark path",
   );
-  const { update, version } = recorded.updates[0];
+  const { update } = recorded.updates[0];
   assert(
     update.logo_source === "LOGO_DEV" && update.logo_status === "READY",
     "ready",
   );
   assert(
-    update.logo_dark_path === "logo-dev/tambo.pe/etag-1-dark.webp" &&
-      version === 42,
-    "dark + version",
+    update.logo_dark_path === "logo-dev/tambo.pe/etag-1-dark.webp",
+    "dark path",
   );
   assert(recorded.logoDevAuth[0] === `Bearer ${SECRET}`, "API key to Logo.dev");
   assert(
@@ -234,8 +232,9 @@ Deno.test("unchanged etag only refreshes logo_checked_at", async () => {
     "no downloads",
   );
   assert(
-    recorded.updates.length === 1 && recorded.updates[0].version === null,
-    "no version bump",
+    recorded.updates.length === 1 &&
+      recorded.updates[0].update.logo_status === undefined,
+    "no status change on unchanged",
   );
   assert(
     Object.keys(recorded.updates[0].update).join() === "logo_checked_at",
@@ -423,7 +422,7 @@ Deno.test("MANUAL merchants are never selected", async () => {
   await store.listMerchants(null);
   await store.updateMerchants(["00000000-0000-0000-0001-000000000001"], {
     logo_checked_at: "x",
-  }, null);
+  });
   assert(
     requested.every((url) => url.includes("logo_source=neq.MANUAL")),
     "MANUAL excluded in select and update",
@@ -442,7 +441,6 @@ Deno.test("a non-matching key is accepted only when Supabase verifies it as a se
       usedKeys.push(key);
       return Promise.resolve([]);
     },
-    nextVersion: () => Promise.resolve(1),
     updateMerchants: () => Promise.resolve(),
     uploadImage: () => Promise.resolve(),
   });
@@ -643,4 +641,17 @@ Deno.test("M-24: downloadVariant cancels stream early when exceeding limit witho
     "cancelled early due to size",
   );
   assert(Boolean(cancelled), "underlying stream cancelled");
+});
+
+Deno.test("lookupLogo disables redirects on Logo.dev API fetches", async () => {
+  let seenRedirect: RequestRedirect | undefined;
+  const result = await lookupLogo("tambo.pe", SECRET, {
+    fetchImpl: ((_input, init) => {
+      seenRedirect = init?.redirect;
+      return Promise.resolve(new Response(null, { status: 404 }));
+    }) as typeof fetch,
+    sleep: () => Promise.resolve(),
+    random: () => 0,
+  });
+  assert(result.kind === "not_found" && seenRedirect === "error", "redirect error enforced");
 });

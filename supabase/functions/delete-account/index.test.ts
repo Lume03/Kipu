@@ -137,3 +137,12 @@ Deno.test("fresh capability recovery Auth failure stays pending then alias retri
   assert((await f.handler(f.request(jwt([])))).status === 200);
   assert(prepares === 1 && attempts === 2);
 });
+
+Deno.test("recentPassword tolerates small Auth clock skew but rejects large future timestamps", async () => {
+  const f1 = fixture();
+  const smallSkewJwt = jwt([{ method: "password", timestamp: 1110 }]);
+  assert((await f1.handler(f1.request(smallSkewJwt))).status === 200);
+  const f2 = fixture();
+  const largeSkewJwt = jwt([{ method: "password", timestamp: 1200 }]);
+  assert((await f2.handler(f2.request(largeSkewJwt))).status === 403);
+});

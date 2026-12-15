@@ -1,3 +1,4 @@
+import { sha256Hex } from "../_shared/utils.ts";
 import {
   createVerifyPurchaseHandler,
   type Dependencies,
@@ -697,4 +698,41 @@ Deno.test("client failed acknowledgement persists PENDING and keeps acknowledgem
   assert(result.acknowledgementState === "PENDING", "client response surfaces acknowledgementState PENDING");
   assert(released === 1, "failed client ack releases the claim");
   assert(persistedInputs.length === 1 && persistedInputs[0].acknowledgementState === "PENDING", "ack-pending state is persisted");
+});
+
+Deno.test("packageName option overrides com.kipu.app in obfuscatedAccountId check", async () => {
+  const customPkgHash = await sha256Hex(`com.kipu.staging:${ownerA}`);
+  const customHandler = createVerifyPurchaseHandler({
+    authenticate: () => Promise.resolve(ownerA),
+    lookupProduct: () => Promise.resolve(monthly),
+    verifyPurchase: () =>
+      Promise.resolve({
+        purchaseState: "PURCHASED",
+        entitlementState: "ACTIVE",
+        acknowledgementState: "ACKNOWLEDGED",
+        startsAt: "2026-09-26T12:00:00.000Z",
+        expiresAt: "2026-10-26T12:00:00.000Z",
+        orderId: "GPA.TEST-STAGING",
+        willRenew: true,
+        obfuscatedAccountId: customPkgHash,
+        sanitizedPayload: { provider: "GOOGLE_PLAY", purchaseState: "PURCHASED" },
+      }),
+    persistPurchase: (input) =>
+      Promise.resolve({
+        result: "VERIFIED",
+        purchaseId: "purchase-staging",
+        effectivePremium: true,
+        effectiveExpiresAt: input.expiresAt,
+      }),
+    claimAcknowledgement: () => Promise.resolve(false),
+    acknowledgePurchase: () => Promise.resolve(),
+    completeAcknowledgement: () => Promise.resolve(),
+    releaseAcknowledgement: () => Promise.resolve(),
+    packageName: "com.kipu.staging",
+  });
+  const response = await customHandler(request({
+    productId: monthly.storeProductId,
+    purchaseToken: "staging-pkg-token",
+  }));
+  assert(response.status === 200, "custom packageName is accepted");
 });

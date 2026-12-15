@@ -2250,3 +2250,41 @@ Deno.test("an unkeyed copy does not merge two different SUNAT receipts", async (
     "¡Listo! Revisé tus 2 boletas y son 2 gastos distintos. Échales un vistazo y confirma los que estén bien 👇",
   );
 });
+
+Deno.test("quota 503 on ronda releases turn_token so retry succeeds", async () => {
+  const question = "Consulta mis saldos";
+  let failQuota = true;
+  const consumed = new Set<string>();
+  const agent = mock([[call("saldos")], say(txt("Tus saldos están al día."))], {
+    consumeTurn: (hash) => {
+      if (consumed.has(hash)) return Promise.resolve(false);
+      consumed.add(hash);
+      return Promise.resolve(true);
+    },
+    releaseTurn: (hash) => {
+      consumed.delete(hash);
+      return Promise.resolve();
+    },
+    quota: (_user, action) => {
+      if (action === "retry" && failQuota) {
+        return Promise.reject(new Error("quota rpc down"));
+      }
+      return Promise.resolve({
+        code: null,
+        used: 1,
+        limit: 20,
+        reset_on: "2027-01-01",
+      });
+    },
+  });
+  const step = (await agent.post(question)).body;
+  const continuation = round(
+    step,
+    result(step, { cuentas: [], tarjetas: [], patrimonio: [] }),
+  );
+  const firstRetry = await agent.post(question, continuation);
+  equals([firstRetry.status, firstRetry.body.code], [503, "QUOTA_UNAVAILABLE"]);
+  failQuota = false;
+  const secondRetry = await agent.post(question, continuation);
+  equals(secondRetry.status, 200);
+});

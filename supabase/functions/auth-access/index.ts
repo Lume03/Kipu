@@ -74,9 +74,13 @@ const json = (
     },
   });
 
+const MAX_BODY_BYTES = 8_192;
+const AUTH_FETCH_TIMEOUT_MS = 5_000;
+
 function validateEmail(email: unknown): boolean {
   if (typeof email !== "string") return false;
   const trimmed = email.trim();
+  if (trimmed.length === 0 || trimmed.length > 254) return false;
   return /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(trimmed);
 }
 
@@ -114,7 +118,11 @@ export function createAuthAccessHandler(deps: Dependencies) {
 
     let body: Record<string, unknown>;
     try {
-      const parsed: unknown = await request.json();
+      const rawBody = await request.text();
+      if (new TextEncoder().encode(rawBody).length > MAX_BODY_BYTES) {
+        throw new Error("Body too large");
+      }
+      const parsed: unknown = JSON.parse(rawBody);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid body");
       body = parsed as Record<string, unknown>;
     } catch {
@@ -364,8 +372,7 @@ export function createDefaultDeps(runtime: {
     env("SUPABASE_PUBLISHABLE_KEY") ??
     "";
   const getServiceRoleKey = () =>
-    env("SUPABASE_SERVICE_ROLE_KEY") ??
-    getAnonKey();
+    env("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
   const otpRpc = async (name: string, email: string, attemptId?: string, extra: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
     const baseUrl = getBaseUrl();
@@ -492,6 +499,7 @@ export function createDefaultDeps(runtime: {
             "content-type": "application/json",
           },
           body: JSON.stringify({ p_email: email }),
+          signal: AbortSignal.timeout(AUTH_FETCH_TIMEOUT_MS),
         });
         if (!res.ok) {
           return false;
@@ -513,6 +521,7 @@ export function createDefaultDeps(runtime: {
           "content-type": "application/json",
         },
         body: JSON.stringify({ email, password }),
+        signal: AbortSignal.timeout(AUTH_FETCH_TIMEOUT_MS),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ message: "Sign up error" }));
@@ -536,6 +545,7 @@ export function createDefaultDeps(runtime: {
           "content-type": "application/json",
         },
         body: JSON.stringify({ email, password }),
+        signal: AbortSignal.timeout(AUTH_FETCH_TIMEOUT_MS),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ message: "Invalid credentials" }));

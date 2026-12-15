@@ -629,3 +629,33 @@ Deno.test("failed logins consume the IP failure budget", async () => {
   }
   assertEquals(ipFailures, 6);
 });
+
+Deno.test("auth-access rejects oversized email and oversized body and never falls back to anon key", async () => {
+  const handler = createTestHandler(defaultDeps);
+  const longEmail = `${"a".repeat(250)}@example.com`;
+  const emailRes = await handler(new Request("https://example.test/recovery", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: longEmail }),
+  }));
+  assertEquals(emailRes.status, 422);
+
+  const largeBody = JSON.stringify({ email: "user@example.com", pad: "x".repeat(9000) });
+  const bodyRes = await handler(new Request("https://example.test/login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: largeBody,
+  }));
+  assertEquals(bodyRes.status, 400);
+
+  let fetched = false;
+  const depsNoServiceKey = createDefaultDeps({
+    env: (name) => name === "SUPABASE_URL" ? "https://example.test" : name === "SUPABASE_ANON_KEY" ? "anon" : undefined,
+    fetch: () => {
+      fetched = true;
+      return Promise.resolve(Response.json(true));
+    },
+  });
+  assertEquals(await depsNoServiceKey.checkEmailExists("user@example.com"), false);
+  assertEquals(fetched, false);
+});

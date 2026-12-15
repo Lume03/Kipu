@@ -1,3 +1,4 @@
+import { isRecord, sha256Hex } from "../_shared/utils.ts";
 import {
   createGooglePlayApi,
   type GoogleProduct,
@@ -76,6 +77,7 @@ export type Dependencies = {
   ) => Promise<void>;
   completeAcknowledgement: (purchaseTokenHash: string) => Promise<void>;
   releaseAcknowledgement: (purchaseTokenHash: string) => Promise<void>;
+  packageName?: string;
   issueOfflineGrant?: (input: {
     userId: string;
     installationPublicKey?: string;
@@ -118,10 +120,6 @@ function errorResponse(
   }, status);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function sanitizedEventPayload(
   value: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -141,17 +139,6 @@ function sanitizedEventPayload(
         field === null)
     ),
   );
-}
-
-async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(value),
-  );
-  return Array.from(
-    new Uint8Array(digest),
-    (byte) => byte.toString(16).padStart(2, "0"),
-  ).join("");
 }
 
 function effectiveResponse(
@@ -188,6 +175,7 @@ type CurrentPurchaseDependencies = Pick<
   | "acknowledgePurchase"
   | "completeAcknowledgement"
   | "releaseAcknowledgement"
+  | "packageName"
   | "issueOfflineGrant"
 >;
 
@@ -223,7 +211,8 @@ export async function verifyCurrentPurchaseForOwner(
   if (!provider.obfuscatedAccountId) {
     throw new ProviderRejectedError("PURCHASE_ACCOUNT_ID_MISSING");
   }
-  if (provider.obfuscatedAccountId !== await sha256Hex(`com.kipu.app:${userId}`)) {
+  const packageName = dependencies.packageName ?? "com.kipu.app";
+  if (provider.obfuscatedAccountId !== await sha256Hex(`${packageName}:${userId}`)) {
     throw new ProviderRejectedError("PURCHASE_ACCOUNT_ID_MISMATCH");
   }
   if (provider.entitlementState !== null && !SAFE_LIFECYCLE_STATES.has(provider.entitlementState)) {
@@ -473,6 +462,7 @@ if (import.meta.main) {
   const store = createPurchaseStore(Deno.env);
   const google = createGooglePlayApi(Deno.env);
   const issueOfflineGrant = createOfflineEntitlementGrantIssuer(Deno.env);
-  const handler = createVerifyPurchaseHandler({ ...store, ...google, issueOfflineGrant });
+  const packageName = Deno.env.get("GOOGLE_PLAY_PACKAGE_NAME") ?? "com.kipu.app";
+  const handler = createVerifyPurchaseHandler({ ...store, ...google, packageName, issueOfflineGrant });
   Deno.serve(handler);
 }

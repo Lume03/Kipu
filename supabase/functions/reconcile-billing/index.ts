@@ -1,3 +1,4 @@
+import { constantTimeEquals, isRecord } from "../_shared/utils.ts";
 import { createReconciliationStore } from "./reconciliation-store.ts";
 
 export type ReconcileBillingDependencies = {
@@ -24,21 +25,6 @@ function json(body: Record<string, unknown>, status = 200): Response {
       "cache-control": "no-store",
     },
   });
-}
-
-function constantTimeEquals(left: string, right: string): boolean {
-  const leftBytes = new TextEncoder().encode(left);
-  const rightBytes = new TextEncoder().encode(right);
-  if (leftBytes.length !== rightBytes.length) return false;
-  let mismatch = 0;
-  for (let index = 0; index < leftBytes.length; index++) {
-    mismatch |= leftBytes[index] ^ rightBytes[index];
-  }
-  return mismatch === 0;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function createReconcileBillingHandler(

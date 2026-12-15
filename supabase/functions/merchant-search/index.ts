@@ -182,7 +182,7 @@ export function createMerchantSearchHandler(d: Dependencies) {
       }
       const suggestedDomain = cleanSuggestedDomain(b.suggestedDomain, query);
       // Fetch visible catalog in parallel with cache/provider lookup to eliminate sequential DB round-trips.
-      const visiblePromise = d.catalog("", token);
+      const visiblePromise = d.catalog(query, token);
       let candidates = await d.rpc("merchant_search_cache_v1", {
         p_user: user,
         p_query: query,
@@ -219,8 +219,24 @@ export function createMerchantSearchHandler(d: Dependencies) {
         return { ok: true, items: parseCandidates(await response.json()) };
       };
       if (candidates === null) {
-        const fetched = await searchProvider(query, 5);
+        let fetched: Awaited<ReturnType<typeof searchProvider>>;
+        try {
+          fetched = await searchProvider(query, 5);
+        } catch (error) {
+          await d.rpc("merchant_search_cache_v1", {
+            p_user: user,
+            p_query: query,
+            p_clear_inflight: true,
+          }).catch(() => undefined);
+          await visiblePromise.catch(() => undefined);
+          throw error;
+        }
         if (!fetched.ok) {
+          await d.rpc("merchant_search_cache_v1", {
+            p_user: user,
+            p_query: query,
+            p_clear_inflight: true,
+          }).catch(() => undefined);
           await visiblePromise.catch(() => undefined);
           return json({ code: fetched.code }, fetched.status);
         }
@@ -299,6 +315,34 @@ export function createMerchantSearchHandler(d: Dependencies) {
     }
   };
 }
+export function createDefaultAuthenticate(
+  url: string,
+  key: string,
+  fetchImpl: typeof fetch = fetch,
+): Dependencies["authenticate"] {
+  return async (token) => {
+    const r = await fetchImpl(`${url}/auth/v1/user`, {
+      headers: { apikey: key, authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!r.ok) {
+      await r.body?.cancel();
+      if (r.status >= 500 || r.status === 429) {
+        throw new Error("SERVICE_UNAVAILABLE");
+      }
+      return null;
+    }
+    const payload = await r.json();
+    if (
+      payload?.is_anonymous === true ||
+      payload?.app_metadata?.provider === "anonymous"
+    ) {
+      return null;
+    }
+    return typeof payload?.id === "string" ? payload.id : null;
+  };
+}
+
 if (import.meta.main) {
   const url = Deno.env.get("SUPABASE_URL")!;
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -330,17 +374,7 @@ if (import.meta.main) {
     createMerchantSearchHandler({
       secret,
       fetchImpl: fetch,
-      authenticate: async (token) => {
-        const r = await fetch(`${url}/auth/v1/user`, {
-          headers: { apikey: key, authorization: `Bearer ${token}` },
-          signal: AbortSignal.timeout(10000),
-        });
-        if (!r.ok) {
-          await r.body?.cancel();
-          return null;
-        }
-        return (await r.json()).id ?? null;
-      },
+      authenticate: createDefaultAuthenticate(url, key),
       rpc: (name, body, token) =>
         rest(
           `rpc/${name}`,
@@ -363,10 +397,13 @@ if (import.meta.main) {
           deleted_at: "is.null",
         });
         if (query) {
-          params.set(
-            "normalized_name",
-            `ilike.*${query.replace(/[%*_]/g, "")}*`,
-          );
+          const clean = query.replace(/[%*_(),]/g, "");
+          if (clean) {
+            params.set(
+              "or",
+              `(normalized_name.ilike.*${clean}*,domain.ilike.*${clean}*)`,
+            );
+          }
         }
         return rest(`merchant_services?${params}`, {}, token);
       },

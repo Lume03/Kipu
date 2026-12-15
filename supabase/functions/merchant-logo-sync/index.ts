@@ -1,3 +1,4 @@
+import { constantTimeEquals, isRecord } from "../_shared/utils.ts";
 import {
   downloadVariant,
   type LogoDevDependencies,
@@ -63,21 +64,6 @@ function json(body: Record<string, unknown>, status = 200): Response {
       "cache-control": "no-store",
     },
   });
-}
-
-function constantTimeEquals(left: string, right: string): boolean {
-  const leftBytes = new TextEncoder().encode(left);
-  const rightBytes = new TextEncoder().encode(right);
-  if (leftBytes.length !== rightBytes.length) return false;
-  let mismatch = 0;
-  for (let index = 0; index < leftBytes.length; index++) {
-    mismatch |= leftBytes[index] ^ rightBytes[index];
-  }
-  return mismatch === 0;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function parseRequest(payload: unknown): SyncRequest | null {
@@ -154,7 +140,6 @@ export function createMerchantLogoSyncHandler(
     domain: string,
     merchants: MerchantRow[],
     request: SyncRequest,
-    versionProvider: () => Promise<number>,
   ): Promise<SyncItem> {
     const names = merchants.map((merchant) => merchant.name);
     const ids = merchants.map((merchant) => merchant.id);
@@ -175,7 +160,7 @@ export function createMerchantLogoSyncHandler(
       await store.updateMerchants(ids, {
         logo_status: status,
         logo_checked_at: checkedAt,
-      }, null);
+      });
     };
 
     try {
@@ -219,7 +204,6 @@ export function createMerchantLogoSyncHandler(
           await store.updateMerchants(
             ids,
             { logo_checked_at: checkedAt },
-            null,
           );
         }
         return item("unchanged");
@@ -283,7 +267,7 @@ export function createMerchantLogoSyncHandler(
           logo_source: "LOGO_DEV",
           logo_status: "READY",
           logo_checked_at: checkedAt,
-        }, await versionProvider());
+        });
       }
       return item("updated", { paths: [lightPath, darkPath] });
     } catch {
@@ -357,10 +341,6 @@ export function createMerchantLogoSyncHandler(
         group.some((row) => needsCheck(row, parsed, now))
       );
 
-      // One shared version per run, fetched lazily so no-op runs never read it.
-      let versionPromise: Promise<number> | null = null;
-      const versionProvider = () => (versionPromise ??= store.nextVersion());
-
       const items: SyncItem[] = [];
       let cursor = 0;
       const worker = async () => {
@@ -371,7 +351,6 @@ export function createMerchantLogoSyncHandler(
             domain,
             group,
             parsed,
-            versionProvider,
           );
           items.push(result);
           console.log(JSON.stringify({

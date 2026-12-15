@@ -1,3 +1,4 @@
+import { isRecord } from "../_shared/utils.ts";
 import type {
   BeginEventInput,
   BeginEventResult,
@@ -10,10 +11,6 @@ function required(env: Env, name: string): string {
   const value = env.get(name);
   if (!value) throw new Error(`Missing server configuration: ${name}`);
   return value.replace(/\/$/, "");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function createRtdnStore(

@@ -1,3 +1,4 @@
+import { isRecord, sha256Hex } from "../_shared/utils.ts";
 import { verifyPubSubOidcToken } from "./google-oidc.ts";
 import { createRtdnStore } from "./rtdn-store.ts";
 import { createPurchaseStore } from "../verify-purchase/purchase-store.ts";
@@ -94,15 +95,6 @@ function json(body: Record<string, unknown>, status = 200): Response {
 
 function errorResponse(code: string, retryable: boolean, status: number): Response {
   return json({ outcome: retryable ? "RETRYABLE" : "REJECTED", code, retryable }, status);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function parseNotification(payload: Record<string, unknown>): ParsedNotification | null {

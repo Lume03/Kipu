@@ -1,3 +1,5 @@
+import { isRecord } from "../_shared/utils.ts";
+
 // Server-side Logo.dev client. The secret key never leaves the Edge Function runtime.
 export const LOGO_DEV_API = "https://api.logo.dev/v2/brands/logo";
 export const MAX_LOGO_BYTES = 512 * 1024;
@@ -16,10 +18,6 @@ export type LogoDevDependencies = {
 
 const MAX_ATTEMPTS = 3;
 const MAX_WAIT_MS = 15_000;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function headerSeconds(response: Response, ...names: string[]): number | null {
   for (const name of names) {
@@ -115,6 +113,7 @@ export async function lookupLogo(
             accept: "application/json",
           },
           signal: AbortSignal.timeout(20_000),
+          redirect: "error",
         },
       );
     } catch {
