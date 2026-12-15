@@ -67,10 +67,11 @@ export type PlayRtdnConfig = {
 const MAX_BODY_BYTES = 65_536;
 const MAX_MESSAGE_BYTES = 49_152;
 const MAX_TOKEN_BYTES = 4_096;
-const SUBSCRIPTION_NOTIFICATION_TYPES = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17, 18, 19]);
+const SUBSCRIPTION_NOTIFICATION_TYPES = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17, 18, 19, 20]);
 const SAFE_RESULT_CODES = new Set([
   "VERIFIED",
   "PENDING",
+  "ACK_PENDING",
   "PURCHASE_REJECTED",
   "TOKEN_ACCOUNT_CONFLICT",
   "VERIFIER_UNAVAILABLE",
@@ -335,7 +336,11 @@ if (import.meta.main) {
         return {
           outcome: result.outcome === "TOKEN_ACCOUNT_CONFLICT" ? "REJECTED" : result.outcome,
           finalized: result.rtdnFinalized,
-          ...(result.outcome === "TOKEN_ACCOUNT_CONFLICT" ? { safeResultCode: "TOKEN_ACCOUNT_CONFLICT" } : {}),
+          ...(result.outcome === "TOKEN_ACCOUNT_CONFLICT"
+            ? { safeResultCode: "TOKEN_ACCOUNT_CONFLICT" }
+            : result.safeResultCode
+            ? { safeResultCode: result.safeResultCode }
+            : {}),
         };
       } catch (error) {
         if (error instanceof ProviderRejectedError) {

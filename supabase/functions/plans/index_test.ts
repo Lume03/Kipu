@@ -1,4 +1,4 @@
-import { createPlansHandler } from "./index.ts";
+import { createPlansHandler, createSupabaseRpc } from "./index.ts";
 
 type RpcCall = {
   name: string;
@@ -396,5 +396,65 @@ Deno.test("category quota accepts five plus five roots and rejects eleven before
     assertEquals(response.status, count <= 10 ? 200 : 400);
     assertEquals(h.calls.length, count <= 10 ? 1 : 0);
     if (count <= 10) assertEquals(h.calls[0].args.items, items);
+  }
+});
+
+Deno.test("createSupabaseRpc maps 4xx DB errors to non-retryable codes while keeping 408/429/5xx UNAVAILABLE", async () => {
+  const cases: Array<[number, string]> = [
+    [400, "INVALID_REQUEST"],
+    [401, "UNAUTHENTICATED"],
+    [403, "FORBIDDEN"],
+    [404, "INVALID_REQUEST"],
+    [408, "UNAVAILABLE"],
+    [409, "CONFLICT"],
+    [422, "INVALID_REQUEST"],
+    [429, "UNAVAILABLE"],
+    [500, "UNAVAILABLE"],
+    [503, "UNAVAILABLE"],
+  ];
+  for (const [status, expectedCode] of cases) {
+    const rpc = createSupabaseRpc(
+      () => Promise.resolve(new Response("{}", { status })),
+      {
+        get: (name) =>
+          name === "SUPABASE_URL"
+            ? "https://kipu.test"
+            : name === "SUPABASE_ANON_KEY"
+            ? "anon-key"
+            : undefined,
+      },
+    );
+    const result = await rpc({
+      name: "apply_plan_selection",
+      args: selectionRequest,
+      authorization: `Bearer ${validJwt}`,
+    });
+    assertEquals(result.error?.status, status, `status preserved for ${status}`);
+    assertEquals(result.error?.code, expectedCode, `code mapping for ${status}`);
+  }
+});
+
+Deno.test("handler maps 400, 409, and 422 RPC errors to non-retryable responses and preserves 408/429 retryability", async () => {
+  const cases: Array<[RpcReply["error"], number, Record<string, unknown>]> = [
+    [{ code: "INVALID_REQUEST", status: 400 }, 400, { code: "INVALID_REQUEST", retryable: false }],
+    [{ code: "CONFLICT", status: 409 }, 409, { code: "CONFLICT", retryable: false }],
+    [{ code: "INVALID_REQUEST", status: 422 }, 422, { code: "INVALID_REQUEST", retryable: false }],
+    [{ code: "UNAVAILABLE", status: 400 }, 400, { code: "INVALID_REQUEST", retryable: false }],
+    [{ code: "UNAVAILABLE", status: 409 }, 409, { code: "CONFLICT", retryable: false }],
+    [{ code: "UNAVAILABLE", status: 408 }, 408, { code: "UNAVAILABLE", retryable: true }],
+    [{ code: "UNAVAILABLE", status: 429 }, 429, { code: "UNAVAILABLE", retryable: true }],
+  ];
+  for (const [error, status, expectedBody] of cases) {
+    const { handler } = harness({ error });
+    const response = await handler(request("/selection", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${validJwt}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(selectionRequest),
+    }));
+    assertEquals(response.status, status);
+    assertEquals(await response.json(), expectedBody, `handler response for ${status}`);
   }
 });

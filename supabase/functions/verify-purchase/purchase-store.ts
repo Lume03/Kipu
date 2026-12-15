@@ -114,12 +114,17 @@ export function createPurchaseStore(
         "Supabase returned an invalid billing persistence result",
       );
     }
+    if (
+      row.result !== "VERIFIED" &&
+      row.result !== "PENDING" &&
+      row.result !== "TOKEN_ACCOUNT_CONFLICT"
+    ) {
+      throw new PersistenceUnavailableError(
+        "Supabase returned an invalid billing persistence result",
+      );
+    }
     return {
-      result: row.result === "TOKEN_ACCOUNT_CONFLICT"
-        ? "TOKEN_ACCOUNT_CONFLICT"
-        : row.result === "PENDING"
-        ? "PENDING"
-        : "VERIFIED",
+      result: row.result,
       purchaseId: typeof row.purchase_id === "string" ? row.purchase_id : null,
       effectivePremium: row.effective_premium === true,
       effectiveExpiresAt: typeof row.effective_expires_at === "string"

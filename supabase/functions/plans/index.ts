@@ -182,8 +182,15 @@ export function createPlansHandler(deps: Dependencies) {
     }
 
     if (result.error) {
-      const retryable = result.error.code === "UNAUTHENTICATED" ||
-        result.error.code === "UNAVAILABLE";
+      const code = result.error.code === "UNAVAILABLE" &&
+          result.error.status >= 400 &&
+          result.error.status < 500 &&
+          result.error.status !== 408 &&
+          result.error.status !== 429
+        ? mapRpcErrorCode(result.error.status)
+        : result.error.code;
+      const retryable = code === "UNAUTHENTICATED" ||
+        code === "UNAVAILABLE";
       const extra = result.error.retryAfterSeconds == null
         ? {}
         : { retry_after_seconds: result.error.retryAfterSeconds };
@@ -192,7 +199,7 @@ export function createPlansHandler(deps: Dependencies) {
           ? {}
           : { "retry-after": String(result.error.retryAfterSeconds) };
       return json(
-        { code: result.error.code, retryable, ...extra },
+        { code, retryable, ...extra },
         result.error.status,
         headers,
       );
@@ -201,11 +208,24 @@ export function createPlansHandler(deps: Dependencies) {
   };
 }
 
-function createSupabaseRpc(): Dependencies["rpc"] {
+export function mapRpcErrorCode(status: number): string {
+  if (status === 401) return "UNAUTHENTICATED";
+  if (status === 403) return "FORBIDDEN";
+  if (status === 409) return "CONFLICT";
+  if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+    return "INVALID_REQUEST";
+  }
+  return "UNAVAILABLE";
+}
+
+export function createSupabaseRpc(
+  fetchImpl: typeof fetch = fetch,
+  env: { get(name: string): string | undefined } = Deno.env,
+): Dependencies["rpc"] {
   return async ({ name, args, authorization }) => {
-    const baseUrl = Deno.env.get("SUPABASE_URL");
-    const apiKey = Deno.env.get("SUPABASE_ANON_KEY") ??
-      Deno.env.get("SUPABASE_PUBLISHABLE_KEY");
+    const baseUrl = env.get("SUPABASE_URL");
+    const apiKey = env.get("SUPABASE_ANON_KEY") ??
+      env.get("SUPABASE_PUBLISHABLE_KEY");
     if (!baseUrl || !apiKey) {
       return { error: { code: "UNAVAILABLE", status: 503 } };
     }
@@ -215,7 +235,7 @@ function createSupabaseRpc(): Dependencies["rpc"] {
         Object.entries(args).map(([key, value]) => [`p_${key}`, value]),
       )
       : args;
-    const response = await fetch(`${baseUrl}/rest/v1/rpc/${name}`, {
+    const response = await fetchImpl(`${baseUrl}/rest/v1/rpc/${name}`, {
       method: "POST",
       headers: {
         authorization,
@@ -226,11 +246,7 @@ function createSupabaseRpc(): Dependencies["rpc"] {
     });
     if (!response.ok) {
       const status = response.status;
-      const code = status === 401
-        ? "UNAUTHENTICATED"
-        : status === 403
-        ? "FORBIDDEN"
-        : "UNAVAILABLE";
+      const code = mapRpcErrorCode(status);
       const retryAfter = response.headers.get("retry-after");
       const retryAfterSeconds = retryAfter == null
         ? undefined

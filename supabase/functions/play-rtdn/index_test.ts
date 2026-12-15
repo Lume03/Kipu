@@ -355,3 +355,78 @@ Deno.test("does not finalize a second time after the shared verifier atomically 
     "receipt and purchase are finalized in one database transaction",
   );
 });
+
+Deno.test("accepts subscription notification type 20 (pending purchase canceled)", async () => {
+  const h = harness();
+  const response = await h.handler(pushRequest({
+    version: "1.0",
+    packageName: "com.kipu.app",
+    eventTimeMillis: "1791450000000",
+    subscriptionNotification: {
+      version: "1.0",
+      notificationType: 20,
+      purchaseToken: "raw-purchase-token",
+      subscriptionId: "kipu_pro_monthly",
+    },
+  }));
+  const result = await responseBody(response);
+  assert(
+    response.status === 200 && result.outcome === "COMPLETED",
+    "notification type 20 must be accepted",
+  );
+  assert(
+    h.calls.begin === 1 &&
+      h.calls.persistedInputs[0].notificationType === "SUBSCRIPTION",
+    "notification type 20 enters the subscription verification flow",
+  );
+});
+
+Deno.test("returns 503 and records RETRYABLE when verifier reports ACK_PENDING", async () => {
+  const finishCalls: Array<{ outcome: string; safeResultCode: string }> = [];
+  const handler = createPlayRtdnHandler({
+    verifyPubSubIdentity: () => Promise.resolve(true),
+    beginEvent: () =>
+      Promise.resolve({
+        receiptId: "receipt-ack-pending",
+        duplicate: false,
+        receiptStatus: "PROCESSING",
+        userId: "73000000-0000-4000-8000-000000000001",
+        storeProductId: "kipu_pro_monthly",
+        billingProductId: "product-monthly",
+        jobId: "job-ack-pending",
+        leaseOwner: "lease-ack-pending",
+      }),
+    verifyCurrentPurchase: () =>
+      Promise.resolve({
+        outcome: "RETRYABLE",
+        finalized: false,
+        safeResultCode: "ACK_PENDING",
+      }),
+    finishEvent: (input) => {
+      finishCalls.push({
+        outcome: input.outcome,
+        safeResultCode: input.safeResultCode,
+      });
+      return Promise.resolve();
+    },
+  }, {
+    expectedAudience: "https://kipu.example/rtdn",
+    expectedServiceAccount: "billing-push@kipu.iam.gserviceaccount.com",
+    packageName: "com.kipu.app",
+    subscriptionIdentity: "projects/kipu/subscriptions/billing-rtdn",
+  });
+
+  const response = await handler(pushRequest(subscriptionEvent));
+  const result = await responseBody(response);
+  assert(
+    response.status === 503 && result.outcome === "RETRYABLE" &&
+      result.code === "ACK_PENDING" && result.retryable === true,
+    "failed acknowledgement must ask Pub/Sub to retry with 503",
+  );
+  assert(
+    finishCalls.length === 1 &&
+      finishCalls[0].outcome === "RETRYABLE" &&
+      finishCalls[0].safeResultCode === "ACK_PENDING",
+    "receipt must remain non-terminal with ACK_PENDING",
+  );
+});

@@ -204,14 +204,16 @@ export function createGooglePlayApi(env: Env, fetcher: typeof fetch = fetch) {
   async function googleRequest(
     url: string,
     init: RequestInit = {},
+    allowAuthRetry = true,
   ): Promise<Record<string, unknown>> {
+    const token = await accessToken();
     let response: Response;
     try {
       response = await fetcher(url, {
         ...init,
         signal: init.signal ?? AbortSignal.timeout(10_000),
         headers: {
-          authorization: `Bearer ${await accessToken()}`,
+          authorization: `Bearer ${token}`,
           accept: "application/json",
           ...(init.body ? { "content-type": "application/json" } : {}),
           ...init.headers,
@@ -224,6 +226,12 @@ export function createGooglePlayApi(env: Env, fetcher: typeof fetch = fetch) {
     if (response.ok) {
       if (response.status === 204) return {};
       return await response.json().catch(() => ({})) as Record<string, unknown>;
+    }
+    if (response.status === 401 && allowAuthRetry) {
+      if (cachedAccessToken?.value === token) {
+        cachedAccessToken = null;
+      }
+      return await googleRequest(url, init, false);
     }
     if (
       response.status === 429 || response.status >= 500 ||

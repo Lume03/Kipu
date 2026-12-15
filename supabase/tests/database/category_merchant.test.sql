@@ -125,6 +125,11 @@ SELECT is(
 
 -- Setup test movement for classification tests
 RESET ROLE;
+-- Reactivate category deactivated in test 14 so classification tests assign an active category.
+UPDATE public.categories
+SET is_active = true
+WHERE id = 'dddddddd-1111-1111-1111-000000000001';
+
 INSERT INTO public.accounts (id, user_id, name, account_type, currency_code, preset_id)
 VALUES ('99999999-9999-9999-9999-000000000002', '11111111-1111-1111-1111-111111111111', 'Cuenta de prueba', 'CASH', 'PEN', 'CASH');
 

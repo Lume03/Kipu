@@ -1,4 +1,4 @@
-import { createPurchaseStore } from "./purchase-store.ts";
+import { createPurchaseStore, PersistenceUnavailableError } from "./purchase-store.ts";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -161,4 +161,42 @@ Deno.test("caller credentials stay on auth/catalog reads and server key stays on
     ),
     "service secret never verifies caller identity",
   );
+});
+
+Deno.test("persistPurchase rejects unknown RPC result instead of coercing to VERIFIED", async () => {
+  for (const badResult of ["UNKNOWN_STATUS", null, undefined, 42]) {
+    const store = createPurchaseStore({
+      get: (name) =>
+        ({
+          SUPABASE_URL: "https://kipu.test",
+          SUPABASE_ANON_KEY: "public-anon-key",
+          SUPABASE_SERVICE_ROLE_KEY: "server-only-service-key",
+        } as Record<string, string>)[name],
+    }, () =>
+      Promise.resolve(Response.json([{
+        result: badResult,
+        purchase_id: "purchase-id",
+        effective_premium: true,
+        effective_expires_at: "2026-10-26T12:00:00.000Z",
+      }])));
+
+    let threwPersistenceError = false;
+    try {
+      await store.persistPurchase({
+        userId: "73000000-0000-4000-8000-000000000001",
+        storeProductId: "kipu_pro_monthly",
+        purchaseTokenHash: "c".repeat(64),
+        orderId: null,
+        purchaseState: "PURCHASED",
+        entitlementState: "ACTIVE",
+        acknowledgementState: "PENDING",
+        startsAt: "2026-09-26T12:00:00.000Z",
+        expiresAt: "2026-10-26T12:00:00.000Z",
+        sanitizedPayload: { provider: "GOOGLE_PLAY", purchaseState: "PURCHASED" },
+      });
+    } catch (error) {
+      threwPersistenceError = error instanceof PersistenceUnavailableError;
+    }
+    assert(threwPersistenceError, `unknown result ${String(badResult)} must fail closed`);
+  }
 });

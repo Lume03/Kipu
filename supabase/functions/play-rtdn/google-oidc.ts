@@ -7,11 +7,17 @@ export type PubSubOidcOptions = {
   nowSeconds?: number;
 };
 
-type KeyCacheEntry = { keys: GoogleJwk[]; expiresAt: number };
+type KeyCacheEntry = {
+  keys: GoogleJwk[];
+  expiresAt: number;
+  lastFetchAttemptAt: number;
+};
 
 const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
 const MAX_TOKEN_LENGTH = 8_192;
+const KEY_REFRESH_COOLDOWN_MS = 60_000;
 const keyCache = new WeakMap<typeof fetch, KeyCacheEntry>();
+const inFlightFetches = new WeakMap<typeof fetch, Promise<GoogleJwk[]>>();
 
 function decodeBase64Url(value: string): Uint8Array | null {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) return null;
@@ -42,30 +48,66 @@ function cacheDuration(response: Response): number {
   return Math.max(60, Math.min(Number.isFinite(seconds) ? seconds : 300, 21_600));
 }
 
-async function loadGoogleKeys(fetchImpl: typeof fetch, nowMs: number): Promise<GoogleJwk[]> {
+async function loadGoogleKeys(
+  fetchImpl: typeof fetch,
+  nowMs: number,
+  forceRefresh = false,
+): Promise<GoogleJwk[]> {
   const cached = keyCache.get(fetchImpl);
-  if (cached && cached.expiresAt > nowMs) return cached.keys;
-  const response = await fetchImpl(GOOGLE_JWKS_URL, {
-    signal: AbortSignal.timeout(4_000),
-    headers: { accept: "application/json" },
-  });
-  if (!response.ok) throw new Error("Google OIDC keys unavailable");
-  const payload: unknown = await response.json();
-  if (typeof payload !== "object" || payload === null || !Array.isArray((payload as { keys?: unknown }).keys)) {
-    throw new Error("Google OIDC key set is invalid");
+  if (cached && cached.expiresAt > nowMs && !forceRefresh) {
+    return cached.keys;
   }
-  const keys = (payload as { keys: unknown[] }).keys.filter((key): key is GoogleJwk =>
-    typeof key === "object" && key !== null &&
-    typeof (key as { kid?: unknown }).kid === "string" &&
-    (key as { kty?: unknown }).kty === "RSA" &&
-    ((key as { alg?: unknown }).alg === undefined || (key as { alg?: unknown }).alg === "RS256")
-  );
-  if (keys.length === 0) throw new Error("Google OIDC key set is empty");
-  keyCache.set(fetchImpl, {
-    keys,
-    expiresAt: nowMs + cacheDuration(response) * 1_000,
-  });
-  return keys;
+  const existingInFlight = inFlightFetches.get(fetchImpl);
+  if (existingInFlight) {
+    return await existingInFlight;
+  }
+  if (
+    forceRefresh &&
+    cached &&
+    nowMs - cached.lastFetchAttemptAt < KEY_REFRESH_COOLDOWN_MS
+  ) {
+    return cached.keys;
+  }
+  if (cached) {
+    // Record the attempt before awaiting so concurrent unknown-kid bursts cannot amplify fetches.
+    keyCache.set(fetchImpl, { ...cached, lastFetchAttemptAt: nowMs });
+  }
+  const promise = (async () => {
+    try {
+      const response = await fetchImpl(GOOGLE_JWKS_URL, {
+        signal: AbortSignal.timeout(4_000),
+        headers: { accept: "application/json" },
+      });
+      if (!response.ok) throw new Error("Google OIDC keys unavailable");
+      const payload: unknown = await response.json();
+      if (typeof payload !== "object" || payload === null || !Array.isArray((payload as { keys?: unknown }).keys)) {
+        throw new Error("Google OIDC key set is invalid");
+      }
+      const keys = (payload as { keys: unknown[] }).keys.filter((key): key is GoogleJwk =>
+        typeof key === "object" && key !== null &&
+        typeof (key as { kid?: unknown }).kid === "string" &&
+        (key as { kty?: unknown }).kty === "RSA" &&
+        ((key as { alg?: unknown }).alg === undefined || (key as { alg?: unknown }).alg === "RS256")
+      );
+      if (keys.length === 0) throw new Error("Google OIDC key set is empty");
+      keyCache.set(fetchImpl, {
+        keys,
+        expiresAt: nowMs + cacheDuration(response) * 1_000,
+        lastFetchAttemptAt: nowMs,
+      });
+      return keys;
+    } catch (error) {
+      if (cached) {
+        // Preserve valid cached keys on refresh failure to prevent cache-eviction DoS.
+        return cached.keys;
+      }
+      throw error;
+    } finally {
+      inFlightFetches.delete(fetchImpl);
+    }
+  })();
+  inFlightFetches.set(fetchImpl, promise);
+  return await promise;
 }
 
 export async function verifyPubSubOidcToken(
@@ -102,11 +144,16 @@ export async function verifyPubSubOidcToken(
   }
 
   try {
-    const keys = await loadGoogleKeys(options.fetchImpl ?? fetch, nowSeconds * 1_000);
-    const jwk = keys.find((key) => key.kid === header.kid);
+    const fetchImpl = options.fetchImpl ?? fetch;
+    const nowMs = nowSeconds * 1_000;
+    const keys = await loadGoogleKeys(fetchImpl, nowMs);
+    let jwk = keys.find((key) => key.kid === header.kid);
     if (!jwk) {
-      keyCache.delete(options.fetchImpl ?? fetch);
-      return false;
+      const refreshedKeys = await loadGoogleKeys(fetchImpl, nowMs, true);
+      jwk = refreshedKeys.find((key) => key.kid === header.kid);
+      if (!jwk) {
+        return false;
+      }
     }
     const publicKey = await crypto.subtle.importKey(
       "jwk",

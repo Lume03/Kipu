@@ -191,12 +191,13 @@ type CurrentPurchaseDependencies = Pick<
 >;
 
 export type CurrentPurchaseVerification = {
-  outcome: "VERIFIED" | "PENDING" | "TOKEN_ACCOUNT_CONFLICT";
+  outcome: "VERIFIED" | "PENDING" | "TOKEN_ACCOUNT_CONFLICT" | "RETRYABLE";
   product: ProductRecord;
   provider: ProviderPurchase;
   persisted: PersistResult;
   offlineEntitlementGrant: OfflineEntitlementGrant | null;
   rtdnFinalized: boolean;
+  safeResultCode?: string;
 };
 
 /** Shared provider, ownership, acknowledgement, projection and grant boundary. */
@@ -279,6 +280,34 @@ export async function verifyCurrentPurchaseForOwner(
           await dependencies.releaseAcknowledgement(purchaseTokenHash).catch(() => undefined);
         }
       }
+    }
+    if (provider.purchaseState === "PURCHASED" && provider.acknowledgementState === "PENDING") {
+      // Persist the verified purchase without finalizing the RTDN receipt/job so Pub/Sub
+      // redelivers with the ephemeral purchase token and retries acknowledgement.
+      const { rtdnContext: _rtdnContext, ...basePersistInput } = persistInput;
+      persisted = await dependencies.persistPurchase({
+        ...basePersistInput,
+        acknowledgementState: "PENDING",
+      });
+      if (persisted.result === "TOKEN_ACCOUNT_CONFLICT") {
+        return {
+          outcome: "TOKEN_ACCOUNT_CONFLICT",
+          product,
+          provider,
+          persisted,
+          offlineEntitlementGrant: null,
+          rtdnFinalized: false,
+        };
+      }
+      return {
+        outcome: "RETRYABLE",
+        product,
+        provider,
+        persisted,
+        offlineEntitlementGrant: null,
+        rtdnFinalized: false,
+        safeResultCode: "ACK_PENDING",
+      };
     }
     persisted = await dependencies.persistPurchase({
       ...persistInput,
@@ -411,6 +440,9 @@ export function createVerifyPurchaseHandler(dependencies: Dependencies) {
       });
       if (verification.outcome === "TOKEN_ACCOUNT_CONFLICT") {
         return errorResponse("TOKEN_ACCOUNT_CONFLICT", false, 409);
+      }
+      if (verification.outcome === "RETRYABLE") {
+        return errorResponse(verification.safeResultCode ?? "PROVIDER_UNAVAILABLE", true, 503);
       }
       return json(effectiveResponse(
         verification.product,

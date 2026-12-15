@@ -26,14 +26,21 @@ function request(options: { method?: string; token?: string | null; body?: strin
 function harness(options: {
   secret?: string;
   sweepError?: Error;
+  ackSweepError?: Error;
   result?: { reclaimedCount: number; waitingCount: number };
+  ackResult?: { reclaimedAckCount: number; ackPendingCount: number };
 } = {}) {
-  const calls = { sweep: 0 };
+  const calls = { sweep: 0, ackSweep: 0 };
   const dependencies: ReconcileBillingDependencies = {
     sweepHashOnlyJobs: () => {
       calls.sweep++;
       if (options.sweepError) return Promise.reject(options.sweepError);
       return Promise.resolve(options.result ?? { reclaimedCount: 1, waitingCount: 4 });
+    },
+    sweepPendingAcknowledgements: () => {
+      calls.ackSweep++;
+      if (options.ackSweepError) return Promise.reject(options.ackSweepError);
+      return Promise.resolve(options.ackResult ?? { reclaimedAckCount: 0, ackPendingCount: 0 });
     },
   };
   return {
@@ -78,4 +85,17 @@ Deno.test("returns a generic retryable failure without exposing provider or data
   const text = await response.text();
   assert(response.status === 503, "database failure is retried by the scheduler");
   assert(text.includes("RETRYABLE") && !text.includes("sensitive"), "failure response is sanitized");
+});
+
+Deno.test("reports reclaimed stale ack leases and ack-pending counts without calling Google Play", async () => {
+  const h = harness({
+    result: { reclaimedCount: 2, waitingCount: 7 },
+    ackResult: { reclaimedAckCount: 3, ackPendingCount: 5 },
+  });
+  const response = await h.handler(request());
+  const result = await responseBody(response);
+  assert(response.status === 200 && result.outcome === "COMPLETED", "authorized sweep completes");
+  assert(result.providerCalls === 0, "hash-only scheduler sweep never calls Google Play");
+  assert(result.reclaimedAckCount === 3 && result.ackPendingCount === 5, "ack-pending counters are returned");
+  assert(h.calls.ackSweep === 1, "one request performs one bounded ack sweep");
 });

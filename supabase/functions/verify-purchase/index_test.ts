@@ -4,6 +4,7 @@ import {
   type ProductRecord,
   type ProviderPurchase,
   ProviderUnavailableError,
+  verifyCurrentPurchaseForOwner,
 } from "./index.ts";
 import {
   mapOneTimeLifecycle,
@@ -539,4 +540,148 @@ Deno.test("restoring canceled paid access issues an offline grant bounded by agg
   assert(response.status === 200 && result.effectivePremium === true, "paid cancellation retains Premium");
   assert(JSON.stringify(result.offlineEntitlementGrant) === JSON.stringify(grant), "grant reaches restored installation");
   assert(issued.length === 1 && (issued[0] as { entitlementEndsAt: string }).entitlementEndsAt === expiresAt, "grant uses persisted paid end");
+});
+
+Deno.test("RTDN failed acknowledgement returns RETRYABLE without finalizing receipt", async () => {
+  const persistedInputs: import("./index.ts").PersistInput[] = [];
+  let released = 0;
+  const result = await verifyCurrentPurchaseForOwner({
+    verifyPurchase: () =>
+      Promise.resolve({
+        obfuscatedAccountId: accountHash(ownerA),
+        purchaseState: "PURCHASED",
+        entitlementState: "ACTIVE",
+        acknowledgementState: "PENDING",
+        startsAt: "2026-09-26T12:00:00.000Z",
+        expiresAt: "2026-10-26T12:00:00.000Z",
+        orderId: "GPA.ACK-FAIL",
+        willRenew: true,
+        sanitizedPayload: { provider: "GOOGLE_PLAY", purchaseState: "PURCHASED" },
+      }),
+    persistPurchase: (input) => {
+      persistedInputs.push(input);
+      return Promise.resolve({
+        result: "VERIFIED",
+        purchaseId: "purchase-ack-fail",
+        effectivePremium: true,
+        effectiveExpiresAt: input.expiresAt,
+      });
+    },
+    claimAcknowledgement: () => Promise.resolve(true),
+    acknowledgePurchase: () => Promise.reject(new Error("Play timeout")),
+    completeAcknowledgement: () => Promise.resolve(),
+    releaseAcknowledgement: () => {
+      released++;
+      return Promise.resolve();
+    },
+  }, {
+    userId: ownerA,
+    product: monthly,
+    purchaseToken: "rtdn-ack-fail-token",
+    rtdnContext: {
+      receiptId: "receipt-1",
+      jobId: "job-1",
+      leaseOwner: "lease-1",
+    },
+  });
+
+  assert(result.outcome === "RETRYABLE", "failed RTDN ack must not return VERIFIED");
+  assert(result.rtdnFinalized === false, "failed RTDN ack must not finalize receipt or job");
+  assert(result.safeResultCode === "ACK_PENDING", "failed RTDN ack reports ACK_PENDING");
+  assert(released === 1, "failed RTDN ack releases the acknowledgement claim");
+  assert(persistedInputs.length === 1, "purchase is still persisted with ack pending");
+  assert(persistedInputs[0].acknowledgementState === "PENDING", "persisted acknowledgement state stays PENDING");
+  assert(persistedInputs[0].rtdnContext === undefined, "persistence must not finalize the RTDN receipt");
+});
+
+Deno.test("RTDN unclaimable acknowledgement returns RETRYABLE without finalizing receipt", async () => {
+  const persistedInputs: import("./index.ts").PersistInput[] = [];
+  const result = await verifyCurrentPurchaseForOwner({
+    verifyPurchase: () =>
+      Promise.resolve({
+        obfuscatedAccountId: accountHash(ownerA),
+        purchaseState: "PURCHASED",
+        entitlementState: "ACTIVE",
+        acknowledgementState: "PENDING",
+        startsAt: "2026-09-26T12:00:00.000Z",
+        expiresAt: "2026-10-26T12:00:00.000Z",
+        orderId: "GPA.ACK-BUSY",
+        willRenew: true,
+        sanitizedPayload: { provider: "GOOGLE_PLAY", purchaseState: "PURCHASED" },
+      }),
+    persistPurchase: (input) => {
+      persistedInputs.push(input);
+      return Promise.resolve({
+        result: "VERIFIED",
+        purchaseId: "purchase-ack-busy",
+        effectivePremium: true,
+        effectiveExpiresAt: input.expiresAt,
+      });
+    },
+    claimAcknowledgement: () => Promise.resolve(false),
+    acknowledgePurchase: () => Promise.resolve(),
+    completeAcknowledgement: () => Promise.resolve(),
+    releaseAcknowledgement: () => Promise.resolve(),
+  }, {
+    userId: ownerA,
+    product: monthly,
+    purchaseToken: "rtdn-ack-busy-token",
+    rtdnContext: {
+      receiptId: "receipt-2",
+      jobId: "job-2",
+      leaseOwner: "lease-2",
+    },
+  });
+
+  assert(result.outcome === "RETRYABLE" && result.rtdnFinalized === false, "unacknowledged purchase stays retryable");
+  assert(result.safeResultCode === "ACK_PENDING", "unclaimed ack reports ACK_PENDING");
+  assert(persistedInputs.length === 1 && persistedInputs[0].rtdnContext === undefined, "receipt is not finalized while ack is still pending");
+});
+
+Deno.test("client failed acknowledgement persists PENDING and keeps acknowledgementState PENDING", async () => {
+  let released = 0;
+  const persistedInputs: import("./index.ts").PersistInput[] = [];
+  const h = harness();
+  const handler = createVerifyPurchaseHandler({
+    authenticate: () => Promise.resolve(ownerA),
+    lookupProduct: () => Promise.resolve(monthly),
+    verifyPurchase: () =>
+      Promise.resolve({
+        obfuscatedAccountId: accountHash(ownerA),
+        purchaseState: "PURCHASED",
+        entitlementState: "ACTIVE",
+        acknowledgementState: "PENDING",
+        startsAt: "2026-09-26T12:00:00.000Z",
+        expiresAt: "2026-10-26T12:00:00.000Z",
+        orderId: "GPA.CLIENT-ACK-FAIL",
+        willRenew: true,
+        sanitizedPayload: { provider: "GOOGLE_PLAY", purchaseState: "PURCHASED" },
+      }),
+    persistPurchase: (input) => {
+      persistedInputs.push(input);
+      return Promise.resolve({
+        result: "VERIFIED",
+        purchaseId: "purchase-client-ack-fail",
+        effectivePremium: true,
+        effectiveExpiresAt: input.expiresAt,
+      });
+    },
+    claimAcknowledgement: () => Promise.resolve(true),
+    acknowledgePurchase: () => Promise.reject(new Error("Play timeout")),
+    completeAcknowledgement: () => Promise.resolve(),
+    releaseAcknowledgement: () => {
+      released++;
+      return Promise.resolve();
+    },
+  });
+  void h;
+  const response = await handler(request({
+    productId: monthly.storeProductId,
+    purchaseToken: "client-ack-fail-token",
+  }));
+  const result = await body(response);
+  assert(response.status === 200 && result.outcome === "VERIFIED", "client still receives verified purchase");
+  assert(result.acknowledgementState === "PENDING", "client response surfaces acknowledgementState PENDING");
+  assert(released === 1, "failed client ack releases the claim");
+  assert(persistedInputs.length === 1 && persistedInputs[0].acknowledgementState === "PENDING", "ack-pending state is persisted");
 });

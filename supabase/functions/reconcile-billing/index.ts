@@ -5,6 +5,10 @@ export type ReconcileBillingDependencies = {
     reclaimedCount: number;
     waitingCount: number;
   }>;
+  sweepPendingAcknowledgements: (limit: number) => Promise<{
+    reclaimedAckCount: number;
+    ackPendingCount: number;
+  }>;
 };
 
 export type ReconcileBillingConfig = {
@@ -77,15 +81,22 @@ export function createReconcileBillingHandler(
     }
 
     try {
-      const result = await dependencies.sweepHashOnlyJobs(config.maxBatchSize);
+      const [result, ackResult] = await Promise.all([
+        dependencies.sweepHashOnlyJobs(config.maxBatchSize),
+        dependencies.sweepPendingAcknowledgements(config.maxBatchSize),
+      ]);
       if (!Number.isSafeInteger(result.reclaimedCount) || result.reclaimedCount < 0 ||
-        !Number.isSafeInteger(result.waitingCount) || result.waitingCount < 0) {
+        !Number.isSafeInteger(result.waitingCount) || result.waitingCount < 0 ||
+        !Number.isSafeInteger(ackResult.reclaimedAckCount) || ackResult.reclaimedAckCount < 0 ||
+        !Number.isSafeInteger(ackResult.ackPendingCount) || ackResult.ackPendingCount < 0) {
         throw new Error("Invalid sweep counters");
       }
       return json({
         outcome: "COMPLETED",
         reclaimedCount: result.reclaimedCount,
         waitingCount: result.waitingCount,
+        reclaimedAckCount: ackResult.reclaimedAckCount,
+        ackPendingCount: ackResult.ackPendingCount,
         providerCalls: 0,
       });
     } catch {
