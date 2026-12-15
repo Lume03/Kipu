@@ -62,7 +62,7 @@ import javax.inject.Singleton
 class InstrumentSyncScheduler @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: Context,
 ) {
-    fun scheduleSync(userId: String) {
+    fun scheduleSync(userId: String, keepExisting: Boolean = false) {
         val workRequest = OneTimeWorkRequestBuilder<SyncInstrumentCommandsWorker>()
             .setConstraints(
                 Constraints.Builder()
@@ -77,7 +77,7 @@ class InstrumentSyncScheduler @Inject constructor(
             "${SyncInstrumentCommandsWorker.WORK_PREFIX}_$userId",
             // REPLACE, like movements: KEEP dropped a signal sent while the worker finished,
             // and leases plus idempotency protect a cancelled in-flight command.
-            ExistingWorkPolicy.REPLACE,
+            if (keepExisting) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE,
             workRequest,
         )
     }
@@ -349,7 +349,10 @@ class SyncInstrumentCommandsWorker @AssistedInject constructor(
                             ownerTransaction(cmd.userId) { accountDao.updateRemoteRevision(cmd.userId, response.accountId ?: cmd.aggregateId, it, System.currentTimeMillis() * 1_000L) }
                         }
                     }
-                    ownerTransaction(cmd.userId) { syncDao.markSynced(cmd.userId, cmd.operationId, System.currentTimeMillis() * 1_000L) }
+                    val markedSynced = syncDao.markSynced(cmd.userId, cmd.operationId, System.currentTimeMillis() * 1_000L)
+                    if (markedSynced == 1 && cmd.commandType == "REGISTER_CARD") {
+                        syncDao.unblockRegistrationDependents(cmd.userId, cmd.operationId)
+                    }
                 }
                 true
             }

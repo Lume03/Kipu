@@ -237,6 +237,9 @@ interface CreditDao {
     )
     suspend fun getAllocationsForPayment(userId: String, paymentTransactionId: String): List<CreditPaymentAllocationEntity>
 
+    @androidx.room.Query("DELETE FROM credit_payment_allocations WHERE user_id = :userId AND payment_transaction_id = :paymentTransactionId")
+    suspend fun deleteAllocationsForPayment(userId: String, paymentTransactionId: String)
+
     @androidx.room.Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
     suspend fun insertInstallments(installments: List<CreditInstallmentEntity>)
 

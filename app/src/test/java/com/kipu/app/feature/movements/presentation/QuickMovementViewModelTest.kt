@@ -129,6 +129,29 @@ class QuickMovementViewModelTest {
         viewModel = newViewModel()
     }
 
+    @Test
+    fun secondTransportFarePreparationUsesAlreadyLoadedCategories() = runTest {
+        fakeInstrumentsRepo.accounts = fakeInstrumentsRepo.accounts + fakeInstrumentsRepo.accounts.first().copy(
+            id = AccountId.generate(),
+            type = AccountType.TRANSPORT_CARD,
+            preset = com.kipu.app.feature.accounts.domain.model.AccountPreset.LINEA_1,
+            cardLastFour = null,
+        )
+        // The fake emits a one-shot list, so build the view model after the account exists.
+        viewModel = newViewModel()
+        advanceUntilIdle()
+        val accountId = fakeInstrumentsRepo.accounts.single { it.type == AccountType.TRANSPORT_CARD }.id.value
+
+        kotlinx.coroutines.withTimeout(1_000L) {
+            viewModel.prepareTransportMovement(accountId, recharge = false)
+            viewModel.resetForm()
+            viewModel.prepareTransportMovement(accountId, recharge = false)
+        }
+
+        assertEquals(accountId, viewModel.uiState.value.selectedSourceAccountId)
+        assertTrue(!viewModel.uiState.value.isLoadingCategories)
+    }
+
     private fun newViewModel(
         savedState: SavedStateHandle = SavedStateHandle(),
         handoff: ActionDraftHandoff = mockk(),
@@ -1294,7 +1317,7 @@ class QuickMovementViewModelTest {
         )
         val confirmedPurchases = mutableListOf<Purchase>()
 
-        val accounts = listOf(
+        var accounts = listOf(
             Account(
                 id = accountId,
                 userId = userId,

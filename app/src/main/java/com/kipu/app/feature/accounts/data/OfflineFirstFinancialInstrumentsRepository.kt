@@ -133,16 +133,24 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
             if (!com.kipu.app.core.sync.OutboxPolicy.isTerminal(cmd.state)) return@withTransaction false
             syncDao.updateState(userId, commandId, "DISCARDED", null, cmd.errorCode, System.currentTimeMillis() * 1_000L)
             if (cmd.commandType in setOf("CREATE_ACCOUNT", "REGISTER_CARD")) {
-                database.openHelper.writableDatabase.execSQL(
-                    "UPDATE instrument_sync_outbox SET state='DISCARDED', lease_expires_at=NULL WHERE user_id=? AND aggregate_type=? AND aggregate_id=? AND state!='SYNCED'",
-                    arrayOf(userId, cmd.aggregateType, cmd.aggregateId))
                 if (cmd.commandType == "REGISTER_CARD") {
-                    val card = cardDao.getById(userId, cmd.aggregateId)
-                    cardDao.delete(userId, cmd.aggregateId)
-                    card?.accountId?.let { id ->
-                        if (accountDao.getById(userId, id)?.type == "CREDIT_LIABILITY" && movementDao.countByCard(userId, cmd.aggregateId) == 0) accountDao.delete(userId, id)
+                    val companions = syncDao.getUnsentCompanionRegistrations(userId, commandId, cmd.aggregateId)
+                    for (registration in listOf(cmd) + companions) {
+                        syncDao.discardAggregate(userId, registration.aggregateType, registration.aggregateId)
+                        val card = cardDao.getById(userId, registration.aggregateId)
+                        cardDao.delete(userId, registration.aggregateId)
+                        card?.accountId?.let { id ->
+                            if (accountDao.getById(userId, id)?.type == "CREDIT_LIABILITY" &&
+                                movementDao.countByCard(userId, registration.aggregateId) == 0
+                            ) {
+                                // Legacy opening mirrors reference the liability account; the composite SET NULL FK would null user_id.
+                                database.openHelper.writableDatabase.execSQL("UPDATE transactions SET source_account_id=NULL WHERE user_id=? AND source_account_id=?", arrayOf(userId, id))
+                                accountDao.delete(userId, id)
+                            }
+                        }
                     }
                 } else {
+                    syncDao.discardAggregate(userId, cmd.aggregateType, cmd.aggregateId)
                     // Preserve immutable ledger/revision evidence; detach nullable live references before removing the account.
                     val referencedByGoal = database.openHelper.writableDatabase.query(
                         "SELECT 1 FROM goal_events WHERE user_id=? AND backing_account_id=? UNION SELECT 1 FROM goals WHERE user_id=? AND linked_account_id=? LIMIT 1",
@@ -715,6 +723,9 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         if (card.userId.value != userId) {
             return Result.failure(IllegalArgumentException("Credit card owner does not match the active session"))
         }
+        if (card.personalTeaBps?.let { it !in 0..100_000 } == true) {
+            return Result.failure(IllegalArgumentException("La TEA debe estar entre 0% y 1000%"))
+        }
         return runCatching {
             database.withTransaction {
                 insertCreditCard(card, operationId, withOpening = companion != null || card.openingDebtMinor != 0L)
@@ -827,6 +838,9 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                 updatedAt = nowMicros,
             )
         )
+        card.personalTeaBps?.let { teaBps ->
+            enqueuePersonalTea(userId, card.id.value, teaBps, OperationId.generate(), operationId.value, 1L, nowMicros)
+        }
     }
 
     private suspend fun insertCreditOpening(account: AccountEntity) {
@@ -859,35 +873,48 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                     "Could not update personal TEA"
                 }
 
-                val payload = UpdatePersonalTeaRequestDto(
-                    idempotencyKey = operationId.value,
-                    requestHash = "pending",
-                    card = PersonalTeaCardCommandDto(cardId.value, teaBps),
-                )
-                val canonicalPayload = json.encodeToString(payload)
-                val request = payload.copy(requestHash = sha256(canonicalPayload))
-                val payloadJson = creditCommandJson.encodeToString(request)
-                val predecessor = syncDao.getLatestForAggregate(userId, "CARD", cardId.value)?.takeIf { com.kipu.app.core.sync.OutboxPolicy.canPrecede(it.state) }?.operationId
-                syncDao.insert(
-                    InstrumentSyncOutboxEntity(
-                        operationId = operationId.value,
-                        userId = userId,
-                        commandType = "UPDATE_CARD_PERSONAL_TEA",
-                        aggregateType = "CARD",
-                        aggregateId = cardId.value,
-                        predecessorOperationId = predecessor,
-                        expectedRevision = card.remoteRevision.coerceAtLeast(1),
-                        contractVersion = 1,
-                        payloadJson = payloadJson,
-                        payloadHash = sha256(payloadJson),
-                        state = "PENDING",
-                        createdAt = nowMicros,
-                        updatedAt = nowMicros,
-                    ),
-                )
+                val predecessor = syncDao.getLatestForAggregate(userId, "CARD", cardId.value)
+                    ?.takeIf { com.kipu.app.core.sync.OutboxPolicy.canPrecede(it.state) }?.operationId
+                enqueuePersonalTea(userId, cardId.value, teaBps, operationId, predecessor, card.remoteRevision.coerceAtLeast(1), nowMicros)
             }
             scheduleSyncBestEffort(userId)
         }
+    }
+
+    private suspend fun enqueuePersonalTea(
+        userId: String,
+        cardId: String,
+        teaBps: Int?,
+        operationId: OperationId,
+        predecessor: String?,
+        expectedRevision: Long,
+        nowMicros: Long,
+    ) {
+        val payload = UpdatePersonalTeaRequestDto(
+            idempotencyKey = operationId.value,
+            requestHash = "pending",
+            card = PersonalTeaCardCommandDto(cardId, teaBps),
+        )
+        val canonicalPayload = json.encodeToString(payload)
+        val request = payload.copy(requestHash = sha256(canonicalPayload))
+        val payloadJson = creditCommandJson.encodeToString(request)
+        syncDao.insert(
+            InstrumentSyncOutboxEntity(
+                operationId = operationId.value,
+                userId = userId,
+                commandType = "UPDATE_CARD_PERSONAL_TEA",
+                aggregateType = "CARD",
+                aggregateId = cardId,
+                predecessorOperationId = predecessor,
+                expectedRevision = expectedRevision,
+                contractVersion = 1,
+                payloadJson = payloadJson,
+                payloadHash = sha256(payloadJson),
+                state = "PENDING",
+                createdAt = nowMicros,
+                updatedAt = nowMicros,
+            ),
+        )
     }
 
     override suspend fun updateDebitCardIdentity(cardId: CardId, lastFourDigits: String, operationId: OperationId): Result<Unit> {

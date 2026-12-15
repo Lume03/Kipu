@@ -55,7 +55,9 @@ interface InstrumentSyncDao {
               SELECT 1 FROM instrument_sync_outbox AS predecessor
               WHERE predecessor.user_id = command.user_id
                 AND predecessor.operation_id = command.predecessor_operation_id
-                AND predecessor.state IN ('SYNCED', 'DISCARDED')
+                AND (predecessor.state = 'SYNCED' OR (predecessor.state = 'DISCARDED'
+                  AND NOT (command.command_type = 'REGISTER_CARD' AND predecessor.command_type = 'REGISTER_CARD'
+                    AND predecessor.aggregate_id != command.aggregate_id)))
             )
           )
           AND NOT EXISTS (SELECT 1 FROM instrument_sync_outbox AS earlier
@@ -81,7 +83,9 @@ interface InstrumentSyncDao {
               SELECT 1 FROM instrument_sync_outbox AS predecessor
               WHERE predecessor.user_id = instrument_sync_outbox.user_id
                 AND predecessor.operation_id = instrument_sync_outbox.predecessor_operation_id
-                AND predecessor.state IN ('SYNCED', 'DISCARDED')
+                AND (predecessor.state = 'SYNCED' OR (predecessor.state = 'DISCARDED'
+                  AND NOT (instrument_sync_outbox.command_type = 'REGISTER_CARD' AND predecessor.command_type = 'REGISTER_CARD'
+                    AND predecessor.aggregate_id != instrument_sync_outbox.aggregate_id)))
             )
           )
           AND NOT EXISTS (SELECT 1 FROM instrument_sync_outbox AS earlier
@@ -98,6 +102,13 @@ interface InstrumentSyncDao {
         ORDER BY created_at DESC, rowid DESC LIMIT 1
     """)
     suspend fun getLatestForAggregate(userId: String, aggregateType: String, aggregateId: String): InstrumentSyncOutboxEntity?
+
+    @Query("""
+        SELECT * FROM instrument_sync_outbox
+        WHERE user_id = :userId AND aggregate_type = 'ACCOUNT' AND aggregate_id IN (:accountIds)
+          AND command_type = 'CREATE_ACCOUNT'
+    """)
+    suspend fun getAccountCreations(userId: String, accountIds: List<String>): List<InstrumentSyncOutboxEntity>
 
     @Query("""
         UPDATE instrument_sync_outbox 
@@ -120,6 +131,14 @@ interface InstrumentSyncDao {
         if (com.kipu.app.core.sync.OutboxPolicy.isTerminal(newState)) {
             val failed = getByOperationId(userId, operationId) ?: return
             blockSuccessors(userId, failed.aggregateType, failed.aggregateId, failed.createdAt, failed.operationId, nowMicros)
+            if (failed.commandType == "REGISTER_CARD") {
+                getUnsentCompanionRegistrations(userId, operationId, failed.aggregateId).forEach { companion ->
+                    if (companion.state in setOf("PENDING", "ERROR", "WAITING_FOR_AUTH")) {
+                        writeState(userId, companion.operationId, "BLOCKED", null, "BLOCKED_BY_PREVIOUS", nowMicros)
+                        blockSuccessors(userId, companion.aggregateType, companion.aggregateId, companion.createdAt, companion.operationId, nowMicros)
+                    }
+                }
+            }
         }
     }
 
@@ -129,6 +148,29 @@ interface InstrumentSyncDao {
         AND (created_at > :createdAt OR (created_at = :createdAt AND rowid > (SELECT rowid FROM instrument_sync_outbox WHERE user_id=:userId AND operation_id=:id)))
         AND state IN ('PENDING','ERROR','WAITING_FOR_AUTH')""")
     suspend fun blockSuccessors(userId: String, type: String, aggregateId: String, createdAt: Long, id: String, now: Long)
+
+    @Query("""
+        SELECT * FROM instrument_sync_outbox
+        WHERE user_id = :userId AND predecessor_operation_id = :primaryOperationId
+          AND aggregate_type = 'CARD' AND aggregate_id != :primaryCardId AND command_type = 'REGISTER_CARD'
+          AND state NOT IN ('SYNCED', 'DISCARDED')
+    """)
+    suspend fun getUnsentCompanionRegistrations(
+        userId: String, primaryOperationId: String, primaryCardId: String,
+    ): List<InstrumentSyncOutboxEntity>
+
+    @Query("""
+        UPDATE instrument_sync_outbox SET state = 'DISCARDED', lease_expires_at = NULL
+        WHERE user_id = :userId AND aggregate_type = :type AND aggregate_id = :aggregateId AND state != 'SYNCED'
+    """)
+    suspend fun discardAggregate(userId: String, type: String, aggregateId: String)
+
+    @Query("""
+        UPDATE instrument_sync_outbox SET state = 'PENDING', error_code = NULL, next_attempt_at = NULL
+        WHERE user_id = :userId AND predecessor_operation_id = :operationId
+          AND state = 'BLOCKED' AND error_code = 'BLOCKED_BY_PREVIOUS'
+    """)
+    suspend fun unblockRegistrationDependents(userId: String, operationId: String)
 
     @Query("""UPDATE instrument_sync_outbox SET state='PENDING', next_attempt_at=NULL, error_code=NULL
         WHERE user_id=:userId AND state='WAITING_FOR_AUTH'""")
@@ -154,7 +196,17 @@ interface InstrumentSyncDao {
     suspend fun delete(userId: String, operationId: String)
 
 
-    @Query("SELECT COUNT(*) FROM instrument_sync_outbox WHERE user_id = :userId AND state IN ('PENDING', 'IN_FLIGHT', 'ERROR')")
+    @Query("""
+        SELECT COUNT(*) FROM instrument_sync_outbox command
+        WHERE command.user_id = :userId AND command.state IN ('PENDING', 'IN_FLIGHT', 'ERROR')
+          AND NOT EXISTS (
+            SELECT 1 FROM instrument_sync_outbox predecessor
+            WHERE predecessor.user_id = command.user_id AND predecessor.operation_id = command.predecessor_operation_id
+              AND predecessor.state IN ('CONFLICT', 'FAILED_PERMANENT', 'REJECTED', 'BLOCKED', 'DISCARDED')
+              AND command.command_type = 'REGISTER_CARD' AND predecessor.command_type = 'REGISTER_CARD'
+              AND predecessor.aggregate_id != command.aggregate_id
+          )
+    """)
     suspend fun getPendingCount(userId: String): Int
 
     /** Unsynced rows for the sign-out warning; unlike [getPendingCount] it includes rows waiting for re-auth. */

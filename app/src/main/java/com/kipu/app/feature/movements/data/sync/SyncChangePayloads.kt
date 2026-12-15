@@ -76,7 +76,7 @@ internal data class SyncTransactionPayload(
     val status: String,
     @SerialName("ledger_entries") val ledgerEntries: List<SyncLedgerEntryPayload> = emptyList(),
     val installments: List<SyncInstallmentPayload> = emptyList(),
-    val allocations: List<SyncAllocationPayload> = emptyList(),
+    val allocations: List<SyncAllocationPayload>? = null,
     @SerialName("refund_purchase_id") val refundPurchaseId: String? = null,
     @SerialName("statement_historical") val statementHistorical: Boolean = false,
 )

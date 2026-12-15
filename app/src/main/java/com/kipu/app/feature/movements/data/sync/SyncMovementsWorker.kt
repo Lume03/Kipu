@@ -315,20 +315,37 @@ class SyncMovementsWorker @AssistedInject constructor(
     private suspend fun processRegisterCommand(cmd: MovementOutboxEntity, now: Long): Boolean {
         val requestDto = json.decodeFromString<RegisterTransactionRequestDto>(cmd.payload)
         val transaction = requestDto.transaction
-        if (transaction.paymentChannel != null && transaction.sourceAccountId != null) {
-            val wallet = accountDao.getActiveAffiliatedWallet(cmd.userId, transaction.sourceAccountId, transaction.paymentChannel)
-            val accountCommands = listOfNotNull(transaction.sourceAccountId, wallet?.id).mapNotNull { id ->
-                database.instrumentSyncDao().getLatestForAggregate(cmd.userId, "ACCOUNT", id)
+        val sourceId = transaction.sourceAccountId
+        val walletId = if (transaction.paymentChannel != null && sourceId != null) {
+            accountDao.getActiveAffiliatedWallet(cmd.userId, sourceId, transaction.paymentChannel)?.id
+        } else null
+        val instrumentDao = database.instrumentSyncDao()
+        val creationCommands = instrumentDao.getAccountCreations(
+            cmd.userId, listOfNotNull(sourceId, transaction.destinationAccountId, walletId).distinct(),
+        )
+        // Channel movements also depend on existing affiliation edits, not just creation.
+        val channelCommands = if (transaction.paymentChannel != null) {
+            listOfNotNull(sourceId, walletId).mapNotNull { instrumentDao.getLatestForAggregate(cmd.userId, "ACCOUNT", it) }
+        } else emptyList()
+        if (creationCommands.any { OutboxPolicy.isTerminal(it.state) || it.state in setOf("BLOCKED", "DISCARDED") } ||
+            channelCommands.any { OutboxPolicy.isTerminal(it.state) || it.state == "BLOCKED" }
+        ) {
+            ownerTransaction(cmd.userId) { MovementRejectionResolver(database, movementDao).rejectClaimed(cmd, "ACCOUNT_SYNC_FAILED") }
+            return true
+        }
+        if (creationCommands.any { it.state != "SYNCED" } ||
+            channelCommands.any { it.state !in setOf("SYNCED", "DISCARDED") }
+        ) {
+            retryCommand(cmd, now, "ACCOUNT_SYNC_PENDING")
+            try {
+                com.kipu.app.feature.accounts.data.sync.InstrumentSyncScheduler(applicationContext)
+                    .scheduleSync(cmd.userId, keepExisting = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: IllegalStateException) {
+                // The durable retry remains queued even when WorkManager is unavailable.
             }
-            if (accountCommands.any { OutboxPolicy.isTerminal(it.state) || it.state == "BLOCKED" }) {
-                ownerTransaction(cmd.userId) { MovementRejectionResolver(database, movementDao).rejectClaimed(cmd, "ACCOUNT_SYNC_FAILED") }
-                return true
-            }
-            if (accountCommands.any { it.state !in setOf("SYNCED", "DISCARDED") }) {
-                com.kipu.app.feature.accounts.data.sync.InstrumentSyncScheduler(applicationContext).scheduleSync(cmd.userId)
-                retryCommand(cmd, now, "ACCOUNT_SYNC_PENDING")
-                return false
-            }
+            return false
         }
         val response = ownerRequest(cmd.userId) { api.registerTransaction(requestDto, cmd.userId) }
         return ownerTransaction(cmd.userId) {

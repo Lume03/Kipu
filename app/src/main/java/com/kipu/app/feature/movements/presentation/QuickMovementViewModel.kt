@@ -1611,6 +1611,7 @@ class QuickMovementViewModel @Inject constructor(
                 selectedSourceAccountId = current.availableAccounts.firstOrNull()?.id?.value,
                 currency = current.availableAccounts.firstOrNull()?.currency?.name ?: current.currency,
                 availableCategories = categoriesFor(MovementType.EXPENSE),
+                isLoadingCategories = current.isLoadingCategories,
             )
         }
     }

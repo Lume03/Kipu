@@ -1,6 +1,14 @@
 package com.kipu.app.feature.accounts.data
 
 import android.content.Context
+import com.kipu.app.core.finance.domain.model.CardId
+import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.core.finance.domain.model.OperationId
+import com.kipu.app.core.finance.domain.model.UserId
+import com.kipu.app.feature.accounts.domain.model.CardNetwork
+import com.kipu.app.feature.accounts.domain.model.CreditCard
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.kipu.app.core.database.KipuDatabase
@@ -62,6 +70,59 @@ class CreditCatalogAndTimestampRoomTest {
 
     @After
     fun tearDown() = db.close()
+
+    private fun creditCard() = CreditCard(
+        id = CardId.generate(), userId = UserId(owner), alias = "BCP Visa", issuer = "BCP",
+        network = CardNetwork.VISA, lastFourDigits = "1234", currency = Currency.PEN,
+        creditLimitMinorUnits = 500_000L, billingDay = 15, dueDay = 5,
+    )
+
+    @Test
+    fun registrationQueuesPersonalTeaAfterCardCreation() = runBlocking {
+        val card = creditCard().copy(personalTeaBps = 4550)
+        val operation = OperationId.generate()
+        repository.registerCreditCard(card, operation).getOrThrow()
+        val dao = db.instrumentSyncDao()
+        val tea = requireNotNull(dao.getLatestForAggregate(owner, "CARD", card.id.value))
+        assertEquals("UPDATE_CARD_PERSONAL_TEA", tea.commandType)
+        assertEquals(operation.value, tea.predecessorOperationId)
+        assertEquals(listOf(operation.value), dao.getPendingCommands(owner, Long.MAX_VALUE).map { it.operationId })
+        dao.updateState(owner, operation.value, "SYNCED", null, null, 1L)
+        assertEquals(listOf(tea.operationId), dao.getPendingCommands(owner, Long.MAX_VALUE).map { it.operationId })
+        assertEquals(4550, db.cardDao().getById(owner, card.id.value)?.personalTeaBps)
+    }
+
+    @Test
+    fun creditRegistrationRejectsTeaOutsideServerContract() = runBlocking {
+        val card = creditCard().copy(personalTeaBps = 100_001)
+        assertTrue(repository.registerCreditCard(card, OperationId.generate()).isFailure)
+        assertNull(db.cardDao().getById(owner, card.id.value))
+        assertEquals(0, db.instrumentSyncDao().getPendingCount(owner))
+    }
+
+    @Test
+    fun rejectingAndDiscardingPrimaryAlsoDiscardsUnsentUsdCompanion() = runBlocking {
+        val card = creditCard()
+        val operation = OperationId.generate()
+        repository.registerCreditCardWithUsd(card, 1000L, operation).getOrThrow()
+        val companion = repository.observeCards(activeOnly = false).first().filterIsInstance<CreditCard>()
+            .single { it.currency == Currency.USD }
+        val dao = db.instrumentSyncDao()
+        val companionCommand = requireNotNull(dao.getLatestForAggregate(owner, "CARD", companion.id.value))
+        dao.updateState(owner, operation.value, "FAILED_PERMANENT", null, "REJECTED", 1L)
+        assertEquals("BLOCKED", dao.getByOperationId(owner, companionCommand.operationId)?.state)
+        assertEquals(0, dao.getPendingCount(owner))
+
+        // Older clients left this companion pending even though its predecessor had failed.
+        dao.writeState(owner, companionCommand.operationId, "PENDING", null, null, 2L)
+        assertEquals(0, dao.getPendingCount(owner))
+        assertTrue(dao.getPendingCommands(owner, Long.MAX_VALUE).isEmpty())
+        assertTrue(repository.discardLocal(owner, operation.value))
+        assertEquals("DISCARDED", dao.getByOperationId(owner, companionCommand.operationId)?.state)
+        assertTrue(dao.getPendingCommands(owner, Long.MAX_VALUE).isEmpty())
+        assertNull(db.cardDao().getById(owner, companion.id.value))
+        assertNull(db.accountDao().getById(owner, companion.liabilityAccountId.value))
+    }
 
     @Test
     fun getCreditProductCatalogAcceptsAnyValidProductCount() = runBlocking {

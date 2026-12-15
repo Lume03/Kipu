@@ -66,6 +66,35 @@ class LedgerIntegrityWorkerTest {
     fun tearDown() { database.close() }
 
     @Test
+    fun offlineAccountCreationDefersSourceAndDestinationUntilSynced() = runBlocking {
+        for ((type, accountId) in listOf(MovementType.INCOME to "cash", MovementType.TRANSFER to "destination")) {
+            val instrumentDao = database.instrumentSyncDao()
+            val create = com.kipu.app.feature.accounts.data.local.InstrumentSyncOutboxEntity(
+                operationId = "create-$accountId", userId = userId, commandType = "CREATE_ACCOUNT",
+                aggregateType = "ACCOUNT", aggregateId = accountId, payloadJson = "{}", payloadHash = "hash",
+                createdAt = 1L, updatedAt = 1L,
+            )
+            instrumentDao.insert(create)
+            val tx = register(command(type))
+            coEvery { api.registerTransaction(any(), userId) } returns
+                MovementApiResponse.Success(RegisterTransactionResponseDto(status = "APPLIED"))
+
+            assertEquals(androidx.work.ListenableWorker.Result.retry(), worker().doWork())
+            val queued = dao.getAllOutboxForTransaction(userId, tx.id).single()
+            assertEquals("RETRY", queued.state)
+            assertEquals("ACCOUNT_SYNC_PENDING", queued.lastErrorCode)
+            coVerify(exactly = 0) { api.registerTransaction(any(), any()) }
+
+            instrumentDao.updateState(userId, create.operationId, "SYNCED", null, null, 2L)
+            dao.updateOutboxResult(userId, queued.id, "RETRY", null, null)
+            assertEquals(androidx.work.ListenableWorker.Result.success(), worker().doWork())
+            assertEquals("SYNCED", dao.getOutboxById(userId, queued.id)?.state)
+            coVerify(exactly = 1) { api.registerTransaction(any(), userId) }
+            clearMocks(api, answers = false)
+        }
+    }
+
+    @Test
     fun expiredSessionRefreshesAndDrainsHeldCommandsWithoutForeground() = runBlocking {
         val tx = register(command())
         dao.waitForAuth(userId)

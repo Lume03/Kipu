@@ -50,6 +50,53 @@ class MovementHydrationRefundTest {
     }
 
     @Test
+    fun registrationEchoDoesNotOverwritePersonalTeaWaitingForAuth() = runTest {
+        val hydration = MovementHydration(db.movementDao(), api, db.accountDao(), db.cardDao(), db, session)
+        val revisionOne = feedChange(1, "CARD", "visa", cardPayload)
+        assertTrue(hydration.applyPage(owner, PullChangesResponseDto(listOf(revisionOne), 1)))
+        db.cardDao().updatePersonalTea(owner, "visa", 4550, 2L)
+        db.instrumentSyncDao().insert(com.kipu.app.feature.accounts.data.local.InstrumentSyncOutboxEntity(
+            operationId = "tea", userId = owner, commandType = "UPDATE_CARD_PERSONAL_TEA",
+            aggregateType = "CARD", aggregateId = "visa", payloadJson = "{}", payloadHash = "hash",
+            state = "WAITING_FOR_AUTH", createdAt = 2L, updatedAt = 2L,
+        ))
+
+        assertTrue(hydration.applyPage(owner, PullChangesResponseDto(listOf(revisionOne.copy(sequence = 2)), 2)))
+        assertEquals(4550, db.cardDao().getById(owner, "visa")?.personalTeaBps)
+        assertEquals(2L, db.movementDao().getSyncCheckpoint(owner)?.sequence)
+    }
+
+    @Test
+    fun cardPaymentFeedReplacesOptimisticFifoAllocationAndAdvancesCheckpoint() = runTest {
+        val hydration = MovementHydration(db.movementDao(), api, db.accountDao(), db.cardDao(), db, session)
+        val source = feedChange(1, "ACCOUNT", "cash",
+            """{"id":"cash","alias":"Cash","type":"CASH","currency":"PEN","initial_balance_minor_units":0,"opened_at":"$feedDate"}""")
+        val card = feedChange(2, "CARD", "visa", cardPayload)
+        val purchase = feedChange(3, "TRANSACTION", "purchase",
+            """{"id":"purchase","type":"EXPENSE","operation_kind":"CARD_PURCHASE","card_id":"visa","installment_count":2,"category_id":"category","amount_minor":20000,"currency_code":"PEN","occurred_at":"$feedDate","status":"ACTIVE","ledger_entries":[{"id":"purchase-ledger","account_id":"liability","role":"LIABILITY","signed_amount_minor":-20000,"currency_code":"PEN"}],"installments":[{"id":"first","installment_number":1,"due_date":"2026-12-01","principal_minor":10000},{"id":"second","installment_number":2,"due_date":"2027-01-01","principal_minor":10000}]}""")
+        fun payment(sequence: Long, allocations: String) = feedChange(sequence, "TRANSACTION", "payment",
+            """{"id":"payment","type":"TRANSFER","operation_kind":"CARD_PAYMENT","card_id":"visa","source_account_id":"cash","amount_minor":10000,"currency_code":"PEN","occurred_at":"$feedDate","status":"ACTIVE","ledger_entries":[{"id":"payment-source","account_id":"cash","role":"SOURCE","signed_amount_minor":-10000,"currency_code":"PEN"},{"id":"payment-liability","account_id":"liability","role":"LIABILITY","signed_amount_minor":10000,"currency_code":"PEN"}],"allocations":$allocations}""")
+        val initial = payment(4, """[{"installment_id":"first","amount_minor":10000}]""")
+        assertTrue(hydration.applyPage(owner, PullChangesResponseDto(listOf(source, card, purchase, initial), 4)))
+        val corrected = payment(5, """[{"installment_id":"first","amount_minor":5000},{"installment_id":"second","amount_minor":5000}]""")
+        val next = source.copy(sequence = 6)
+        assertTrue(hydration.applyPage(owner, PullChangesResponseDto(listOf(corrected, next), 6)))
+
+        assertEquals(6L, db.movementDao().getSyncCheckpoint(owner)?.sequence)
+        assertEquals(mapOf("first" to 5000L, "second" to 5000L),
+            db.creditDao().getAllocationsForPayment(owner, "payment").associate { it.installmentId to it.allocatedMinor })
+        assertEquals("PARTIAL", db.creditDao().getInstallmentById(owner, "first")?.status)
+        assertEquals("PARTIAL", db.creditDao().getInstallmentById(owner, "second")?.status)
+    }
+
+    private val feedDate = "2026-11-01T00:00:00Z"
+    private val cardPayload
+        get() = """{"id":"visa","alias":"Visa","type":"CREDIT","currency":"PEN","account_id":"liability","network":"VISA","issuer":"BCP","last_four_digits":"1234","credit_limit_minor_units":50000,"billing_day":15,"due_day":5,"created_at":"$feedDate"}"""
+
+    private fun feedChange(sequence: Long, type: String, id: String, payload: String) =
+        SyncChangeItemDto(sequence, type, id, 1L, "UPSERT", Json.parseToJsonElement(payload))
+
+    @Test
     fun `terminal debt correction does not block unrelated changes and replays opening after discard`() = runTest {
         val hydration = MovementHydration(db.movementDao(), api, db.accountDao(), db.cardDao(), db, session)
         val date = "2026-11-01T00:00:00Z"

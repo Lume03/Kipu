@@ -52,6 +52,7 @@ class MovementHydration @javax.inject.Inject constructor(
         // Merchant rules travel in the same feed and are applied by the categories sync; they must not block restoring money data.
         "MERCHANT_ALIAS_RULE", "MERCHANT_CATEGORY_PREFERENCE")
     private val balanceProjectionStore = BalanceProjectionStore(movementDao)
+    private val creditDao get() = database.creditDao()
     private fun requireOwner(userId: String) = requireSyncOwner(sessionCoordinator, userId)
     private suspend fun <T> ownerRequest(userId: String, request: suspend () -> T): T =
         com.kipu.app.feature.movements.data.sync.ownerRequest(sessionCoordinator, userId, request)
@@ -444,7 +445,9 @@ class MovementHydration @javax.inject.Inject constructor(
 
     private fun hasUnsentInstrument(userId: String, aggregateId: String): Boolean =
         database.openHelper.readableDatabase.query(androidx.sqlite.db.SimpleSQLiteQuery(
-            "SELECT EXISTS(SELECT 1 FROM instrument_sync_outbox WHERE user_id=? AND aggregate_id=? AND state IN ('PENDING','IN_FLIGHT','ERROR'))",
+            """SELECT EXISTS(SELECT 1 FROM instrument_sync_outbox WHERE user_id=? AND aggregate_id=?
+                AND (state IN ('PENDING','IN_FLIGHT','ERROR')
+                    OR (command_type='UPDATE_CARD_PERSONAL_TEA' AND state IN ('WAITING_FOR_AUTH','BLOCKED'))))""",
             arrayOf(userId, aggregateId),
         )).use { it.moveToFirst(); it.getInt(0) != 0 }
 
@@ -480,7 +483,7 @@ class MovementHydration @javax.inject.Inject constructor(
             if (card.type != "CREDIT" || (!remote.statementHistorical && card.currency != remote.currencyCode)) return@ownerTransaction false
             if (isCardPurchase && (remote.type != "EXPENSE" || remote.sourceAccountId != null || remote.installmentCount?.let { it in 1..36 } != true || remote.categoryId.isNullOrBlank())) return@ownerTransaction false
             if (isCardPayment && (remote.type != "TRANSFER" || remote.sourceAccountId == null || remote.destinationAccountId != null)) return@ownerTransaction false
-        } else if ((!isRefund && remote.cardId != null) || remote.installments.isNotEmpty() || remote.allocations.isNotEmpty()) {
+        } else if ((!isRefund && remote.cardId != null) || remote.installments.isNotEmpty() || !remote.allocations.isNullOrEmpty()) {
             return@ownerTransaction false
         }
         if (remote.statementHistorical && ((!isCardPurchase && !isRefund) || remote.ledgerEntries.isNotEmpty())) return@ownerTransaction false
@@ -583,6 +586,7 @@ class MovementHydration @javax.inject.Inject constructor(
                 updatedAt = System.currentTimeMillis(),
             )
 
+            if (isCardPayment) creditDao.refreshInstallmentStatuses(userId)
             if (isRefund && !applyRefundLink(userId, remote, occurredAt)) return@ownerTransaction false
             if (movementDao.getAllOutboxForTransaction(userId, remote.id).any { it.state == "CONFLICT" }) {
                 val official = requireNotNull(movementDao.getTransactionById(userId, remote.id))
@@ -621,6 +625,7 @@ class MovementHydration @javax.inject.Inject constructor(
         if (isCardPurchase && !applyPulledInstallmentSnapshot(userId, remote, occurredAt)) return@ownerTransaction false
         if (isCardPayment && !applyPulledPaymentAllocations(userId, remote, occurredAt)) return@ownerTransaction false
         if (!reconcilePulledLedgerEntries(userId, remote, occurredAt, revision)) return@ownerTransaction false
+        if (isCardPayment) creditDao.refreshInstallmentStatuses(userId)
         if (isRefund && !applyRefundLink(userId, remote, occurredAt)) return@ownerTransaction false
         accountIds.forEach { accountId ->
             val account = accountDao.getById(userId, accountId) ?: return@ownerTransaction false
@@ -756,35 +761,32 @@ class MovementHydration @javax.inject.Inject constructor(
         remote: SyncTransactionPayload,
         occurredAt: Long,
     ): Boolean {
-        if (remote.allocations.any { it.amountMinor <= 0L } || remote.allocations.sumOf { it.amountMinor } > remote.amountMinor) return false
-        val creditDao = database.creditDao()
-        val existing = creditDao.getAllocationsForPayment(userId, remote.id)
-        val remotePairs = remote.allocations.map { it.installmentId to it.amountMinor }.sortedBy { it.first }
-        if (existing.isNotEmpty()) {
-            return existing.map { it.installmentId to it.allocatedMinor }.sortedBy { it.first } == remotePairs
-        }
-        for (allocation in remote.allocations) {
+        val cardId = remote.cardId ?: return false
+        var remaining = remote.amountMinor
+        val seen = mutableSetOf<String>()
+        val rows = (remote.allocations ?: return true).map { allocation ->
+            if (allocation.amountMinor <= 0L || allocation.amountMinor > remaining ||
+                !seen.add(allocation.installmentId)
+            ) return false
+            remaining -= allocation.amountMinor
             val installment = creditDao.getInstallmentById(userId, allocation.installmentId) ?: return false
-            creditDao.insertPulledAllocations(listOf(
-                CreditPaymentAllocationEntity(
-                    id = "remote:${remote.id}:${allocation.installmentId}",
-                    userId = userId,
-                    paymentTransactionId = remote.id,
-                    installmentId = allocation.installmentId,
-                    allocatedMinor = allocation.amountMinor,
-                    createdAt = occurredAt,
-                ),
-            ))
-            val totalAllocated = creditDao.getAllocatedMinorForInstallment(userId, installment.id)
-            creditDao.updateInstallmentStatus(
+            val purchase = movementDao.getTransactionById(userId, installment.transactionId) ?: return false
+            if (purchase.cardId != cardId) return false
+            CreditPaymentAllocationEntity(
+                id = "remote:${remote.id}:${allocation.installmentId}",
                 userId = userId,
-                installmentId = installment.id,
-                status = if (totalAllocated >= Math.addExact(installment.principalMinor, installment.interestMinor)) "PAID" else "PARTIAL",
-                revision = installment.revision + 1L,
-                updatedAt = occurredAt,
+                paymentTransactionId = remote.id,
+                installmentId = allocation.installmentId,
+                allocatedMinor = allocation.amountMinor,
+                createdAt = occurredAt,
             )
         }
-        creditDao.refreshInstallmentStatuses(userId)
+        val existing = creditDao.getAllocationsForPayment(userId, remote.id)
+        val remotePairs = rows.associate { it.installmentId to it.allocatedMinor }
+        if (existing.associate { it.installmentId to it.allocatedMinor } != remotePairs || existing.size != rows.size) {
+            creditDao.deleteAllocationsForPayment(userId, remote.id)
+            if (rows.isNotEmpty()) creditDao.insertAllocations(rows)
+        }
         return true
     }
 
