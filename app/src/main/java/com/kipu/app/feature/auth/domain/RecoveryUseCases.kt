@@ -76,7 +76,8 @@ open class CompletePasswordReset @Inject constructor(
         val validation = PasswordValidator.validatePassword(newPassword)
         if (validation is PasswordValidator.ValidationResult.Invalid) return Result.failure(Exception(validation.reason))
         if (accessToken.isNullOrBlank()) return Result.failure(RecoveryCodeException())
-        return when (val response = authApi.updateRecoveryPassword(accessToken, PasswordValidator.normalizePassword(newPassword))) {
+        // Sent exactly as typed, like login and register, so the new password signs in with the same input.
+        return when (val response = authApi.updateRecoveryPassword(accessToken, newPassword)) {
             is ApiResponse.Success -> Result.success(Unit)
             is ApiResponse.NetworkFailure ->
                 Result.failure(Exception("Se requiere conexión a internet para actualizar la contraseña."))
