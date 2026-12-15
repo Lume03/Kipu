@@ -105,7 +105,8 @@ class SetupViewModel @Inject constructor(
     fun chooseSubtype(subtype: SetupBankSubtype) = store.update { it.copy(account = it.account.copy(bankSubtype = subtype)) }
     fun onAlias(value: String) = store.update { it.copy(account = it.account.copy(alias = value.take(80))) }
     fun onBalance(value: String) = store.update {
-        it.copy(account = it.account.copy(balanceText = value.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(14)))
+        // Keep a pasted '-' so the parser rejects it with a field error instead of silently turning it positive.
+        it.copy(account = it.account.copy(balanceText = value.filter { c -> c.isDigit() || c == '.' || c == ',' || c == '-' }.take(40)))
     }
     fun chooseCurrency(currency: Currency) = store.update { it.copy(account = it.account.copy(currency = currency)) }
 
@@ -141,7 +142,15 @@ class SetupViewModel @Inject constructor(
         viewModelScope.launch {
             finalizer.apply(userId, store.draft.value, appliedSteps).fold(
                 onSuccess = {
-                    onboarding.setupCompleted(userId)
+                    try {
+                        onboarding.setupCompleted(userId)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // The saved steps are skipped on retry; only the completion marker is repeated.
+                        _save.value = SetupSaveState(error = "No pudimos guardar tu configuración.")
+                        return@fold
+                    }
                     curtain.start(store.draft.value.email, registering = true)
                     curtain.authenticated()
                     store.clear()

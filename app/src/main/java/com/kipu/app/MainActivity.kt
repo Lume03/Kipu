@@ -101,6 +101,7 @@ import com.kipu.app.navigation.selectRootTab
 import com.kipu.app.navigation.appDestinations
 import com.kipu.app.feature.debts.data.sync.DebtSyncScheduler
 import com.kipu.app.feature.goals.data.sync.GoalsSyncScheduler
+import com.kipu.app.feature.plans.data.sync.PlanSyncScheduler
 import com.kipu.app.navigation.ANALYSIS_ROUTE
 import com.kipu.app.navigation.PLANNING_CREATE_REQUEST_KEY
 import com.kipu.app.navigation.PLANNING_LIMIT_REACHED_KEY
@@ -179,6 +180,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var goalsSyncScheduler: GoalsSyncScheduler
+
+    @Inject
+    lateinit var planSyncScheduler: PlanSyncScheduler
 
     @Inject
     lateinit var localLockCoordinator: LocalLockCoordinator
@@ -267,6 +271,8 @@ class MainActivity : FragmentActivity() {
                     if (sessionEntryCurtain.state.value == null) movementSyncScheduler.scheduleSync(access.userId)
                     debtSyncScheduler.schedule(access.userId)
                     goalsSyncScheduler.schedule(access.userId)
+                    // A plan choice confirmed before the session existed waits for auth until this runs.
+                    runCatching { UUID.fromString(access.userId) }.getOrNull()?.let(planSyncScheduler::enqueue)
                     budgetSyncScheduler.scheduleSync(access.userId)
                     budgetMaintenanceScheduler.scheduleNow(access.userId)
                 }

@@ -72,6 +72,9 @@ class SettingsViewModel @Inject constructor(
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
     private val saveMutex = Mutex()
     private var pendingSaveRequests = 0
+    // Only fields the user edited are sent, so an edit never overwrites another device's change to other fields.
+    private val dirtyFields = mutableSetOf<ProfileField>()
+    private enum class ProfileField { DISPLAY_NAME, CURRENCY, MONTH_START, THEME }
 
     private val currentUserId: UUID?
         get() = sessionCoordinator.currentOwner?.verifiedUserId?.let {
@@ -128,15 +131,18 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun onDisplayNameChanged(name: String) {
+        dirtyFields += ProfileField.DISPLAY_NAME
         _uiState.update { it.copy(displayName = name) }
     }
 
     fun onCurrencyCodeChanged(code: String) {
+        dirtyFields += ProfileField.CURRENCY
         val sanitized = code.trim().uppercase().take(3)
         _uiState.update { it.copy(currencyCode = sanitized) }
     }
 
     fun onMonthStartChanged(day: Int) {
+        dirtyFields += ProfileField.MONTH_START
         val error = if (day in 1..28) null else "El día de inicio de mes debe estar entre 1 y 28"
         _uiState.update { it.copy(monthStart = day, monthStartError = error) }
     }
@@ -150,6 +156,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun onThemeModeChanged(mode: ThemeMode) {
+        dirtyFields += ProfileField.THEME
         _uiState.update { it.copy(themeMode = mode) }
     }
 
@@ -158,8 +165,20 @@ class SettingsViewModel @Inject constructor(
         val currentHide = _uiState.value.hideBalances
         val target = !currentHide
         viewModelScope.launch {
-            repository.setHideBalances(userId, target)
-            profileSyncScheduler.scheduleSync(userId)
+            val result = try {
+                repository.setHideBalances(userId, target)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            if (result.isSuccess) {
+                profileSyncScheduler.scheduleSync(userId)
+            } else {
+                _uiState.update {
+                    it.copy(errorMessage = result.exceptionOrNull()?.message ?: "No se pudo guardar la preferencia")
+                }
+            }
         }
     }
 
@@ -184,14 +203,16 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             saveMutex.withLock {
                 val latest = _uiState.value
+                val sent = dirtyFields.toSet()
+                dirtyFields.clear()
                 val delta = ProfilePreferenceDelta(
-                    displayName = latest.displayName,
-                    currencyCode = latest.currencyCode,
-                    monthStart = latest.monthStart,
-                    themeMode = latest.themeMode,
+                    displayName = latest.displayName.takeIf { ProfileField.DISPLAY_NAME in sent },
+                    currencyCode = latest.currencyCode.takeIf { ProfileField.CURRENCY in sent },
+                    monthStart = latest.monthStart.takeIf { ProfileField.MONTH_START in sent },
+                    themeMode = latest.themeMode.takeIf { ProfileField.THEME in sent },
                 )
                 val result = try {
-                    repository.updatePreferences(userId, delta)
+                    if (delta.isEmpty) Result.success(Unit) else repository.updatePreferences(userId, delta)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -199,11 +220,12 @@ class SettingsViewModel @Inject constructor(
                 }
                 pendingSaveRequests -= 1
                 if (result.isSuccess) {
-                    profileSyncScheduler.scheduleSync(userId)
+                    if (!delta.isEmpty) profileSyncScheduler.scheduleSync(userId)
                     _uiState.update {
                         it.copy(isSaving = pendingSaveRequests > 0, infoMessage = "Preferencias guardadas correctamente")
                     }
                 } else {
+                    dirtyFields += sent
                     _uiState.update {
                         it.copy(
                             isSaving = pendingSaveRequests > 0,

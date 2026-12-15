@@ -32,6 +32,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -210,6 +211,29 @@ class SetupViewModelTest {
         assertNull(vm.save.value.error)
         assertTrue(vm.events.first() is SetupEvent.Completed)
         assertEquals(0, registerCalls)
+    }
+
+    @Test fun `pasted negative balance stays invalid instead of turning positive`() = runTest(dispatcher) {
+        val vm = vm()
+        vm.chooseKind(SetupAccountKind.CASH)
+        vm.onBalance("-50")
+        val account = store.draft.value.account
+        assertEquals("-50", account.balanceText)
+        assertNull(account.balanceMinorUnits)
+        assertFalse(account.isComplete)
+    }
+
+    @Test fun `completion marker failure shows an error without crashing and retry completes`() = runTest(dispatcher) {
+        every { sessions.currentOwner } returns LocalOwner(owner)
+        val vm = vm()
+        coEvery { onboarding.setupCompleted(any()) } throws java.io.IOException("commit failed") andThen Unit
+        vm.chooseKind(SetupAccountKind.CASH)
+        vm.confirmAll(); runCurrent()
+        assertNotNull(vm.save.value.error)
+        assertNull(curtain.state.value)
+        vm.confirmAll(); runCurrent()
+        assertNull(vm.save.value.error)
+        assertTrue(vm.events.first() is SetupEvent.Completed)
     }
 
     @Test fun `unconfirmed login permits resend immediately`() = runTest(dispatcher) {

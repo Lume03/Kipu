@@ -270,4 +270,56 @@ class SettingsViewModelTest {
             Dispatchers.resetMain()
         }
     }
+    @Test
+    fun `changing only the theme sends only the theme`() = runTest(testDispatcher) {
+        Dispatchers.setMain(testDispatcher)
+        try {
+            val repository = FakeProfilePreferencesRepository()
+            repository.profileFlow.value = UserProfile(userId = userId, displayName = "Test", monthStart = 1)
+            val viewModel = SettingsViewModel(
+                repository = repository,
+                sessionCoordinator = FakeSessionCoordinator(LocalOwner(userId.toString(), false)),
+                profileSyncScheduler = FakeProfileSyncScheduler(),
+            )
+            advanceUntilIdle()
+
+            viewModel.onThemeModeChanged(com.kipu.app.feature.settings.domain.model.ThemeMode.DARK)
+            viewModel.savePreferences()
+            advanceUntilIdle()
+
+            val delta = repository.lastUpdatedDelta
+            assertEquals(com.kipu.app.feature.settings.domain.model.ThemeMode.DARK, delta?.themeMode)
+            assertEquals(null, delta?.monthStart)
+            assertEquals(null, delta?.displayName)
+            assertEquals(null, delta?.currencyCode)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `failed hide balances save surfaces an error`() = runTest(testDispatcher) {
+        Dispatchers.setMain(testDispatcher)
+        try {
+            val repository = object : ProfilePreferencesRepository by FakeProfilePreferencesRepository() {
+                override suspend fun setHideBalances(userId: UUID, hideBalances: Boolean): Result<UserProfile> =
+                    Result.failure(IllegalStateException("disk full"))
+            }
+            val scheduler = FakeProfileSyncScheduler()
+            val viewModel = SettingsViewModel(
+                repository = repository,
+                sessionCoordinator = FakeSessionCoordinator(LocalOwner(userId.toString(), false)),
+                profileSyncScheduler = scheduler,
+            )
+            advanceUntilIdle()
+
+            viewModel.toggleHideBalances()
+            advanceUntilIdle()
+
+            assertEquals("disk full", viewModel.uiState.value.errorMessage)
+            assertEquals(null, scheduler.scheduledUserId)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
 }

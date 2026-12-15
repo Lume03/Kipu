@@ -49,10 +49,15 @@ abstract class PlanPreferencesDao {
     @Query("UPDATE sync_outbox SET status='TERMINAL_ERROR', last_error_code=:code, lease_until=NULL, updated_at=:now WHERE operation_id=:id") abstract suspend fun terminal(id: UUID, code: String, now: Instant)
     @Query("UPDATE sync_outbox SET status='PENDING', next_attempt_at=:next, lease_until=NULL, last_error_code=:code, updated_at=:now WHERE operation_id=:id") abstract suspend fun retry(id: UUID, code: String?, next: Instant, now: Instant)
 
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE user_id=:userId AND selection_revision>:revision AND status IN ('PENDING','IN_FLIGHT','WAITING_FOR_AUTH')") protected abstract suspend fun newerUnsyncedCount(userId: UUID, revision: Long): Int
+
     @Transaction
     open suspend fun reconcile(operationId: UUID, result: RemoteSelectionResult, acceptedRevision: Long, currentSelection: PlanSelection, currentSelectedAt: Instant, serverUpdatedAt: Instant) {
         val row = requireNotNull(findOutbox(operationId))
-        putPreference(PlanPreferencesEntity(row.userId, currentSelection, currentSelectedAt, serverUpdatedAt))
+        // A newer local choice that has not synced yet stays visible; its own acknowledgement will reconcile it.
+        if (newerUnsyncedCount(row.userId, row.selectionRevision) == 0) {
+            putPreference(PlanPreferencesEntity(row.userId, currentSelection, currentSelectedAt, serverUpdatedAt))
+        }
         val state = findSyncState(row.userId) ?: PlanSelectionSyncStateEntity(row.userId, 0, 0, serverUpdatedAt)
         putState(state.copy(acceptedRevision = maxOf(state.acceptedRevision, acceptedRevision), updatedAt = serverUpdatedAt))
         updateOutbox(row.copy(status = if (result == RemoteSelectionResult.CONFLICT) OutboxStatus.CONFLICT else OutboxStatus.COMPLETED, leaseUntil = null, updatedAt = serverUpdatedAt))

@@ -12,6 +12,7 @@ import com.kipu.app.core.network.AuthenticatedSession
 import com.kipu.app.core.network.AuthenticatedSessionProvider
 import com.kipu.app.feature.plans.data.local.OutboxStatus
 import com.kipu.app.feature.plans.data.local.PlanPreferencesDao
+import com.kipu.app.feature.plans.data.local.RemoteSelectionResult
 import com.kipu.app.feature.plans.data.remote.PlanSelectionApi
 import com.kipu.app.feature.plans.domain.model.PlanSelection
 import io.ktor.client.HttpClient
@@ -105,6 +106,20 @@ class SyncPlanSelectionWorkerTest {
         assertEquals(1, networkCalls)
         assertEquals(OutboxStatus.COMPLETED, dao.findOutbox(operationId)?.status)
         assertEquals(OutboxStatus.WAITING_FOR_AUTH, dao.findOutbox(otherOperationId)?.status)
+    }
+
+    @Test
+    fun olderAcknowledgementKeepsNewerPendingLocalSelection() = runTest {
+        dao.confirmSelection(userId, PlanSelection.TRIAL_INTENT, now, operationId)
+        dao.confirmSelection(userId, PlanSelection.FREE, now.plusSeconds(1), otherOperationId)
+        dao.reconcile(
+            operationId, RemoteSelectionResult.APPLIED, 1, PlanSelection.TRIAL_INTENT, now, now.plusSeconds(2),
+        )
+        assertEquals(PlanSelection.FREE, dao.findPreference(userId)?.selection)
+        dao.reconcile(
+            otherOperationId, RemoteSelectionResult.APPLIED, 2, PlanSelection.FREE, now.plusSeconds(1), now.plusSeconds(3),
+        )
+        assertEquals(PlanSelection.FREE, dao.findPreference(userId)?.selection)
     }
 
     private fun worker(engine: MockEngine, session: AuthenticatedSession?): SyncPlanSelectionWorker {

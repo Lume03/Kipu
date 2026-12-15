@@ -15,7 +15,7 @@ import kotlinx.serialization.json.JsonObject
 @Dao
 abstract class ProfilePreferencesDao {
 
-    @Query("SELECT * FROM profile_preference_outbox WHERE user_id=:userId AND ((status IN ('PENDING','ERROR','WAITING_FOR_AUTH') AND (next_attempt_at IS NULL OR next_attempt_at<=:now)) OR (status='IN_FLIGHT' AND updated_at<=:leaseExpired)) AND NOT EXISTS (SELECT 1 FROM profile_preference_outbox p WHERE p.user_id=:userId AND (p.created_at<profile_preference_outbox.created_at OR (p.created_at=profile_preference_outbox.created_at AND p.rowid<profile_preference_outbox.rowid)) AND p.status NOT IN ('APPLIED','DUPLICATE','COMPLETED','SYNCED','DISCARDED')) ORDER BY created_at,rowid LIMIT 1")
+    @Query("SELECT * FROM profile_preference_outbox WHERE user_id=:userId AND ((status IN ('PENDING','ERROR','WAITING_FOR_AUTH') AND (next_attempt_at IS NULL OR next_attempt_at<=:now)) OR (status='IN_FLIGHT' AND updated_at<=:leaseExpired)) AND NOT EXISTS (SELECT 1 FROM profile_preference_outbox p WHERE p.user_id=:userId AND (p.created_at<profile_preference_outbox.created_at OR (p.created_at=profile_preference_outbox.created_at AND p.rowid<profile_preference_outbox.rowid)) AND p.status NOT IN ('APPLIED','DUPLICATE','COMPLETED','SYNCED','DISCARDED','FAILED_PERMANENT')) ORDER BY created_at,rowid LIMIT 1")
     abstract suspend fun findReady(userId: UUID, now: Instant, leaseExpired: Instant): ProfilePreferenceOutboxEntity?
 
     @Transaction

@@ -65,6 +65,13 @@ class SupabaseAuthRepositoryTest {
         assertEquals("Se requiere conexión a internet para registrarse.", repo.register(credentials).exceptionOrNull()?.message)
     }
 
+    @Test fun `registration marker storage failure does not crash registration`() = runTest {
+        val repo = repository()
+        coEvery { api.register(any()) } returns ApiResponse.Success(RegisterResponseDto("ok"))
+        coEvery { onboarding.registered(any()) } throws java.io.IOException("commit failed")
+        assertTrue(repo.register(credentials).getOrThrow() is com.kipu.app.feature.auth.domain.model.AuthResult.ConfirmationRequired)
+    }
+
     @Test fun `unconfirmed login returns confirmation requirement without activating a session`() = runTest {
         val repo = repository()
         coEvery { api.login(any()) } returns ApiResponse.Error(403, ProblemDto(type = "email_not_confirmed"))
@@ -184,6 +191,52 @@ class SupabaseAuthRepositoryTest {
         assertTrue(repo.restoreSession().isSuccess)
         coVerify { coordinator.setActiveOwner(owner) }
         verify { verifier.whenOnline(any()) }
+    }
+
+    private fun authRest(code: String, status: io.ktor.http.HttpStatusCode): io.github.jan.supabase.auth.exception.AuthRestException {
+        val request = mockk<io.ktor.client.request.HttpRequest> {
+            every { url } returns io.ktor.http.Url("https://example.test")
+            every { headers } returns io.ktor.http.Headers.Empty
+            every { method } returns io.ktor.http.HttpMethod.Post
+        }
+        val call = mockk<io.ktor.client.call.HttpClientCall> { every { this@mockk.request } returns request }
+        val response = mockk<io.ktor.client.statement.HttpResponse> {
+            every { this@mockk.call } returns call
+            every { this@mockk.status } returns status
+        }
+        return io.github.jan.supabase.auth.exception.AuthRestException(code, "failure", response)
+    }
+
+    @Test fun `auth service 5xx during online restoration keeps verified session and schedules retry`() = runTest {
+        val repo = repository()
+        coEvery { storage.load() } returns StoredAuthSession.encode(stored())
+        coEvery { verifier.retrieveUser(any()) } throws authRest("unexpected_failure", io.ktor.http.HttpStatusCode.ServiceUnavailable)
+        assertTrue(repo.restoreSession().isSuccess)
+        coVerify { coordinator.setActiveOwner(owner) }
+        coVerify(exactly = 0) { storage.delete(); coordinator.clearActiveOwner(any()) }
+        verify { verifier.whenOnline(any()) }
+    }
+
+    @Test fun `auth service 401 during online restoration still clears the session`() = runTest {
+        val repo = repository()
+        coEvery { storage.load() } returns StoredAuthSession.encode(stored())
+        coEvery { verifier.retrieveUser(any()) } throws authRest("bad_jwt", io.ktor.http.HttpStatusCode.Unauthorized)
+        assertTrue(repo.restoreSession().isFailure)
+        coVerify { storage.delete() }
+    }
+
+    @Test fun `auth service 5xx on background revalidation keeps verified owner`() = runTest {
+        val repo = repository()
+        every { verifier.isOnline() } returns false
+        coEvery { storage.load() } returns StoredAuthSession.encode(stored())
+        val action = slot<suspend () -> Unit>()
+        every { verifier.whenOnline(capture(action)) } returns kotlinx.coroutines.Job()
+        assertTrue(repo.restoreSession().isSuccess)
+        coEvery { verifier.retrieveUser(any()) } throws authRest("unexpected_failure", io.ktor.http.HttpStatusCode.BadGateway)
+        val job = async { action.captured.invoke() }
+        runCurrent()
+        job.cancel()
+        coVerify(exactly = 0) { storage.delete(); coordinator.clearActiveOwner(any()) }
     }
 
     @Test fun `owner stays inactive until Auth verification finishes during welcome`() = runTest {

@@ -72,7 +72,7 @@ class SupabaseAuthRepository @Inject constructor(
 
         return when (response) {
             is ApiResponse.Success -> {
-                planOnboarding.registered(normalizedEmail)
+                markRegistered(normalizedEmail)
                 Result.success(AuthResult.ConfirmationRequired(normalizedEmail))
             }
             is ApiResponse.Error -> {
@@ -128,7 +128,7 @@ class SupabaseAuthRepository @Inject constructor(
             is ApiResponse.Error -> {
                 when (response.statusCode) {
                     403 -> if (response.problem?.type?.substringAfterLast('/') == "email_not_confirmed") {
-                        planOnboarding.registered(normalizedEmail)
+                        markRegistered(normalizedEmail)
                         Result.success(AuthResult.ConfirmationRequired(normalizedEmail))
                     } else Result.failure(Exception("Correo o contraseña incorrectos."))
                     429 -> {
@@ -311,9 +311,23 @@ class SupabaseAuthRepository @Inject constructor(
         return stored.copy(verifiedUser = user)
     }
 
+    /** The marker only decides whether plan onboarding opens later; a storage failure must not crash the flow. */
+    private suspend fun markRegistered(email: String) {
+        try {
+            planOnboarding.registered(email)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            SecureLog.e("SupabaseAuthRepository", "Could not persist the registration marker", error)
+        }
+    }
+
     private fun isTransportFailure(error: Throwable): Boolean =
         error is java.io.IOException || error is java.nio.channels.UnresolvedAddressException ||
             error is io.ktor.client.plugins.HttpRequestTimeoutException ||
+            // A 5xx from the auth service is an outage, not proof that the session is invalid.
+            (error is io.github.jan.supabase.exceptions.RestException && error.statusCode >= 500) ||
+            (error is io.ktor.client.plugins.ServerResponseException) ||
             error.cause?.let(::isTransportFailure) == true
 
     private fun scheduleRevalidation(stored: StoredAuthSession) {
