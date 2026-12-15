@@ -72,6 +72,7 @@ import com.kipu.app.ui.component.BrandLogo
 import com.kipu.app.ui.component.KipuBrand
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.UsageLevel
 import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.theme.PastelTone
 import com.kipu.app.ui.theme.at
@@ -463,7 +464,10 @@ internal fun CreditSection(overview: AnalyticsOverview, currency: Currency, navi
 @Composable
 private fun CardUsage(item: CreditCardWithSummary, onOpen: (String) -> Unit) {
     val colors = rememberCalmEmeraldColors()
-    val tone = rememberPastelTones().at(if (item.utilizationPercentage >= 80.0) 4 else 3)
+    val usageLevel = UsageLevel.forPercent(item.utilizationPercentage)
+    val tone = rememberPastelTones().at(
+        if (usageLevel == UsageLevel.NEAR_LIMIT || usageLevel == UsageLevel.EXCEEDED) 4 else 3,
+    )
     val percent = item.utilizationPercentage.toInt().coerceIn(0, 100)
     val name = item.card.alias?.takeIf { it.isNotBlank() } ?: item.card.issuer
     Column(

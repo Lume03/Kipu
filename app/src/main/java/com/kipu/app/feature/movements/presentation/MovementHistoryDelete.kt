@@ -25,6 +25,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.currencySymbol
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import com.kipu.app.ui.component.formatMinorUnits
 import com.kipu.app.feature.movements.domain.model.TransactionItem
@@ -102,7 +103,7 @@ internal fun DeleteMovementDialog(
                 Text("¿Eliminar movimiento?", style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, color = palette.primaryText)
                 val counterpart = item.merchantName ?: item.categoryName ?: "Movimiento"
-                val currency = if (item.transaction.currency == "PEN") "S/" else item.transaction.currency
+                val currency = currencySymbol(item.transaction.currency)
                 val isMasked = LocalBalanceMasked.current
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,

@@ -80,9 +80,12 @@ import com.kipu.app.feature.receipts.domain.RegisteredYapeReceipt
 import com.kipu.app.feature.receipts.domain.missingDataCount
 import com.kipu.app.feature.receipts.domain.pendingReceipts
 import com.kipu.app.feature.receipts.domain.receiptBalanceEffect
+import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.formatMoney
 import com.kipu.app.ui.component.formatMoneyTextDisplay
+import com.kipu.app.ui.component.formatShortSpanishDate
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.math.BigDecimal
 import java.time.Instant
@@ -511,12 +514,11 @@ private fun receiptInitials(name: String?): String {
 }
 
 private fun formatReceiptAmount(amountMinor: Long, isMasked: Boolean = false): String =
-    if (isMasked) "S/ ••••••" else "S/ ${BigDecimal.valueOf(amountMinor, 2).setScale(2).toPlainString()}"
+    formatMoney(amountMinor, Currency.PEN, isMasked = isMasked)
 
 private val LIMA_ZONE: ZoneId = ZoneId.of("America/Lima")
-private val MONTHS = listOf("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
 
-/** "Hoy · 12:41" and "Ayer · 20:03" for registered rows, "24 Oct · 12:41" for pending ones. */
+/** "Hoy · 12:41" and "Ayer · 20:03" for registered rows, "24 oct · 12:41" for pending ones. */
 private fun receiptWhen(timestamp: Long, relative: Boolean): String {
     val at = Instant.ofEpochMilli(timestamp).atZone(LIMA_ZONE)
     val time = String.format(Locale.ROOT, "%02d:%02d", at.hour, at.minute)
@@ -525,7 +527,7 @@ private fun receiptWhen(timestamp: Long, relative: Boolean): String {
     return when {
         relative && day == today -> "Hoy · $time"
         relative && day == today.minusDays(1) -> "Ayer · $time"
-        else -> "${at.dayOfMonth} ${MONTHS[at.monthValue - 1]} · $time"
+        else -> "${formatShortSpanishDate(day, includeYear = false)} · $time"
     }
 }
 

@@ -40,19 +40,18 @@ import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.statements.domain.StatementImportSummary
 import com.kipu.app.ui.component.LocalBalanceMasked
+import com.kipu.app.ui.component.MASKED_AMOUNT
+import com.kipu.app.ui.component.formatMoney
+import com.kipu.app.ui.component.formatSpanishMonthYear
+import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.math.BigDecimal
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
-private val cycleMonthFormat = DateTimeFormatter.ofPattern("MMM yyyy", Locale.forLanguageTag("es-PE"))
-
-internal fun LocalDate.statementMonth(): String =
-    format(cycleMonthFormat).replace(".", "").replaceFirstChar { it.titlecase(Locale.ROOT) }
+internal fun LocalDate.statementMonth(): String = formatSpanishMonthYear(this)
 
 internal fun statementAmount(currency: Currency, amount: Long, masked: Boolean): String =
-    statementSymbol(currency) + if (masked) "••••••" else statementPlainAmount(amount)
+    formatMoney(amount, currency, isMasked = masked)
 
 internal fun StatementImportSummary.debtDifference(currency: Currency): BigDecimal? {
     val bank = bankTotals[currency] ?: return null
@@ -172,8 +171,8 @@ internal fun StatementDebtComparison(summary: StatementImportSummary, onAdjust: 
                     difference == null -> StatementToneChip("Sin comparación", "gray")
                     difference.signum() == 0 -> StatementToneChip("Coincide", "ok", Icons.Rounded.Check)
                     else -> {
-                        val amount = if (masked) "••••••" else statementPlainAmount(difference)
-                        Text("Diferencia de ${statementSymbol(currency)}$amount", style = MaterialTheme.typography.bodyMedium,
+                        val amount = if (masked) MASKED_AMOUNT else statementPlainAmount(difference)
+                        Text("Diferencia de ${currency.symbol()} $amount", style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold, color = statementTone("warn").fg)
                     }
                 }

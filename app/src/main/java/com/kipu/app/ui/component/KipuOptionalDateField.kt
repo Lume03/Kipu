@@ -8,15 +8,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,9 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.kipu.app.R
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /** Keeps the form's raw ISO input authoritative; the calendar owns only an unconfirmed draft. */
@@ -169,46 +164,28 @@ internal fun KipuOptionalDateField(
 
     if (showPicker && enabled) {
         // Composing this state only while open also discards a cancelled selection on reopening.
-        WithKipuPickerLocale {
-            val pickerState = rememberDatePickerState(
-                initialSelectedDateMillis = optionalDatePickerInitialMillis(value),
-                yearRange = OptionalDatePickerYears,
-            )
-            DatePickerDialog(
-                onDismissRequest = ::closePicker,
-                modifier = Modifier.testTag("$tag-dialog"),
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            if (enabled) {
-                                pickerState.selectedDateMillis?.let { onValueChange(optionalDatePickerIso(it)) }
-                                closePicker()
-                            }
-                        },
-                        enabled = enabled && pickerState.selectedDateMillis != null,
-                        modifier = Modifier.testTag("$tag-confirm"),
-                    ) { Text(stringResource(R.string.optional_date_confirm)) }
-                },
-                dismissButton = {
-                    TextButton(onClick = ::closePicker, modifier = Modifier.testTag("$tag-cancel")) {
-                        Text(stringResource(R.string.optional_date_cancel))
-                    }
-                },
-            ) {
-                Column {
-                    if (optionalDateIsOutsidePickerRange(value)) {
-                        Text(stringResource(R.string.optional_date_outside_calendar_range))
-                    }
-                    WithKipuPickerLocale {
-                        DatePicker(
-                            state = pickerState,
-                            showModeToggle = false,
-                            modifier = Modifier.testTag("$tag-picker"),
-                        )
-                    }
+        KipuDatePickerDialog(
+            initialDate = runCatching { LocalDate.parse(value) }.getOrNull(),
+            onConfirm = { selected ->
+                if (enabled) {
+                    onValueChange(selected.toString())
+                    closePicker()
                 }
-            }
-        }
+            },
+            onDismiss = ::closePicker,
+            modifier = Modifier.testTag("$tag-dialog"),
+            confirmLabel = stringResource(R.string.optional_date_confirm),
+            dismissLabel = stringResource(R.string.optional_date_cancel),
+            confirmEnabled = enabled,
+            yearRange = OptionalDatePickerYears,
+            showModeToggle = false,
+            confirmTestTag = "$tag-confirm",
+            dismissTestTag = "$tag-cancel",
+            pickerTestTag = "$tag-picker",
+            headerContent = if (optionalDateIsOutsidePickerRange(value)) {
+                { Text(stringResource(R.string.optional_date_outside_calendar_range)) }
+            } else null,
+        )
     }
 }
 
@@ -217,10 +194,10 @@ internal val OptionalDatePickerYears = 1..9999
 internal fun optionalDatePickerInitialMillis(value: String): Long? =
     runCatching { LocalDate.parse(value) }.getOrNull()
         ?.takeIf { it.year in OptionalDatePickerYears }
-        ?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()
+        ?.let(::localDateToUtcMidnightMillis)
 
 internal fun optionalDatePickerIso(millis: Long): String =
-    Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString()
+    utcMidnightMillisToLocalDate(millis).toString()
 
 private fun optionalDateIsOutsidePickerRange(value: String): Boolean =
     runCatching { LocalDate.parse(value) }.getOrNull()?.let { it.year !in OptionalDatePickerYears } == true

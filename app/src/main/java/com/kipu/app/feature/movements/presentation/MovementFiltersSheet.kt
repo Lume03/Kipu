@@ -1,8 +1,5 @@
 package com.kipu.app.feature.movements.presentation
 
-import com.kipu.app.ui.theme.KipuModalSystemBars
-import com.kipu.app.ui.theme.kipuBottomSheetProperties
-
 import com.kipu.app.ui.theme.KipuThemePreviews
 import com.kipu.app.ui.theme.KipuTheme
 import com.kipu.app.ui.theme.rememberKipuColors
@@ -57,6 +54,7 @@ import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.movements.domain.model.*
 import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.KipuOptionalDateField
+import com.kipu.app.ui.component.currencySymbol
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import androidx.compose.ui.semantics.semantics
@@ -467,7 +465,7 @@ private fun MovementFiltersSheetContent(
 
                         // Amount chip
                         if (draft.minAmount.isNotBlank() || draft.maxAmount.isNotBlank()) {
-                            val currSym = if (draft.currency == "USD") "$ " else "S/ "
+                            val currSym = "${currencySymbol(draft.currency ?: "PEN")} "
                             val amountLabel = if (LocalBalanceMasked.current) {
                                 "Importe oculto"
                             } else {
@@ -1227,7 +1225,7 @@ private fun AdvancedFiltersControls(
 
             val currencyOptions = currencies + setOfNotNull(draft.currency)
             val currency = filterAmountCurrency(draft.currency, currencies)
-            val symbol = if (currency == "USD") "$" else "S/"
+            val symbol = currencySymbol(currency)
             val hasAmount = draft.minAmount.isNotBlank() || draft.maxAmount.isNotBlank()
             val amountSummary = when {
                 !hasAmount -> "Cualquier importe"
@@ -1347,14 +1345,12 @@ private fun KipuProUpsellDialog(
 ) {
     val themeColors = rememberKipuColors()
     val semanticColors = rememberCalmEmeraldColors()
-    ModalBottomSheet(
-        properties = kipuBottomSheetProperties(),
+    KipuBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = themeColors.surface,
         modifier = Modifier.testTag("dialog_movement_filter_pro_upsell")
     ) {
-        KipuModalSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

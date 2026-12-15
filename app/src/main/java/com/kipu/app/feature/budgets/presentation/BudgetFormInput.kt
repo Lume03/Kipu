@@ -1,5 +1,6 @@
 package com.kipu.app.feature.budgets.presentation
 
+import com.kipu.app.core.finance.domain.MoneyInputParser
 import com.kipu.app.feature.budgets.domain.Budget
 import com.kipu.app.feature.budgets.domain.BudgetError
 import com.kipu.app.feature.budgets.domain.BudgetPeriodType
@@ -114,11 +115,7 @@ object BudgetFormParser {
         )
     }
 
-    fun parseLimitMinor(raw: String): Long? = runCatching {
-        val normalized = raw.trim().replace(',', '.')
-        if (normalized.isEmpty()) return null
-        BigDecimal(normalized).setScale(2, java.math.RoundingMode.UNNECESSARY).movePointRight(2).longValueExact()
-    }.getOrNull()
+    fun parseLimitMinor(raw: String): Long? = MoneyInputParser.parseMinorUnits(raw)
 
     fun parseDate(raw: String): LocalDate? =
         try { LocalDate.parse(raw.trim()) } catch (_: DateTimeParseException) { null }

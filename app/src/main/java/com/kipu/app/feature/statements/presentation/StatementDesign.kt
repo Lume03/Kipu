@@ -59,36 +59,36 @@ import com.kipu.app.feature.statements.domain.StatementSource
 import com.kipu.app.feature.accounts.domain.model.Account
 import com.kipu.app.feature.accounts.presentation.components.AccountIdentityIcon
 import com.kipu.app.ui.component.BrandLogo
+import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.KipuBrand
+import com.kipu.app.ui.component.MASKED_AMOUNT
+import com.kipu.app.ui.component.formatDecimalAmount
+import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.formatMoney
+import com.kipu.app.ui.component.formatShortSpanishDate
+import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.math.BigDecimal
-import java.text.DecimalFormat
-import java.text.DecimalFormatSymbols
 import java.util.Locale
 
-private val Money = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
-
 /** 1,234.50 — grouped so the long statement totals stay readable. */
-internal fun statementPlainAmount(minor: Long): String = statementPlainAmount(BigDecimal.valueOf(minor, 2))
+internal fun statementPlainAmount(minor: Long): String = formatMinorUnits(minor)
 
-internal fun statementPlainAmount(amount: BigDecimal): String = Money.format(amount)
-
-internal fun statementSymbol(currency: Currency) = if (currency == Currency.PEN) "S/ " else "US$ "
+internal fun statementPlainAmount(amount: BigDecimal): String = formatDecimalAmount(amount)
 
 /** Net of the given lines in one currency: refunds and card payments lower the total. */
 internal fun statementCurrencyTotal(rows: List<StatementImportLine>, currency: Currency, isMasked: Boolean = false): String {
     if (isMasked) {
-        return statementSymbol(currency) + "••••••"
+        return "${currency.symbol()} $MASKED_AMOUNT"
     }
     val net = rows.fold(BigDecimal.ZERO) { sum, line ->
         sum + BigDecimal.valueOf(line.amountMinor).let { if (line.isCredit()) -it else it }
     }
     val value = net.movePointLeft(2)
-    return (if (value.signum() < 0) "−" else "") + statementSymbol(currency) + Money.format(value.abs())
+    return (if (value.signum() < 0) "−" else "") + "${currency.symbol()} ${formatDecimalAmount(value.abs())}"
 }
 
-private val Months = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
-internal fun statementShortDay(date: java.time.LocalDate) = "${date.dayOfMonth} ${Months[date.monthValue - 1]}"
+internal fun statementShortDay(date: java.time.LocalDate): String = formatShortSpanishDate(date, includeYear = false)
 
 internal fun StatementImportLine.isCredit() = kind == StatementLineKind.REFUND || kind == StatementLineKind.CARD_PAYMENT || kind == StatementLineKind.ACCOUNT_CREDIT
 
@@ -98,9 +98,10 @@ internal val StatementImport.isDeposit get() = source == StatementSource.DEPOSIT
 internal fun StatementImport.label() = if (isDeposit) "$issuer · Cuenta •••• ${accountReference.orEmpty()}" else "$issuer •••• $cardLastFour"
 
 /** Signed sum of one side of a savings statement: −S/ for cargos, +S/ for abonos. */
-internal fun statementFlowTotal(rows: List<StatementImportLine>, currency: Currency, credit: Boolean, isMasked: Boolean = false): String =
-    if (isMasked) (if (credit) "+" else "−") + statementSymbol(currency) + "••••••"
-    else (if (credit) "+" else "−") + statementSymbol(currency) + statementPlainAmount(rows.filter { it.currency == currency && it.isCredit() == credit }.sumOf { it.amountMinor })
+internal fun statementFlowTotal(rows: List<StatementImportLine>, currency: Currency, credit: Boolean, isMasked: Boolean = false): String {
+    val total = rows.filter { it.currency == currency && it.isCredit() == credit }.sumOf { it.amountMinor }
+    return (if (credit) "+" else "−") + formatMoney(total, currency, isMasked = isMasked)
+}
 
 /** Parser-owned hint, preserved independently of the user's selection and duplicate decisions. */
 internal fun StatementImportLine.maybeOwnTransfer() = possibleOwnTransfer
@@ -229,7 +230,7 @@ internal fun StatementAnswerSheet(
 ) {
     val palette = rememberCalmEmeraldColors()
     val t = statementTone(tone)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    KipuBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = palette.surfaceCard, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), modifier = modifier.testTag(tag)) {
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,

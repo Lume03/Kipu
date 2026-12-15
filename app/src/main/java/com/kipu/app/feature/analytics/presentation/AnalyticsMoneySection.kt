@@ -76,8 +76,7 @@ import com.kipu.app.feature.analytics.domain.PeriodResult
 import com.kipu.app.ui.component.KipuBrand
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
-import com.kipu.app.ui.component.formatMinorUnits
-import com.kipu.app.ui.component.symbol
+import com.kipu.app.ui.component.toDisplay
 import com.kipu.app.ui.theme.PastelTone
 import com.kipu.app.ui.theme.at
 import com.kipu.app.ui.theme.rememberPastelTones
@@ -465,8 +464,6 @@ internal fun OneAccountBanner(onAdd: () -> Unit) {
 /** Short date label like "24 nov" taken from the localized month abbreviations. */
 internal fun LocalDate.dayMonth(monthNames: List<String>): String = "$dayOfMonth ${monthNames[monthValue - 1]}"
 
-internal fun plainAmount(money: Money): String = "${money.currency.symbol()} ${formatMinorUnits(money.minorUnits)}"
-
 @Composable
 internal fun maskedPlain(money: Money): String =
-    if (LocalBalanceMasked.current) stringResource(R.string.analytics_masked_amount) else plainAmount(money)
+    if (LocalBalanceMasked.current) stringResource(R.string.analytics_masked_amount) else money.toDisplay()

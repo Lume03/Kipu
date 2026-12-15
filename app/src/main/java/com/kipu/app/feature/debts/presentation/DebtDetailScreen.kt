@@ -82,6 +82,7 @@ import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.component.formatMoneyTextDisplay
 import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.formatShortSpanishDate
 import com.kipu.app.ui.component.symbol
 import java.text.NumberFormat
 import java.time.LocalDate
@@ -907,11 +908,8 @@ private fun SettlementRow(label: String, value: String, valueColor: Color = Colo
     }
 }
 
-private fun formatSpanishDate(date: LocalDate, includeYear: Boolean = true): String {
-    val months = listOf("ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "set.", "oct.", "nov.", "dic.")
-    val day = "${date.dayOfMonth} ${months[date.monthValue - 1]}"
-    return if (includeYear) "$day ${date.year}" else day
-}
+private fun formatSpanishDate(date: LocalDate, includeYear: Boolean = true): String =
+    formatShortSpanishDate(date, includeYear = includeYear)
 
 private fun installmentStatusLabel(status: String): String = when (status) {
     "PENDING", "PLANNED" -> "Pendiente de pago"

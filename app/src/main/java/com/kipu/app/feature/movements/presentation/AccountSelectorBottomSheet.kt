@@ -1,8 +1,5 @@
 package com.kipu.app.feature.movements.presentation
 
-import com.kipu.app.ui.theme.KipuModalSystemBars
-import com.kipu.app.ui.theme.kipuBottomSheetProperties
-
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,6 +62,7 @@ import com.kipu.app.feature.accounts.domain.model.CardNetwork
 import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.feature.accounts.domain.model.DebitCard
 import com.kipu.app.ui.component.BrandLogo
+import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.KipuBrand
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
@@ -266,8 +264,7 @@ fun AccountSelectorBottomSheet(
         InstrumentFilter.CASH -> cashItems
     }
 
-    ModalBottomSheet(
-        properties = kipuBottomSheetProperties(),
+    KipuBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -285,7 +282,6 @@ fun AccountSelectorBottomSheet(
         },
         modifier = modifier.testTag("account_selector_sheet"),
     ) {
-        KipuModalSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

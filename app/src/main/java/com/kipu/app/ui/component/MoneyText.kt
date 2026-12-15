@@ -19,16 +19,49 @@ import java.util.Locale
 
 val LocalBalanceMasked = compositionLocalOf { false }
 
-fun formatMinorUnits(minorUnits: Long): String {
-    val bd = BigDecimal.valueOf(minorUnits, 2)
-    val df = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
-    return df.format(bd)
-}
+const val MASKED_AMOUNT: String = "••••••"
+
+fun formatMinorUnits(minorUnits: Long): String = formatDecimalAmount(BigDecimal.valueOf(minorUnits, 2))
+
+internal fun formatDecimalAmount(amount: BigDecimal): String =
+    DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US)).format(amount)
 
 fun Currency.symbol(): String = when (this) {
     Currency.PEN -> "S/"
     Currency.USD -> "$"
 }
+
+fun currencySymbol(code: String): String {
+    val trimmed = code.trim()
+    return when (trimmed.uppercase(Locale.ROOT)) {
+        "PEN" -> Currency.PEN.symbol()
+        "USD" -> Currency.USD.symbol()
+        else -> trimmed
+    }
+}
+
+fun formatMoney(
+    minorUnits: Long,
+    currencyCode: String?,
+    isMasked: Boolean = false,
+): String = formatMoneyTextDisplay(
+    amount = formatMinorUnits(minorUnits),
+    currencySymbol = currencyCode?.let(::currencySymbol)?.takeIf { it.isNotBlank() },
+    isMasked = isMasked,
+)
+
+fun formatMoney(
+    minorUnits: Long,
+    currency: Currency,
+    isMasked: Boolean = false,
+): String = formatMoneyTextDisplay(
+    amount = formatMinorUnits(minorUnits),
+    currencySymbol = currency.symbol(),
+    isMasked = isMasked,
+)
+
+fun Money.toDisplay(isMasked: Boolean = false): String =
+    formatMoney(minorUnits, currency, isMasked)
 
 internal fun formatMoneyTextDisplay(
     amount: String,
@@ -41,7 +74,7 @@ internal fun formatMoneyTextDisplay(
             amount.contains("$") -> "$"
             else -> null
         }
-        return if (symbol != null) "$symbol ••••••" else "••••••"
+        return if (symbol != null) "$symbol $MASKED_AMOUNT" else MASKED_AMOUNT
     }
 
     var text = amount.trim()

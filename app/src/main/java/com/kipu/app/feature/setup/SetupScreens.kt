@@ -62,6 +62,7 @@ import com.kipu.app.feature.plans.domain.model.CommercialOption
 import com.kipu.app.ui.component.BrandLogo
 import com.kipu.app.ui.component.KipuBrand
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.formatMoney
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.util.Locale
 
@@ -175,7 +176,7 @@ internal fun SetupAccountFormContent(
                 error = if (showErrors) account.balanceError else null, keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done,
             )
             FieldGroup("Moneda") {
-                Segmented(listOf("Soles (S/)", "Dólares (US$)"), if (account.currency == Currency.PEN) 0 else 1) {
+                Segmented(listOf("Soles (S/)", "Dólares ($)"), if (account.currency == Currency.PEN) 0 else 1) {
                     onCurrency(if (it == 0) Currency.PEN else Currency.USD)
                 }
             }
@@ -521,6 +522,3 @@ private fun PlanSummary(plan: CommercialOption) {
 }
 
 private const val SUMMARY_TILES = 7
-
-internal fun formatMoney(minorUnits: Long, currency: Currency): String =
-    (if (currency == Currency.PEN) "S/ " else "US$ ") + String.format(Locale.US, "%,.2f", minorUnits / 100.0)

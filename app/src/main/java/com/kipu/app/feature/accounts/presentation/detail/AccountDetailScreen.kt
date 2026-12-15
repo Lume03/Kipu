@@ -154,9 +154,11 @@ import com.kipu.app.feature.accounts.presentation.instruments.AddFormTextField
 import com.kipu.app.feature.accounts.presentation.instruments.CreditCardTermsSheet
 import com.kipu.app.feature.accounts.presentation.instruments.PayCardDialog
 import com.kipu.app.ui.component.KipuErrorState
+import com.kipu.app.ui.component.MASKED_AMOUNT
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.MovementAvatarPresentation
+import com.kipu.app.ui.component.UsageLevel
 import com.kipu.app.ui.component.formatMinorUnits
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.movementAvatarPresentation
@@ -1207,7 +1209,7 @@ fun AccountDetailContent(
 
 @Composable
 private fun displayCreditLimit(card: CreditCard): String =
-    if (LocalBalanceMasked.current) "••••" else formatMinorUnits(card.creditLimitMinorUnits)
+    if (LocalBalanceMasked.current) MASKED_AMOUNT else formatMinorUnits(card.creditLimitMinorUnits)
 
 @Composable
 private fun CreditCardLimitArtLine(card: CreditCard, cardForeground: Color, label: String) {
@@ -1848,10 +1850,10 @@ private fun CreditCardPeriodPanel(
 
     val progressColorTarget = if (isMasked) {
         emeraldColors.secondaryMuted
-    } else when {
-        utilization >= 80.0 -> emeraldColors.expenseText
-        utilization >= 50.0 -> emeraldColors.warningText
-        else -> emeraldColors.incomeText
+    } else when (UsageLevel.forPercent(utilization)) {
+        UsageLevel.EXCEEDED, UsageLevel.NEAR_LIMIT -> emeraldColors.expenseText
+        UsageLevel.ATTENTION -> emeraldColors.warningText
+        UsageLevel.NORMAL -> emeraldColors.incomeText
     }
     val progressColor = animateColorAsState(
         targetValue = progressColorTarget,

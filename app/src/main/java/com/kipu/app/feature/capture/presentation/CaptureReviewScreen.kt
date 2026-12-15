@@ -65,8 +65,6 @@ import androidx.compose.material.icons.rounded.South
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -81,7 +79,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -121,16 +118,17 @@ import com.kipu.app.ui.component.KipuAmountCard
 import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.KipuBrand
 import com.kipu.app.ui.component.KipuChipTone
+import com.kipu.app.ui.component.KipuDatePickerDialog
 import com.kipu.app.ui.component.KipuFieldGroup
 import com.kipu.app.ui.component.KipuFieldRow
 import com.kipu.app.ui.component.KipuFieldRowDivider
 import com.kipu.app.ui.component.KipuIconTile
 import com.kipu.app.ui.component.KipuSegmentedControl
 import com.kipu.app.ui.component.KipuStatusChip
+import com.kipu.app.ui.component.currencySymbol
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.time.Instant
-import java.time.ZoneOffset
 
 private enum class CapturePicker { CATEGORY, INSTRUMENT, OTHER_TRANSFER_ACCOUNT, MERCHANT, EVIDENCE, CONFIDENCE }
 
@@ -367,23 +365,14 @@ internal fun CaptureReviewContent(
     }
 
     if (showDatePicker) {
-        val pickerState = rememberDatePickerState(initialSelectedDateMillis = utcMidnightOf(state.occurredAt))
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pickerState.selectedDateMillis?.let { picked ->
-                            val day = Instant.ofEpochMilli(picked).atZone(ZoneOffset.UTC).toLocalDate()
-                            onDate(withCaptureDay(state.occurredAt, day))
-                        }
-                        showDatePicker = false
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("Aceptar") }
+        KipuDatePickerDialog(
+            initialDate = Instant.ofEpochMilli(state.occurredAt).atZone(CAPTURE_ZONE).toLocalDate(),
+            onConfirm = { day ->
+                onDate(withCaptureDay(state.occurredAt, day))
+                showDatePicker = false
             },
-            dismissButton = { TextButton(onClick = { showDatePicker = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancelar") } },
-        ) { DatePicker(state = pickerState) }
+            onDismiss = { showDatePicker = false },
+        )
     }
 
     if (showDiscard) {
@@ -418,10 +407,6 @@ private fun CaptureCategoryChoice.toOption() = CategoryOption(
     color = color,
 )
 
-private fun utcMidnightOf(millis: Long): Long =
-    Instant.ofEpochMilli(millis).atZone(CAPTURE_ZONE).toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-
-/** Live status of the five data, from what the user has now (not what the notification said). */
 private fun CaptureReviewUiState.fieldStatuses(): List<Pair<String, FieldStatus>> {
     val dateInferred = candidate?.occurredAtInferred == true && !dateEdited
     return listOf(
@@ -779,7 +764,7 @@ private fun AmountSection(
     val modified = parsed != null && candidate.amountMinor != null && parsed != candidate.amountMinor
     KipuAmountCard(
         label = "Monto",
-        symbol = currencySymbol(state.currency),
+        symbol = state.currency?.let(::currencySymbol).orEmpty(),
         amountText = state.amountText,
         onAmountChanged = onAmount,
         amountColor = if (state.isTransfer) palette.transferBlue else if (state.direction == CaptureDirection.INCOME) palette.incomeText else palette.expenseText,
@@ -810,7 +795,7 @@ private fun AmountSection(
                 options = listOf("PEN", "USD"),
                 selected = state.currency.orEmpty(),
                 onSelect = onCurrency,
-                label = { if (it == "PEN") "Soles (S/)" else "Dólares (US$)" },
+                label = { if (it == "PEN") "Soles (S/)" else "Dólares ($)" },
                 enabled = editable,
             )
         }

@@ -43,6 +43,7 @@ import com.kipu.app.feature.movements.domain.model.*
 import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.currencySymbol
 import com.kipu.app.ui.component.formatMinorUnits
 import com.kipu.app.ui.component.formatMoneyTextDisplay
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
@@ -99,7 +100,7 @@ fun MovementDetailSheet(
         MovementType.INCOME -> "+ "
         MovementType.TRANSFER -> ""
     }
-    val currencySymbol = if (tx.currency == "PEN") "S/" else if (tx.currency == "USD") "$" else tx.currency
+    val currencySymbol = currencySymbol(tx.currency)
     val amountColor = if (voided) {
         emeraldColors.secondaryMuted
     } else when (tx.type) {

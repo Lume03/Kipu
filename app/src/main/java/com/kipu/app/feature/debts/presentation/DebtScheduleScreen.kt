@@ -98,10 +98,14 @@ import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtSummary
 import com.kipu.app.ui.theme.rememberPlanningColors
 import com.kipu.app.core.finance.domain.model.Currency as KipuCurrency
+import com.kipu.app.ui.component.KipuDatePickerDialog
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.currencySymbol
+import com.kipu.app.ui.component.formatLongSpanishDate
 import com.kipu.app.ui.component.formatMoneyTextDisplay
 import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.formatShortSpanishDate
 import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import java.text.NumberFormat
@@ -1097,7 +1101,7 @@ private fun RecalculateFixedLoanDialog(
                         onValueChange = onOriginalPrincipalChange,
                         modifier = Modifier.fillMaxWidth().testTag("recalc-original-principal"),
                         label = { Text("Monto prestado original") },
-                        prefix = { Text("${currencyLabel(debt.currencyCode)} ") },
+                        prefix = { Text("${currencySymbol(debt.currencyCode)} ") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                     )
@@ -1107,7 +1111,7 @@ private fun RecalculateFixedLoanDialog(
                     onValueChange = onFixedPaymentChange,
                     modifier = Modifier.fillMaxWidth().testTag("recalc-fixed-payment"),
                     label = { Text("Cuota fija") },
-                    prefix = { Text("${currencyLabel(debt.currencyCode)} ") },
+                    prefix = { Text("${currencySymbol(debt.currencyCode)} ") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                 )
@@ -1713,29 +1717,14 @@ private fun ScheduleProjectionTab(
     }
 
     if (showDatePicker) {
-        val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = runCatching {
-                LocalDate.parse(state.firstDueDate).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
-            }.getOrNull(),
-        )
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val millis = datePickerState.selectedDateMillis
-                        if (millis != null) {
-                            val localDate = Instant.ofEpochMilli(millis).atZone(java.time.ZoneOffset.UTC).toLocalDate()
-                            onFirstDueDateChange(localDate.toString())
-                        }
-                        showDatePicker = false
-                    },
-                ) { Text("Aceptar") }
+        KipuDatePickerDialog(
+            initialDate = runCatching { LocalDate.parse(state.firstDueDate) }.getOrNull(),
+            onConfirm = { localDate ->
+                onFirstDueDateChange(localDate.toString())
+                showDatePicker = false
             },
-            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancelar") } },
-        ) {
-            DatePicker(state = datePickerState)
-        }
+            onDismiss = { showDatePicker = false },
+        )
     }
 }
 
@@ -2045,7 +2034,7 @@ private fun AdjustmentsAndClosureTab(
                             onValueChange = { onAdjustmentAmountChange(signedDebtAdjustment(it, isReduce)) },
                             modifier = Modifier.fillMaxWidth(),
                             placeholder = { Text("Ej: 10.00") },
-                            prefix = { Text(if (debt.currencyCode == "PEN") "S/ " else "${debt.currencyCode} ") },
+                            prefix = { Text("${currencySymbol(debt.currencyCode)} ") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             shape = RoundedCornerShape(12.dp),
                             singleLine = true,
@@ -2190,7 +2179,7 @@ private fun AdjustmentsAndClosureTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            "Monto a condonar (${currencyLabel(debt.currencyCode)}) *",
+                            "Monto a condonar (${currencySymbol(debt.currencyCode)}) *",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = if (isForgivenessExceeded) semanticColors.expenseText else emeraldColors.secondaryMuted,
                         )
@@ -2203,7 +2192,7 @@ private fun AdjustmentsAndClosureTab(
                             onForgivenessAmountChange(it)
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        prefix = { Text(if (debt.currencyCode == "PEN") "S/ " else "${debt.currencyCode} ") },
+                        prefix = { Text("${currencySymbol(debt.currencyCode)} ") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         shape = RoundedCornerShape(12.dp),
                         singleLine = true,
@@ -2469,26 +2458,15 @@ private fun calculateProjections(state: DebtScheduleUiState): List<ProjectedQuot
     }
 }
 
-private fun formatShortSpanishDate(date: LocalDate): String {
-    val months = listOf("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Set", "Oct", "Nov", "Dic")
-    return "${date.dayOfMonth} ${months[date.monthValue - 1]} ${date.year}"
-}
-
 private fun formatReadableSpanishDate(dateStr: String): String {
     val date = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: return dateStr
-    val months = listOf(
-        "enero", "febrero", "marzo", "abril", "mayo", "junio",
-        "julio", "agosto", "setiembre", "octubre", "noviembre", "diciembre",
-    )
-    return "${date.dayOfMonth} de ${months[date.monthValue - 1]} de ${date.year}"
+    return formatLongSpanishDate(date)
 }
 
 private fun currencyFormatter(currencyCode: String): NumberFormat =
     NumberFormat.getCurrencyInstance(Locale.Builder().setLanguage("es").setRegion("PE").build()).apply {
         runCatching { Currency.getInstance(currencyCode) }.getOrNull()?.let { currency = it }
     }
-
-private fun currencyLabel(currencyCode: String): String = if (currencyCode == "PEN") "S/" else currencyCode
 
 private fun closureTitle(action: CloseDebtAction): String = when (action) {
     CloseDebtAction.SETTLE -> "Marcar como liquidada"

@@ -74,6 +74,7 @@ import com.kipu.app.feature.movements.presentation.AccountSelectorPurpose
 import com.kipu.app.feature.statements.domain.*
 import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.LocalBalanceMasked
+import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -184,7 +185,7 @@ internal fun StatementLineEditSheet(
                     .border(1.5.dp, if (attempted && parsedAmount == null) bad.fg else Color.Transparent, RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Text("IMPORTE", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold, color = palette.secondaryMuted, letterSpacing = .6.sp)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(statementSymbol(line.currency).trim(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = palette.secondaryMuted)
+                        Text(line.currency.symbol(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = palette.secondaryMuted)
                         TextField(amount, { amount = it }, singleLine = true, enabled = !state.busy, modifier = Modifier.weight(1f).testTag("statement_edit_amount"),
                             textStyle = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold, color = palette.primaryText),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

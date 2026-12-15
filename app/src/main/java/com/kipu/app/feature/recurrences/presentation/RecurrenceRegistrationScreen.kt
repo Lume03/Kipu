@@ -113,12 +113,13 @@ import com.kipu.app.feature.recurrences.domain.paymentTemplateValue
 import com.kipu.app.feature.recurrences.domain.schedule.RecurrenceScheduleCalculator
 import com.kipu.app.ui.component.KipuAmountCard
 import com.kipu.app.ui.component.KipuBottomSheet
+import com.kipu.app.ui.component.KipuDatePickerDialog
 import com.kipu.app.ui.component.KipuFieldGroup
 import com.kipu.app.ui.component.KipuFieldRow
 import com.kipu.app.ui.component.KipuFieldRowDivider
 import com.kipu.app.ui.component.KipuIconTile
 import com.kipu.app.ui.component.KipuSegmentedControl
-import com.kipu.app.ui.component.WithKipuPickerLocale
+import com.kipu.app.ui.component.currencySymbol
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.math.BigDecimal
 import java.time.Instant
@@ -241,36 +242,18 @@ fun RecurrenceRegistrationScreen(
     }
 
     if (showDatePicker) {
-        WithKipuPickerLocale {
-            val picker = rememberDatePickerState(
-                initialSelectedDateMillis = parsedDate?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
-            )
-            DatePickerDialog(
-                onDismissRequest = { showDatePicker = false },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            picker.selectedDateMillis?.let {
-                                nextDueDate = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()
-                            }
-                            validationError = null
-                            showDatePicker = false
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("recurrence_date_confirm"),
-                    ) { Text("Listo") }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { showDatePicker = false },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) { Text("Cancelar") }
-                },
-            ) {
-                WithKipuPickerLocale {
-                    DatePicker(state = picker, modifier = Modifier.testTag("recurrence_date_picker"))
-                }
-            }
-        }
+        KipuDatePickerDialog(
+            initialDate = parsedDate,
+            onConfirm = { date ->
+                nextDueDate = date.toString()
+                validationError = null
+                showDatePicker = false
+            },
+            onDismiss = { showDatePicker = false },
+            confirmLabel = "Listo",
+            confirmTestTag = "recurrence_date_confirm",
+            pickerTestTag = "recurrence_date_picker",
+        )
     }
 
     if (showFrequencySheet) {
@@ -337,7 +320,7 @@ fun RecurrenceRegistrationScreen(
         // 2. Tarjeta de Monto grande con selector PEN / USD integrado
         KipuAmountCard(
             label = "Monto",
-            symbol = if (currency == "USD") "$" else "S/",
+            symbol = currencySymbol(currency),
             amountText = amount,
             onAmountChanged = { raw ->
                 amount = raw.filter { it.isDigit() || it == '.' || it == ',' }.take(12)

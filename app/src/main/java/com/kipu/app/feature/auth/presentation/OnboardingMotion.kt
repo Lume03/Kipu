@@ -14,8 +14,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.ui.component.formatMoney
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
@@ -75,8 +76,7 @@ internal object OnboardingTimeline {
 }
 
 /** "S/ 8,420.50" — grouping and decimals fixed so the counter reads the same on every device locale. */
-internal fun formatSoles(cents: Long): String =
-    "S/ " + String.format(Locale.US, "%,.2f", cents / 100.0)
+internal fun formatSoles(cents: Long): String = formatMoney(cents, Currency.PEN)
 
 private val SceneEase = CubicBezierEasing(0.22f, 0.8f, 0.3f, 1f)
 

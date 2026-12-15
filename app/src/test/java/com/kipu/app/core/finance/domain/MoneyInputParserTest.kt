@@ -34,4 +34,26 @@ class MoneyInputParserTest {
         assertNull(MoneyInputParser.parseMinorUnits("1234,567"))
         assertNull(MoneyInputParser.parseMinorUnits("1,000"))
     }
+
+    @Test
+    fun `covers inputs from replaced budget goal refund and capture parsers`() {
+        // BudgetFormInput, GoalFormScreen, GoalContributionSheet, GoalDetailScreen, MovementRefundSheet, CapturePresentation
+        assertEquals(50_050L, MoneyInputParser.parseMinorUnits("500,50"))
+        assertEquals(50_050L, MoneyInputParser.parseMinorUnits("500.50"))
+        assertEquals(2_550L, MoneyInputParser.parseMinorUnits("25.5"))
+        assertEquals(2_550L, MoneyInputParser.parseMinorUnits("25,50"))
+        assertEquals(125_000L, MoneyInputParser.parseMinorUnits("1,250.00"))
+        assertEquals(123_450L, MoneyInputParser.parseMinorUnits("1,234.50"))
+        assertEquals(123_450L, MoneyInputParser.parseMinorUnits(" 1.234,50 "))
+        assertEquals(0L, MoneyInputParser.parseMinorUnits("0"))
+        assertEquals(0L, MoneyInputParser.parseMinorUnits("0.00"))
+
+        // Rejected on purpose by MoneyInputParser (previously accepted by raw BigDecimal parsers)
+        assertNull(MoneyInputParser.parseMinorUnits("1e2"))
+        assertNull(MoneyInputParser.parseMinorUnits("+50.00"))
+        assertNull(MoneyInputParser.parseMinorUnits("50."))
+        assertNull(MoneyInputParser.parseMinorUnits("1000000000000.00"))
+        assertNull(MoneyInputParser.parseMinorUnits("500.555"))
+        assertNull(MoneyInputParser.parseMinorUnits("abc"))
+    }
 }

@@ -67,12 +67,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.kipu.app.core.finance.domain.MoneyInputParser
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.goals.domain.model.GoalBackingAccount
 import com.kipu.app.feature.goals.domain.model.GoalEvent
 import com.kipu.app.feature.goals.domain.model.GoalStatus
 import java.math.BigDecimal
-import java.math.RoundingMode
 
 private enum class GoalDetailDialog { RELEASE, REASSIGN, ARCHIVE, COMPLETE, DELETE }
 
@@ -429,10 +429,8 @@ internal fun GoalPicker(
     }
 }
 
-private fun parseAmount(raw: String, currency: com.kipu.app.core.finance.domain.model.Currency): Money? = runCatching {
-    val amount = BigDecimal(raw.trim().replace(',', '.')).setScale(2, RoundingMode.UNNECESSARY)
-    Money(amount.movePointRight(2).longValueExact(), currency).takeIf { it.minorUnits > 0L }
-}.getOrNull()
+private fun parseAmount(raw: String, currency: com.kipu.app.core.finance.domain.model.Currency): Money? =
+    MoneyInputParser.parseMinorUnits(raw)?.takeIf { it > 0L }?.let { Money(it, currency) }
 
 
 private fun Long.moneyText(): String = BigDecimal.valueOf(this, 2).toPlainString()

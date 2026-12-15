@@ -175,7 +175,7 @@ class StatementReviewScreenTest {
             Currency.PEN to StatementAccountTotals(100000, 4550, 250000, 345450),
             Currency.USD to StatementAccountTotals(20000, 1000, 3000, 22000))
         show(StatementReviewUiState(loading = false, snapshot = StatementImportSnapshot(savings.copy(accountTotals = totals), listOf(cargo, abono))))
-        for ((currency, balance) in listOf(Currency.PEN to "S/ 1,000.00 → S/ 3,454.50", Currency.USD to "US$ 200.00 → US$ 220.00")) {
+        for ((currency, balance) in listOf(Currency.PEN to "S/ 1,000.00 → S/ 3,454.50", Currency.USD to "$ 200.00 → $ 220.00")) {
             compose.onNode(hasText("Saldo anterior → Saldo final") and hasAnyAncestor(hasTestTag("statement_deposit_totals_${currency.name}"))).assertExists()
             compose.onNode(hasText(balance) and hasAnyAncestor(hasTestTag("statement_deposit_totals_${currency.name}"))).assertExists()
         }

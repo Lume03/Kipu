@@ -1,12 +1,13 @@
 package com.kipu.app.feature.capture.presentation
 
+import com.kipu.app.core.finance.domain.MoneyInputParser
 import com.kipu.app.feature.capture.domain.CaptureCandidateRecord
 import com.kipu.app.feature.capture.domain.CaptureConfidenceLevel
 import com.kipu.app.feature.capture.domain.CaptureDirection
 import com.kipu.app.feature.capture.domain.CaptureProvider
+import com.kipu.app.ui.component.formatMoney
+import com.kipu.app.ui.component.formatShortSpanishDate
 import java.math.BigDecimal
-import java.text.DecimalFormat
-import java.text.DecimalFormatSymbols
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -14,8 +15,6 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal val CAPTURE_ZONE: ZoneId = ZoneId.of("America/Lima")
-private val CAPTURE_DAY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale("es", "PE"))
-private val CAPTURE_SHORT_DAY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale("es", "PE"))
 private val CAPTURE_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale("es", "PE"))
 
 internal fun CaptureProvider.displayName(): String = when (this) {
@@ -35,37 +34,16 @@ internal fun CaptureConfidenceLevel.displayName(): String = when (this) {
     CaptureConfidenceLevel.LOW -> "Confianza baja"
 }
 
-internal fun currencySymbol(currency: String?): String = when (currency) {
-    "PEN" -> "S/"
-    "USD" -> "US$"
-    null -> ""
-    else -> currency
-}
-
 /** Minor units are exact Longs; formatting goes through BigDecimal, never Double. */
-internal fun formatCaptureAmount(amountMinor: Long?, currency: String?): String? {
-    if (amountMinor == null) return null
-    val value = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
-        .format(BigDecimal.valueOf(amountMinor, 2))
-    return listOf(currencySymbol(currency), value).filter(String::isNotBlank).joinToString(" ")
-}
-
+internal fun formatCaptureAmount(amountMinor: Long?, currency: String?): String? =
+    amountMinor?.let { formatMoney(it, currency) }
 
 internal fun formatCaptureDay(millis: Long): String =
-    CAPTURE_DAY_FORMAT.format(Instant.ofEpochMilli(millis).atZone(CAPTURE_ZONE))
-        .lowercase(Locale("es", "PE")).replace(".", "")
+    formatShortSpanishDate(Instant.ofEpochMilli(millis).atZone(CAPTURE_ZONE).toLocalDate(), includeYear = true)
 
 /** Parses user input such as "25", "25.5" or "1,250.00" into minor units; null if invalid or over 2 decimals. */
-internal fun parseCaptureAmountMinor(text: String): Long? {
-    val normalized = text.trim().replace(",", ".").let { raw ->
-        // "1.250,00" style is not expected here: the field only accepts digits and one separator.
-        if (raw.count { it == '.' } > 1) return null else raw
-    }
-    if (normalized.isEmpty()) return null
-    val value = runCatching { BigDecimal(normalized) }.getOrNull() ?: return null
-    if (value.scale() > 2 || value.signum() <= 0) return null
-    return runCatching { value.movePointRight(2).longValueExact() }.getOrNull()
-}
+internal fun parseCaptureAmountMinor(text: String): Long? =
+    MoneyInputParser.parseMinorUnits(text)?.takeIf { it > 0L }
 
 internal fun amountTextOf(amountMinor: Long?): String =
     amountMinor?.let { BigDecimal.valueOf(it, 2).setScale(2).toPlainString() }.orEmpty()
@@ -106,7 +84,7 @@ private fun dayOf(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone
 internal fun captureRelativeDay(millis: Long, today: LocalDate = LocalDate.now(CAPTURE_ZONE)): String = when (dayOf(millis)) {
     today -> "Hoy"
     today.minusDays(1) -> "Ayer"
-    else -> CAPTURE_SHORT_DAY_FORMAT.format(dayOf(millis)).lowercase(Locale("es", "PE")).replace(".", "")
+    else -> formatShortSpanishDate(dayOf(millis), includeYear = false)
 }
 
 /** "Hoy 23:07", "27 oct 18:20". */

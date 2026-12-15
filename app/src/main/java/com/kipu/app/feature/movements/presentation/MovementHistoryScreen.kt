@@ -108,6 +108,7 @@ import com.kipu.app.feature.recurrences.presentation.RecurrencePresentationState
 import com.kipu.app.feature.recurrences.presentation.RecurrencePresentationViewModel
 import com.kipu.app.feature.recurrences.presentation.RecurrenceRegistrationScreen
 import com.kipu.app.ui.component.BrandLogo
+import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.KipuBrand
 import com.kipu.app.ui.component.KipuEmptyState
 import com.kipu.app.ui.component.KipuErrorState
@@ -120,6 +121,7 @@ import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.component.MovementAvatarPresentation
 import com.kipu.app.ui.component.RootTabTopBar
+import com.kipu.app.ui.component.currencySymbol
 import com.kipu.app.ui.component.formatMinorUnits
 import com.kipu.app.ui.component.loadingSemantics
 import com.kipu.app.ui.component.movementAvatarPresentation
@@ -634,13 +636,11 @@ fun MovementHistoryRoute(
 
     recurrenceViewModel?.let { recurrenceVm ->
     recurrenceSource?.let { source ->
-        androidx.compose.material3.ModalBottomSheet(
+        KipuBottomSheet(
             onDismissRequest = { recurrenceSource = null; recurrenceVm.clearSavedRule() },
             sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = com.kipu.app.ui.theme.rememberCalmEmeraldColors().surfaceCard,
-            properties = com.kipu.app.ui.theme.kipuBottomSheetProperties(),
         ) {
-            com.kipu.app.ui.theme.KipuModalSystemBars()
             androidx.compose.runtime.key(source.transaction.id) {
                 RecurrenceRegistrationScreen(
                     source = source,
@@ -751,12 +751,6 @@ private fun MovementDayHeader(label: String) {
                 .background(emeraldColors.borderSubtle),
         )
     }
-}
-
-private fun currencySymbol(currency: String): String = when (currency) {
-    "PEN" -> "S/"
-    "USD" -> "$"
-    else -> currency
 }
 
 @Composable

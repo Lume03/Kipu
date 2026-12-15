@@ -187,8 +187,8 @@ fun KipuPendingSyncTag(modifier: Modifier = Modifier, label: String = "Pendiente
 enum class UsageLevel(val label: String) {
     NORMAL("En control"),
     ATTENTION("Atención"),
-    NEAR_LIMIT("Cerca del límite"),
-    EXCEEDED("Límite alcanzado");
+    NEAR_LIMIT("Uso alto"),
+    EXCEEDED("Excedido");
 
     val icon: ImageVector
         get() = when (this) {
@@ -214,7 +214,7 @@ enum class UsageLevel(val label: String) {
 
     companion object {
         fun forPercent(percent: Double): UsageLevel = when {
-            percent >= 100.0 -> EXCEEDED
+            percent > 100.0 -> EXCEEDED
             percent >= 80.0 -> NEAR_LIMIT
             percent >= 50.0 -> ATTENTION
             else -> NORMAL

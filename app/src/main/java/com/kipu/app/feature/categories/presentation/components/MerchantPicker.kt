@@ -1,8 +1,6 @@
 package com.kipu.app.feature.categories.presentation.components
 
-import com.kipu.app.ui.theme.KipuModalSystemBars
 import com.kipu.app.ui.theme.LocalKipuDarkTheme
-import com.kipu.app.ui.theme.kipuBottomSheetProperties
 
 import com.kipu.app.ui.theme.readableContentColor
 import androidx.compose.ui.layout.ContentScale
@@ -44,7 +42,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -78,6 +75,7 @@ import coil3.compose.AsyncImage
 import com.kipu.app.feature.categories.domain.CategoryRules
 import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
 import com.kipu.app.ui.component.FilterOption
+import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.OptionFilterButton
 import com.kipu.app.ui.component.OptionFilterSheet
 
@@ -286,8 +284,7 @@ fun MerchantPickerBottomSheet(
     discovery: MerchantDiscoveryUi? = null,
 ) {
     val kipuColors = rememberKipuColors()
-    ModalBottomSheet(
-        properties = kipuBottomSheetProperties(),
+    KipuBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -304,7 +301,6 @@ fun MerchantPickerBottomSheet(
         },
         modifier = modifier.testTag("merchant_picker_sheet"),
     ) {
-        KipuModalSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

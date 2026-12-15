@@ -38,7 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -72,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.kipu.app.R
+import com.kipu.app.core.finance.domain.MoneyInputParser
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.goals.domain.model.Goal
@@ -79,6 +79,7 @@ import com.kipu.app.feature.goals.domain.model.GoalBackingAccount
 import com.kipu.app.feature.goals.domain.model.GoalStatus
 import com.kipu.app.feature.movements.presentation.AccountBadge
 import com.kipu.app.ui.component.KipuAmountCard
+import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.KipuFieldGroup
 import com.kipu.app.ui.component.KipuFieldRow
 import com.kipu.app.ui.component.KipuFieldRowDivider
@@ -86,10 +87,10 @@ import com.kipu.app.ui.component.KipuOptionalDateField
 import com.kipu.app.ui.component.KipuSegmentedControl
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.formatMoneyTextDisplay
+import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.theme.rememberKipuColors
 import com.kipu.app.ui.theme.rememberPlanningColors
 import java.math.BigDecimal
-import java.math.RoundingMode
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -344,7 +345,7 @@ fun GoalFormScreen(
 
     if (iconSheetVisible) {
         val columns = if (LocalDensity.current.fontScale >= 1.3f) 3 else 4
-        ModalBottomSheet(onDismissRequest = { iconSheetVisible = false }) {
+        KipuBottomSheet(onDismissRequest = { iconSheetVisible = false }) {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -388,7 +389,7 @@ fun GoalFormScreen(
             onAccountSelected = { linkedAccount = it.id.value; accountSheetVisible = false },
         )
     } else if (accountSheetVisible) {
-        ModalBottomSheet(
+        KipuBottomSheet(
             onDismissRequest = { accountSheetVisible = false },
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             containerColor = MaterialTheme.colorScheme.surface,
@@ -547,13 +548,7 @@ private fun AccountChoice(
     }
 }
 
-private fun parseGoalTarget(raw: String, currency: Currency): Money? = runCatching {
-    val normalized = raw.trim().replace(',', '.')
-    val decimal = BigDecimal(normalized).setScale(2, RoundingMode.UNNECESSARY)
-    val minor = decimal.movePointRight(2).longValueExact()
-    Money(minor, currency).takeIf { it.minorUnits > 0L }
-}.getOrNull()
-
-private fun Currency.symbol(): String = if (this == Currency.PEN) "S/" else "$"
+private fun parseGoalTarget(raw: String, currency: Currency): Money? =
+    MoneyInputParser.parseMinorUnits(raw)?.takeIf { it > 0L }?.let { Money(it, currency) }
 
 private fun Long.formatAsMoney(): String = BigDecimal.valueOf(this, 2).toPlainString()

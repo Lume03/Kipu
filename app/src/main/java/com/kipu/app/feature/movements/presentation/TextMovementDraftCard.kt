@@ -88,11 +88,13 @@ import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.ui.component.KipuAmountCard
 import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.KipuChipTone
+import com.kipu.app.ui.component.KipuDatePickerDialog
 import com.kipu.app.ui.component.KipuFieldGroup
 import com.kipu.app.ui.component.KipuFieldRow
 import com.kipu.app.ui.component.KipuFieldRowDivider
 import com.kipu.app.ui.component.KipuIconTile
 import com.kipu.app.ui.component.KipuSegmentedControl
+import com.kipu.app.ui.component.localDateToUtcMidnightMillis
 import com.kipu.app.ui.component.KipuStatusChip
 import com.kipu.app.ui.component.formatMinorUnits
 import com.kipu.app.ui.component.symbol
@@ -615,21 +617,20 @@ private fun AccountPicker(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DraftDatePicker(draft: MovementDraft, context: MovementDraftContext, close: () -> Unit, apply: (java.time.LocalDate) -> Unit) {
-    val today = context.today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-    val state = rememberDatePickerState(
-        initialSelectedDateMillis = draft.date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-        selectableDates = object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= today
-            override fun isSelectableYear(year: Int) = year <= context.today.year
+    val today = localDateToUtcMidnightMillis(context.today)
+    KipuDatePickerDialog(
+        initialDate = draft.date,
+        onConfirm = apply,
+        onDismiss = close,
+        confirmLabel = stringResource(R.string.text_movement_done),
+        dismissLabel = stringResource(R.string.text_movement_cancel),
+        selectableDates = remember(today, context.today.year) {
+            object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= today
+                override fun isSelectableYear(year: Int) = year <= context.today.year
+            }
         },
     )
-    DatePickerDialog(onDismissRequest = close, confirmButton = {
-        TextButton(onClick = {
-            state.selectedDateMillis?.let { apply(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
-        }, enabled = state.selectedDateMillis != null) { Text(stringResource(R.string.text_movement_done)) }
-    }, dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.text_movement_cancel)) } }) {
-        DatePicker(state = state)
-    }
 }
 
 private val dateFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-PE"))

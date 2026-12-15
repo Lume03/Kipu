@@ -49,7 +49,8 @@ class BrandAssetsTest {
         assertEquals(UsageLevel.NORMAL, UsageLevel.forPercent(49.9))
         assertEquals(UsageLevel.ATTENTION, UsageLevel.forPercent(50.0))
         assertEquals(UsageLevel.NEAR_LIMIT, UsageLevel.forPercent(80.0))
-        assertEquals(UsageLevel.EXCEEDED, UsageLevel.forPercent(100.0))
+        assertEquals(UsageLevel.NEAR_LIMIT, UsageLevel.forPercent(100.0))
+        assertEquals(UsageLevel.EXCEEDED, UsageLevel.forPercent(100.01))
         assertTrue(UsageLevel.entries.map { it.label }.distinct().size == UsageLevel.entries.size)
     }
 }

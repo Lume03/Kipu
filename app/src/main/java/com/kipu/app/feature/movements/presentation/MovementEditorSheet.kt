@@ -1,8 +1,5 @@
 package com.kipu.app.feature.movements.presentation
 
-import com.kipu.app.ui.theme.KipuModalSystemBars
-import com.kipu.app.ui.theme.kipuBottomSheetProperties
-
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,14 +83,18 @@ import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.ui.component.KipuAmountCard
 import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.KipuChipTone
+import com.kipu.app.ui.component.KipuDatePickerDialog
 import com.kipu.app.ui.component.KipuFieldRow
 import com.kipu.app.ui.component.KipuFieldRowDivider
 import com.kipu.app.ui.component.KipuStatusChip
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.formatShortSpanishDate
+import com.kipu.app.ui.component.localDateToUtcMidnightMillis
 import com.kipu.app.ui.component.rememberNetworkOffline
 import com.kipu.app.ui.component.symbol
+import com.kipu.app.ui.component.utcMidnightMillisToLocalDate
 import com.kipu.app.ui.theme.CalmEmeraldColors
 import com.kipu.app.ui.theme.KipuExpense
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
@@ -202,15 +203,13 @@ fun MovementEditorSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
-        properties = kipuBottomSheetProperties(),
+    KipuBottomSheet(
         onDismissRequest = onClose,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         modifier = modifier.testTag("editor_sheet"),
     ) {
-        KipuModalSystemBars()
         MovementEditorContent(
             uiState = uiState,
             onAmountChanged = onAmountChanged,
@@ -894,35 +893,15 @@ fun MovementEditorContent(
 
     // DatePicker Dialog
     if (showDatePicker) {
-        val dateState = rememberDatePickerState(
-            initialSelectedDateMillis = editorPickerInitialMillis(uiState.occurredAt.takeIf { it > 0 } ?: System.currentTimeMillis()),
+        val initialMillis = uiState.occurredAt.takeIf { it > 0 } ?: System.currentTimeMillis()
+        KipuDatePickerDialog(
+            initialDate = Instant.ofEpochMilli(initialMillis).atZone(ZoneId.of("America/Lima")).toLocalDate(),
+            onConfirm = { selected ->
+                onDateChanged(editorPickerDateToInstant(localDateToUtcMidnightMillis(selected), uiState.occurredAt))
+                showDatePicker = false
+            },
+            onDismiss = { showDatePicker = false },
         )
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        dateState.selectedDateMillis?.let { selected ->
-                            onDateChanged(editorPickerDateToInstant(selected, uiState.occurredAt))
-                        }
-                        showDatePicker = false
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text("Aceptar")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showDatePicker = false },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text("Cancelar")
-                }
-            },
-        ) {
-            DatePicker(state = dateState)
-        }
     }
 }
 
@@ -1175,14 +1154,12 @@ private fun editorChangeCount(s: MovementEditorUiState): Int {
     ).count { it }
 }
 
-private val editorDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale("es", "PE"))
-
 private fun editorDateLabel(epochMilli: Long): String {
     if (epochMilli <= 0L) return "Seleccionar fecha"
     val zone = ZoneId.of("America/Lima")
     val date = Instant.ofEpochMilli(epochMilli).atZone(zone).toLocalDate()
     val today = LocalDate.now(zone)
-    val text = date.format(editorDateFormatter).replace(".", "").lowercase().lowercase()
+    val text = formatShortSpanishDate(date, includeYear = true)
     return when (date) {
         today -> "Hoy · $text"
         today.minusDays(1) -> "Ayer · $text"
@@ -1197,19 +1174,20 @@ private fun editorSubtitle(s: MovementEditorUiState): String {
         MovementType.TRANSFER -> "Transferencia"
     }
     val date = if (s.initialOccurredAt > 0L) {
-        Instant.ofEpochMilli(s.initialOccurredAt).atZone(ZoneId.systemDefault()).toLocalDate()
-            .format(editorDateFormatter).replace(".", "").lowercase()
+        formatShortSpanishDate(
+            Instant.ofEpochMilli(s.initialOccurredAt).atZone(ZoneId.systemDefault()).toLocalDate(),
+            includeYear = true,
+        )
     } else null
     return listOfNotNull(type, s.initialMerchantName?.trim()?.takeIf { it.isNotBlank() }, date).joinToString(" · ")
 }
 
 internal fun editorPickerInitialMillis(occurredAt: Long): Long =
-    Instant.ofEpochMilli(occurredAt).atZone(ZoneId.of("America/Lima")).toLocalDate()
-        .atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+    localDateToUtcMidnightMillis(Instant.ofEpochMilli(occurredAt).atZone(ZoneId.of("America/Lima")).toLocalDate())
 
 internal fun editorPickerDateToInstant(selected: Long, occurredAt: Long): Long {
     val zone = ZoneId.of("America/Lima")
-    val date = Instant.ofEpochMilli(selected).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+    val date = utcMidnightMillisToLocalDate(selected)
     val time = Instant.ofEpochMilli(occurredAt).atZone(zone).toLocalTime()
     return date.atTime(time).atZone(zone).toInstant().toEpochMilli()
 }

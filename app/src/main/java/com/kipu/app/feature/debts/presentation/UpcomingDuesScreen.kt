@@ -34,9 +34,7 @@ import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.debts.domain.model.*
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
-import com.kipu.app.ui.component.formatMinorUnits
-import com.kipu.app.ui.component.formatMoneyTextDisplay
-import com.kipu.app.ui.component.symbol
+import com.kipu.app.ui.component.toDisplay
 import com.kipu.app.ui.theme.CalmEmeraldColors
 import com.kipu.app.ui.theme.rememberPlanningColors
 import java.time.LocalDate
@@ -61,7 +59,7 @@ private fun UpcomingDue.group(today: LocalDate): DueGroup = when (period(today))
 }
 
 private fun moneyLabel(money: Money, masked: Boolean): String =
-    formatMoneyTextDisplay(formatMinorUnits(money.minorUnits), money.currency.symbol(), masked)
+    money.toDisplay(isMasked = masked)
 
 @Suppress("UNUSED_PARAMETER")
 @OptIn(ExperimentalMaterial3Api::class)

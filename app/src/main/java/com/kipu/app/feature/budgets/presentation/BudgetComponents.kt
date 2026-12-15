@@ -46,8 +46,7 @@ import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.budgets.domain.BudgetConsumption
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
-import com.kipu.app.ui.component.formatMinorUnits
-import com.kipu.app.ui.component.symbol
+import com.kipu.app.ui.component.formatMoney
 import com.kipu.app.ui.theme.rememberPlanningColors
 
 /** Importe en unidad menor con la mascara de privacidad existente. */
@@ -123,7 +122,7 @@ internal fun BudgetInfoLine(label: String, value: String) {
 }
 
 private fun spoken(minor: Long, currencyCode: String): String =
-    "${Currency.fromCode(currencyCode).symbol()} ${formatMinorUnits(minor)}"
+    formatMoney(minor, currencyCode)
 
 /**
  * Barra de progreso accesible: el estado no depende solo del color (icono y texto "Excedido" /
@@ -143,7 +142,7 @@ internal fun BudgetProgressBar(
     val fraction = if (consumption.limitMinor <= 0L) 0f
     else (consumption.consumedMinor.toDouble() / consumption.limitMinor.toDouble()).toFloat().coerceIn(0f, 1f)
     val barColor = when {
-        consumption.percentBps >= 10000 -> colors.expenseCoral
+        consumption.isExceeded -> colors.expenseCoral
         consumption.nearLimit(thresholdsBps) -> colors.nearLimitOrange
         consumption.remainingMinor == 0L || consumption.needsAttention(thresholdsBps) -> colors.warningAmber
         else -> colors.incomeEmerald

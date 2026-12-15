@@ -41,7 +41,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -70,9 +69,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kipu.app.ui.component.BrandLogo
+import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.KipuBrand
-import com.kipu.app.ui.theme.KipuModalSystemBars
-import com.kipu.app.ui.theme.kipuBottomSheetProperties
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import com.kipu.app.feature.accounts.presentation.isCompactAccountsLayout
 
@@ -514,14 +512,12 @@ internal fun AddFormBankPickerSheet(
     val calmColors = rememberCalmEmeraldColors()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var tempCode by rememberSaveable(currentBankCode) { mutableStateOf(currentBankCode) }
-    ModalBottomSheet(
-        properties = kipuBottomSheetProperties(),
+    KipuBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = calmColors.background,
     ) {
-        KipuModalSystemBars()
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(

@@ -81,14 +81,16 @@ import com.kipu.app.feature.movements.presentation.AccountSelectorBottomSheet
 import com.kipu.app.feature.movements.presentation.AccountSelectorPurpose
 import com.kipu.app.feature.movements.presentation.PastelCategoryPickerBottomSheet
 import com.kipu.app.ui.component.KipuChipTone
+import com.kipu.app.ui.component.KipuDatePickerDialog
 import com.kipu.app.ui.component.KipuFieldGroup
 import com.kipu.app.ui.component.KipuFieldRow
 import com.kipu.app.ui.component.KipuFieldRowDivider
 import com.kipu.app.ui.component.KipuFilterChip
 import com.kipu.app.ui.component.KipuIconTile
 import com.kipu.app.ui.component.KipuStatusChip
-import com.kipu.app.ui.component.WithKipuPickerLocale
+import com.kipu.app.ui.component.currencySymbol
 import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.utcMidnightMillisToLocalDate
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.time.Instant
@@ -179,43 +181,28 @@ fun DebtSettlementScreen(
     val occurredOn = state.occurredOn()
     val today = LocalDate.now(LIMA_BUSINESS_ZONE)
     if (showDatePicker) {
-        WithKipuPickerLocale {
-            val pickerState = rememberDatePickerState(
-                initialSelectedDateMillis = occurredOn.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-                selectableDates = remember(debt.openedOn, today) {
-                    object : SelectableDates {
-                        override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                            val date = Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate()
-                            return !date.isBefore(debt.openedOn) && !date.isAfter(today)
-                        }
+        KipuDatePickerDialog(
+            initialDate = occurredOn,
+            onConfirm = { date ->
+                onOccurredDateChange(date)
+                showDatePicker = false
+            },
+            onDismiss = { showDatePicker = false },
+            confirmLabel = "Listo",
+            confirmColor = colors.primaryDeep,
+            dismissColor = colors.secondaryMuted,
+            selectableDates = remember(debt.openedOn, today) {
+                object : SelectableDates {
+                    override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                        val date = utcMidnightMillisToLocalDate(utcTimeMillis)
+                        return !date.isBefore(debt.openedOn) && !date.isAfter(today)
+                    }
 
-                        override fun isSelectableYear(year: Int): Boolean =
-                            year in debt.openedOn.year..today.year
-                    }
-                },
-            )
-            DatePickerDialog(
-                onDismissRequest = { showDatePicker = false },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            pickerState.selectedDateMillis?.let { millis ->
-                                onOccurredDateChange(Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate())
-                            }
-                            showDatePicker = false
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) { Text("Listo", color = colors.primaryDeep) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showDatePicker = false }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Cancelar", color = colors.secondaryMuted)
-                    }
-                },
-            ) {
-                DatePicker(state = pickerState)
-            }
-        }
+                    override fun isSelectableYear(year: Int): Boolean =
+                        year in debt.openedOn.year..today.year
+                }
+            },
+        )
     }
 
     Scaffold(
@@ -457,7 +444,7 @@ fun DebtSettlementScreen(
                         value = state.interestAmount,
                         onValueChange = onInterestAmountChange,
                         placeholder = { Text("0.00", color = colors.secondaryMuted) },
-                        prefix = { Text("${debtCurrencySymbol(debt.currencyCode)} ", color = colors.secondaryMuted) },
+                        prefix = { Text("${currencySymbol(debt.currencyCode)} ", color = colors.secondaryMuted) },
                         singleLine = true,
                         enabled = !state.isSaving,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

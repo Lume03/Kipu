@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.text.font.FontWeight
+import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.KipuChipTone
 import com.kipu.app.ui.component.KipuIconTile
 import com.kipu.app.ui.component.KipuStatusChip
@@ -60,7 +61,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -123,12 +123,10 @@ fun MovementEntrySheet(
         return
     }
     @OptIn(ExperimentalMaterial3Api::class)
-    ModalBottomSheet(
+    KipuBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        properties = kipuBottomSheetProperties(),
     ) {
-        KipuModalSystemBars()
         MovementEntryContent(onVoice, onWrite, onForm, onRecurrence, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp))
     }
 }

@@ -63,13 +63,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.kipu.app.core.finance.domain.MoneyInputParser
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.movements.presentation.AccountSelectionRow
 import com.kipu.app.feature.movements.presentation.formatAccountSubtitle
 import com.kipu.app.feature.goals.domain.model.GoalBackingAccount
 import com.kipu.app.feature.goals.domain.model.GoalStatus
 import java.math.BigDecimal
-import java.math.RoundingMode
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -386,10 +386,8 @@ private fun CardNote(confirmTransfer: Boolean) {
         else "El aporte aparta dinero para esta meta. El dinero permanece en tu cuenta y podrás retirarlo de la reserva cuando lo necesites.")
 }
 
-private fun parseContributionAmount(raw: String, currency: com.kipu.app.core.finance.domain.model.Currency): Money? = runCatching {
-    val decimal = BigDecimal(raw.trim().replace(',', '.')).setScale(2, RoundingMode.UNNECESSARY)
-    Money(decimal.movePointRight(2).longValueExact(), currency).takeIf { it.minorUnits > 0L }
-}.getOrNull()
+private fun parseContributionAmount(raw: String, currency: com.kipu.app.core.finance.domain.model.Currency): Money? =
+    MoneyInputParser.parseMinorUnits(raw)?.takeIf { it > 0L }?.let { Money(it, currency) }
 
 private fun Long.asCurrency(): String = BigDecimal.valueOf(this, 2).toPlainString()
 

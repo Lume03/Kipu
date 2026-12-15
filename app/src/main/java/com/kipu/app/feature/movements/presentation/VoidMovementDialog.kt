@@ -62,6 +62,7 @@ import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.model.TransactionItem
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.currencySymbol
 import com.kipu.app.ui.component.formatMinorUnits
 import com.kipu.app.ui.component.formatMoneyTextDisplay
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
@@ -111,7 +112,7 @@ fun VoidMovementDialog(
         else -> stringResource(R.string.movement_type_expense)
     }
 
-    val currencySymbol = if (tx.currency == "PEN") "S/" else "$"
+    val currencySymbol = currencySymbol(tx.currency)
 
     AlertDialog(
         onDismissRequest = {

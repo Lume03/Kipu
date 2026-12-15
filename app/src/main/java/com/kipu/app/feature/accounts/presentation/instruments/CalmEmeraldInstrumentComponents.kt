@@ -57,7 +57,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -91,7 +90,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
+import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.symbol
 import com.kipu.app.feature.accounts.domain.model.Card as DomainCard
 import com.kipu.app.feature.accounts.domain.model.CardNetwork
 import com.kipu.app.feature.accounts.domain.model.CreditCard
@@ -426,8 +427,7 @@ fun CalmEmeraldBankSelectionSheet(
     val mainBanks = remember(filteredBanks) { filteredBanks.filter { !it.isRetail } }
     val retailBanks = remember(filteredBanks) { filteredBanks.filter { it.isRetail } }
 
-    ModalBottomSheet(
-        properties = kipuBottomSheetProperties(),
+    KipuBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -443,7 +443,6 @@ fun CalmEmeraldBankSelectionSheet(
             )
         },
     ) {
-        KipuModalSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1866,7 +1865,7 @@ fun CalmEmeraldCreditLimitInputCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (currency == Currency.PEN) "S/ " else "$ ",
+                        text = "${currency.symbol()} ",
                         style = TextStyle(
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,

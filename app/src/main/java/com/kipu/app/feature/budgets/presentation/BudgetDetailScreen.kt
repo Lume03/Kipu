@@ -16,9 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.LinearProgressIndicator
 import com.kipu.app.ui.component.LocalBalanceMasked
-import com.kipu.app.ui.component.formatMinorUnits
-import com.kipu.app.ui.component.symbol
-import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.ui.component.formatMoney
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.time.format.DateTimeFormatter
@@ -221,7 +219,7 @@ private fun DetailContent(
             val pace = content.pace
             if (pace != null) {
                 val masked = LocalBalanceMasked.current
-                fun amount(value: Long): String = if (masked) "••••" else "${Currency.fromCode(budget.currency).symbol()} ${formatMinorUnits(value)}"
+                fun amount(value: Long): String = formatMoney(value, budget.currency, masked)
                 Surface(shape = RoundedCornerShape(14.dp), color = colors.warningBg, contentColor = colors.warningText) {
                     Text("Vas a ritmo de pasarte por ${amount(pace.excess)}. Gastas ${amount(pace.daily)} al día; para llegar al ${current.interval.lastDay.dayOfMonth} puedes gastar hasta ${amount(pace.remainingDaily)} al día.",
                         Modifier.fillMaxWidth().padding(16.dp), style = MaterialTheme.typography.bodyMedium)

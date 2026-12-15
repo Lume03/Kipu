@@ -96,6 +96,7 @@ import com.kipu.app.ui.component.KipuSkeletonBlock
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MaskedCardReference
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.UsageLevel
 import com.kipu.app.ui.component.loadingSemantics
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
@@ -534,18 +535,19 @@ internal fun DashboardCreditCardRow(item: CreditCardWithSummary, onClick: () -> 
     val nextDue = remember(card.dueDay) { CreditCalculations.calculateNextDate(card.dueDay) }
     val dueText = remember(nextDue) { nextDue.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-PE"))) }
     // A badge only when the card needs attention; normal or hidden usage needs no label.
+    val usageLevel = UsageLevel.forPercent(utilization)
     val (statusLabel, statusBg, statusText) = when {
         card.isArchived -> Triple("Archivada · Deuda pendiente", colors.expenseBg, colors.expenseText)
         isMasked -> Triple(null, colors.pillTrack, colors.secondaryMuted)
-        utilization > 100.0 -> Triple("Sobreutilizada", colors.expenseBg, colors.expenseText)
-        utilization >= 80.0 -> Triple("Uso alto", colors.warningBg, colors.warningText)
-        utilization >= 50.0 -> Triple("Uso moderado", colors.warningBg, colors.warningText)
+        usageLevel == UsageLevel.EXCEEDED -> Triple("Sobreutilizada", colors.expenseBg, colors.expenseText)
+        usageLevel == UsageLevel.NEAR_LIMIT -> Triple(usageLevel.label, colors.warningBg, colors.warningText)
+        usageLevel == UsageLevel.ATTENTION -> Triple("Uso moderado", colors.warningBg, colors.warningText)
         else -> Triple(null, colors.incomeBg, colors.incomeText)
     }
-    val barColor = when {
-        utilization >= 80.0 -> colors.expenseText
-        utilization >= 50.0 -> colors.warningAmber
-        else -> colors.incomeText
+    val barColor = when (usageLevel) {
+        UsageLevel.EXCEEDED, UsageLevel.NEAR_LIMIT -> colors.expenseText
+        UsageLevel.ATTENTION -> colors.warningAmber
+        UsageLevel.NORMAL -> colors.incomeText
     }
     val reducedMotion = rememberReducedMotionEnabled()
     val progress by animateFloatAsState(

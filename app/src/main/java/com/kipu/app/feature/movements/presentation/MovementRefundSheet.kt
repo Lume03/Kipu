@@ -44,19 +44,21 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.kipu.app.core.finance.domain.MoneyInputParser
 import com.kipu.app.ui.component.KipuBottomSheet
+import com.kipu.app.ui.component.KipuDatePickerDialog
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.currencySymbol
 import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.localDateToUtcMidnightMillis
+import com.kipu.app.ui.component.utcMidnightMillisToLocalDate
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
-import java.math.BigDecimal
-import java.math.RoundingMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.time.Instant
 import java.time.ZoneId
-import java.time.ZoneOffset
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,26 +83,20 @@ fun MovementRefundSheet(
     var showDatePicker by remember { mutableStateOf(false) }
     val localZone = remember { ZoneId.of("America/Lima") }
     val pickerToday = remember(today, localZone) {
-        Instant.ofEpochMilli(today).atZone(localZone).toLocalDate()
-            .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        localDateToUtcMidnightMillis(Instant.ofEpochMilli(today).atZone(localZone).toLocalDate())
     }
-    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = pickerToday,
-        selectableDates = remember(purchaseOccurredAt, pickerToday) {
-            object : androidx.compose.material3.SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                    val day = Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate()
-                    val purchaseDay = Instant.ofEpochMilli(purchaseOccurredAt).atZone(localZone).toLocalDate()
-                    return !day.isBefore(purchaseDay) && utcTimeMillis <= pickerToday
-                }
+    val selectableDates = remember(purchaseOccurredAt, pickerToday) {
+        object : androidx.compose.material3.SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                val day = utcMidnightMillisToLocalDate(utcTimeMillis)
+                val purchaseDay = Instant.ofEpochMilli(purchaseOccurredAt).atZone(localZone).toLocalDate()
+                return !day.isBefore(purchaseDay) && utcTimeMillis <= pickerToday
             }
-        })
+        }
+    }
     val amountMinor = remember(amountInput) { parseRefundAmount(amountInput) }
     val validAmount = amountMinor != null && amountMinor in 1..remainingMinor
-    val currencySymbol = when (currency.uppercase(Locale.ROOT)) {
-        "PEN" -> "S/"
-        "USD" -> "$"
-        else -> currency.uppercase(Locale.ROOT)
-    }
+    val currencySymbol = currencySymbol(currency)
     val refundDate = remember(occurredAt, esPe) {
         SimpleDateFormat("d 'de' MMMM 'de' yyyy", esPe).format(Date(occurredAt))
     }
@@ -215,27 +211,17 @@ fun MovementRefundSheet(
     }
 
     if (showDatePicker) {
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    datePickerState.selectedDateMillis?.let { selected ->
-                        val localDate = Instant.ofEpochMilli(selected).atZone(ZoneOffset.UTC).toLocalDate()
-                        occurredAt = localDate.atStartOfDay(localZone).toInstant().toEpochMilli()
-                    }
-                    showDatePicker = false
-                }) { Text("Aceptar") }
+        KipuDatePickerDialog(
+            initialDate = Instant.ofEpochMilli(occurredAt).atZone(localZone).toLocalDate(),
+            onConfirm = { localDate ->
+                occurredAt = localDate.atStartOfDay(localZone).toInstant().toEpochMilli()
+                showDatePicker = false
             },
-            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancelar") } },
-        ) { DatePicker(state = datePickerState) }
+            onDismiss = { showDatePicker = false },
+            selectableDates = selectableDates,
+        )
     }
 }
 
-private fun parseRefundAmount(input: String): Long? {
-    if (input.isBlank()) return null
-    return runCatching {
-        val decimal = BigDecimal(input.replace(',', '.'))
-        if (decimal.scale() > 2 || decimal <= BigDecimal.ZERO) return null
-        decimal.setScale(2, RoundingMode.UNNECESSARY).movePointRight(2).longValueExact()
-    }.getOrNull()
-}
+private fun parseRefundAmount(input: String): Long? =
+    MoneyInputParser.parseMinorUnits(input)?.takeIf { it > 0L }

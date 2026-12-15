@@ -16,7 +16,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.accounts.domain.DeleteOutcome
 import com.kipu.app.feature.accounts.domain.model.Account
+import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 
@@ -160,7 +160,7 @@ internal fun instrumentDeletionError(error: Throwable): String = when (error.mes
 @Composable
 private fun InstrumentConfirmationSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val colors = rememberCalmEmeraldColors()
-    ModalBottomSheet(
+    KipuBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.surfaceCard,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),

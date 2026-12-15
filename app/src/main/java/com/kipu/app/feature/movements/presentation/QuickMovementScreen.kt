@@ -1,9 +1,5 @@
 package com.kipu.app.feature.movements.presentation
 
-import com.kipu.app.ui.component.WithKipuPickerLocale
-import com.kipu.app.ui.theme.KipuModalSystemBars
-import com.kipu.app.ui.theme.kipuBottomSheetProperties
-
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.ArrowUpward
 import com.kipu.app.ui.component.BrandLogo
@@ -132,8 +128,12 @@ import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.goals.domain.model.GoalStatus
 import com.kipu.app.feature.movements.domain.ActionProposal
 import com.kipu.app.feature.movements.domain.model.MovementType
+import com.kipu.app.ui.component.KipuDatePickerDialog
+import com.kipu.app.ui.component.currencySymbol
 import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.formatMoney
 import com.kipu.app.ui.component.symbol
+import com.kipu.app.ui.component.toDisplay
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.KipuMotionTokens
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
@@ -305,41 +305,21 @@ fun QuickMovementBottomSheet(
     }
 
     if (showDatePicker) {
-        WithKipuPickerLocale {
-            val state = rememberDatePickerState(
-                initialSelectedDateMillis = toUtcDateMillis(uiState.occurredAt),
-            )
-            DatePickerDialog(
-                onDismissRequest = { showDatePicker = false },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            state.selectedDateMillis?.let { selectedDateMillis ->
-                                viewModel.onOccurredAtChanged(
-                                    datePickerMillisToLocalInstant(selectedDateMillis, uiState.occurredAt),
-                                )
-                            }
-                            showDatePicker = false
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text("Listo", color = emeraldColors.primaryDeep)
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { showDatePicker = false },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text("Cancelar", color = emeraldColors.secondaryMuted)
-                    }
-                },
-            ) {
-                WithKipuPickerLocale {
-                    DatePicker(state = state)
-                }
-            }
-        }
+        val currentLocalDate = Instant.ofEpochMilli(uiState.occurredAt).atZone(LIMA_BUSINESS_ZONE).toLocalDate()
+        KipuDatePickerDialog(
+            initialDate = currentLocalDate,
+            onConfirm = { selectedDate ->
+                val existingLocalTime = Instant.ofEpochMilli(uiState.occurredAt).atZone(LIMA_BUSINESS_ZONE).toLocalTime()
+                viewModel.onOccurredAtChanged(
+                    selectedDate.atTime(existingLocalTime).atZone(LIMA_BUSINESS_ZONE).toInstant().toEpochMilli(),
+                )
+                showDatePicker = false
+            },
+            onDismiss = { showDatePicker = false },
+            confirmLabel = "Listo",
+            confirmColor = emeraldColors.primaryDeep,
+            dismissColor = emeraldColors.secondaryMuted,
+        )
     }
 
     if (showMerchantPicker) {
@@ -699,7 +679,7 @@ fun QuickMovementContent(
                         MovementType.INCOME -> "+ "
                         MovementType.TRANSFER -> ""
                     }
-                    val currSymbol = if (uiState.currency == "PEN") "S/ " else "$ "
+                    val currSymbol = "${currencySymbol(uiState.currency)} "
 
                     OutlinedTextField(
                         value = uiState.amountText,
@@ -798,11 +778,11 @@ fun QuickMovementContent(
                 ?: selectedSourceCard?.let { "${it.issuer} ${it.network.name}" }
                 ?: if (uiState.requiresCreditCard) "Seleccionar tarjeta de crédito" else "Seleccionar cuenta"
             val sourceSubtitle = selectedSourceAccount?.let { account ->
-                val balance = accountBalances[account.linkedAccountId?.value ?: account.id.value]?.let { if (balanceMasked) "••••" else formatMoneyInline(it) } ?: "no disponible"
+                val balance = accountBalances[account.linkedAccountId?.value ?: account.id.value]?.toDisplay(balanceMasked) ?: "no disponible"
                 if (uiState.accountError != null) "Saldo: $balance · Insuficiente"
                 else "${accountTypeLabel(account.type)} ${account.currency.name} · Saldo $balance"
             } ?: selectedSourceCard?.let { card ->
-                val debt = creditCardDebts[card.id.value]?.let { " · Deuda ${if (balanceMasked) "••••" else formatMoneyInline(it)}" }.orEmpty()
+                val debt = creditCardDebts[card.id.value]?.let { " · Deuda ${it.toDisplay(balanceMasked)}" }.orEmpty()
                 "Crédito · •••• ${card.lastFourDigits}$debt"
             } ?: "Elige dónde registrar este movimiento"
 
@@ -1411,14 +1391,12 @@ private fun MovementApplicationBottomSheet(
     }
     val goals = if (isTransfer) uiState.availableGoals else emptyList()
 
-    ModalBottomSheet(
-        properties = kipuBottomSheetProperties(),
+    KipuBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = colors.surfaceCard,
     ) {
-        KipuModalSystemBars()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1439,12 +1417,7 @@ private fun MovementApplicationBottomSheet(
                     onClick = { onSelect(null) },
                 )
                 debts.forEach { debt ->
-                    val currency = when (debt.currencyCode) {
-                        "PEN" -> "S/"
-                        "USD" -> "$"
-                        else -> debt.currencyCode
-                    }
-                    val amount = if (balanceMasked) "••••" else "$currency ${formatMinorUnits(debt.remainingPrincipalMinor)}"
+                    val amount = formatMoney(debt.remainingPrincipalMinor, debt.currencyCode, balanceMasked)
                     val detail = if (debt.obligationType == DebtObligationType.PAYABLE)
                         "Deuda por pagar" else "Préstamo por cobrar"
                     MovementApplicationOptionRow(
@@ -1457,7 +1430,7 @@ private fun MovementApplicationBottomSheet(
                 }
                 goals.forEach { goal ->
                     val locked = goal.status == GoalStatus.LOCKED_BY_PLAN
-                    val amount = if (balanceMasked) "••••" else formatMoneyInline(goal.target)
+                    val amount = goal.target.toDisplay(balanceMasked)
                     MovementApplicationOptionRow(
                         title = goal.name,
                         subtitle = if (locked) "Sin cupo en el plan Free" else "Meta de ahorro · Objetivo $amount",
@@ -1684,9 +1657,6 @@ private fun TransferAccountRow(
     }
 }
 
-private fun formatMoneyInline(money: Money): String =
-    "${money.currency.symbol()} ${formatMinorUnits(money.minorUnits)}"
-
 private fun formatTransactionDate(timestamp: Long): String {
     val date = Date(timestamp)
     val locale = Locale("es", "PE")
@@ -1869,7 +1839,7 @@ private fun DuplicateComparisonCard(
         Spacer(Modifier.width(12.dp))
         MoneyText(
             amount = "${duplicateAmountSign(type)}${formatMinorUnits(amountMinor)}",
-            currencySymbol = if (currency == "USD") "$" else "S/",
+            currencySymbol = currencySymbol(currency),
             color = when (type) { MovementType.EXPENSE -> emeraldColors.expenseText; MovementType.INCOME -> emeraldColors.incomeText; MovementType.TRANSFER -> emeraldColors.transferBlue },
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
         )
@@ -1912,8 +1882,11 @@ private fun BudgetImpactSummary(impacts: List<QuickMovementBudgetImpact>, balanc
                 Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     impacts.forEach { impact ->
                         val detail = "${impact.name}: ${impact.consumption.percentWhole}% → ${impact.projected.percentWhole}%"
-                        val excess = if (!impact.projected.isExceeded) null else if (balanceMasked) "••••" else
-                            "${if (impact.currency == "PEN") "S/" else "$"} ${formatMinorUnits(-impact.projected.remainingMinor)}"
+                        val excess = if (!impact.projected.isExceeded) null else formatMoney(
+                            -impact.projected.remainingMinor,
+                            impact.currency,
+                            balanceMasked,
+                        )
                         Text(
                             if (excess != null) "$detail · te pasas en $excess" else detail,
                             style = MaterialTheme.typography.bodySmall, color = emeraldColors.primaryText,
@@ -1961,19 +1934,6 @@ internal fun SavingMovementDialog() {
         containerColor = emeraldColors.surfaceCard,
         modifier = Modifier.testTag("dialog_saving_movement"),
     )
-}
-
-private fun toUtcDateMillis(occurredAt: Long): Long {
-    val zone = LIMA_BUSINESS_ZONE
-    val localDate = Instant.ofEpochMilli(occurredAt).atZone(zone).toLocalDate()
-    return localDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-}
-
-private fun datePickerMillisToLocalInstant(selectedDateMillis: Long, occurredAt: Long): Long {
-    val zone = LIMA_BUSINESS_ZONE
-    val selectedDate = Instant.ofEpochMilli(selectedDateMillis).atZone(ZoneOffset.UTC).toLocalDate()
-    val existingLocalTime = Instant.ofEpochMilli(occurredAt).atZone(zone).toLocalTime()
-    return selectedDate.atTime(existingLocalTime).atZone(zone).toInstant().toEpochMilli()
 }
 
 private fun QuickMovementUiState.toSubscriptionDraft(): com.kipu.app.feature.recurrences.domain.RecurrenceDraft {

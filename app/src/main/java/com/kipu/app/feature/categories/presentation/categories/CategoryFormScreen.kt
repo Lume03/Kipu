@@ -1,8 +1,5 @@
 package com.kipu.app.feature.categories.presentation.categories
 
-import com.kipu.app.ui.theme.KipuModalSystemBars
-import com.kipu.app.ui.theme.kipuBottomSheetProperties
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,7 +39,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -76,6 +72,7 @@ import com.kipu.app.feature.movements.presentation.CategoryOption
 import com.kipu.app.feature.movements.presentation.CustomPastelColorDialog
 import com.kipu.app.feature.movements.presentation.IconCatalogDialog
 import com.kipu.app.feature.movements.presentation.ParentCategoryChooserDialog
+import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.theme.rememberKipuColors
 
 // Exact 6 quick icons + 7th item is the "+" button, matching Image 1
@@ -125,8 +122,7 @@ fun CategoryFormDialog(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
-        properties = kipuBottomSheetProperties(),
+    KipuBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         dragHandle = { BottomSheetDefaults.DragHandle() },
@@ -134,7 +130,6 @@ fun CategoryFormDialog(
         modifier = modifier,
     ) {
         categoryId?.let { com.kipu.app.ui.component.EntitySyncNotice(com.kipu.app.core.sync.SyncModule.CATEGORY, it, Modifier.padding(horizontal = 20.dp)) }
-        KipuModalSystemBars()
         CategoryFormContent(
             isEditing = isEditing,
             categoryType = categoryType,

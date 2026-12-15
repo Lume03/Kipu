@@ -36,19 +36,18 @@ import com.kipu.app.ui.component.KipuAmountCard
 import com.kipu.app.ui.component.KipuBrand
 import com.kipu.app.ui.component.KipuIconTile
 import com.kipu.app.ui.component.LocalBalanceMasked
-import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.currencySymbol
+import com.kipu.app.ui.component.formatMoney
 import com.kipu.app.ui.theme.readableContentColor
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import com.kipu.app.ui.theme.rememberKipuColors
-
-internal fun debtCurrencySymbol(currencyCode: String): String = if (currencyCode == "USD") "US$" else "S/"
 
 @Composable
 internal fun debtMoney(
     currencyCode: String,
     minor: Long,
     isMasked: Boolean = LocalBalanceMasked.current,
-): String = if (isMasked) "${debtCurrencySymbol(currencyCode)} ••••••" else "${debtCurrencySymbol(currencyCode)} ${formatMinorUnits(minor)}"
+): String = formatMoney(minor, currencyCode, isMasked)
 
 /** Big amount entry unified with [KipuAmountCard]: label, optional PEN/USD toggle and typed value. */
 @Composable
@@ -69,7 +68,7 @@ internal fun DebtAmountCard(
     val colors = rememberCalmEmeraldColors()
     KipuAmountCard(
         label = label,
-        symbol = debtCurrencySymbol(currencyCode),
+        symbol = currencySymbol(currencyCode),
         amountText = amount,
         onAmountChanged = onAmountChange,
         amountColor = amountColor,

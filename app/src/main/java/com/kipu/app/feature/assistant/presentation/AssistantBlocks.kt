@@ -138,7 +138,10 @@ import com.kipu.app.feature.movements.domain.LocalRuleParser
 import com.kipu.app.feature.movements.presentation.MovementRowAvatar
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.UsageLevel
+import com.kipu.app.ui.component.currencySymbol
 import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.formatMoney
 import com.kipu.app.ui.component.formatMoneyTextDisplay
 import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.theme.at
@@ -153,10 +156,8 @@ import kotlin.math.abs
 
 // ---------------------------------------------------------------- shared helpers
 
-internal fun currencySymbolOf(code: String?): String {
-    val trimmed = code?.trim()?.takeIf(String::isNotBlank) ?: return Currency.PEN.symbol()
-    return Currency.entries.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }?.symbol() ?: trimmed
-}
+internal fun currencySymbolOf(code: String?): String =
+    code?.trim()?.takeIf(String::isNotBlank)?.let(::currencySymbol) ?: Currency.PEN.symbol()
 
 private fun Double.toMinor(): Long = BigDecimal.valueOf(this).movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()
 
@@ -200,7 +201,7 @@ internal fun Amount(
 
 @Composable
 internal fun plainAmount(minor: Long, currency: String?): String =
-    formatMoneyTextDisplay(formatMinorUnits(minor), currencySymbolOf(currency), LocalBalanceMasked.current)
+    formatMoney(minor, currencySymbolOf(currency), LocalBalanceMasked.current)
         .replace(' ', '\u00A0')
 
 @Composable
@@ -920,10 +921,11 @@ private fun BudgetsContent(data: AssistantToolData.Budgets) {
         val consumption = BudgetConsumption(budget.limite.minorUnits, budget.consumido.minorUnits)
         val remaining = consumption.remainingMinor
         val fraction = consumption.percentBps / 10_000f
+        val usageLevel = UsageLevel.forPercent(consumption.percentBps / 100.0)
         val (barColor, status) = when {
             consumption.isExceeded -> colors.expenseCoral to R.string.assistant_card_over_limit
             remaining == 0L -> colors.expenseCoral to R.string.assistant_card_limit_reached
-            fraction >= 0.8f -> colors.nearLimitOrange to R.string.assistant_card_near_limit
+            usageLevel == UsageLevel.NEAR_LIMIT || usageLevel == UsageLevel.EXCEEDED -> colors.nearLimitOrange to R.string.assistant_card_near_limit
             else -> colors.primaryDeep to null
         }
         Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {

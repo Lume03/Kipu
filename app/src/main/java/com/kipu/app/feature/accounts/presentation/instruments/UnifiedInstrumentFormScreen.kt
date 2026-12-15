@@ -114,6 +114,7 @@ import com.kipu.app.feature.accounts.presentation.components.CardStylePresets
 import com.kipu.app.feature.accounts.presentation.components.CardStyleType
 import com.kipu.app.ui.component.CardNetworkLogo
 import com.kipu.app.ui.component.logoRes
+import com.kipu.app.ui.component.symbol
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.KipuMotionTokens
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
@@ -484,7 +485,7 @@ fun UnifiedInstrumentFormScreen(
 
         val parsedBalance = MoneyInputParser.parseMinorUnits(creditLimitInput)
         if (parsedBalance == null || parsedBalance <= 0L) {
-            limitError = "Ingresa una línea mayor a ${currencySymbol(currency)} 0.00"
+            limitError = "Ingresa una línea mayor a ${currency.symbol()} 0.00"
             hasError = true
         } else {
             limitError = null
@@ -1277,7 +1278,7 @@ fun UnifiedInstrumentFormScreen(
                                 value = balanceInput,
                                 onValueChange = { balanceInput = it; balanceError = null },
                                 placeholder = "0.00",
-                                prefix = currencySymbol(instrumentCurrency),
+                                prefix = instrumentCurrency.symbol(),
                                 keyboardType = KeyboardType.Decimal,
                                 errorMessage = balanceError,
                                 hint = "Lo que tienes hoy en esta cuenta. Podrás ajustarlo cuando quieras.",
@@ -1465,5 +1466,3 @@ private fun networkLabel(network: CardNetwork): String = when (network) {
 
 
 private fun AccountPreset.walletAlias(): String = if (requiresCardLastFour) defaultName else "Billetera $defaultName"
-
-private fun currencySymbol(currency: Currency): String = if (currency == Currency.PEN) "S/" else "\$"

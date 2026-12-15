@@ -35,8 +35,7 @@ import com.kipu.app.R
 import com.kipu.app.feature.movements.domain.model.MovementLineItem
 import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.LocalBalanceMasked
-import com.kipu.app.ui.component.formatMinorUnits
-import com.kipu.app.ui.component.formatMoneyTextDisplay
+import com.kipu.app.ui.component.formatMoney
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.math.BigDecimal
 
@@ -120,7 +119,7 @@ private fun LineItemColumns(
 
 @Composable
 internal fun lineItemAmount(minor: Long, currency: String): String =
-    formatMoneyTextDisplay(formatMinorUnits(minor), if (currency == "PEN") "S/" else "$", LocalBalanceMasked.current)
+    formatMoney(minor, currency, LocalBalanceMasked.current)
 
 @Composable
 internal fun MovementLineItemsEditor(

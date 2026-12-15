@@ -135,9 +135,10 @@ import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.component.RootTabTopBar
 import com.kipu.app.ui.component.WithKipuPickerLocale
-import com.kipu.app.ui.component.formatMinorUnits
+import com.kipu.app.ui.component.formatMoney
 import com.kipu.app.ui.component.loadingSemantics
 import com.kipu.app.ui.component.symbol
+import com.kipu.app.ui.component.utcMidnightMillisToLocalDate
 import com.kipu.app.ui.theme.at
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import com.kipu.app.ui.theme.rememberPastelTones
@@ -788,7 +789,7 @@ private fun RangeDialog(today: LocalDate, onDismiss: () -> Unit, onApply: (Local
                 override fun isSelectableYear(year: Int): Boolean = year <= today.year
             },
         )
-        fun date(millis: Long?): LocalDate? = millis?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }
+        fun date(millis: Long?): LocalDate? = millis?.let(::utcMidnightMillisToLocalDate)
         val start = date(state.selectedStartDateMillis)
         val end = date(state.selectedEndDateMillis) ?: start
         val monthNames = stringArrayResource(R.array.analytics_month_short).toList()
@@ -1002,7 +1003,7 @@ private fun ComparisonCard(
     val colors = rememberCalmEmeraldColors()
     val masked = LocalBalanceMasked.current
     val hidden = stringResource(R.string.analytics_masked_amount)
-    fun text(money: Money) = if (masked) hidden else "${currency.symbol()} ${formatMinorUnits(money.minorUnits)}"
+    fun text(money: Money) = if (masked) hidden else formatMoney(money.minorUnits, currency)
     val chartDescription = stringResource(R.string.analytics_comparison_chart_description, currency.label(), text(comparison.previous), text(comparison.current))
     val currentPeriodLabel = comparisonPeriodLabel(currentPeriod, fullMonthNames)
     val previousPeriodLabel = comparisonPeriodLabel(previousPeriod, fullMonthNames)

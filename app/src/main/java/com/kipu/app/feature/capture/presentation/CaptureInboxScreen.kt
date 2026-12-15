@@ -84,6 +84,7 @@ import com.kipu.app.ui.component.KipuChipTone
 import com.kipu.app.ui.component.KipuStatusChip
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
+import com.kipu.app.ui.component.currencySymbol
 import com.kipu.app.ui.component.formatMinorUnits
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 
@@ -397,7 +398,7 @@ private fun AssociationCard(candidate: CaptureCandidateRecord, onClick: () -> Un
                     if (candidate.amountMinor != null) {
                         Text("·", style = MaterialTheme.typography.titleSmall, color = palette.secondaryMuted)
                         val rawAmount = formatMinorUnits(candidate.amountMinor)
-                        val sym = currencySymbol(candidate.currency)
+                        val sym = candidate.currency?.let(::currencySymbol).orEmpty()
                         MoneyText(
                             amount = "$sign$rawAmount",
                             currencySymbol = sym,
@@ -565,7 +566,7 @@ private fun CaptureCandidateCard(
                     }
                     if (candidate.amountMinor != null) {
                         val rawAmount = formatMinorUnits(candidate.amountMinor)
-                        val sym = currencySymbol(candidate.currency)
+                        val sym = candidate.currency?.let(::currencySymbol).orEmpty()
                         MoneyText(
                             amount = "$sign$rawAmount",
                             currencySymbol = sym,

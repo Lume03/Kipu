@@ -11,6 +11,7 @@ import com.kipu.app.feature.debts.domain.DebtRepository
 import com.kipu.app.feature.debts.domain.model.DebtCommandIdentity
 import com.kipu.app.feature.debts.domain.model.DebtDescriptionPatch
 import com.kipu.app.feature.debts.domain.model.DebtDetailsEditResult
+import com.kipu.app.ui.component.currencySymbol
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -131,7 +132,7 @@ class DebtEditViewModel @Inject constructor(
                 }
                 is DebtDetailsEditResult.BelowPaidPrincipal -> _state.update {
                     val amount = BigDecimal.valueOf(result.paidMinor, 2).toPlainString()
-                    it.copy(isSaving = false, errorMessage = "Ya pagaste o cobraste ${debtCurrencySymbol(current.currencyCode)} $amount de principal. El monto no puede ser menor.")
+                    it.copy(isSaving = false, errorMessage = "Ya pagaste o cobraste ${currencySymbol(current.currencyCode)} $amount de principal. El monto no puede ser menor.")
                 }
             }
         }

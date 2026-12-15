@@ -59,7 +59,10 @@ import com.kipu.app.feature.movements.presentation.CategoryOption
 import com.kipu.app.feature.movements.presentation.PastelCategoryPickerBottomSheet
 import com.kipu.app.feature.receipts.presentation.tealTint
 import com.kipu.app.feature.statements.domain.*
+import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.LocalBalanceMasked
+import com.kipu.app.ui.component.formatMoney
+import com.kipu.app.ui.component.formatShortSpanishDate
 import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -68,9 +71,8 @@ import java.util.Locale
 
 private enum class StatementFilter(val label: String) { ALL("Todos"), SELECTED("Marcados"), REVIEW("Para revisar") }
 internal val statementDateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.forLanguageTag("es-PE"))
-private val MONTHS = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
-private fun LocalDate.short() = "$dayOfMonth ${MONTHS[monthValue - 1]}"
-private fun LocalDate.long() = "${short()} $year"
+private fun LocalDate.short() = formatShortSpanishDate(this, includeYear = false)
+private fun LocalDate.long() = formatShortSpanishDate(this, includeYear = true)
 
 private fun StatementImportLine.needsCategoryInReview() = needsPurchaseCategory() &&
     duplicateDecision !in setOf(StatementDuplicateDecision.LINK, StatementDuplicateDecision.SKIP)
@@ -353,7 +355,7 @@ private fun DepositTotals(statement: StatementImport, lines: List<StatementImpor
                 if (totals != null) {
                     Text("Saldo anterior → Saldo final", style = MaterialTheme.typography.bodySmall, color = palette.secondaryMuted)
                     val balancesDisplay = if (isMasked) "•••••• → ••••••" else listOf(totals.previousBalanceMinor, totals.closingBalanceMinor).joinToString(" → ") { balance ->
-                        balance?.let { statementSymbol(currency) + statementPlainAmount(it) } ?: "—"
+                        balance?.let { formatMoney(it, currency) } ?: "—"
                     }
                     Text(
                         balancesDisplay,
@@ -372,7 +374,7 @@ private fun DepositTotals(statement: StatementImport, lines: List<StatementImpor
                     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(label, Modifier.width(labelWidth), style = labelStyle, color = palette.secondaryMuted, softWrap = false)
                         val total = if (credit) totals?.creditsMinor else totals?.debitsMinor
-                        val flowDisplay = total?.let { (if (credit) "+" else "−") + statementSymbol(currency) + (if (isMasked) "••••••" else statementPlainAmount(it)) }
+                        val flowDisplay = total?.let { (if (credit) "+" else "−") + formatMoney(it, currency, isMasked = isMasked) }
                             ?: statementFlowTotal(lines, currency, credit, isMasked = isMasked)
                         Text(
                             flowDisplay,
@@ -546,10 +548,9 @@ private fun StatementLineRow(line: StatementImportLine, state: StatementReviewUi
             if (error != null) Text(error, color = statementTone("bad").fg, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
         }
         val isMasked = LocalBalanceMasked.current
-        val plainAmountDisplay = if (isMasked) "••••••" else statementPlainAmount(line.amountMinor)
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                "${if (credit) "+" else "−"}${statementSymbol(line.currency)}$plainAmountDisplay",
+                "${if (credit) "+" else "−"}${formatMoney(line.amountMinor, line.currency, isMasked = isMasked)}",
                 fontWeight = FontWeight.ExtraBold,
                 color = if (credit) palette.incomeText else palette.primaryText,
                 style = MaterialTheme.typography.titleSmall,
@@ -716,7 +717,7 @@ private fun StatementConfirmSheet(state: StatementReviewUiState, onDismiss: () -
         group("Intereses", setOf(StatementLineKind.INTEREST)), group("Seguros y comisiones", setOf(StatementLineKind.INSURANCE, StatementLineKind.FEE)),
         group("Por revisar", setOf(StatementLineKind.UNKNOWN)),
     )
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = palette.surfaceCard,
+    KipuBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = palette.surfaceCard,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), modifier = Modifier.testTag("statement_confirm_sheet")) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
