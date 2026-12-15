@@ -39,7 +39,7 @@ internal fun GoalMonthlyContributions(events: List<GoalEvent>, goal: Goal, reser
     val buckets = remember(events, scale, anchor) { goalChartBuckets(events, scale, anchor) }
     val maximum = buckets.maxOf { it.minor }.coerceAtLeast(1L)
     val locale = Locale.forLanguageTag("es-PE")
-    val dateFormat = DateTimeFormatter.ofPattern("d MMM", locale)
+    val dateFormat = com.kipu.app.ui.component.kipuDateFormatter("d MMM")
     val rangeLabel = when (scale) {
         GoalChartScale.MONTH -> anchor.year.toString()
         GoalChartScale.WEEK -> anchor.format(DateTimeFormatter.ofPattern("MMMM yyyy", locale))
@@ -75,7 +75,7 @@ internal fun GoalMonthlyContributions(events: List<GoalEvent>, goal: Goal, reser
             Row(Modifier.fillMaxWidth().height(156.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
                 buckets.forEachIndexed { index, bucket ->
                     val label = when (scale) {
-                        GoalChartScale.MONTH -> bucket.start.format(DateTimeFormatter.ofPattern("MMM", locale)).removeSuffix(".")
+                        GoalChartScale.MONTH -> bucket.start.format(com.kipu.app.ui.component.kipuDateFormatter("MMM")).removeSuffix(".")
                         GoalChartScale.WEEK -> "${bucket.start.dayOfMonth}–${bucket.endExclusive.minusDays(1).dayOfMonth}"
                         GoalChartScale.DAY -> bucket.start.format(DateTimeFormatter.ofPattern("EEE", locale)).removeSuffix(".")
                     }

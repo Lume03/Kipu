@@ -34,7 +34,6 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -77,7 +76,6 @@ fun KipuNavigationBar(
     onNavigateToPlanificacion: () -> Unit = {},
     onNavigateToAnalisis: () -> Unit = {},
     registerContentDescription: String? = null,
-    registerLocked: Boolean = false,
     onRegisterLongClick: (() -> Unit)? = null,
     registerExpanded: Boolean = false,
 ) {
@@ -137,7 +135,6 @@ fun KipuNavigationBar(
             if (onRegisterClick != null) {
                 val interaction = remember { MutableInteractionSource() }
                 val pressed by interaction.collectIsPressedAsState()
-                val locked = registerLocked && isPlanificacionSelected
                 val description = if (registerExpanded) "Cerrar" else registerContentDescription
                     ?: if (isPlanificacionSelected) "Crear" else registerMovementLabel
                 val reduced = rememberReducedMotionEnabled()
@@ -149,8 +146,8 @@ fun KipuNavigationBar(
                 val longClickLabel = stringResource(R.string.voice_movement_shortcut_action)
                 Surface(
                     shape = CircleShape,
-                    color = if (locked) colors.warningBg else colors.primaryDeep,
-                    contentColor = if (locked) colors.warningText else colors.onPrimaryDeep,
+                    color = colors.primaryDeep,
+                    contentColor = colors.onPrimaryDeep,
                     shadowElevation = if (pressed) 6.dp else 4.dp,
                     modifier = Modifier.size(56.dp).testTag("btn_root_register"),
                 ) {
@@ -166,7 +163,7 @@ fun KipuNavigationBar(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = if (locked && !registerExpanded) Icons.Default.Lock else Icons.Default.Add,
+                            imageVector = Icons.Default.Add,
                             contentDescription = null,
                             modifier = Modifier.size(28.dp).graphicsLayer { rotationZ = iconRotation },
                         )
@@ -236,7 +233,7 @@ private fun RowScope.KipuRootNavigationItem(
 
     Column(
         modifier = Modifier
-            .weight(if (largeText && selected) 2f else 1f)
+            .weight(1f)
             .heightIn(min = if (largeText) 76.dp else 56.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(
@@ -270,15 +267,16 @@ private fun RowScope.KipuRootNavigationItem(
                 modifier = Modifier.size(22.dp),
             )
         }
-        if (!largeText || selected) {
-            // One line that shrinks instead of clipping or splitting a word with large system text.
+        // Every tab keeps its visible label, also at 1.3 font scale: one line that shrinks a little
+        // instead of clipping, splitting a word or disappearing.
+        run {
             val textStyle = MaterialTheme.typography.labelSmall
             BasicText(
                 text = label,
                 color = { contentColor },
                 maxLines = 1,
                 softWrap = false,
-                autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = 10.sp),
+                autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = 10.sp, stepSize = 0.25.sp),
                 style = textStyle.copy(
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,

@@ -161,8 +161,8 @@ internal fun currencySymbolOf(code: String?): String =
 
 private fun Double.toMinor(): Long = BigDecimal.valueOf(this).movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()
 
-private val dayMonth = DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("es-PE"))
-private val dayMonthYear = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-PE"))
+private val dayMonth = com.kipu.app.ui.component.kipuDateFormatter("d MMM")
+private val dayMonthYear = com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy")
 
 /** "Hoy", "Ayer", "Mañana" or a short Spanish date; ISO values the app cannot parse are shown as received. */
 @Composable

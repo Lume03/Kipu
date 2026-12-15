@@ -136,6 +136,7 @@ internal fun BudgetProgressBar(
     modifier: Modifier = Modifier,
     thresholdsBps: List<Int> = emptyList(),
     daysLeft: Long? = null,
+    periodLabel: String? = null,
 ) {
     val colors = rememberPlanningColors()
     val masked = LocalBalanceMasked.current
@@ -148,7 +149,8 @@ internal fun BudgetProgressBar(
         else -> colors.incomeEmerald
     }
     val status = consumption.statusLabel(thresholdsBps)
-    val description = if (masked) {
+    val periodPrefix = periodLabel?.let { "$it. " }.orEmpty()
+    val description = periodPrefix + if (masked) {
         "Consumido ${consumption.percentWhole} %. $status. Importes ocultos."
     } else {
         "Consumido ${consumption.percentWhole} %: ${spoken(consumption.consumedMinor, currencyCode)} de " +
@@ -187,7 +189,8 @@ internal fun BudgetProgressBar(
             else -> colors.primaryDeep
         }
         // Normal consumption needs no badge; days left stay as quiet context on the right.
-        if (attention || daysLeft != null) {
+        val caption = budgetTimeCaption(periodLabel, daysLeft)
+        if (attention || caption != null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (attention) {
                     Surface(shape = RoundedCornerShape(20.dp), color = pillBg) {
@@ -204,11 +207,12 @@ internal fun BudgetProgressBar(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                daysLeft?.let {
+                caption?.let {
                     Text(
-                        if (it == 1L) "Queda 1 día" else "Quedan $it días",
+                        it,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("budget_time_caption"),
                     )
                 }
             }
@@ -281,4 +285,10 @@ internal fun BudgetQuotaDialog(limit: Int, onDismiss: () -> Unit, onSeePlans: ()
             TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Entendido") }
         }
     }
+}
+
+/** Quiet caption under the bar: the period next to the remaining days, e.g. "Mensual · Quedan 17 días". */
+internal fun budgetTimeCaption(periodLabel: String?, daysLeft: Long?): String? {
+    val days = daysLeft?.let { if (it == 1L) "Queda 1 día" else "Quedan $it días" }
+    return listOfNotNull(periodLabel, days).joinToString(" · ").ifEmpty { null }
 }

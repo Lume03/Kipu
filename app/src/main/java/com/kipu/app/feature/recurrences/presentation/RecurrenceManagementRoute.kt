@@ -11,10 +11,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -40,7 +38,13 @@ import com.kipu.app.feature.movements.presentation.QuickMovementViewModel
 import com.kipu.app.feature.recurrences.domain.model.RecurrenceRule
 import com.kipu.app.feature.recurrences.domain.RecurrenceDraft
 import com.kipu.app.feature.recurrences.domain.paymentTemplateValue
-import com.kipu.app.ui.component.KipuBottomSheet
+import com.kipu.app.ui.component.KipuFullScreenPage
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.Alignment
 import java.math.BigDecimal
 import java.time.LocalDate
 
@@ -152,14 +156,17 @@ internal fun RecurrenceRegistrationSheet(
             onSaved()
         }
     }
-    KipuBottomSheet(
-        onDismissRequest = close,
-        sheetState = rememberModalBottomSheetState(
-            skipPartiallyExpanded = true,
-            confirmValueChange = { it != SheetValue.Hidden || !isSaving },
-        ),
-        header = { RecurrenceFormTitle(editingRule != null, Modifier.padding(horizontal = 20.dp)) },
-    ) {
+    // Full-screen page: the long form gets the whole height and Guardar stays pinned at the bottom.
+    KipuFullScreenPage(onDismissRequest = close, modifier = Modifier.testTag("recurrence_form_page")) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 20.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = close, enabled = !state.isSaving, modifier = Modifier.testTag("recurrence_form_close")) {
+                Icon(Icons.Default.Close, contentDescription = "Cerrar")
+            }
+            RecurrenceFormTitle(editingRule != null, Modifier.weight(1f))
+        }
         RecurrenceRegistrationScreen(
             onDismiss = close,
             onCreate = { if (editingRule == null) viewModel.create(it) else viewModel.edit(editingRule, it) },
@@ -170,6 +177,7 @@ internal fun RecurrenceRegistrationSheet(
             initialDraft = initialDraft,
             formOptions = formOptions,
             showTitle = false,
+            stickyActions = true,
         )
     }
 }

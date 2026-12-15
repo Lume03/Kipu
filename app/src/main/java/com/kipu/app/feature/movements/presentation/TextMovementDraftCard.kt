@@ -633,4 +633,4 @@ private fun DraftDatePicker(draft: MovementDraft, context: MovementDraftContext,
     )
 }
 
-private val dateFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-PE"))
+private val dateFormat = com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy")

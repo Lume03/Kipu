@@ -75,4 +75,4 @@ private fun GoalEventType.label(): String = when (this) {
     GoalEventType.DIRECT_DEPOSIT -> "Aporte histórico"
 }
 
-private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm")
+private val DATE_FORMAT: DateTimeFormatter = com.kipu.app.ui.component.kipuDateFormatter("dd MMM yyyy, HH:mm")

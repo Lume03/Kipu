@@ -7,7 +7,7 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-private val shortDateFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("es-PE"))
+private val shortDateFormatter = com.kipu.app.ui.component.kipuDateFormatter("d MMM")
 
 /**
  * Compact received-time label for a notification row ("Ahora", "Hace 5 min", "Hace 2 h", "Ayer", "20 oct").

@@ -574,7 +574,8 @@ fun MovementHistoryRoute(
                 editorSession += 1
                 editingTransactionId = item.transaction.id
             },
-            onVoid = { viewModel.onCloseDetail(); viewModel.onSelectTransactionForVoid(item) },
+            // Keep the detail open under the confirmation: cancelling returns to it.
+            onVoid = { viewModel.onSelectTransactionForVoid(item) },
             onDiscardRejected = viewModel::onDiscardRejectedMovement,
             receiptAttached = detailReceipt.attached,
             lineItems = products,
@@ -697,6 +698,7 @@ fun MovementHistoryRoute(
             onConfirmVoid = { reason ->
                 viewModel.onConfirmVoid(reason) { success, errorMsg ->
                     if (success) {
+                        viewModel.onCloseDetail()
                         val msg = errorMsg ?: voidedText
                         scope.launch { snackbarHostState.showSnackbar(msg) }
                     } else if (errorMsg != null) {

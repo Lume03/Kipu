@@ -50,7 +50,8 @@ fun PlanSelectionScreen(
                 Text(stringResource(if (state.developmentMode) R.string.plan_dev_mode_notice else R.string.plan_preference_notice), Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (state.modeError) TextButton(onClick = onRetryMode) { Text(stringResource(R.string.plan_retry_mode)) }
                 if (state.error != null) Text(stringResource(R.string.plan_confirmation_failed), color = MaterialTheme.colorScheme.error)
-                KipuPrimaryButton(
+                // The plan already in use is not activated again; only a change is.
+                if (!state.isCurrentSelected) KipuPrimaryButton(
                     text = stringResource(if (state.isConfirming) R.string.plan_confirming else if (state.developmentMode) R.string.plan_dev_activate else if (isFree) R.string.plan_continue_free else R.string.plan_confirm),
                     onClick = if (isFree) onContinueFree else onConfirm,
                     enabled = state.canConfirm,
@@ -74,6 +75,12 @@ fun PlanSelectionScreen(
             }
             PlanSegments(listOf(R.string.plan_tab_free, R.string.plan_tab_premium), if (isFree) 0 else 1, !state.isConfirming && !state.isLoadingPreference) {
                 onOptionSelected(if (it == 0) CommercialOption.FREE else state.premiumOption)
+            }
+            if (state.isCurrentSelected) {
+                KipuStatusChip(
+                    stringResource(R.string.plan_current_badge), KipuChipTone.POSITIVE,
+                    modifier = Modifier.testTag("plan-current-badge"),
+                )
             }
             if (isFree) FreePlanCard(state.freeLimits, !state.isConfirming && !state.isLoadingPreference) { onOptionSelected(state.premiumOption) }
             else PremiumPlanCard(state.selectedOption, state.premiumNote, !state.isConfirming && !state.isLoadingPreference, onOptionSelected, state.developmentMode)

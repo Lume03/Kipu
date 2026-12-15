@@ -424,7 +424,7 @@ private fun AssociationCard(candidate: CaptureCandidateRecord, onClick: () -> Un
 private fun CaptureInboxEmptyState(status: CaptureAutomationStatus, onOpenHowItWorks: () -> Unit, modifier: Modifier = Modifier) {
     EmptyBlock(
         icon = Icons.Outlined.NotificationsActive,
-        title = "Todo al día",
+        title = captureInboxEmptyTitle(status),
         body = if (status == CaptureAutomationStatus.ACTIVE) {
             "Cuando llegue una notificación compatible de tu banco o billetera, aparecerá aquí."
         } else {
@@ -628,3 +628,7 @@ private fun CaptureCandidateCard(
         }
     }
 }
+
+/** "Todo al día" only when capture runs; otherwise the empty inbox says capture is off. */
+internal fun captureInboxEmptyTitle(status: CaptureAutomationStatus): String =
+    if (status == CaptureAutomationStatus.ACTIVE || status == CaptureAutomationStatus.CHECKING) "Todo al día" else "Captura automática desactivada"

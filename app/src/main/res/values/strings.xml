@@ -24,7 +24,7 @@
     <string name="plan_tab_premium">Premium</string>
     <string name="plan_tab_monthly">Mensual</string>
     <string name="plan_tab_annual">Anual</string>
-    <string name="plan_tab_lifetime">Lifetime</string>
+    <string name="plan_tab_lifetime">De por vida</string>
     <string name="plan_display_annual_price">S/ 29.99</string>
     <string name="plan_display_monthly_price">S/ 4.99</string>
     <string name="plan_display_lifetime_price">S/ 49.99</string>
@@ -242,7 +242,7 @@
     <string name="purchase_subtitle">Precios y ofertas disponibles para tu cuenta en Google Play.</string>
     <string name="purchase_plan_annual">Plan anual</string>
     <string name="purchase_plan_monthly">Plan mensual</string>
-    <string name="purchase_plan_lifetime">Kipu Lifetime</string>
+    <string name="purchase_plan_lifetime">Kipu de por vida</string>
     <string name="purchase_badge_popular">Más popular</string>
     <string name="purchase_lifetime_badge">Pago único para siempre</string>
     <string name="purchase_annual_terms">Renovación anual. Administra o cancela desde Google Play.</string>
@@ -276,7 +276,7 @@
     <string name="purchase_status_canceled_active">No se renovará. Conservas Premium hasta %1$s.</string>
     <string name="purchase_status_expired">Premium venció el %1$s.</string>
     <string name="purchase_status_revoked">Google Play revocó esta compra. No concede acceso.</string>
-    <string name="purchase_status_lifetime">Kipu Lifetime está activo para siempre.</string>
+    <string name="purchase_status_lifetime">Kipu de por vida está activo para siempre.</string>
     <string name="purchase_status_paused">La suscripción está pausada y no concede acceso.</string>
     <string name="purchase_status_pending">La compra está pendiente; todavía no concede acceso.</string>
 
@@ -515,4 +515,11 @@
         <item>diciembre</item>
     </string-array>
     <string name="root_network_offline">Sin conexión · se sincronizará al volver</string>
+    <string name="assistant_consent_card_title">Activa Camayoc para conversar</string>
+    <string name="assistant_consent_card_body">Para responderte, Camayoc envía tus mensajes y los datos de Kipu necesarios para cada respuesta a un servicio de IA (Google Gemini). Lo autorizas en Ajustes → Datos y privacidad, con la opción «%1$s», y puedes retirarlo cuando quieras. Sin ese permiso puedes leer tus conversaciones, pero no enviar mensajes.</string>
+    <string name="assistant_consent_card_action">Activar Camayoc</string>
+    <string name="assistant_consent_composer_off">Escribir estará disponible cuando actives Camayoc.</string>
+    <string name="movement_entry_manual">Registrar manualmente</string>
+    <string name="movement_entry_manual_description">Completa los campos uno por uno.</string>
+    <string name="plan_current_badge">Plan actual</string>
 </resources>

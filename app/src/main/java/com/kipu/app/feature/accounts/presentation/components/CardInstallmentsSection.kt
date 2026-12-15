@@ -80,7 +80,7 @@ private val GROUP_ORDER = listOf(
     CardInstallmentStatus.PAID,
 )
 
-private val DUE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-PE"))
+private val DUE_FORMAT: DateTimeFormatter = com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy")
 
 @Composable
 fun CardInstallmentsSection(

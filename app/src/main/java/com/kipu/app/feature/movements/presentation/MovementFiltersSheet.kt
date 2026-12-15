@@ -211,7 +211,7 @@ private fun MovementFiltersSheetContent(
     val toDateObj = draft.toDate.toFilterDate()
     val isPeriodActive = draft.fromDate.isNotBlank() || draft.toDate.isNotBlank()
     val activePreset = MovementDatePreset.entries.firstOrNull { it.matches(draft, today) }
-    val shortDateFormatter = remember { DateTimeFormatter.ofPattern("dd MMM", Locale("es")) }
+    val shortDateFormatter = remember { com.kipu.app.ui.component.kipuDateFormatter("dd MMM") }
     val formattedRange = "${fromDateObj?.format(shortDateFormatter) ?: "…"} — ${toDateObj?.format(shortDateFormatter) ?: "…"}"
     val periodSubtitle = when {
         !isPeriodActive -> "Cualquier fecha"
@@ -596,7 +596,8 @@ private fun MovementFiltersSheetContent(
 
             // Filtros avanzados
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
+                // Free: the usable filters come first; the Premium ones wait in one collapsed row.
+                if (allowed) Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(start = 4.dp),
@@ -631,8 +632,19 @@ private fun MovementFiltersSheetContent(
                 }
 
                 if (!allowed) {
-                    // LOCKED / FREE STATE ROWS
-                    FilterGroup(reducedMotion, Modifier.testTag("filter_advanced_card")) {
+                    // LOCKED / FREE STATE: one disclosure row instead of five locked rows and an upsell.
+                    var premiumExpanded by rememberSaveable { mutableStateOf(false) }
+                    FilterGroup(reducedMotion, Modifier.testTag("filter_premium_disclosure")) {
+                        FilterSectionRow(
+                            Icons.Rounded.Lock,
+                            PREMIUM_FILTERS_TITLE,
+                            PREMIUM_FILTERS_SUMMARY,
+                            active = false,
+                            trailing = if (premiumExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            onClick = { premiumExpanded = !premiumExpanded },
+                        )
+                    }
+                    if (premiumExpanded) FilterGroup(reducedMotion, Modifier.testTag("filter_advanced_card")) {
                         LockedAdvancedRow(Icons.Rounded.AccountBalanceWallet, "Cuenta o tarjeta", "Todas") { showUpsell = true }
                         FilterGroupDivider()
                         LockedAdvancedRow(Icons.Rounded.Category, "Categoría", "Todas las categorías") { showUpsell = true }
@@ -643,7 +655,7 @@ private fun MovementFiltersSheetContent(
                         FilterGroupDivider()
                         LockedAdvancedRow(Icons.Rounded.Edit, "Fuente", "Todas") { showUpsell = true }
                     }
-                    OutlinedButton(
+                    if (premiumExpanded) OutlinedButton(
                         onClick = { showUpsell = true },
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, semanticColors.incomeBorder),
@@ -1561,3 +1573,6 @@ private fun <T> Set<T>.toggle(value: T): Set<T> = if (value in this) this - valu
 private fun MovementFilterUpsellThemePreview() = KipuTheme {
     KipuProUpsellDialog({}, {})
 }
+
+internal const val PREMIUM_FILTERS_TITLE = "Filtros Premium"
+internal const val PREMIUM_FILTERS_SUMMARY = "Cuenta, categoría, importe, comercio y fuente"

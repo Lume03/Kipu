@@ -564,7 +564,7 @@ fun CategoryFormContent(
                         ) {
                             Icon(
                                 imageVector = iconVector,
-                                contentDescription = iconKey,
+                                contentDescription = categoryIconDescription(iconKey),
                                 tint = if (isSelected) colors.primary else colors.inkPrimary,
                                 modifier = Modifier.size(22.dp),
                             )
@@ -772,4 +772,11 @@ fun CategoryFormContent(
             onDismiss = { showColorModalDialog = false },
         )
     }
+}
+
+/** Spanish TalkBack label for a category icon id such as "music_note" ("Ícono Música"). */
+internal fun categoryIconDescription(iconId: String): String {
+    val label = com.kipu.app.feature.movements.presentation.CATALOG_ICONS
+        .firstOrNull { it.id.equals(iconId, ignoreCase = true) }?.label
+    return if (label != null) "Ícono $label" else "Ícono de categoría"
 }

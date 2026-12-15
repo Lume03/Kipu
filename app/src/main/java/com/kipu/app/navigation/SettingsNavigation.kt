@@ -63,7 +63,11 @@ fun NavGraphBuilder.settingsDestinations(
             onNavigateToMerchantCategoryPreferences = { navController.navigate(MERCHANT_CATEGORY_PREFERENCES_ROUTE) },
             onNavigateToMovements = { navController.navigate(MOVEMENTS_HISTORY_ROUTE) },
             onNavigateToAccounts = { navController.navigate(ACCOUNTS_DASHBOARD_ROUTE) },
-            onNavigateToPurchase = { navController.navigate(PLAN_PREFERENCE_ROUTE) },
+            onNavigateToPurchase = {
+                // Only Free is known exactly here; Premium options open without a current mark.
+                val free = viewModel.uiState.value.planCard.plan == com.kipu.app.feature.settings.presentation.SettingsPlan.FREE
+                navController.navigate(planPreferenceRoute(if (free) com.kipu.app.feature.plans.domain.model.CommercialOption.FREE else null))
+            },
             onNavigateToDataPrivacy = { navController.navigate("settings/data-privacy") },
             onSignOut = onSignOut,
             onNavigateToReceipts = { navController.navigate(IMPORT_HUB_ROUTE) },

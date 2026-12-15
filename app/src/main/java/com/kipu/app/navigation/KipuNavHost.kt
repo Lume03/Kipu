@@ -12,10 +12,16 @@ const val PLAN_PREFERENCE_ROUTE = "settings/plan-preference"
 
 fun NavGraphBuilder.planSelectionDestination(navController: NavController, onConfirmed: () -> Unit) {
     composable(PLAN_SELECTION_ROUTE) { PlanSelectionRoute(onConfirmed) }
-    composable(PLAN_PREFERENCE_ROUTE) {
+    composable(
+        "$PLAN_PREFERENCE_ROUTE?current={current}",
+        arguments = listOf(androidx.navigation.navArgument("current") { nullable = true; defaultValue = null }),
+    ) { entry ->
         PlanSelectionRoute(
             onConfirmed = { navController.popBackStack() },
             onNavigateBack = { navController.popBackStack() },
+            currentOption = entry.arguments?.getString("current")?.let { name ->
+                com.kipu.app.feature.plans.domain.model.CommercialOption.entries.firstOrNull { it.name == name }
+            },
         )
     }
     composable(PLAN_PURCHASE_ROUTE) { PlanPurchaseRoute(onNavigateBack = { navController.popBackStack() }) }
@@ -46,3 +52,7 @@ fun NavGraphBuilder.appDestinations(
     analyticsDestinations(navController = navController)
     assistantDestinations(navController = navController)
 }
+
+/** Plan picker opened from Ajustes; [current] marks the plan already in use ("Plan actual"). */
+fun planPreferenceRoute(current: com.kipu.app.feature.plans.domain.model.CommercialOption? = null): String =
+    if (current == null) PLAN_PREFERENCE_ROUTE else "$PLAN_PREFERENCE_ROUTE?current=${current.name}"

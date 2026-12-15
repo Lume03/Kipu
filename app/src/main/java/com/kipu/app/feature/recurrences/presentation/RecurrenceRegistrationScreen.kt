@@ -16,6 +16,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,7 +40,7 @@ import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CreditCard
-import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Storefront
@@ -144,6 +146,7 @@ fun RecurrenceRegistrationScreen(
     editingRule: RecurrenceRule? = null,
     formOptions: QuickMovementViewModel? = null,
     showTitle: Boolean = true,
+    stickyActions: Boolean = false,
 ) {
     val transaction = source?.transaction
     val key = editingRule?.id ?: transaction?.id
@@ -284,14 +287,7 @@ fun RecurrenceRegistrationScreen(
         ?: fallbackConcept?.trim()?.takeIf(String::isNotBlank))
         .orEmpty()
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    val fields: @Composable ColumnScope.() -> Unit = {
         if (showTitle) {
             RecurrenceFormTitle(editingRule != null)
         }
@@ -305,7 +301,7 @@ fun RecurrenceRegistrationScreen(
                 validationError = null
             },
             label = { if (it == "FIXED") "Monto fijo" else "Aproximado" },
-            icon = { if (it == "FIXED") Icons.Rounded.Lock else Icons.Rounded.Tune },
+            icon = { if (it == "FIXED") Icons.Rounded.Pin else Icons.Rounded.Tune },
             selectedColors = {
                 if (it == "FIXED") colors.incomeBg to colors.primaryDeep
                 else colors.warningBg to colors.warningText
@@ -404,8 +400,8 @@ fun RecurrenceRegistrationScreen(
             KipuFieldGroup {
                 KipuFieldRow(
                     icon = Icons.Rounded.Storefront,
-                    iconBg = colors.incomeBg,
-                    iconTint = colors.primaryDeep,
+                    iconBg = colors.pillTrack,
+                    iconTint = colors.secondaryMuted,
                     label = "Servicio o comercio",
                     value = effectiveConcept.ifBlank { "Suscripción" },
                     onClick = null,
@@ -426,8 +422,8 @@ fun RecurrenceRegistrationScreen(
                     KipuFieldRowDivider()
                     KipuFieldRow(
                         icon = Icons.Rounded.Category,
-                        iconBg = colors.warningBg,
-                        iconTint = colors.warningText,
+                        iconBg = colors.pillTrack,
+                        iconTint = colors.secondaryMuted,
                         label = "Categoría",
                         value = catName,
                         onClick = null,
@@ -441,8 +437,8 @@ fun RecurrenceRegistrationScreen(
         KipuFieldGroup {
             KipuFieldRow(
                 icon = Icons.Rounded.Autorenew,
-                iconBg = colors.transferBg,
-                iconTint = colors.transferBlue,
+                iconBg = colors.pillTrack,
+                iconTint = colors.secondaryMuted,
                 label = "Frecuencia",
                 value = frequencySummaryLabel(frequency, customInterval, customIntervalUnit),
                 onClick = { showFrequencySheet = true },
@@ -506,8 +502,8 @@ fun RecurrenceRegistrationScreen(
 
             KipuFieldRow(
                 icon = Icons.Rounded.CalendarToday,
-                iconBg = colors.incomeBg,
-                iconTint = colors.primaryDeep,
+                iconBg = colors.pillTrack,
+                iconTint = colors.secondaryMuted,
                 label = "Próxima fecha de cobro",
                 value = parsedDate?.format(SPANISH_DATE_FORMAT) ?: "Seleccionar fecha",
                 valueMuted = parsedDate == null,
@@ -521,8 +517,8 @@ fun RecurrenceRegistrationScreen(
             val reminderActive = reminderLeadDays > 0
             KipuFieldRow(
                 icon = if (reminderActive) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
-                iconBg = if (reminderActive) colors.warningBg else colors.pillTrack,
-                iconTint = if (reminderActive) colors.warningText else colors.secondaryMuted,
+                iconBg = colors.pillTrack,
+                iconTint = colors.secondaryMuted,
                 label = "Recordatorio",
                 value = reminderValueLabel(reminderLeadDays),
                 valueMuted = !reminderActive,
@@ -531,47 +527,22 @@ fun RecurrenceRegistrationScreen(
                 tag = "recurrence_reminder_lead_days",
                 hint = reminderHintLabel(reminderLeadDays),
             )
-        }
-
-        if (reminderLeadDays > 0 && !notificationsEnabled) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = colors.warningBg,
-                border = BorderStroke(1.dp, colors.warningBorder),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "Las notificaciones están desactivadas en tu dispositivo. Actívalas para recibir el aviso en tu pantalla; igual quedará registrado en tu centro de notificaciones.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.warningText,
-                    )
-                    TextButton(
-                        onClick = {
-                            if (!permissionRequested && Build.VERSION.SDK_INT >= 33 &&
-                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                permissionRequested = true
-                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-                                )
-                            }
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(
-                            text = "Activar notificaciones",
-                            fontWeight = FontWeight.Bold,
-                            color = colors.primaryDeep,
-                        )
-                    }
-                }
+            if (reminderLeadDays > 0 && !notificationsEnabled) {
+                RecurrenceNotificationsOffLine(
+                    onEnable = {
+                        if (!permissionRequested && Build.VERSION.SDK_INT >= 33 &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            permissionRequested = true
+                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                            )
+                        }
+                    },
+                )
             }
         }
 
@@ -626,6 +597,8 @@ fun RecurrenceRegistrationScreen(
             }
         }
 
+    }
+    val actions: @Composable ColumnScope.() -> Unit = {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -723,9 +696,77 @@ fun RecurrenceRegistrationScreen(
                 Text("Ver mis recurrencias", color = colors.primaryDeep, fontWeight = FontWeight.SemiBold)
             }
         }
-        Spacer(Modifier.height(8.dp))
+    }
+    if (stickyActions) {
+        // Full-screen page: the fields scroll and Cancelar/Guardar stay pinned at the bottom.
+        Column(Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = fields,
+            )
+            Surface(color = colors.surfaceCard, shadowElevation = 8.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                        .testTag("recurrence_sticky_actions"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    content = actions,
+                )
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            fields()
+            actions()
+            Spacer(Modifier.height(8.dp))
+        }
     }
 }
+
+/** One compact line under "Recordatorio" when the device blocks notifications; colour marks the state. */
+@Composable
+private fun RecurrenceNotificationsOffLine(onEnable: () -> Unit) {
+    val colors = rememberCalmEmeraldColors()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 72.dp, end = 8.dp, bottom = 4.dp)
+            .testTag("recurrence_notifications_off"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Rounded.NotificationsOff,
+            contentDescription = null,
+            tint = colors.warningText,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = RECURRENCE_NOTIFICATIONS_OFF_TEXT,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.warningText,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onEnable, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Activar", fontWeight = FontWeight.Bold, color = colors.primaryDeep)
+        }
+    }
+}
+
+internal const val RECURRENCE_NOTIFICATIONS_OFF_TEXT = "Notificaciones del teléfono desactivadas"
 
 @Composable
 internal fun RecurrenceFormTitle(editing: Boolean, modifier: Modifier = Modifier) {
@@ -873,8 +914,8 @@ private fun RecurrenceTemplateFields(
     KipuFieldGroup {
         KipuFieldRow(
             icon = Icons.Rounded.Storefront,
-            iconBg = colors.incomeBg,
-            iconTint = colors.primaryDeep,
+            iconBg = colors.pillTrack,
+            iconTint = colors.secondaryMuted,
             label = if (isIncome) "Concepto del ingreso" else "Servicio o comercio",
             value = merchantDisplayName ?: if (isIncome) "Elegir concepto del ingreso" else "Elegir comercio o servicio",
             onClick = { picker = "merchant" },
@@ -897,8 +938,8 @@ private fun RecurrenceTemplateFields(
             KipuFieldRowDivider()
             KipuFieldRow(
                 icon = if (category != null) resolveCategoryIcon(category.icon) else Icons.Rounded.Category,
-                iconBg = colors.warningBg,
-                iconTint = colors.warningText,
+                iconBg = colors.pillTrack,
+                iconTint = colors.secondaryMuted,
                 label = "Categoría",
                 value = category?.name ?: "Elegir categoría",
                 onClick = { picker = "category" },
@@ -910,8 +951,8 @@ private fun RecurrenceTemplateFields(
         KipuFieldRowDivider()
         KipuFieldRow(
             icon = if (card != null) Icons.Rounded.CreditCard else Icons.Rounded.AccountBalance,
-            iconBg = colors.transferBg,
-            iconTint = colors.transferBlue,
+            iconBg = colors.pillTrack,
+            iconTint = colors.secondaryMuted,
             label = if (isIncome) "Se recibe en" else "Se paga con",
             value = accountName ?: if (isIncome) "Elegir cuenta" else "Elegir cuenta o tarjeta",
             onClick = { picker = "account" },
@@ -928,6 +969,7 @@ private fun RecurrenceTemplateFields(
                 provisionalText = merchantText ?: fallbackDisplayName?.takeIf { merchant == null }.orEmpty(),
             ),
             discovery = discovery,
+            fullScreen = true,
             onQueryChange = merchantVm::onQueryChanged,
             title = if (isIncome) "Concepto del ingreso" else "Servicio o comercio",
             subtitle = if (isIncome) "Escribe el concepto del ingreso recurrente"
@@ -1278,7 +1320,7 @@ private fun ReminderPickerSheet(
 private val FREQUENCIES = setOf("WEEKLY", "BIWEEKLY", "MONTHLY", "ANNUALLY", "CUSTOM")
 
 private val SPANISH_LOCALE = Locale.forLanguageTag("es-PE")
-private val SPANISH_DATE_FORMAT = DateTimeFormatter.ofPattern("d MMM yyyy", SPANISH_LOCALE)
+private val SPANISH_DATE_FORMAT = com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy")
 
 private fun frequencySummaryLabel(frequency: String, customInterval: String, customUnit: String): String =
     when (frequency) {

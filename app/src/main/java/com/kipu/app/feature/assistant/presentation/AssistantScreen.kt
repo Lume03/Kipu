@@ -1,5 +1,8 @@
 package com.kipu.app.feature.assistant.presentation
 
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Button
+import androidx.compose.ui.draw.alpha
 import com.kipu.app.feature.assistant.data.FollowUpField
 
 import android.content.res.Configuration
@@ -151,6 +154,9 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+/** Without AI consent the empty chat leads with the consent card instead of a notice under the composer. */
+internal fun assistantNeedsConsent(blocker: AssistantError?): Boolean = blocker == AssistantError.CONSENT
 
 internal fun assistantCanSend(blocker: AssistantError?, merchantAnswer: Boolean, sending: Boolean): Boolean =
     !sending && (blocker == null || merchantAnswer && blocker != AssistantError.OFFLINE)
@@ -373,7 +379,17 @@ private fun AssistantScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    blocker?.let { AvailabilityNotice(it, state.quota, onOpenPrivacy, onOpenPlans) }
+                    val consentCardShown = showEmpty && assistantNeedsConsent(blocker)
+                    if (consentCardShown) {
+                        Text(
+                            stringResource(R.string.assistant_consent_composer_off),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.secondaryMuted,
+                            modifier = Modifier.fillMaxWidth().testTag("assistant_consent_composer_off"),
+                        )
+                    } else {
+                        blocker?.let { AvailabilityNotice(it, state.quota, onOpenPrivacy, onOpenPlans) }
+                    }
                     if (blocker == null) QuotaHint(state.quota)
                     if (state.error == AssistantError.INVALID_MESSAGE) {
                         Text(
@@ -402,6 +418,7 @@ private fun AssistantScreen(
                         onMic = { dictating = true },
                         attachment = attachment,
                         merchantAnswer = merchantAnswer,
+                        inputEnabled = !assistantNeedsConsent(blocker),
                     )
                     Text(
                         stringResource(R.string.assistant_disclaimer),
@@ -420,6 +437,11 @@ private fun AssistantScreen(
                 enabled = canInteract,
                 onSuggestion = onSuggestion,
                 modifier = Modifier.padding(padding),
+                consentCard = if (assistantNeedsConsent(blocker)) {
+                    { AssistantConsentCard(onActivate = onOpenPrivacy) }
+                } else {
+                    null
+                },
             )
         } else {
             val phrases = remember(state.messages) {
@@ -572,6 +594,7 @@ private fun EmptyConversation(
     enabled: Boolean,
     onSuggestion: (AssistantSuggestion) -> Unit,
     modifier: Modifier = Modifier,
+    consentCard: (@Composable () -> Unit)? = null,
 ) {
     val colors = rememberCalmEmeraldColors()
     val compact = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -592,6 +615,7 @@ private fun EmptyConversation(
             color = colors.secondaryMuted, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.size(4.dp))
+        consentCard?.invoke()
         suggestions.forEach { suggestion ->
             Surface(
                 onClick = { onSuggestion(suggestion) },
@@ -599,7 +623,8 @@ private fun EmptyConversation(
                 shape = RoundedCornerShape(20.dp),
                 color = colors.surfaceCard,
                 border = BorderStroke(1.dp, colors.borderSubtle),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+                // Visibly unavailable (not only untappable) while the chat cannot send.
+                modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).alpha(if (enabled) 1f else 0.5f),
             ) {
                 Row(
                     Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -894,6 +919,7 @@ private fun InputBar(
     onMic: () -> Unit,
     attachment: @Composable () -> Unit,
     merchantAnswer: Boolean,
+    inputEnabled: Boolean = true,
 ) {
     val colors = rememberCalmEmeraldColors()
     val label = stringResource(R.string.assistant_input_label)
@@ -903,7 +929,7 @@ private fun InputBar(
         shape = RoundedCornerShape(28.dp),
         color = colors.surfaceCard,
         border = BorderStroke(1.dp, colors.borderSubtle),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().alpha(if (inputEnabled) 1f else 0.5f),
     ) {
         Row(
             Modifier.padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
@@ -913,6 +939,7 @@ private fun InputBar(
                 BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
+                    enabled = inputEnabled,
                     modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label }
                         .testTag("assistant_input"),
                     textStyle = style,
@@ -983,6 +1010,38 @@ private fun QuotaHint(quota: AssistantQuota?) {
             ).joinToString(" "),
             style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted,
         )
+    }
+}
+
+/** First thing in an empty chat without AI consent: what is authorized and how to turn Camayoc on. */
+@Composable
+internal fun AssistantConsentCard(onActivate: () -> Unit) {
+    val colors = rememberCalmEmeraldColors()
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = colors.surfaceCard,
+        border = BorderStroke(1.dp, colors.borderSubtle),
+        modifier = Modifier.fillMaxWidth().testTag("assistant_consent_card"),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                stringResource(R.string.assistant_consent_card_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = colors.primaryText,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                stringResource(R.string.assistant_consent_card_body, stringResource(R.string.text_movement_ai_consent_title)),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.secondaryMuted,
+            )
+            Button(
+                onClick = onActivate,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("assistant_consent_activate"),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.primaryDeep, contentColor = colors.onPrimaryDeep),
+            ) { Text(stringResource(R.string.assistant_consent_card_action), fontWeight = FontWeight.Bold) }
+        }
     }
 }
 

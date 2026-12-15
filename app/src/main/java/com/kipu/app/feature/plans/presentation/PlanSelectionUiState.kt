@@ -19,7 +19,12 @@ data class PlanSelectionUiState(
     val developmentMode: Boolean = false,
     val isLoadingMode: Boolean = false,
     val modeError: Boolean = false,
+    /** Plan the account has now, when the caller knows it (Ajustes passes Free). */
+    val currentOption: CommercialOption? = null,
 ) {
+    /** The selected option is the plan already in use: no activation is offered for it. */
+    val isCurrentSelected: Boolean get() = currentOption != null && currentOption == selectedOption
+
     val isSubmitting get() = isConfirming
     val canConfirm get() = canConfirmOption(selectedOption)
 

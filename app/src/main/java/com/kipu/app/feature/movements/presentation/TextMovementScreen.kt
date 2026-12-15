@@ -1,5 +1,6 @@
 package com.kipu.app.feature.movements.presentation
 
+import androidx.compose.ui.platform.testTag
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
@@ -139,9 +140,13 @@ private fun MovementEntryContent(onVoice: () -> Unit, onWrite: () -> Unit, onFor
     ) {
         Text(stringResource(R.string.text_movement_entry_title), style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.semantics { heading() })
-        EntryOption(Icons.Default.Mic, R.string.text_movement_voice, R.string.voice_movement_entry_description, onClick = onVoice)
-        EntryOption(Icons.Default.Edit, R.string.text_movement_write, R.string.text_movement_write_description, onClick = onWrite)
-        EntryOption(Icons.AutoMirrored.Filled.List, R.string.text_movement_form, R.string.text_movement_form_description, onClick = onForm)
+        // Manual entry first: it is the most direct route; the assistant methods follow.
+        EntryOption(Icons.AutoMirrored.Filled.List, R.string.movement_entry_manual, R.string.movement_entry_manual_description, onClick = onForm,
+            modifier = Modifier.testTag("movement_entry_form"))
+        EntryOption(Icons.Default.Mic, R.string.text_movement_voice, R.string.voice_movement_entry_description, onClick = onVoice,
+            modifier = Modifier.testTag("movement_entry_voice"))
+        EntryOption(Icons.Default.Edit, R.string.text_movement_write, R.string.text_movement_write_description, onClick = onWrite,
+            modifier = Modifier.testTag("movement_entry_write"))
         onRecurrence?.let {
             EntryOption(Icons.AutoMirrored.Filled.List, R.string.text_movement_recurrence,
                 R.string.text_movement_recurrence_description, onClick = it)
@@ -157,9 +162,11 @@ private fun EntryOption(
     @StringRes title: Int,
     @StringRes description: Int,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
+        modifier = modifier,
         shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, colors.outlineVariant),
         color = colors.surface,

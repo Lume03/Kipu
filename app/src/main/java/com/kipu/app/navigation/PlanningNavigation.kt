@@ -90,8 +90,17 @@ const val PLANNING_TAB_KEY = "planning_tab"
 /** Set by the root (+) button; the Planning host turns it into the selected tab's create action. */
 const val PLANNING_CREATE_REQUEST_KEY = "planning_create_request"
 
-/** Active tab quota shared with the root bar through the dashboard back-stack entry. */
-const val PLANNING_LIMIT_REACHED_KEY = "planning_limit_reached"
+/**
+ * Bitmask of the [PlanningTab]s whose Free quota is reached, shared with the root (+) menu through
+ * the dashboard back-stack entry. The (+) itself never changes: the menu explains the limit.
+ */
+const val PLANNING_LIMITED_TABS_KEY = "planning_limited_tabs"
+
+/** Encodes the tabs whose Free limit is reached as a bitmask stored in the saved-state handle. */
+fun planningLimitedTabsMask(tabs: Collection<PlanningTab>): Int = tabs.fold(0) { mask, tab -> mask or (1 shl tab.ordinal) }
+
+/** Decodes [planningLimitedTabsMask]. */
+fun planningLimitedTabs(mask: Int): Set<PlanningTab> = PlanningTab.entries.filterTo(mutableSetOf()) { mask and (1 shl it.ordinal) != 0 }
 
 enum class PlanningTab(val label: String, val createDescription: String) {
     GOALS("Metas", "Crear meta"),
@@ -124,16 +133,17 @@ internal fun PlanningRootContent(navController: NavController, backStackEntry: N
     val budgetState by budgetViewModel.state.collectAsStateWithLifecycle()
     val debtViewModel: DebtListViewModel = hiltViewModel(backStackEntry)
     val debtState by debtViewModel.state.collectAsStateWithLifecycle()
-    val limitReached = when (selectedTab) {
-        PlanningTab.GOALS -> goalState.freeGoalLimitReached
-        PlanningTab.BUDGETS -> when (val state = budgetState) {
-            is BudgetListUiState.Content -> state.quota.isAtLimit
-            is BudgetListUiState.Empty -> state.quota.isAtLimit
-            else -> false
-        }
-        PlanningTab.DEBTS -> debtState.freeLimitReached
+    val budgetLimitReached = when (val state = budgetState) {
+        is BudgetListUiState.Content -> state.quota.isAtLimit
+        is BudgetListUiState.Empty -> state.quota.isAtLimit
+        else -> false
     }
-    SideEffect { handle[PLANNING_LIMIT_REACHED_KEY] = limitReached }
+    val limitedTabs = buildList {
+        if (goalState.freeGoalLimitReached) add(PlanningTab.GOALS)
+        if (budgetLimitReached) add(PlanningTab.BUDGETS)
+        if (debtState.freeLimitReached) add(PlanningTab.DEBTS)
+    }
+    SideEffect { handle[PLANNING_LIMITED_TABS_KEY] = planningLimitedTabsMask(limitedTabs) }
     // Planning stays composed behind the other bottom-bar pages: refresh when it is shown or resumed.
     LifecycleResumeEffect(active) {
         if (active) {

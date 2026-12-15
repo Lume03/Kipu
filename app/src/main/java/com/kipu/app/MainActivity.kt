@@ -104,7 +104,9 @@ import com.kipu.app.feature.goals.data.sync.GoalsSyncScheduler
 import com.kipu.app.feature.plans.data.sync.PlanSyncScheduler
 import com.kipu.app.navigation.ANALYSIS_ROUTE
 import com.kipu.app.navigation.PLANNING_CREATE_REQUEST_KEY
-import com.kipu.app.navigation.PLANNING_LIMIT_REACHED_KEY
+import com.kipu.app.navigation.PLANNING_LIMITED_TABS_KEY
+import com.kipu.app.navigation.PLAN_PURCHASE_ROUTE
+import com.kipu.app.navigation.planningLimitedTabs
 import com.kipu.app.navigation.PLANNING_ROUTE
 import com.kipu.app.navigation.PLANNING_TAB_KEY
 import com.kipu.app.navigation.PlanningTab
@@ -400,12 +402,10 @@ class MainActivity : FragmentActivity() {
                             }
                             val rootTab = dashboardHandle?.getStateFlow(ROOT_TAB_KEY, RootTab.MONEY)
                                 ?.collectAsStateWithLifecycle()?.value ?: RootTab.MONEY
-                            val planningTab = PlanningTab.fromIndex(
-                                dashboardHandle?.getStateFlow(PLANNING_TAB_KEY, PlanningTab.GOALS.ordinal)
-                                    ?.collectAsStateWithLifecycle()?.value,
+                            val planningLimitedTabs = planningLimitedTabs(
+                                dashboardHandle?.getStateFlow(PLANNING_LIMITED_TABS_KEY, 0)
+                                    ?.collectAsStateWithLifecycle()?.value ?: 0,
                             )
-                            val planningLimitReached = dashboardHandle?.getStateFlow(PLANNING_LIMIT_REACHED_KEY, false)
-                                ?.collectAsStateWithLifecycle()?.value ?: false
                             val rootTabRoute = if (currentRoute == ACCOUNTS_DASHBOARD_ROUTE) {
                                 when (rootTab) {
                                     RootTab.MOVEMENTS -> MOVEMENTS_HISTORY_ROUTE
@@ -526,16 +526,11 @@ class MainActivity : FragmentActivity() {
                                             modifier = Modifier.onSizeChanged { barHeightPx = it.height },
                                             registerExpanded = menuOpen,
                                             currentRoute = rootTabRoute,
-                                            registerLocked = rootTabRoute == PLANNING_ROUTE && planningLimitReached,
                                             onNavigateToDinero = { navController.selectRootTab(RootTab.MONEY) },
                                             onNavigateToMovimientos = { navController.selectRootTab(RootTab.MOVEMENTS) },
                                             onNavigateToPlanificacion = { navController.selectRootTab(RootTab.PLANNING) },
                                             onNavigateToAnalisis = { navController.selectRootTab(RootTab.ANALYSIS) },
-                                            registerContentDescription = if (rootTabRoute == PLANNING_ROUTE) {
-                                                if (planningLimitReached) planningTab.createDescription + ". Límite del Plan Free alcanzado" else "Crear"
-                                            } else {
-                                                null
-                                            },
+                                            registerContentDescription = if (rootTabRoute == PLANNING_ROUTE) "Crear" else null,
                                             onRegisterLongClick = if (
                                                 !menuOpen && rootTabRoute != PLANNING_ROUTE && accessState is LocalAccess.Available
                                             ) ({ openMovementEntry(true) }) else null,
@@ -545,12 +540,7 @@ class MainActivity : FragmentActivity() {
                                                     showPlanningCreate = false
                                                 } else if (accessState is LocalAccess.Available) {
                                                     if (rootTabRoute == PLANNING_ROUTE) {
-                                                        if (planningLimitReached) {
-                                                            navController.currentBackStackEntry?.savedStateHandle
-                                                                ?.set(PLANNING_CREATE_REQUEST_KEY, true)
-                                                        } else {
-                                                            showPlanningCreate = true
-                                                        }
+                                                        showPlanningCreate = true
                                                     } else {
                                                         showMovementEntry = true
                                                     }
@@ -733,6 +723,11 @@ class MainActivity : FragmentActivity() {
                             if (showPlanningCreate && shouldShowBottomBar && accessState is LocalAccess.Available && lockState != LocalLockState.LOCKED) {
                                 com.kipu.app.navigation.PlanningCreateSheet(
                                     barHeight = barHeightDp,
+                                    limitedTabs = planningLimitedTabs,
+                                    onSeePlans = {
+                                        showPlanningCreate = false
+                                        navController.navigate(PLAN_PURCHASE_ROUTE) { launchSingleTop = true }
+                                    },
                                     onDismiss = { showPlanningCreate = false },
                                     onSelect = { tab ->
                                         showPlanningCreate = false
@@ -744,6 +739,10 @@ class MainActivity : FragmentActivity() {
                                     onCreateRecurrence = {
                                         showPlanningCreate = false
                                         showRecurrenceForm = true
+                                    },
+                                    onManageRecurrences = {
+                                        showPlanningCreate = false
+                                        navController.navigate("recurrences") { launchSingleTop = true }
                                     },
                                 )
                             }

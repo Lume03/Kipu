@@ -1,5 +1,7 @@
 package com.kipu.app.feature.analytics.presentation
 
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -196,15 +198,10 @@ internal fun MoneyRingSection(
                 onSelect = { view = MoneyView.entries[it]; selected = -1 },
             )
             val ringDescription = stringResource(R.string.analytics_ring_desc, visible.indices.joinToString { "${visible[it].title} ${percents[it]}%" })
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Ring(
-                    values = visible.map { it.amount.minorUnits },
-                    tones = visible.map { it.tone },
-                    selected = selected,
-                    onPick = { selected = if (selected == it) -1 else it },
-                    description = ringDescription,
-                    centerContent = {
-                        val countLabel = if (accounts.size == 1) stringResource(R.string.analytics_ring_one_account) else stringResource(R.string.analytics_ring_accounts, accounts.size)
+            // With large text the amount does not fit inside the ring: it becomes a heading above it.
+            val amountAboveRing = ringAmountAbove(LocalDensity.current.fontScale)
+            val ringSummary: @Composable () -> Unit = {
+                val countLabel = if (accounts.size == 1) stringResource(R.string.analytics_ring_one_account) else stringResource(R.string.analytics_ring_accounts, accounts.size)
                         Text(picked?.title ?: stringResource(R.string.analytics_ring_own), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = colors.secondaryMuted, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         MoneyText(money = picked?.amount ?: total, style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp), fontWeight = FontWeight.ExtraBold, color = colors.primaryText)
                         Text(
@@ -212,7 +209,22 @@ internal fun MoneyRingSection(
                             else if (view == MoneyView.DESTINATION) stringResource(R.string.analytics_ring_destination) else countLabel,
                             style = MaterialTheme.typography.labelMedium, color = colors.secondaryMuted, textAlign = TextAlign.Center,
                         )
-                    },
+            }
+            if (amountAboveRing) {
+                Column(
+                    Modifier.fillMaxWidth().testTag("analytics_ring_summary_above"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) { ringSummary() }
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Ring(
+                    values = visible.map { it.amount.minorUnits },
+                    tones = visible.map { it.tone },
+                    selected = selected,
+                    onPick = { selected = if (selected == it) -1 else it },
+                    description = ringDescription,
+                    centerContent = { if (!amountAboveRing) ringSummary() },
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -467,3 +479,6 @@ internal fun LocalDate.dayMonth(monthNames: List<String>): String = "$dayOfMonth
 @Composable
 internal fun maskedPlain(money: Money): String =
     if (LocalBalanceMasked.current) stringResource(R.string.analytics_masked_amount) else money.toDisplay()
+
+/** The ring's centre fits "S/ 1,000.00" on one line only up to a moderate font scale. */
+internal fun ringAmountAbove(fontScale: Float): Boolean = fontScale > 1.15f

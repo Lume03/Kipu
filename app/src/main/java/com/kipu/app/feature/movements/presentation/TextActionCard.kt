@@ -204,6 +204,6 @@ private fun SubscriptionCadence.display(): String = when (frequency) {
     SubscriptionFrequency.MONTHS -> if (interval == 1) "Cada mes" else "Cada $interval meses"
 }
 
-private val actionDateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Locale.forLanguageTag("es-PE"))
+private val actionDateFormat = com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy")
 
 private fun LocalDate.display(): String = format(actionDateFormat)

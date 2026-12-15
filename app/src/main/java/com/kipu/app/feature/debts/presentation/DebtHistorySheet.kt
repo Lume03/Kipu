@@ -56,7 +56,7 @@ internal fun DebtHistorySheet(debt: DebtSummary, activities: List<DebtSettlement
                     else -> "Registro inicial"
                 }, fontWeight = FontWeight.SemiBold)
                 Text(debtHistoryTime(activity.occurredAt)
-                    .format(DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm", Locale.forLanguageTag("es-PE"))),
+                    .format(com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy · HH:mm")),
                     style = MaterialTheme.typography.bodySmall)
                 MoneyText((activity.principalDeltaMinor ?: activity.principalMinor).absoluteValue, currency = currency)
                 if (activity.eventType == "ADJUSTMENT") Text(

@@ -164,7 +164,7 @@ fun CreditPurchaseTermsSection(
 fun CreditPurchasePreview(simulation: InstallmentSimulation, modifier: Modifier = Modifier) {
     val colors = rememberCalmEmeraldColors()
     val first = simulation.schedule.first()
-    val formatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-PE"))
+    val formatter = com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy")
     var expanded by rememberSaveable(simulation.cardId.value) { mutableStateOf(false) }
     Column(modifier.fillMaxWidth().testTag("credit_purchase_preview").animateContentSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         HorizontalDivider(color = colors.borderSubtle)

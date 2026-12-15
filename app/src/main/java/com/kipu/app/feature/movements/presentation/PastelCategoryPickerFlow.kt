@@ -1,6 +1,7 @@
 package com.kipu.app.feature.movements.presentation
 
 import com.kipu.app.ui.component.KipuBottomSheet
+import com.kipu.app.ui.component.KipuFullScreenPage
 
 import com.kipu.app.feature.categories.presentation.categories.CategoryFormContent
 import com.kipu.app.feature.categories.domain.model.CategoryId
@@ -486,7 +487,6 @@ fun PastelCategoryPickerBottomSheet(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotionEnabled()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var currentScreen by remember { mutableStateOf(PastelFlowScreen.BROWSE_CATEGORIES) }
     var currentSelectedId by remember(selectedCategoryId) { mutableStateOf(selectedCategoryId) }
@@ -522,27 +522,18 @@ fun PastelCategoryPickerBottomSheet(
 
     val kipuColors = rememberKipuColors()
 
-    KipuBottomSheet(
+    // Full-screen page instead of a sheet stacked over the form: one level of depth, Back returns
+    // to the unchanged form and the long list gets the whole height.
+    KipuFullScreenPage(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = kipuColors.surface,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 10.dp)
-                    .width(40.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(kipuColors.dragHandle),
-            )
-        },
         modifier = modifier.testTag("pastel_category_picker_sheet"),
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.88f),
+                .fillMaxSize()
+                .padding(top = 8.dp)
+                .testTag("category_picker_full_screen"),
         ) {
             when (currentScreen) {
                 PastelFlowScreen.BROWSE_CATEGORIES -> {
@@ -836,9 +827,9 @@ private fun BrowseCategoriesView(
                 }
             } else {
                 // State 1 & 2: Root Categories with Expandable Children
+                // Flat list with dividers: one row per root category, no bordered cards.
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxSize().testTag("category_picker_list"),
                 ) {
                     // Quick "+ Nueva categoría" header row
                     if (allowCreate) item {
@@ -906,13 +897,7 @@ private fun BrowseCategoriesView(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .border(
-                                    width = if (isRootSelected || holdsSelection) 2.dp else 1.dp,
-                                    color = if (isRootSelected || holdsSelection) PastelDesignTokens.TealPrimary else PastelDesignTokens.BorderSubtle,
-                                    shape = RoundedCornerShape(16.dp),
-                                )
-                                .background(if (isRootSelected || holdsSelection) PastelDesignTokens.TealLightBg else PastelDesignTokens.SurfaceWhite),
+                                .background(if (isRootSelected || holdsSelection) PastelDesignTokens.TealLightBg else Color.Transparent),
                         ) {
                             // Root Item Row
                             Row(
@@ -929,7 +914,7 @@ private fun BrowseCategoriesView(
                                             }
                                         }
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                                    .padding(horizontal = 4.dp, vertical = 10.dp)
                                     .semantics { selected = isRootSelected }
                                     .testTag("category_root_${root.id}"),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -971,19 +956,12 @@ private fun BrowseCategoriesView(
 
                                 if (children.isNotEmpty()) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(PastelDesignTokens.ChipBg)
-                                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                                        ) {
-                                            Text(
-                                                text = "${children.size} Subc",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = PastelDesignTokens.TextMuted,
-                                            )
-                                        }
+                                        Text(
+                                            text = subcategoryCountLabel(children.size),
+                                            fontSize = 12.sp,
+                                            color = PastelDesignTokens.TextMuted,
+                                            modifier = Modifier.testTag("category_subcount_${root.id}"),
+                                        )
 
                                         IconButton(
                                             onClick = { onToggleRootExpand(root.id) },
@@ -1027,14 +1005,7 @@ private fun BrowseCategoriesView(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(PastelDesignTokens.SurfaceCard)
-                                        .border(
-                                            width = 1.dp,
-                                            color = PastelDesignTokens.BorderSubtle,
-                                            shape = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp),
-                                        )
-                                        .padding(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        .padding(start = 48.dp, bottom = 8.dp),
                                 ) {
                                     // Row to use root category itself
                                     Row(
@@ -1042,12 +1013,7 @@ private fun BrowseCategoriesView(
                                             .fillMaxWidth()
                                             .heightIn(min = 48.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .border(
-                                                width = if (isRootSelected) 1.5.dp else 1.dp,
-                                                color = if (isRootSelected) PastelDesignTokens.TealPrimary else PastelDesignTokens.BorderSubtle,
-                                                shape = RoundedCornerShape(12.dp),
-                                            )
-                                            .background(if (isRootSelected) PastelDesignTokens.TealLightBg else PastelDesignTokens.SurfaceWhite)
+                                            .background(if (isRootSelected) PastelDesignTokens.TealLightBg else Color.Transparent)
                                             .clickable {
                                                 onSelectCategory(root)
                                                 if (directSelectionMode) onConfirmSelection(root)
@@ -1095,12 +1061,7 @@ private fun BrowseCategoriesView(
                                                 .fillMaxWidth()
                                                 .heightIn(min = 48.dp)
                                                 .clip(RoundedCornerShape(12.dp))
-                                                .border(
-                                                    width = if (isChildSelected) 1.5.dp else 1.dp,
-                                                    color = if (isChildSelected) PastelDesignTokens.TealPrimary else PastelDesignTokens.BorderSubtle,
-                                                    shape = RoundedCornerShape(12.dp),
-                                                )
-                                                .background(if (isChildSelected) PastelDesignTokens.TealLightBg else PastelDesignTokens.SurfaceWhite)
+                                                .background(if (isChildSelected) PastelDesignTokens.TealLightBg else Color.Transparent)
                                                 .clickable {
                                                     onSelectCategory(child)
                                                     if (directSelectionMode) onConfirmSelection(child)
@@ -1145,6 +1106,7 @@ private fun BrowseCategoriesView(
                                 }
                             }
                         }
+                        HorizontalDivider(color = PastelDesignTokens.BorderSubtle)
                     }
 
                     item { Spacer(modifier = Modifier.height(16.dp)) }
@@ -2478,3 +2440,6 @@ private fun CustomColorThemePreview() = KipuTheme {
 private fun IconCatalogThemePreview() = KipuTheme {
     IconCatalogDialog("restaurant", {}, {})
 }
+
+/** Count shown on a root category row, spelled out instead of the old "6 Subc" abbreviation. */
+internal fun subcategoryCountLabel(count: Int): String = if (count == 1) "1 subcategoría" else "$count subcategorías"

@@ -101,7 +101,7 @@ import java.util.Locale
 
 
 private val PAYMENT_DATE_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-PE"))
+    com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy")
 
 /** Full-screen "Registrar pago" / "Registrar cobro", visually aligned with the debt opening form. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)

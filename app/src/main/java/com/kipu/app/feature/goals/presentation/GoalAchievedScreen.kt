@@ -79,7 +79,7 @@ internal fun GoalAchievedScreen(goal: Goal, events: List<GoalEvent>, onRelease: 
                         Column { Text("Aportes", style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted); Text(contributions.size.toString(), fontWeight = FontWeight.Bold) }
                         Column { Text("Promedio al mes", style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted); MoneyText(Money(average, goal.currency), fontWeight = FontWeight.Bold) }
                         Column { Text(if (goal.targetDate != null) "Fecha meta" else "Fecha lograda", style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
-                            Text((goal.targetDate ?: completedOn).format(DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("es-PE"))), fontWeight = FontWeight.Bold) }
+                            Text((goal.targetDate ?: completedOn).format(com.kipu.app.ui.component.kipuDateFormatter("d MMM")), fontWeight = FontWeight.Bold) }
                     }
                 }
             }

@@ -249,7 +249,7 @@ private fun DetailContent(
                 BudgetInfoLine("Se renueva", when {
                     !content.isActive -> "Finalizado"
                     budget.schedule is com.kipu.app.feature.budgets.domain.BudgetSchedule.CustomRange -> "No se renueva"
-                    else -> content.current?.interval?.endExclusive?.let { it.format(DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.forLanguageTag("es-PE"))) + " · automático" } ?: "Automático"
+                    else -> content.current?.interval?.endExclusive?.let { it.format(com.kipu.app.ui.component.kipuDateFormatter("dd MMM yyyy")) + " · automático" } ?: "Automático"
                 })
                 HorizontalDivider(color = colors.borderSubtle)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

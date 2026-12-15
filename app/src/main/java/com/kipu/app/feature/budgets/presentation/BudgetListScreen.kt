@@ -308,12 +308,10 @@ internal fun BudgetSummaryCard(item: BudgetListItem, onOpen: () -> Unit, onOptio
                     // Name with the period as a quiet tag; scope and dates on one short line below.
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         com.kipu.app.ui.component.EntitySyncNotice(com.kipu.app.core.sync.SyncModule.BUDGET, item.id, compact = true)
+                        // Up to two lines: the period moved next to the remaining days below the bar.
                         Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f, fill = false), maxLines = 1)
-                        Surface(shape = RoundedCornerShape(8.dp), color = colors.pillTrack) {
-                            Text(BudgetTexts.periodTypeShort(item.periodType), Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = colors.secondaryMuted)
-                        }
+                            modifier = Modifier.weight(1f, fill = false).testTag("budget_name_${item.id}"), maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                     val category = item.scopeLabel.substringAfterLast(" › ")
                     if (category != BudgetTexts.scopeTotal() && !category.equals(item.name, ignoreCase = true)) {
@@ -331,7 +329,10 @@ internal fun BudgetSummaryCard(item: BudgetListItem, onOpen: () -> Unit, onOptio
                     java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(), it.lastDay).takeIf { days -> days >= 0 }?.plus(1)
                 }
                 BudgetAmountsRow(consumption, item.currency, thresholdsBps = item.thresholdsBps)
-                BudgetProgressBar(consumption, item.currency, thresholdsBps = item.thresholdsBps, daysLeft = daysLeft)
+                BudgetProgressBar(
+                    consumption, item.currency, thresholdsBps = item.thresholdsBps, daysLeft = daysLeft,
+                    periodLabel = BudgetTexts.periodTypeShort(item.periodType),
+                )
             } else {
                 Text("Sin periodo disponible todavía.", style = MaterialTheme.typography.bodySmall)
             }

@@ -42,10 +42,10 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-private val upcomingDueDateFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-PE"))
+private val upcomingDueDateFormatter = com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy")
 private val dayFormatter = DateTimeFormatter.ofPattern("d", Locale.forLanguageTag("es-PE"))
-private val monthFormatter = DateTimeFormatter.ofPattern("MMM", Locale.forLanguageTag("es-PE"))
-private val nextDueFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("es-PE"))
+private val monthFormatter = com.kipu.app.ui.component.kipuDateFormatter("MMM")
+private val nextDueFormatter = com.kipu.app.ui.component.kipuDateFormatter("d MMM")
 
 /** Time groups of the list: overdue first, then the coming week, then everything else. */
 private enum class DueGroup(val title: String) {

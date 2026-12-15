@@ -129,8 +129,8 @@ fun QuickRecurrencePanel(
                 onPlus = { onChange(config.copy(reminderLeadDays = config.reminderLeadDays + 1)) },
             )
             val summary = due?.let {
-                val fmt = DateTimeFormatter.ofPattern("EEE d MMM yyyy", ES)
-                val remind = if (config.reminderLeadDays > 0) " · aviso ${it.minusDays(config.reminderLeadDays.toLong()).format(DateTimeFormatter.ofPattern("EEE d MMM", ES))}" else ""
+                val fmt = com.kipu.app.ui.component.kipuDateFormatter("EEE d MMM yyyy")
+                val remind = if (config.reminderLeadDays > 0) " · aviso ${it.minusDays(config.reminderLeadDays.toLong()).format(com.kipu.app.ui.component.kipuDateFormatter("EEE d MMM"))}" else ""
                 "Próximo: ${it.format(fmt)}$remind"
             } ?: "Completa la frecuencia"
             Surface(shape = RoundedCornerShape(12.dp), color = colors.incomeBg, contentColor = colors.incomeText, modifier = Modifier.fillMaxWidth()) {

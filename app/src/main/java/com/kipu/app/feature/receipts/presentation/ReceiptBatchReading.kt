@@ -173,7 +173,7 @@ internal fun ReceiptCandidate.signedAmount(full: Boolean, masked: Boolean = fals
 }
 
 private val Lima = ZoneId.of("America/Lima")
-private val DayTime = DateTimeFormatter.ofPattern("d MMM · hh:mm a", Locale.forLanguageTag("es-PE"))
+private val DayTime = com.kipu.app.ui.component.kipuDateFormatter("d MMM · hh:mm a")
 
 private fun Long.limaDayTime(): String = Instant.ofEpochMilli(this).atZone(Lima).format(DayTime)
     .replace(".", "").replace("a m", "a. m.").replace("p m", "p. m.").replace("AM", "a. m.").replace("PM", "p. m.")

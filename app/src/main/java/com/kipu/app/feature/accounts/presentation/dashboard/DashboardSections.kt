@@ -538,7 +538,7 @@ internal fun DashboardCreditCardRow(item: CreditCardWithSummary, onClick: () -> 
     val style = CardStylePresets.byId(card.stylePresetId)
     val title = card.alias ?: "${card.issuer} ${card.network}"
     val nextDue = remember(card.dueDay) { CreditCalculations.calculateNextDate(card.dueDay) }
-    val dueText = remember(nextDue) { nextDue.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-PE"))) }
+    val dueText = remember(nextDue) { nextDue.format(com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy")) }
     // A badge only when the card needs attention; normal or hidden usage needs no label.
     val usageLevel = UsageLevel.forPercent(utilization)
     val (statusLabel, statusBg, statusText) = when {

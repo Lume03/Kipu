@@ -40,7 +40,8 @@ import com.kipu.app.feature.categories.presentation.components.MerchantAvatar
 import com.kipu.app.feature.categories.presentation.components.MerchantLogoDrawables
 import com.kipu.app.feature.categories.presentation.components.getMerchantVisualProfile
 import com.kipu.app.feature.movements.domain.model.*
-import com.kipu.app.ui.component.KipuBottomSheet
+import com.kipu.app.ui.component.KipuFullScreenPage
+import com.kipu.app.ui.component.formatShortSpanishDateTime
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.component.currencySymbol
@@ -87,12 +88,12 @@ fun MovementDetailSheet(
     val specialized = isSpecializedMovement(item)
     val cardPurchase = tx.isCardPurchase
     val cardPurchaseAwaitingSync = cardPurchase && pending
-    val esPeLocale = remember { Locale.forLanguageTag("es-PE") }
-    val dateFormat = remember(esPeLocale) {
-        DateTimeFormatter.ofPattern("d 'de' MMM 'de' yyyy, hh:mm a", esPeLocale).withZone(ZoneId.systemDefault())
+    val formatInstant = { millis: Long ->
+        formatShortSpanishDateTime(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDateTime())
     }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showRevisions by remember { mutableStateOf(false) }
+    var showOverflow by remember { mutableStateOf(false) }
+    val canRegisterRecurrence = !voided && tx.type == MovementType.EXPENSE && !specialized && recurrenceName == null
     var confirmRejectedRefundVoid by remember { mutableStateOf(false) }
 
     val amountPrefix = when (tx.type) {
@@ -158,45 +159,68 @@ fun MovementDetailSheet(
         }
     }
 
-    KipuBottomSheet(
+    // Full-screen page: Back and the close button return to the history; the void confirmation is
+    // shown over this page, so cancelling it lands here again.
+    KipuFullScreenPage(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
         modifier = Modifier.testTag("movement_detail_sheet"),
-        header = {
-            Row(
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = onDismiss,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                    .size(48.dp)
+                    .testTag("btn_close_movement_detail"),
             ) {
-                Text(
-                    text = "Detalle del movimiento",
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { heading() },
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.history_detail_close),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            Text(
+                text = "Detalle del movimiento",
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() },
+            )
+            Box {
                 IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("btn_close_movement_detail"),
+                    onClick = { showOverflow = true },
+                    modifier = Modifier.size(48.dp).testTag("detail_overflow"),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.history_detail_close),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "Más acciones")
+                }
+                DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
+                    if (canRegisterRecurrence) {
+                        DropdownMenuItem(
+                            text = { Text("Registrar pago recurrente") },
+                            leadingIcon = { Icon(Icons.Rounded.Repeat, contentDescription = null) },
+                            onClick = { showOverflow = false; onRegisterRecurrence() },
+                            modifier = Modifier.testTag("detail_register_recurrence"),
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text(if (showRevisions) "Ocultar historial" else "Ver historial (${revisions.size})") },
+                        leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null) },
+                        onClick = { showOverflow = false; showRevisions = !showRevisions },
+                        modifier = Modifier.testTag("detail_toggle_history"),
                     )
                 }
             }
-        },
-    ) {
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .weight(1f)
                 .padding(horizontal = 20.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -441,66 +465,6 @@ fun MovementDetailSheet(
                         }
                     }
 
-                    // Comprobante banner si es Gasto o si tiene archivo
-                    if (tx.type == MovementType.EXPENSE || receiptAttached) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            border = BorderStroke(1.dp, emeraldColors.borderSubtle),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Description,
-                                        contentDescription = null,
-                                        tint = if (receiptAttached) emeraldColors.primaryDeep else emeraldColors.secondaryMuted,
-                                        modifier = Modifier.size(24.dp),
-                                    )
-                                    Column {
-                                        Text(
-                                            text = if (receiptAttached) "Comprobante_Adjunto.pdf" else "Comprobante",
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = if (receiptAttached) "Archivo PDF · Guardado en este dispositivo" else "Sin adjunto",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = emeraldColors.secondaryMuted,
-                                        )
-                                    }
-                                }
-
-                                if (receiptAttached) {
-                                    TextButton(
-                                        onClick = onOpenReceipt,
-                                        modifier = Modifier.testTag("btn_open_movement_receipt"),
-                                    ) {
-                                        Text("Abrir", color = emeraldColors.primaryDeep, fontWeight = FontWeight.Bold)
-                                    }
-                                } else {
-                                    TextButton(
-                                        onClick = onAttachReceipt,
-                                        modifier = Modifier.testTag("btn_attach_movement_receipt"),
-                                    ) {
-                                        Text("Adjuntar", color = emeraldColors.primaryDeep, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     // Notice if VOIDED
                     if (voided) {
                         Surface(
@@ -532,6 +496,66 @@ fun MovementDetailSheet(
                     }
                 }
             }
+
+                // Comprobante banner si es Gasto o si tiene archivo
+                if (tx.type == MovementType.EXPENSE || receiptAttached) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, emeraldColors.borderSubtle),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Description,
+                                    contentDescription = null,
+                                    tint = if (receiptAttached) emeraldColors.primaryDeep else emeraldColors.secondaryMuted,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                                Column {
+                                    Text(
+                                        text = if (receiptAttached) "Comprobante_Adjunto.pdf" else "Comprobante",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = if (receiptAttached) "Archivo PDF · Guardado en este dispositivo" else "Sin adjunto",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = emeraldColors.secondaryMuted,
+                                    )
+                                }
+                            }
+
+                            if (receiptAttached) {
+                                TextButton(
+                                    onClick = onOpenReceipt,
+                                    modifier = Modifier.testTag("btn_open_movement_receipt"),
+                                ) {
+                                    Text("Abrir", color = emeraldColors.primaryDeep, fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                TextButton(
+                                    onClick = onAttachReceipt,
+                                    modifier = Modifier.testTag("btn_attach_movement_receipt"),
+                                ) {
+                                    Text("Adjuntar", color = emeraldColors.primaryDeep, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
 
             // === 2. DETALLES FINANCIEROS AGRUPADOS (M3 CONTAINER) ===
             Card(
@@ -589,7 +613,7 @@ fun MovementDetailSheet(
                     DetailRow(
                         icon = Icons.Rounded.Schedule,
                         label = "Fecha y hora",
-                        value = dateFormat.format(Instant.ofEpochMilli(tx.occurredAt)).lowercase(esPeLocale),
+                        value = formatInstant(tx.occurredAt),
                         iconColor = emeraldColors.secondaryMuted,
                     )
 
@@ -652,34 +676,21 @@ fun MovementDetailSheet(
                 }
             }
 
-            // === 3. TRAZABILIDAD Y AUDITORÍA (EXPANDIBLE) ===
-            TextButton(
-                onClick = { showRevisions = !showRevisions },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = if (showRevisions) "Ocultar historial de revisiones" else "Ver historial de revisiones (${revisions.size})",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = emeraldColors.primaryDeep,
-                )
-                Spacer(Modifier.width(6.dp))
-                Icon(
-                    imageVector = if (showRevisions) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    tint = emeraldColors.primaryDeep,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-
+            // === 3. TRAZABILIDAD Y AUDITORÍA (abierta desde el menú ⋮) ===
             AnimatedVisibility(
                 visible = showRevisions,
                 enter = if (reducedMotion) EnterTransition.None else fadeIn() + expandVertically(),
                 exit = if (reducedMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("detail_revision_history"),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Text(
+                        text = "Historial de revisiones",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier.semantics { heading() },
+                    )
                     when {
                         loading -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).size(24.dp))
                         error -> Text("Error cargando revisiones", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -696,7 +707,7 @@ fun MovementDetailSheet(
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     )
                                     Text(
-                                        text = dateFormat.format(Instant.ofEpochMilli(rev.createdAt)),
+                                        text = formatInstant(rev.createdAt),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = emeraldColors.secondaryMuted,
                                     )
@@ -743,16 +754,6 @@ fun MovementDetailSheet(
             if (recurrenceName != null) {
                 TextButton(onClick = onOpenRecurrence, modifier = Modifier.fillMaxWidth()) {
                     Text("Parte de: $recurrenceName")
-                }
-            }
-            if (!voided && tx.type == MovementType.EXPENSE && !specialized && recurrenceName == null) {
-                OutlinedButton(
-                    onClick = onRegisterRecurrence,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("detail_register_recurrence"),
-                ) {
-                    Icon(Icons.Rounded.Repeat, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Registrar pago recurrente")
                 }
             }
             if (!voided && item.voidBlockCode != null) {

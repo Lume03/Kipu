@@ -38,7 +38,7 @@ class PlanSelectionViewModel @Inject constructor(
             }
             mutableState.update {
                 it.copy(
-                    selectedOption = when (preference) {
+                    selectedOption = it.currentOption ?: when (preference) {
                         PlanSelection.FREE -> CommercialOption.FREE
                         PlanSelection.TRIAL_INTENT, PlanSelection.PREMIUM_INTENT, null -> CommercialOption.ANNUAL
                     },
@@ -65,6 +65,11 @@ class PlanSelectionViewModel @Inject constructor(
             error = null,
         )
     }
+    /** Opens on the account's current plan and marks it as "Plan actual". */
+    fun useCurrentPlan(option: CommercialOption) = mutableState.update {
+        if (it.currentOption == option) it else it.copy(currentOption = option, selectedOption = option)
+    }
+
     fun confirmSelection() = confirm(mutableState.value.selectedOption)
     fun continueWithFree() = confirm(CommercialOption.FREE)
     fun loadMode() {

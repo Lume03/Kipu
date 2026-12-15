@@ -76,6 +76,7 @@ import com.kipu.app.feature.categories.domain.CategoryRules
 import com.kipu.app.feature.categories.domain.model.MerchantCatalogEntry
 import com.kipu.app.ui.component.FilterOption
 import com.kipu.app.ui.component.KipuBottomSheet
+import com.kipu.app.ui.component.KipuFullScreenPage
 import com.kipu.app.ui.component.OptionFilterButton
 import com.kipu.app.ui.component.OptionFilterSheet
 
@@ -282,8 +283,35 @@ fun MerchantPickerBottomSheet(
     selectedMerchantIds: Set<String> = emptySet(),
     dismissOnSelect: Boolean = true,
     discovery: MerchantDiscoveryUi? = null,
+    fullScreen: Boolean = false,
 ) {
     val kipuColors = rememberKipuColors()
+    val body: @Composable () -> Unit = {
+        MerchantPickerSheetBody(
+            state = state,
+            onQueryChange = onQueryChange,
+            onSelectMerchant = onSelectMerchant,
+            onSetProvisionalText = onSetProvisionalText,
+            onClearSelection = onClearSelection,
+            onDismiss = onDismiss,
+            title = title,
+            subtitle = subtitle,
+            allowProvisionalText = allowProvisionalText,
+            selectedMerchantIds = selectedMerchantIds,
+            dismissOnSelect = dismissOnSelect,
+            discovery = discovery,
+            listHeight = if (fullScreen) 560.dp else 360.dp,
+        )
+    }
+    if (fullScreen) {
+        // A full-screen page over the form instead of a second sheet: Back returns to the unchanged form.
+        KipuFullScreenPage(
+            onDismissRequest = onDismiss,
+            containerColor = kipuColors.surface,
+            modifier = modifier.testTag("merchant_picker_sheet").testTag("merchant_picker_full_screen"),
+        ) { body() }
+        return
+    }
     KipuBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -300,13 +328,33 @@ fun MerchantPickerBottomSheet(
             )
         },
         modifier = modifier.testTag("merchant_picker_sheet"),
-    ) {
+    ) { body() }
+}
+
+@Composable
+private fun MerchantPickerSheetBody(
+    state: MerchantPickerState,
+    onQueryChange: (String) -> Unit,
+    onSelectMerchant: (MerchantCatalogEntry) -> Unit,
+    onSetProvisionalText: (String) -> Unit,
+    onClearSelection: () -> Unit,
+    onDismiss: () -> Unit,
+    title: String,
+    subtitle: String,
+    allowProvisionalText: Boolean,
+    selectedMerchantIds: Set<String>,
+    dismissOnSelect: Boolean,
+    discovery: MerchantDiscoveryUi?,
+    listHeight: Dp,
+) {
+    val kipuColors = rememberKipuColors()
+    run {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
+                .padding(top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // Header: título, subtítulo y botón cerrar (lienzo "Selector de comercio (global)")
@@ -353,7 +401,7 @@ fun MerchantPickerBottomSheet(
                 onClearSelection = onClearSelection,
                 allowProvisionalText = allowProvisionalText,
                 selectedMerchantIds = selectedMerchantIds,
-                listHeight = 360.dp,
+                listHeight = listHeight,
                 discovery = discovery,
             )
         }

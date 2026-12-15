@@ -220,7 +220,7 @@ private fun PurchaseOfferCard(
             )
             if (offer.product.kind == BillingProductKind.SUBSCRIPTION && offer.trialPeriodDays != null) {
                 val firstChargeDate = LocalDate.now().plusDays(offer.trialPeriodDays.toLong())
-                    .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Locale("es", "PE")))
+                    .format(com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy"))
                 Text(stringResource(R.string.purchase_trial_disclosure), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 Text(stringResource(R.string.purchase_trial_first_charge, firstChargeDate), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             }
@@ -454,6 +454,5 @@ private fun LifecycleDisclosure(lifecycle: PurchaseLifecycle, expiresAtEpochMill
     Text(text, modifier = Modifier.semantics { contentDescription = text }, style = MaterialTheme.typography.bodyMedium)
 }
 
-private fun localizedDate(epochMillis: Long): String = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-    .withLocale(Locale("es", "PE"))
+private fun localizedDate(epochMillis: Long): String = com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy")
     .format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalDate())

@@ -2353,7 +2353,7 @@ private fun CreditCardMovementsSection(
     val compactLayout = isCompactAccountsLayout()
 
     val dateFormatter = remember {
-        DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm", Locale.forLanguageTag("es-PE"))
+        com.kipu.app.ui.component.kipuDateFormatter("dd MMM yyyy, HH:mm")
             .withZone(ZoneId.systemDefault())
     }
 

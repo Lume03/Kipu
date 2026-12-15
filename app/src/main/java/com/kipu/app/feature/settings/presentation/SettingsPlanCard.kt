@@ -31,7 +31,7 @@ data class SettingsPlanCard(
     val formattedExpiry: String get() = expiresAt?.let { DATE_FORMAT.format(it.atZone(ZoneId.systemDefault())) }.orEmpty()
 
     companion object {
-        private val DATE_FORMAT = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-PE"))
+        private val DATE_FORMAT = com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy")
 
         fun from(access: FeatureAccessCacheEntity?): SettingsPlanCard = when {
             access?.source == "SIGNED_DEVELOPER_GRANT" -> SettingsPlanCard(SettingsPlan.DEVELOPER)

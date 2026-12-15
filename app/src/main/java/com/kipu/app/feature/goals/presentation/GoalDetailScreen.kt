@@ -211,7 +211,7 @@ fun GoalDetailScreen(
                     Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         Text(
                             listOfNotNull(
-                                goal.targetDate?.let { "Meta para el ${it.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.forLanguageTag("es-PE")))}" } ?: "Sin fecha objetivo",
+                                goal.targetDate?.let { "Meta para el ${it.format(com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy"))}" } ?: "Sin fecha objetivo",
                                 state.backingAccounts.firstOrNull { it.id == goal.linkedAccountId }?.name,
                             ).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted, textAlign = TextAlign.Center,
                         )

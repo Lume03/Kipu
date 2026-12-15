@@ -927,8 +927,8 @@ class MovementHistoryViewModel @Inject constructor(
         val zone = java.time.ZoneId.systemDefault()
         val today = java.time.LocalDate.now(zone)
         val locale = Locale.forLanguageTag("es-PE")
-        val dayMonth = java.time.format.DateTimeFormatter.ofPattern("d MMM", locale)
-        val dayMonthYear = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", locale)
+        val dayMonth = com.kipu.app.ui.component.kipuDateFormatter("d MMM")
+        val dayMonthYear = com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy")
         return items.sortedWith(compareByDescending<TransactionItem> { it.transaction.occurredAt }
             .thenByDescending { it.transaction.id }).groupBy { item ->
             val date = java.time.Instant.ofEpochMilli(item.transaction.occurredAt).atZone(zone).toLocalDate()

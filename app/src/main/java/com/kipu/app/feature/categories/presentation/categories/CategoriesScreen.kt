@@ -372,6 +372,15 @@ fun CategoriesScreen(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    // Section info once, instead of repeating "Predeterminada · No consume cupo" on every row.
+                    item(key = "categories_quota_info") {
+                        Text(
+                            CATEGORIES_DEFAULT_INFO,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = rememberKipuColors().inkSecondary,
+                            modifier = Modifier.padding(horizontal = 4.dp).testTag("categories_quota_info"),
+                        )
+                    }
                     items(displayCategories.filter { it.category.isActive }, key = { it.category.id.value }) { rootItem ->
                         val isExpanded = expandedStates[rootItem.category.id.value]
                             ?: false
@@ -765,18 +774,20 @@ fun CategoryRootCard(
                         style = MaterialTheme.typography.bodySmall, color = colors.inkSecondary,
                     )
                     Spacer(Modifier.height(4.dp))
+                    categoryQuotaBadge(item.category.isCustom, item.category.categoryType == CategoryType.GENERAL)?.let { quotaText ->
                     FlowRow(itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Surface(shape = RoundedCornerShape(4.dp), color = colors.surfaceVariant) {
-                            Text(if (item.category.isCustom) "Personalizada" else "Predeterminada",
+                        if (item.category.isCustom) Surface(shape = RoundedCornerShape(4.dp), color = colors.surfaceVariant) {
+                            Text("Personalizada",
                                 Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = if (item.category.isCustom) colors.primaryText else colors.inkSecondary)
+                                color = colors.primaryText)
                         }
                         Text(
-                            text = if (item.category.categoryType == CategoryType.GENERAL) "Usa 1 cupo en gastos e ingresos" else if (item.category.isCustom) "Usa 1 cupo" else "No consume cupo",
+                            text = quotaText,
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                             color = colors.inkSecondary,
                         )
+                    }
                     }
                     // Status line if inactive or locked
                     if (item.category.isPlanLocked) {
@@ -1176,4 +1187,13 @@ private fun highlightedCategoryName(name: String, query: String, accent: Color) 
             addStyle(SpanStyle(background = accent.copy(alpha = 0.12f), fontWeight = FontWeight.Bold), 0, name.length)
         }
     }
+}
+
+internal const val CATEGORIES_DEFAULT_INFO = "Las categorías predeterminadas no consumen cupo. Solo las personalizadas lo indican."
+
+/** Quota note shown only on the exceptions (custom categories); defaults show none. */
+internal fun categoryQuotaBadge(isCustom: Boolean, isGeneral: Boolean): String? = when {
+    isGeneral -> "Usa 1 cupo en gastos e ingresos"
+    !isCustom -> null
+    else -> "Usa 1 cupo"
 }

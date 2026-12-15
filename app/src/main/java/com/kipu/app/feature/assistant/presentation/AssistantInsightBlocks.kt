@@ -62,8 +62,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val spanish = Locale.forLanguageTag("es-PE")
-private val monthLabel = DateTimeFormatter.ofPattern("MMM", spanish)
-private val dateLabel = DateTimeFormatter.ofPattern("d 'de' MMM", spanish)
+private val monthLabel = com.kipu.app.ui.component.kipuDateFormatter("MMM")
+private val dateLabel = com.kipu.app.ui.component.kipuDateFormatter("d 'de' MMM")
 private val systemCategoryIcons = InitialCategoryCatalog.allEntries.associate { it.id to it.iconKey }
 
 @Composable

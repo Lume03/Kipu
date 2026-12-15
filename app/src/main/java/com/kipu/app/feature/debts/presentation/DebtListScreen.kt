@@ -617,8 +617,8 @@ private fun DebtPill(text: String, textColor: Color, background: Color) {
 private enum class DueTone { Overdue, Soon, Neutral }
 
 private const val DUE_SOON_DAYS = 7L
-private val DUE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-PE"))
-private val DUE_FORMAT_SHORT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("es-PE"))
+private val DUE_FORMAT: DateTimeFormatter = com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy")
+private val DUE_FORMAT_SHORT: DateTimeFormatter = com.kipu.app.ui.component.kipuDateFormatter("d MMM")
 
 /** How the debt is repaid, following the creation form options. */
 private fun debtPaymentKind(debt: DebtSummary, installment: DebtScheduleItem?): String = when {

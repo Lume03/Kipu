@@ -1,5 +1,7 @@
 package com.kipu.app.feature.accounts.presentation.dashboard
 
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -465,6 +467,19 @@ private fun DashboardContent(
         }
     }
 
+    // The balance summary never rests half hidden under the fixed header: when a scroll settles with
+    // its label and privacy eye clipped, it snaps fully into view or fully away.
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .collect { scrolling ->
+                if (scrolling) return@collect
+                val hero = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "dashboard_hero" } ?: return@collect
+                heroSnapOffset(hero.offset, hero.size)?.let { target ->
+                    listState.animateScrollBy(target.toFloat())
+                }
+            }
+    }
+
     LazyColumn(
         state = listState,
         modifier = modifier
@@ -494,11 +509,14 @@ private fun DashboardContent(
         if (onNavigateToCalendar != null) {
             item(key = "calendar_entry") { DashboardCalendarEntryCard(onClick = onNavigateToCalendar) }
         }
-        if (creditNotifications.isNotEmpty()) {
-            items(creditNotifications, key = { it.id }) { notification ->
+        val creditAlerts = dashboardCreditAlerts(creditNotifications, activeCreditCards.map { it.card })
+        if (creditAlerts.isNotEmpty()) {
+            items(creditAlerts, key = { it.notification.id }) { alert ->
+                val notification = alert.notification
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .testTag("dashboard_credit_alert_${notification.cardId}")
                         .clickable { onCardClick(notification.cardId) },
                     colors = CardDefaults.cardColors(containerColor = emeraldColors.warningBg),
                     shape = RoundedCornerShape(14.dp),
@@ -509,7 +527,7 @@ private fun DashboardContent(
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Text(
-                            notification.title,
+                            alert.title,
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = emeraldColors.warningText,
                         )
@@ -688,4 +706,14 @@ internal fun InstrumentQuotaSelectionDialog(
             }
         },
     )
+}
+
+/**
+ * Scroll delta that settles a partially hidden hero: null when it is fully visible or fully gone,
+ * otherwise back to its top when less than half is hidden, or past it when more than half is.
+ */
+internal fun heroSnapOffset(heroOffset: Int, heroSize: Int): Int? {
+    if (heroOffset >= 0 || heroSize <= 0 || -heroOffset >= heroSize) return null
+    val hidden = -heroOffset
+    return if (hidden * 2 < heroSize) -hidden else heroSize - hidden
 }

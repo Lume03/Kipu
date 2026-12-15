@@ -417,7 +417,7 @@ private fun GoalSummaryCard(
                     Text(goal.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
                         listOfNotNull(
-                            if (isPaused) "Pausada" else if (goal.status == GoalStatus.ACTIVE) goal.targetDate?.let { "Meta ${it.format(DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale("es", "PE")))}" } else goal.status.label(),
+                            if (isPaused) "Pausada" else if (goal.status == GoalStatus.ACTIVE) goal.targetDate?.let { "Meta ${it.format(com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy"))}" } else goal.status.label(),
                             linkedAccountName ?: "Sin cuenta",
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,

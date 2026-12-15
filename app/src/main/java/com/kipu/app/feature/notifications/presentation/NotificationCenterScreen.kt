@@ -452,7 +452,7 @@ private fun NotificationRow(
         else -> Icons.Default.Info
     }
     val timestampFormatter = remember {
-        DateTimeFormatter.ofPattern("d MMM · HH:mm", Locale.forLanguageTag("es-PE"))
+        com.kipu.app.ui.component.kipuDateFormatter("d MMM · HH:mm")
             .withZone(ZoneId.systemDefault())
     }
     val kindLabel = if (notification.category == NotificationCategory.REMINDER) {
