@@ -128,6 +128,26 @@ internal const val MISSING_DEBT_INTEREST_CATEGORY =
 
 internal const val INSUFFICIENT_SOURCE_FUNDS = "Saldo insuficiente en la cuenta de origen."
 
+/**
+ * Returns the error message that still needs a top banner because it is not already rendered
+ * inline next to its field. Prevents duplicating inline Capital/Interest/Account/Category errors.
+ */
+internal fun quickMovementBannerMessage(
+    state: QuickMovementUiState,
+    fieldErrors: List<String>,
+): String? {
+    val inlineDisplayed = buildSet {
+        state.amountError?.let(::add)
+        state.debtInterestError?.let(::add)
+        if (state.type != MovementType.TRANSFER) {
+            state.accountError?.let(::add)
+            if (state.selectedApplicationId == null) state.categoryError?.let(::add)
+        }
+    }
+    return fieldErrors.firstOrNull { it !in inlineDisplayed }
+        ?: state.generalError?.takeIf { it.isNotBlank() && it !in inlineDisplayed }
+}
+
 data class QuickMovementUiState(
     val availableDebts: List<DebtSummary> = emptyList(),
     val debtInstallments: Map<String, List<DebtSettlementInstallmentShortcut>> = emptyMap(),

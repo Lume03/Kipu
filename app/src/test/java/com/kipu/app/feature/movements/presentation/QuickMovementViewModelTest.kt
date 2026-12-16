@@ -354,6 +354,38 @@ class QuickMovementViewModelTest {
         assertNull(vm.uiState.value.debtInterestError)
     }
 
+    @Test fun quickMovementBannerSuppressesErrorsAlreadyDisplayedInline() {
+        val amountState = QuickMovementUiState(
+            type = MovementType.EXPENSE,
+            selectedApplicationId = "debt",
+            amountError = PRINCIPAL_EXCEEDS_INSTALLMENT,
+        )
+        assertNull(quickMovementBannerMessage(amountState, listOf(PRINCIPAL_EXCEEDS_INSTALLMENT)))
+
+        val interestState = QuickMovementUiState(
+            type = MovementType.EXPENSE,
+            selectedApplicationId = "debt",
+            debtInterestError = "Revisa el interés; usa hasta dos decimales y no un monto negativo.",
+        )
+        assertNull(quickMovementBannerMessage(interestState, listOf(interestState.debtInterestError!!)))
+
+        val generalState = QuickMovementUiState(
+            type = MovementType.EXPENSE,
+            selectedApplicationId = "debt",
+            generalError = MISSING_DEBT_INTEREST_CATEGORY,
+        )
+        assertEquals(MISSING_DEBT_INTEREST_CATEGORY, quickMovementBannerMessage(generalState, emptyList()))
+
+        val transferState = QuickMovementUiState(
+            type = MovementType.TRANSFER,
+            destinationAccountError = "Selecciona la cuenta de destino",
+        )
+        assertEquals(
+            "Selecciona la cuenta de destino",
+            quickMovementBannerMessage(transferState, listOf("Selecciona la cuenta de destino")),
+        )
+    }
+
     @Test
     fun `assistant receipt draft keeps merchant account and products when edited and saved`() = runTest {
         val merchantId = MerchantId.generate().value

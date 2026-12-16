@@ -470,6 +470,9 @@ fun QuickMovementContent(
     val fieldErrorCount = fieldErrors.size
     val generalError = uiState.generalError
     val hasGeneralError = !generalError.isNullOrBlank()
+    val bannerMessage = remember(uiState, fieldErrors) {
+        quickMovementBannerMessage(uiState, fieldErrors)
+    }
 
     Column(
         modifier = modifier
@@ -529,13 +532,8 @@ fun QuickMovementContent(
             }
         }
 
-        // Active validation or error banner
-        if (hasFieldErrors || hasGeneralError) {
-            val bannerMessage = if (hasFieldErrors) {
-                fieldErrors.first()
-            } else {
-                generalError ?: "Corrige los datos requeridos"
-            }
+        // Active validation or error banner (only for errors not already shown inline next to their field)
+        if (bannerMessage != null) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = emeraldColors.expenseBg,
@@ -1274,6 +1272,56 @@ fun QuickMovementContent(
                 )
             }
 
+            val hasActivePayableDebts = remember(uiState.availableDebts) {
+                uiState.availableDebts.any { it.obligationType == DebtObligationType.PAYABLE }
+            }
+            val showQuickPayDebtEntry = uiState.type == MovementType.EXPENSE &&
+                selectedDebt == null &&
+                !uiState.requiresCreditCard &&
+                uiState.assistantProposalId == null &&
+                hasActivePayableDebts
+            if (showQuickPayDebtEntry) {
+                Surface(
+                    onClick = { if (!uiState.isSaving) showApplicationPicker = true },
+                    enabled = !uiState.isSaving,
+                    shape = RoundedCornerShape(14.dp),
+                    color = emeraldColors.surfaceCard,
+                    border = BorderStroke(1.dp, emeraldColors.borderSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("quick_pay_debt_entry")
+                        .semantics { contentDescription = "Pagar una deuda" },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Link,
+                            contentDescription = null,
+                            tint = emeraldColors.primaryDeep,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Pagar una deuda",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = emeraldColors.primaryText,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = emeraldColors.secondaryMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
             val showLinkInOptional = !uiState.requiresCreditCard && uiState.assistantProposalId == null && selectedDebt == null
             val hasOptionalSectionContent = showExpenseOptions || showNote || showLinkInOptional || (showRecurrence && onOpenRecurrenceForm == null)
             val addedOptions = listOfNotNull(
@@ -1425,6 +1473,57 @@ fun QuickMovementContent(
         if (uiState.duplicateAssistantReceipt) {
             Text(stringResource(R.string.assistant_receipt_duplicate), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error)
+        }
+
+        val linkedDebtBalanceWarning = if (isDebtExpenseLink) {
+            val selectedAccount = uiState.availableAccounts.firstOrNull { it.id.value == uiState.selectedSourceAccountId }
+            val effectiveBalanceMinor = selectedAccount?.let {
+                accountBalances[it.linkedAccountId?.value ?: it.id.value]?.minorUnits
+            }
+            com.kipu.app.feature.debts.presentation.settlementInsufficientBalanceWarning(
+                payable = true,
+                currencyCode = debtCurrency,
+                accountBalanceMinor = effectiveBalanceMinor,
+                paymentTotalMinor = debtTotalOutflowMinor,
+                isMasked = balanceMasked,
+            )
+        } else null
+        AnimatedVisibility(
+            visible = linkedDebtBalanceWarning != null,
+            enter = fadeIn(tween(animDuration)) + expandVertically(tween(animDuration)),
+            exit = fadeOut(tween(animDuration)) + shrinkVertically(tween(animDuration)),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = emeraldColors.warningBg,
+                border = BorderStroke(1.dp, emeraldColors.warningBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .testTag("quick_debt_insufficient_balance_warning"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = emeraldColors.warningText,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = linkedDebtBalanceWarning.orEmpty(),
+                        color = emeraldColors.warningText,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
         }
 
         // Sticky Pinned Footer Save Button
