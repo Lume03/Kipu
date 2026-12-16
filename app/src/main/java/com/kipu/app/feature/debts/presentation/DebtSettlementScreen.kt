@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Percent
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
@@ -88,6 +89,7 @@ import com.kipu.app.ui.component.KipuFieldRowDivider
 import com.kipu.app.ui.component.KipuFilterChip
 import com.kipu.app.ui.component.KipuIconTile
 import com.kipu.app.ui.component.KipuStatusChip
+import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.currencySymbol
 import com.kipu.app.ui.component.formatMinorUnits
 import com.kipu.app.ui.component.utcMidnightMillisToLocalDate
@@ -122,9 +124,22 @@ fun DebtSettlementScreen(
 ) {
     val colors = rememberCalmEmeraldColors()
     val reducedMotion = rememberReducedMotionEnabled()
+    val balanceMasked = LocalBalanceMasked.current
     val principalMinor = DebtAmountParser.toMinorUnits(state.principalAmount)
     val interestMinor = DebtAmountParser.toNonNegativeMinorUnits(state.interestAmount)
-    val principalTooHigh = principalMinor != null && principalMinor > state.principalLimit(debt)
+    val principalLimit = state.principalLimit(debt)
+    val principalTooHigh = principalMinor != null && principalMinor > principalLimit
+    val inlinePrincipalError = state.principalError ?: validateSettlementPrincipal(
+        input = state.principalAmount,
+        limitMinor = principalLimit,
+        hasInstallment = state.selectedInstallmentId != null,
+        requireNonEmpty = false,
+    )
+    val inlineInterestError = state.interestError ?: validateSettlementInterest(state.interestAmount)
+    val hasPlannedInterest = state.selectedInstallmentId != null &&
+        state.nextInstallment?.takeIf { it.installmentId == state.selectedInstallmentId }
+            ?.suggestedInterestMinor?.let { it > 0L } == true
+    val interestLabel = if (hasPlannedInterest) "Interés de la cuota" else "Interés adicional (opcional)"
     val payable = debt.obligationType == DebtObligationType.PAYABLE
     val needsInterestCategory = payable && (interestMinor ?: 0L) > 0L
     val selectedAccount = state.availableAccounts.firstOrNull { it.id == state.selectedAccountId }
@@ -135,6 +150,13 @@ fun DebtSettlementScreen(
     val canSave = principalMinor != null && !principalTooHigh && interestMinor != null && accountValid &&
         categoryValid && !state.isSaving && state.conflictMessage == null
     val cashTotal = if (principalMinor != null && interestMinor != null) principalMinor + interestMinor else null
+    val insufficientBalanceWarning = settlementInsufficientBalanceWarning(
+        payable = payable,
+        currencyCode = debt.currencyCode,
+        accountBalanceMinor = selectedAccount?.takeIf { accountValid }?.balanceMinor,
+        paymentTotalMinor = cashTotal,
+        isMasked = balanceMasked,
+    )
     val remainingText = debtMoney(debt.currencyCode, debt.remainingPrincipalMinor)
     val fullAmount = formatMinorUnits(debt.remainingPrincipalMinor).replace(",", "")
     val action = if (payable) "pago" else "cobro"
@@ -321,7 +343,7 @@ fun DebtSettlementScreen(
                         background = if (payable) colors.expenseBg else colors.incomeBg,
                         tint = typeText,
                     )
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             debt.counterpartyName,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -329,12 +351,25 @@ fun DebtSettlementScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            "Saldo pendiente $remainingText",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                            color = colors.secondaryMuted,
-                            maxLines = 1,
-                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                "Saldo pendiente",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.secondaryMuted,
+                            )
+                            Text(
+                                remainingText,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = colors.primaryText,
+                                softWrap = false,
+                            )
+                        }
                     }
                     KipuStatusChip(
                         text = if (payable) "Yo debo" else "Me deben",
@@ -353,8 +388,8 @@ fun DebtSettlementScreen(
                 onAmountChange = onPrincipalAmountChange,
                 currencyCode = debt.currencyCode,
                 amountColor = typeText,
-                accent = if (principalTooHigh) colors.expenseText else null,
-                supportingText = "Máximo $remainingText",
+                accent = if (inlinePrincipalError != null) colors.expenseText else null,
+                supportingText = "Máximo ${debtMoney(debt.currencyCode, principalLimit)}",
                 enabled = !state.isSaving,
                 tag = "settlement-principal",
             ) {
@@ -400,21 +435,20 @@ fun DebtSettlementScreen(
                         }
                 }
                 AnimatedVisibility(
-                    visible = principalTooHigh,
+                    visible = inlinePrincipalError != null,
                     enter = reducedMotionEnterTransition(reducedMotion),
                     exit = reducedMotionExitTransition(reducedMotion),
                 ) {
                     Text(
-                        if (state.selectedInstallmentId != null) PRINCIPAL_EXCEEDS_INSTALLMENT
-                        else PRINCIPAL_EXCEEDS_REMAINING,
+                        inlinePrincipalError.orEmpty(),
                         color = colors.expenseText,
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 6.dp),
+                        modifier = Modifier.padding(top = 6.dp).testTag("settlement-principal-error"),
                     )
                 }
             }
 
-            // 3. Interés adicional: campo compacto.
+            // 3. Interés: de la cuota o adicional opcional.
             KipuFieldGroup {
                 Row(
                     modifier = Modifier
@@ -427,7 +461,7 @@ fun DebtSettlementScreen(
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Interés adicional (opcional)",
+                            interestLabel,
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.primaryText,
                         )
@@ -454,7 +488,7 @@ fun DebtSettlementScreen(
                             textAlign = TextAlign.End,
                         ),
                         shape = RoundedCornerShape(14.dp),
-                        isError = interestMinor == null,
+                        isError = inlineInterestError != null,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = colors.primaryDeep,
                             unfocusedBorderColor = colors.borderSubtle,
@@ -463,20 +497,22 @@ fun DebtSettlementScreen(
                         ),
                         modifier = Modifier
                             .width(124.dp)
-                            .semantics { contentDescription = "Interés adicional (opcional)" }
+                            .semantics { contentDescription = interestLabel }
                             .testTag("settlement-interest"),
                     )
                 }
                 AnimatedVisibility(
-                    visible = interestMinor == null,
+                    visible = inlineInterestError != null,
                     enter = reducedMotionEnterTransition(reducedMotion),
                     exit = reducedMotionExitTransition(reducedMotion),
                 ) {
                     Text(
-                        "Revisa el interés; usa hasta dos decimales y no un monto negativo.",
+                        inlineInterestError.orEmpty(),
                         color = colors.expenseText,
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(start = 68.dp, end = 16.dp, bottom = 10.dp),
+                        modifier = Modifier
+                            .padding(start = 68.dp, end = 16.dp, bottom = 10.dp)
+                            .testTag("settlement-interest-error"),
                     )
                 }
                 AnimatedVisibility(
@@ -540,6 +576,43 @@ fun DebtSettlementScreen(
                         else -> null
                     },
                 )
+                AnimatedVisibility(
+                    visible = insufficientBalanceWarning != null,
+                    enter = reducedMotionEnterTransition(reducedMotion),
+                    exit = reducedMotionExitTransition(reducedMotion),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.warningBg,
+                        border = BorderStroke(1.dp, colors.warningBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                            .testTag("settlement-insufficient-balance-warning"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = colors.warningText,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = insufficientBalanceWarning.orEmpty(),
+                                color = colors.warningText,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
                 KipuFieldRowDivider()
                 KipuFieldRow(
                     icon = Icons.Rounded.CalendarToday,
@@ -558,7 +631,7 @@ fun DebtSettlementScreen(
             }
 
             state.errorMessage?.let { message ->
-                if (!principalTooHigh || message !in setOf(PRINCIPAL_EXCEEDS_REMAINING, PRINCIPAL_EXCEEDS_INSTALLMENT)) {
+                if (message != inlinePrincipalError && message != inlineInterestError) {
                     SettlementErrorBanner(message)
                 }
             }

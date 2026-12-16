@@ -18,9 +18,12 @@ import com.kipu.app.feature.debts.domain.model.DebtSummary
 import com.kipu.app.feature.debts.domain.model.SettleDebtCommand
 import com.kipu.app.feature.debts.domain.model.DebtDueBalance
 import com.kipu.app.feature.debts.domain.model.applyGeneralPayments
+import com.kipu.app.feature.debts.domain.model.isCovered
 import com.kipu.app.feature.categories.domain.model.CategoryType
 import com.kipu.app.feature.movements.presentation.CategoryOption
 import com.kipu.app.core.di.LIMA_BUSINESS_ZONE
+import com.kipu.app.ui.component.currencySymbol
+import com.kipu.app.ui.component.formatMinorUnits
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import java.time.LocalDate
@@ -34,6 +37,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -74,6 +79,8 @@ data class DebtSettlementUiState(
     val isSaving: Boolean = false,
     val conflictMessage: String? = null,
     val errorMessage: String? = null,
+    val principalError: String? = null,
+    val interestError: String? = null,
     val selectedInstallmentId: String? = null,
 )
 
@@ -104,7 +111,13 @@ internal fun settlementInstallmentOptions(
     balances: List<DebtDueBalance>,
 ): List<DebtSettlementInstallmentShortcut> = balances.filter { it.debtId == debt.debtId }
     .applyGeneralPayments(debt)
-    .filter { it.installmentId != null && it.installmentNumber != null && it.dueDate != null && (it.remainingMinor ?: 0L) > 0L }
+    .filter {
+        it.installmentId != null &&
+            it.installmentNumber != null &&
+            it.dueDate != null &&
+            !it.isCovered() &&
+            (it.remainingMinor ?: 0L) > 0L
+    }
     .sortedWith(compareBy({ it.dueDate }, { it.installmentNumber }, { it.installmentId }))
     .map {
         DebtSettlementInstallmentShortcut(
@@ -137,6 +150,62 @@ internal fun preferredSettlementInterestCategoryId(eligibleIds: Collection<Strin
 
 internal const val PRINCIPAL_EXCEEDS_REMAINING = "El monto supera lo pendiente de la deuda"
 internal const val PRINCIPAL_EXCEEDS_INSTALLMENT = "El monto supera lo pendiente de la cuota"
+internal const val INVALID_PRINCIPAL_MESSAGE = "Ingresa un principal mayor que cero."
+internal const val INVALID_INTEREST_MESSAGE = "Revisa el interés; usa hasta dos decimales y no un monto negativo."
+
+internal fun validateSettlementPrincipal(
+    input: String,
+    limitMinor: Long,
+    hasInstallment: Boolean,
+    requireNonEmpty: Boolean = false,
+): String? {
+    if (input.isBlank()) return if (requireNonEmpty) INVALID_PRINCIPAL_MESSAGE else null
+    val minor = DebtAmountParser.toMinorUnits(input) ?: return INVALID_PRINCIPAL_MESSAGE
+    if (minor > limitMinor) {
+        return if (hasInstallment) PRINCIPAL_EXCEEDS_INSTALLMENT else PRINCIPAL_EXCEEDS_REMAINING
+    }
+    return null
+}
+
+internal fun validateSettlementInterest(input: String): String? =
+    if (DebtAmountParser.toNonNegativeMinorUnits(input) == null) INVALID_INTEREST_MESSAGE else null
+
+internal fun settlementInsufficientBalanceWarning(
+    payable: Boolean,
+    currencyCode: String,
+    accountBalanceMinor: Long?,
+    paymentTotalMinor: Long?,
+    isMasked: Boolean = false,
+): String? {
+    if (!payable || accountBalanceMinor == null || paymentTotalMinor == null) return null
+    if (paymentTotalMinor <= accountBalanceMinor) return null
+    if (isMasked) return "Saldo insuficiente: quedará en negativo"
+    val deficitMinor = paymentTotalMinor - accountBalanceMinor
+    return "Saldo insuficiente: quedará en ${currencySymbol(currencyCode)} -${formatMinorUnits(deficitMinor)}"
+}
+
+/**
+ * Picks the default settlement account: prefers the last used account for this debt when it covers
+ * the payment (or for receivables), otherwise the first account with enough balance, falling back
+ * to the last used account or the first available account.
+ */
+internal fun selectDefaultSettlementAccountId(
+    accounts: List<DebtAccountOption>,
+    requiredAmountMinor: Long?,
+    lastUsedAccountId: String?,
+): String? {
+    if (accounts.isEmpty()) return null
+    val lastUsed = lastUsedAccountId?.let { lastId ->
+        accounts.firstOrNull { it.id == lastId }
+            ?: accounts.firstOrNull { it.effectiveAccountId == lastId }
+    }
+    val required = requiredAmountMinor?.takeIf { it > 0L }
+        ?: return lastUsed?.id ?: accounts.first().id
+    fun DebtAccountOption.coversRequired(): Boolean = (balanceMinor ?: Long.MIN_VALUE) >= required
+    if (lastUsed != null && lastUsed.coversRequired()) return lastUsed.id
+    accounts.firstOrNull { it.coversRequired() }?.let { return it.id }
+    return lastUsed?.id ?: accounts.first().id
+}
 
 internal fun debtSettlementCommand(
     operationId: String,
@@ -181,6 +250,8 @@ class DebtSettlementViewModel @Inject constructor(
     val state = _state.asStateFlow()
     private val _events = Channel<DebtSettlementUiEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
+    private var userSelectedAccount = false
+    private var lastUsedAccountId: String? = null
 
     init {
         if (debtId.isBlank()) {
@@ -189,8 +260,15 @@ class DebtSettlementViewModel @Inject constructor(
             viewModelScope.launch {
                 sessionCoordinator.localAccess.map { (it as? LocalAccess.Available)?.userId }
                     .distinctUntilChanged().collectLatest { userId ->
+                        userSelectedAccount = false
+                        lastUsedAccountId = null
                         _state.value = DebtSettlementUiState()
                         if (userId == null) return@collectLatest
+                        val lastUsedAccountFlow = runCatching {
+                            movementDao.observeLastUsedDebtAccountId(userId, debtId)
+                        }.getOrElse { flowOf(null) }
+                            .catch { emit(null) }
+                            .onStart { emit(null) }
                         combine(
                             repository.observeDebt(userId, debtId),
                             combine(accountDao.observeActive(userId), movementDao.observeBalanceProjections(userId)) { entities, balances ->
@@ -201,7 +279,8 @@ class DebtSettlementViewModel @Inject constructor(
                                 categoryDao.observePresentationsForUser(userId),
                             ) { categories, presentations -> categories to presentations },
                             repository.observeDueBalances(userId).catch { emit(emptyList()) },
-                        ) { debt, (accountEntities, balanceByAccount), (categories, presentations), dueBalances ->
+                            lastUsedAccountFlow,
+                        ) { debt, (accountEntities, balanceByAccount), (categories, presentations), dueBalances, lastUsed ->
                             val type = debt?.obligationType
                             val validTypes = if (type == DebtObligationType.PAYABLE) setOf("GENERAL", "EXPENSE")
                                 else setOf("GENERAL", "INCOME")
@@ -225,25 +304,39 @@ class DebtSettlementViewModel @Inject constructor(
                                     )
                                 }
                             val shortcut = debt?.let { nextInstallmentShortcut(it, dueBalances) }
-                            SettlementSources(debt, accounts, interestCategories, shortcut)
+                            SettlementSources(debt, accounts, interestCategories, shortcut, lastUsed)
                         }.catch {
                             _state.update { it.copy(isLoading = false, errorMessage = "No se pudo cargar la liquidación.") }
-                        }.collect { (debt, accounts, categories, shortcut) ->
+                        }.collect { (debt, accounts, categories, shortcut, lastUsed) ->
+                            lastUsedAccountId = lastUsed
                             _state.update { current ->
                                 val prefill = shortcut?.takeIf {
                                     it.installmentId != null && current.nextInstallment?.installmentId == null &&
                                         current.principalAmount.isBlank() && current.interestAmount == "0"
                                 }
+                                val nextPrincipal = prefill?.remainingMinor?.toPaymentInput() ?: current.principalAmount
+                                val nextInterest = prefill?.suggestedInterestMinor?.toPaymentInput() ?: current.interestAmount
+                                val nextInstallmentId = prefill?.installmentId ?: current.selectedInstallmentId
+                                val requiredMinor = if (debt?.obligationType == DebtObligationType.PAYABLE) {
+                                    val p = DebtAmountParser.toMinorUnits(nextPrincipal)
+                                    val i = DebtAmountParser.toNonNegativeMinorUnits(nextInterest)
+                                    if (p != null && i != null) p + i else shortcut?.totalMinor
+                                } else null
+                                val resolvedAccountId = if (userSelectedAccount) {
+                                    current.selectedAccountId?.takeIf { id -> accounts.any { it.id == id } }
+                                        ?: selectDefaultSettlementAccountId(accounts, requiredMinor, lastUsed)
+                                } else {
+                                    selectDefaultSettlementAccountId(accounts, requiredMinor, lastUsed)
+                                }
                                 current.copy(
                                     debt = debt,
                                     nextInstallment = shortcut,
-                                    principalAmount = prefill?.remainingMinor?.toPaymentInput() ?: current.principalAmount,
-                                    interestAmount = prefill?.suggestedInterestMinor?.toPaymentInput() ?: current.interestAmount,
-                                    selectedInstallmentId = prefill?.installmentId ?: current.selectedInstallmentId,
+                                    principalAmount = nextPrincipal,
+                                    interestAmount = nextInterest,
+                                    selectedInstallmentId = nextInstallmentId,
                                     availableAccounts = accounts,
                                     availableInterestCategories = categories,
-                                    selectedAccountId = current.selectedAccountId?.takeIf { id -> accounts.any { it.id == id } }
-                                        ?: accounts.firstOrNull()?.id,
+                                    selectedAccountId = resolvedAccountId,
                                     selectedInterestCategoryId = current.selectedInterestCategoryId
                                         ?.takeIf { id -> categories.any { it.id == id } }
                                         ?: preferredSettlementInterestCategoryId(categories.map { it.id })
@@ -257,20 +350,47 @@ class DebtSettlementViewModel @Inject constructor(
         }
     }
 
-    fun onPrincipalAmountChange(value: String) = _state.update {
-        it.copy(principalAmount = value, errorMessage = null, conflictMessage = null)
+    fun onPrincipalAmountChange(value: String) = _state.update { current ->
+        val principalError = current.debt?.let { debt ->
+            validateSettlementPrincipal(
+                input = value,
+                limitMinor = current.principalLimit(debt),
+                hasInstallment = current.selectedInstallmentId != null,
+                requireNonEmpty = false,
+            )
+        }
+        current.copy(
+            principalAmount = value,
+            principalError = principalError,
+            errorMessage = null,
+            conflictMessage = null,
+        )
     }
 
     fun onInterestAmountChange(value: String) = _state.update {
-        it.copy(interestAmount = value, errorMessage = null, conflictMessage = null)
+        it.copy(
+            interestAmount = value,
+            interestError = validateSettlementInterest(value),
+            errorMessage = null,
+            conflictMessage = null,
+        )
     }
 
     fun useNextInstallment() = _state.update { current ->
         val installment = current.nextInstallment ?: return@update current
+        val nextInterest = installment.suggestedInterestMinor?.toPaymentInput() ?: current.interestAmount
+        val requiredMinor = if (current.debt?.obligationType == DebtObligationType.PAYABLE) {
+            installment.remainingMinor + (DebtAmountParser.toNonNegativeMinorUnits(nextInterest) ?: 0L)
+        } else null
         current.copy(
             principalAmount = installment.remainingMinor.toPaymentInput(),
-            interestAmount = installment.suggestedInterestMinor?.toPaymentInput() ?: current.interestAmount,
+            interestAmount = nextInterest,
             selectedInstallmentId = installment.installmentId,
+            selectedAccountId = if (userSelectedAccount) current.selectedAccountId
+                else selectDefaultSettlementAccountId(current.availableAccounts, requiredMinor, lastUsedAccountId)
+                    ?: current.selectedAccountId,
+            principalError = null,
+            interestError = null,
             conflictMessage = null,
             errorMessage = null,
         )
@@ -278,10 +398,19 @@ class DebtSettlementViewModel @Inject constructor(
 
     fun useFullPrincipal() = _state.update { current ->
         val debt = current.debt ?: return@update current
+        val nextInterest = if (current.selectedInstallmentId != null) "0" else current.interestAmount
+        val requiredMinor = if (debt.obligationType == DebtObligationType.PAYABLE) {
+            debt.remainingPrincipalMinor + (DebtAmountParser.toNonNegativeMinorUnits(nextInterest) ?: 0L)
+        } else null
         current.copy(
             principalAmount = debt.remainingPrincipalMinor.toPaymentInput(),
-            interestAmount = if (current.selectedInstallmentId != null) "0" else current.interestAmount,
+            interestAmount = nextInterest,
             selectedInstallmentId = null,
+            selectedAccountId = if (userSelectedAccount) current.selectedAccountId
+                else selectDefaultSettlementAccountId(current.availableAccounts, requiredMinor, lastUsedAccountId)
+                    ?: current.selectedAccountId,
+            principalError = null,
+            interestError = null,
             conflictMessage = null,
             errorMessage = null,
         )
@@ -289,6 +418,7 @@ class DebtSettlementViewModel @Inject constructor(
 
     fun onAccountSelected(accountId: String) = _state.update { current ->
         if (current.availableAccounts.any { it.id == accountId }) {
+            userSelectedAccount = true
             current.copy(selectedAccountId = accountId, errorMessage = null)
         } else current
     }
@@ -320,7 +450,7 @@ class DebtSettlementViewModel @Inject constructor(
         }
         if (current.isSaving || current.conflictMessage != null) return
         val principal = DebtAmountParser.toMinorUnits(current.principalAmount) ?: run {
-            _state.update { it.copy(errorMessage = "Ingresa un principal mayor que cero.") }
+            _state.update { it.copy(principalError = INVALID_PRINCIPAL_MESSAGE, errorMessage = INVALID_PRINCIPAL_MESSAGE) }
             return
         }
         val installmentId = current.selectedInstallmentId
@@ -330,11 +460,11 @@ class DebtSettlementViewModel @Inject constructor(
         }
         if (principal > current.principalLimit(debt)) {
             val message = if (installmentId != null) PRINCIPAL_EXCEEDS_INSTALLMENT else PRINCIPAL_EXCEEDS_REMAINING
-            _state.update { it.copy(errorMessage = message) }
+            _state.update { it.copy(principalError = message, errorMessage = message) }
             return
         }
         val interest = DebtAmountParser.toNonNegativeMinorUnits(current.interestAmount) ?: run {
-            _state.update { it.copy(errorMessage = "Revisa el interés; usa hasta dos decimales y no un monto negativo.") }
+            _state.update { it.copy(interestError = INVALID_INTEREST_MESSAGE, errorMessage = INVALID_INTEREST_MESSAGE) }
             return
         }
         val accountId = current.availableAccounts.firstOrNull {
@@ -376,7 +506,13 @@ class DebtSettlementViewModel @Inject constructor(
                     )
                 }
                 is DebtCommandResult.Rejected -> _state.update {
-                    it.copy(isSaving = false, errorMessage = result.message())
+                    val message = result.message()
+                    val isPrincipalRejection = result.code in setOf("PRINCIPAL_EXCEEDS_REMAINING", "INSTALLMENT_PRINCIPAL_EXCEEDED")
+                    it.copy(
+                        isSaving = false,
+                        principalError = if (isPrincipalRejection) message else it.principalError,
+                        errorMessage = message,
+                    )
                 }
                 is DebtCommandResult.Retryable -> _state.update {
                     it.copy(isSaving = false, errorMessage = "Guardamos el movimiento y volveremos a sincronizarlo.")
@@ -400,6 +536,7 @@ class DebtSettlementViewModel @Inject constructor(
         val accounts: List<DebtAccountOption>,
         val categories: List<DebtCategoryOption>,
         val shortcut: DebtSettlementInstallmentShortcut?,
+        val lastUsedAccountId: String?,
     )
 
     private fun activeUserId(): String? =

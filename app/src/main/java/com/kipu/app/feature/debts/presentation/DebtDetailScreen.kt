@@ -319,7 +319,13 @@ private fun ActiveDebtDetailView(
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(if (payable) "DEUDA POR PAGAR" else "PRÉSTAMO POR COBRAR", style = MaterialTheme.typography.labelSmall, color = emeraldColors.secondaryMuted)
-            Text(debt.counterpartyName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(
+                debt.counterpartyName,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
         }
     }
     Surface(
@@ -733,9 +739,9 @@ internal fun DebtInstallmentRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     "Cuota ${installment.installmentNumber} · ${formatSpanishDate(installment.dueDate)}",

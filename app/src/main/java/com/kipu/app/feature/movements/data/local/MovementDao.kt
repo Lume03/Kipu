@@ -10,6 +10,13 @@ import androidx.room.Update
 import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
+data class DebtMovementMetadataRow(
+    val transactionId: String,
+    val counterpartyName: String,
+    val installmentNumber: Int?,
+    val isInterest: Boolean,
+)
+
 @Dao
 interface MovementDao {
     @Query("SELECT DISTINCT aggregate_id FROM movement_outbox WHERE user_id=:userId AND aggregate_id IN (:ids) AND state='FAILED_PERMANENT'")
@@ -35,6 +42,33 @@ interface MovementDao {
           )
     """)
     suspend fun getDebtTransactionsMissingPaymentEvent(userId: String, ids: List<String>): List<String>
+
+    @Query("""
+        SELECT t.id AS transactionId,
+               d.counterparty_name AS counterpartyName,
+               i.installment_number AS installmentNumber,
+               CASE WHEN e.interest_transaction_id = t.id THEN 1 ELSE 0 END AS isInterest
+        FROM transactions t
+        INNER JOIN debt_events e ON e.user_id = t.user_id
+            AND e.event_type = 'PAYMENT'
+            AND (e.transaction_id = t.id OR e.interest_transaction_id = t.id)
+        INNER JOIN debts d ON d.user_id = e.user_id AND d.id = e.debt_id
+        LEFT JOIN debt_installments i ON i.user_id = e.user_id AND i.id = e.installment_id
+        WHERE t.user_id = :userId AND t.id IN (:ids)
+    """)
+    suspend fun getDebtMovementMetadata(userId: String, ids: List<String>): List<DebtMovementMetadataRow>
+
+    @Query("""
+        SELECT t.source_account_id FROM debt_events e
+        INNER JOIN transactions t ON t.user_id = e.user_id AND t.id = e.transaction_id
+        WHERE e.user_id = :userId AND e.debt_id = :debtId
+          AND e.event_type = 'PAYMENT'
+          AND t.status != 'VOIDED'
+          AND t.source_account_id IS NOT NULL
+        ORDER BY e.occurred_at DESC, e.created_at DESC
+        LIMIT 1
+    """)
+    fun observeLastUsedDebtAccountId(userId: String, debtId: String): Flow<String?>
 
     @Query("SELECT * FROM local_command_receipts WHERE user_id=:owner AND idempotency_key IN (:keys)")
     suspend fun getCorrelationReceipts(owner: String, keys: List<String>): List<LocalCommandReceiptEntity>
