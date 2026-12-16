@@ -57,6 +57,19 @@ class Lot6VisualRulesTest {
         assertEquals("Uso de crédito: 80% · BCP Visa", alerts.single().title)
     }
 
+    @Test fun dashboardShowsTheHighestThresholdWhenOnePurchaseCrossesSeveral() {
+        val visa = card("visa", alias = "BCP Visa")
+        val at = "2026-12-16T01:54:08.883976Z"
+        val alerts = dashboardCreditAlerts(
+            listOf(
+                notification("n50", visa, "Uso de crédito: 50%", at, eventKey = "credit-utilization-v1:u:visa:tx:5000"),
+                notification("n80", visa, "Uso de crédito: 80%", at, eventKey = "credit-utilization-v1:u:visa:tx:8000"),
+            ),
+            listOf(visa),
+        )
+        assertEquals("Uso de crédito: 80% · BCP Visa", alerts.single().title)
+    }
+
     @Test fun dashboardShowsNoAlertWithoutActiveCreditCards() {
         val archived = card("old", alias = "Vieja").copy(isArchived = true)
         val notifications = listOf(notification("n1", archived, "Uso de crédito: 50%", "2026-12-01T10:00:00Z"))
@@ -147,6 +160,6 @@ class Lot6VisualRulesTest {
         creditLimitMinorUnits = 500_000L, billingDay = 15, dueDay = 5,
     )
 
-    private fun notification(id: String, card: CreditCard, title: String, createdAt: String) =
-        CreditUtilizationNotification(id, card.id.value, title, "La utilización de tu tarjeta alcanzó el umbral.", null, createdAt)
+    private fun notification(id: String, card: CreditCard, title: String, createdAt: String, eventKey: String? = null) =
+        CreditUtilizationNotification(id, card.id.value, title, "La utilización de tu tarjeta alcanzó el umbral.", eventKey, createdAt)
 }
