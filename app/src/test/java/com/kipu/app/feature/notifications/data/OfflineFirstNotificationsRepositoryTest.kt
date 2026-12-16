@@ -1,6 +1,8 @@
 package com.kipu.app.feature.notifications.data
 
 import com.kipu.app.core.database.DatabaseTransactionRunner
+import com.kipu.app.core.network.AuthenticatedSession
+import com.kipu.app.core.network.AuthenticatedSessionProvider
 import com.kipu.app.feature.notifications.data.local.AppNotificationDao
 import com.kipu.app.feature.notifications.data.local.AppNotificationEntity
 import com.kipu.app.feature.notifications.data.local.LocalReminderEventDao
@@ -11,6 +13,12 @@ import com.kipu.app.feature.notifications.data.remote.NotificationDto
 import com.kipu.app.feature.notifications.data.remote.NotificationsApi
 import com.kipu.app.feature.notifications.data.remote.NotificationsApiResponse
 import com.kipu.app.feature.notifications.data.sync.NotificationSyncScheduler
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.defaultRequest
+import io.ktor.http.HttpHeaders
+import java.util.UUID
 
 import java.time.Clock
 import java.time.Instant
@@ -125,6 +133,45 @@ class OfflineFirstNotificationsRepositoryTest {
         )
         coVerify(exactly = 0) { api.patchForUser(any(), any(), any()) }
         coVerify(exactly = 0) { outbox.upsert(any()) }
+    }
+
+    @Test
+    fun `refresh renews an expired session and caches the PostgREST credit alert`() = runTest {
+        val cardId = "61000000-0000-4000-8000-000000000003"
+        val payload = """{"threshold_bps":5000,"utilization_bps":5100}"""
+        val sessions = mockk<AuthenticatedSessionProvider>()
+        coEvery { sessions.currentSession() } returns null
+        coEvery { sessions.refreshSession() } returns AuthenticatedSession(UUID.fromString(USER_A), "renewed-token")
+        val client = HttpClient(MockEngine { request ->
+            assertEquals("Bearer renewed-token", request.headers[HttpHeaders.Authorization])
+            assertEquals("eq.$USER_A", request.url.parameters["user_id"])
+            respond(
+                """[{"id":"credit-alert","user_id":"$USER_A","title":"Credit utilization","body":"Threshold crossed","notification_type":"CREDIT_UTILIZATION_THRESHOLD_CROSSED","reference_entity_type":"CARD","reference_entity_id":"$cardId","is_read":false,"created_at":"2026-12-15T12:37:39.049251+00:00","deleted_at":null,"event_payload":$payload}]""",
+            )
+        }) {
+            defaultRequest { url("https://kipu.test/") }
+        }
+        val dao = mockk<AppNotificationDao>()
+        val outbox = mockk<NotificationSyncOutboxDao>()
+        val saved = slot<List<AppNotificationEntity>>()
+        coEvery { dao.getAllIds(USER_A) } returns emptyList()
+        coEvery { dao.upsertAll(capture(saved)) } returns Unit
+        coEvery { outbox.getPending(USER_A) } returns emptyList()
+
+        client.use {
+            repository(dao = dao, outbox = outbox, api = NotificationsApi(it, sessions)).refresh(USER_A).getOrThrow()
+        }
+
+        val alert = saved.captured.single()
+        assertEquals("credit-alert", alert.id)
+        assertEquals(USER_A, alert.userId)
+        assertEquals("CREDIT_UTILIZATION_THRESHOLD_CROSSED", alert.notificationType)
+        assertEquals("CARD", alert.referenceEntityType)
+        assertEquals(cardId, alert.referenceEntityId)
+        assertEquals(Instant.parse("2026-12-15T12:37:39.049251Z"), alert.createdAt)
+        assertEquals(payload, alert.eventPayloadJson)
+        assertEquals(false, alert.isRead)
+        assertEquals(null, alert.deletedAt)
     }
 
     @Test

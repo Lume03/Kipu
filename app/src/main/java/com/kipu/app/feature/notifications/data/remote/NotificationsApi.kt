@@ -28,7 +28,7 @@ class NotificationsApi @Inject constructor(
     }
 
     suspend fun fetchForUser(userId: String): NotificationsApiResponse<List<NotificationDto>> {
-        val session = sessionProvider.currentSession()
+        val session = sessionProvider.currentSession() ?: sessionProvider.refreshSession()
             ?: return NotificationsApiResponse.Error(401, "No active session")
         if (session.userId.toString() != userId) return NotificationsApiResponse.Error(403, "Active session owner mismatch")
 

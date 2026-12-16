@@ -123,6 +123,9 @@ fun NotificationCenterScreen(
 ) {
     val disableMotion = reducedMotion ?: rememberReducedMotionEnabled()
     CommitNotificationDismissalsOnExit(onCommitPendingDismissals)
+    LaunchedEffect(state.activeUserId) {
+        if (state.activeUserId != null) onRefresh()
+    }
     val pendingDismissal = state.pendingDismissal
     LaunchedEffect(state.activeUserId, pendingDismissal?.token) {
         if (pendingDismissal == null) return@LaunchedEffect
