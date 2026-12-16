@@ -53,17 +53,22 @@ fun List<DebtDueBalance>.applyGeneralPayments(debts: List<DebtSummary>): List<De
 
 /**
  * Applies remaining principal and remaining planned interest from [balance] to an open installment.
- * PAID and CANCELLED installments keep their historical planned amounts.
+ * PAID and CANCELLED installments keep their historical planned amounts. An open installment whose
+ * remaining principal and planned interest reach zero after FIFO projection is projected as PAID.
  */
-fun DebtScheduleItem.withDueBalance(balance: DebtDueBalance?): DebtScheduleItem =
+fun DebtScheduleItem.withDueBalance(balance: DebtDueBalance?): DebtScheduleItem {
     if (balance == null || status == "PAID" || status == "CANCELLED") {
-        this
-    } else {
-        copy(
-            principalMinor = balance.remainingMinor ?: principalMinor,
-            plannedInterestMinor = balance.remainingPlannedInterestMinor ?: plannedInterestMinor,
-        )
+        return this
     }
+    val remainingPrincipal = (balance.remainingMinor ?: principalMinor).coerceAtLeast(0L)
+    val remainingInterest = balance.remainingPlannedInterestMinor?.coerceAtLeast(0L) ?: plannedInterestMinor
+    val covered = balance.isCovered() || (remainingPrincipal == 0L && (remainingInterest ?: 0L).coerceAtLeast(0L) == 0L)
+    return copy(
+        principalMinor = remainingPrincipal,
+        plannedInterestMinor = remainingInterest,
+        status = if (covered) "PAID" else status,
+    )
+}
 
 /** Applies matching [balances] by installment id to every open installment in the list. */
 fun List<DebtScheduleItem>.applyDueBalances(balances: List<DebtDueBalance>): List<DebtScheduleItem> {
@@ -96,3 +101,7 @@ fun DebtDueBalance.installmentOutstandingMinor(remainingPrincipalMinor: Long = r
     }
     return Math.addExact(principal, interest)
 }
+
+/** True when a scheduled installment has no remaining principal or planned interest after FIFO. */
+fun DebtDueBalance.isCovered(): Boolean =
+    installmentId != null && installmentOutstandingMinor() == 0L

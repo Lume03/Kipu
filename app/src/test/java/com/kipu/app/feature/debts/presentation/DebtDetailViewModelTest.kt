@@ -130,4 +130,64 @@ class DebtDetailViewModelTest {
         assertEquals(1_200L, partialRow.plannedInterestMinor)
         assertEquals(16_200L, partialRow.dueAmountMinor())
     }
+
+    @Test
+    fun `reopened installment covered to zero by general payment projects as PAID in detail`() = runTest(dispatcher) {
+        val owner = "owner-1"
+        val debtId = "debt-1"
+        val due1 = LocalDate.of(2026, 12, 15)
+        val due2 = LocalDate.of(2027, 1, 15)
+        val debt = DebtSummary(
+            debtId = debtId,
+            userId = owner,
+            obligationType = DebtObligationType.PAYABLE,
+            counterpartyName = "QA95_YAPECREDITO",
+            principalMinor = 150_000L,
+            remainingPrincipalMinor = 120_000L,
+            currencyCode = "PEN",
+            openedOn = LocalDate.of(2026, 12, 15),
+            dueDate = due1,
+            reminderLeadDays = 1,
+            notes = null,
+            status = DebtLifecycleStatus.ACTIVE,
+            syncState = "SYNCED",
+            revision = 2L,
+            loanInstallmentCount = 6,
+        )
+        val rawInstallments = listOf(
+            DebtScheduleItem("i1", 1, due1, 23_736L, status = "PENDING", plannedInterestMinor = 3_108L),
+            DebtScheduleItem("i2", 2, due2, 126_264L, status = "PENDING", plannedInterestMinor = 2_616L),
+        )
+        val dueBalances = listOf(
+            DebtDueBalance(debtId, "i1", 1, due1, 23_736L, 23_736L, null, Instant.parse("2026-12-16T12:00:00Z"), 3_108L),
+            DebtDueBalance(debtId, "i2", 2, due2, 126_264L, 126_264L, null, Instant.parse("2026-12-16T12:00:00Z"), 2_616L),
+        )
+        val repository = mockk<DebtRepository>()
+        val dao = mockk<DebtDao>()
+        val session = mockk<SessionCoordinator>()
+        val maintenance = mockk<MovementMaintenanceRepository>(relaxed = true)
+        every { session.localAccess } returns MutableStateFlow(LocalAccess.Available(owner, RemoteSession.Absent))
+        every { repository.observeDebt(owner, debtId) } returns flowOf(debt)
+        every { repository.observeInstallments(owner, debtId) } returns flowOf(rawInstallments)
+        every { repository.observeDueBalances(owner) } returns flowOf(dueBalances)
+        every { dao.observeHasFinancialHistory(owner, debtId) } returns flowOf(true)
+        every { dao.observeSettlementActivities(owner, debtId) } returns flowOf(emptyList())
+
+        val vm = DebtDetailViewModel(
+            SavedStateHandle(mapOf("debtId" to debtId)),
+            repository,
+            dao,
+            session,
+            maintenance,
+            VoidTransaction(maintenance),
+        )
+        advanceUntilIdle()
+
+        val first = vm.state.value.installments.first { it.id == "i1" }
+        val second = vm.state.value.installments.first { it.id == "i2" }
+        assertEquals("PAID", first.status)
+        assertEquals(0L, first.dueAmountMinor())
+        assertEquals("PENDING", second.status)
+        assertEquals(120_000L, second.principalMinor)
+    }
 }

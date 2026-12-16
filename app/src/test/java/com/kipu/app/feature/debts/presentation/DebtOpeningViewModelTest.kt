@@ -26,6 +26,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -70,6 +71,37 @@ class DebtOpeningViewModelTest {
         assertEquals(DebtOpeningUiEvent.PlanLimitReached(0), vm.events.first())
         assertEquals("50", vm.state.value.principalAmount)
         assertEquals(false, vm.state.value.isSaving)
+    }
+
+    @Test fun `save resets isSaving and emits Saved for Applied, Duplicate and Retryable results`() = runTest(dispatcher) {
+        val results = listOf(
+            com.kipu.app.feature.debts.domain.model.DebtCommandResult.Applied("debt-applied", 1L, 5_000L) to "debt-applied",
+            com.kipu.app.feature.debts.domain.model.DebtCommandResult.Duplicate("debt-dup", 1L, 5_000L) to "debt-dup",
+            com.kipu.app.feature.debts.domain.model.DebtCommandResult.Retryable("PENDING_SYNC") to null,
+        )
+        for ((result, expectedId) in results) {
+            val repository = mockk<com.kipu.app.feature.debts.domain.DebtRepository>()
+            io.mockk.coEvery { repository.openDebt("owner", any(), false) } returns result
+            val vm = DebtOpeningViewModel(
+                SavedStateHandle(), repository,
+                mockk { every { observeActive(any()) } returns flowOf(emptyList()) },
+                mockk { every { observeBalanceProjections(any()) } returns flowOf(emptyList()) },
+                session, handoff,
+            )
+            vm.onCounterpartyNameChange("YapeCredito")
+            vm.onPrincipalAmountChange("1500")
+            vm.onOpeningModeChange(DebtOpeningMode.HISTORICAL)
+            vm.save()
+            advanceUntilIdle()
+            assertFalse(vm.state.value.isSaving)
+            assertNull(vm.state.value.errorMessage)
+            val event = vm.events.first() as DebtOpeningUiEvent.Saved
+            if (expectedId != null) {
+                assertEquals(expectedId, event.debtId)
+            } else {
+                assertEquals(true, event.debtId.isNotBlank())
+            }
+        }
     }
 
     @Test fun `loan draft prefills and edits survive restoration without consuming twice`() = runTest {

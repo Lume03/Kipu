@@ -197,33 +197,39 @@ class DebtOpeningViewModel @Inject constructor(
                 notes = current.notes,
                 fixedLoan = fixedLoan,
             )
-            val result = runCatching {
-                repository.openDebt(ownerId, command, planAccess.isPremiumVerified(ownerId))
-            }.getOrElse {
+            try {
+                val result = repository.openDebt(ownerId, command, planAccess.isPremiumVerified(ownerId))
+                when (result) {
+                    is DebtCommandResult.Applied -> {
+                        resetAfterSave()
+                        _events.send(DebtOpeningUiEvent.Saved(result.debtId))
+                    }
+                    is DebtCommandResult.Duplicate -> {
+                        resetAfterSave()
+                        _events.send(DebtOpeningUiEvent.Saved(result.debtId))
+                    }
+                    is DebtCommandResult.Retryable -> {
+                        resetAfterSave()
+                        _events.send(DebtOpeningUiEvent.Saved(debtId))
+                    }
+                    is DebtCommandResult.Rejected -> {
+                        if (result.code == "FREE_DEBT_QUOTA_EXCEEDED") {
+                            val activeCount = repository.observeDebts(ownerId)
+                                .map { debts -> debts.count { it.status == DebtLifecycleStatus.ACTIVE } }
+                                .catch { emit(DebtListUiState.FREE_ACTIVE_DEBT_LIMIT) }
+                                .first()
+                            _state.update { it.copy(isSaving = false) }
+                            _events.send(DebtOpeningUiEvent.PlanLimitReached(activeCount))
+                        } else _state.update { it.copy(isSaving = false, errorMessage = result.message()) }
+                    }
+                    is DebtCommandResult.Conflict -> _state.update { it.copy(isSaving = false, errorMessage = "La deuda cambió en otro dispositivo. Actualiza la lista antes de continuar.") }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
                 _state.update { it.copy(isSaving = false, errorMessage = "No se pudo guardar. Conservamos los datos para que reintentes.") }
-                return@launch
-            }
-            when (result) {
-                is DebtCommandResult.Applied -> {
-                    _events.send(DebtOpeningUiEvent.Saved(result.debtId))
-                    resetAfterSave()
-                }
-                is DebtCommandResult.Duplicate -> {
-                    _events.send(DebtOpeningUiEvent.Saved(result.debtId))
-                    resetAfterSave()
-                }
-                is DebtCommandResult.Rejected -> {
-                    if (result.code == "FREE_DEBT_QUOTA_EXCEEDED") {
-                        val activeCount = repository.observeDebts(ownerId)
-                            .map { debts -> debts.count { it.status == DebtLifecycleStatus.ACTIVE } }
-                            .catch { emit(DebtListUiState.FREE_ACTIVE_DEBT_LIMIT) }
-                            .first()
-                        _state.update { it.copy(isSaving = false) }
-                        _events.send(DebtOpeningUiEvent.PlanLimitReached(activeCount))
-                    } else _state.update { it.copy(isSaving = false, errorMessage = result.message()) }
-                }
-                is DebtCommandResult.Conflict -> _state.update { it.copy(isSaving = false, errorMessage = "La deuda cambió en otro dispositivo. Actualiza la lista antes de continuar.") }
-                is DebtCommandResult.Retryable -> _state.update { it.copy(isSaving = false, errorMessage = "Guardamos el movimiento en este dispositivo y volveremos a sincronizarlo.") }
+            } finally {
+                _state.update { if (it.isSaving) it.copy(isSaving = false) else it }
             }
         }
     }
@@ -278,10 +284,15 @@ class DebtOpeningViewModel @Inject constructor(
     }
 
     private fun updateForm(transform: (DebtFormUiState) -> DebtFormUiState) {
-        val current = _state.value
-        val form = transform(current)
-        if (handoffId != null && form.copy(availableAccounts = current.availableAccounts) != current) persistDraftForm(form)
-        _state.value = form
+        var shouldPersist: DebtFormUiState? = null
+        _state.update { current ->
+            val form = transform(current)
+            if (handoffId != null && form.copy(availableAccounts = current.availableAccounts) != current) {
+                shouldPersist = form
+            }
+            form
+        }
+        shouldPersist?.let(::persistDraftForm)
     }
 
     private fun persistDraftForm(form: DebtFormUiState) {

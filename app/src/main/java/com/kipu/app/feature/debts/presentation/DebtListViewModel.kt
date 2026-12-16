@@ -84,9 +84,7 @@ class DebtListViewModel @Inject constructor(
                 ) { debts, installments, balances, headline ->
                     val balancesById = balances.applyGeneralPayments(debts).associateBy { it.installmentId }
                     val highlights = installments.groupBy { it.debtId }.mapValues { (_, items) ->
-                        val selected = items.firstOrNull { it.status == "PENDING" || it.status == "PARTIAL" }
-                            ?: items.lastOrNull { it.status == "PAID" }
-                        selected?.let { installment ->
+                        val projected = items.mapNotNull { installment ->
                             runCatching {
                                 DebtScheduleItem(
                                     id = installment.id,
@@ -95,9 +93,12 @@ class DebtListViewModel @Inject constructor(
                                     principalMinor = installment.amountMinor,
                                     status = installment.status,
                                     revision = installment.revision,
+                                    plannedInterestMinor = installment.plannedInterestMinor,
                                 ).withDueBalance(balancesById[installment.id])
                             }.getOrNull()
                         }
+                        projected.firstOrNull { it.status == "PENDING" || it.status == "PARTIAL" }
+                            ?: projected.lastOrNull { it.status == "PAID" }
                     }.mapNotNull { (debtId, installment) -> installment?.let { debtId to it } }.toMap()
                     Triple(debts, highlights, headline)
                 }

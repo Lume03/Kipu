@@ -24,8 +24,10 @@ import com.kipu.app.feature.debts.domain.model.SetDebtScheduleCommand
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Singleton
 class OfflineFirstDebtRepository @Inject constructor(
@@ -77,8 +79,7 @@ class OfflineFirstDebtRepository @Inject constructor(
     ): DebtCommandResult {
         val result = localDataSource.openDebt(userId, command, hasPremiumAccess)
         if (result is DebtCommandResult.Applied || result is DebtCommandResult.Duplicate || result is DebtCommandResult.Retryable) {
-            syncScheduler.schedule(userId)
-            reminderReconciler.reconcile(userId, command.debtId)
+            schedulePostCommitWork(userId, command.debtId)
         }
         return result
     }
@@ -153,5 +154,28 @@ class OfflineFirstDebtRepository @Inject constructor(
         loanPreviouslyPaid = loanPreviouslyPaid,
         loanFrequency = loanFrequency,
     )
+
+    private suspend fun schedulePostCommitWork(userId: String, debtId: String) {
+        try {
+            syncScheduler.schedule(userId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Local commit already succeeded; sync will resume on next trigger.
+        }
+        try {
+            withTimeoutOrNull(REMINDER_RECONCILE_TIMEOUT_MS) {
+                reminderReconciler.reconcile(userId, debtId)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Reminder reconciliation is best-effort and also runs after sync.
+        }
+    }
+
+    private companion object {
+        const val REMINDER_RECONCILE_TIMEOUT_MS = 2_000L
+    }
 }
 

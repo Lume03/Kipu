@@ -232,4 +232,39 @@ class UpcomingDuesTest {
         assertEquals(760L, rows.single().outstanding.minorUnits)
     }
 
+    @Test fun `reopened installment fully covered by general payment projects as paid not overdue and is excluded from pickers`() {
+        val overdueDate = today.minusDays(1)
+        val nextDate = today.plusMonths(1)
+        val debt = debtFixture(remaining = 120_000L).copy(
+            principalMinor = 150_000L,
+            loanInstallmentCount = 6,
+        )
+        val balances = listOf(
+            DebtDueBalance("debt", "i1", 1, overdueDate, 23_736L, 23_736L, null, settled, 3_108L),
+            DebtDueBalance("debt", "i2", 2, nextDate, 24_228L, 24_228L, null, settled, 2_616L),
+            DebtDueBalance("debt", "i3", 3, nextDate.plusMonths(1), 102_036L, 102_036L, null, settled, 2_114L),
+        )
+        val rawItems = listOf(
+            DebtScheduleItem("i1", 1, overdueDate, 23_736L, status = "PENDING", plannedInterestMinor = 3_108L),
+            DebtScheduleItem("i2", 2, nextDate, 24_228L, status = "PENDING", plannedInterestMinor = 2_616L),
+            DebtScheduleItem("i3", 3, nextDate.plusMonths(1), 102_036L, status = "PENDING", plannedInterestMinor = 2_114L),
+        )
+
+        val projected = rawItems.applyDueBalances(balances, debt)
+        val first = projected.first { it.id == "i1" }
+        val second = projected.first { it.id == "i2" }
+        assertEquals("PAID", first.status)
+        assertEquals(0L, first.dueAmountMinor())
+        assertEquals("PENDING", second.status)
+        assertEquals(17_964L, second.principalMinor)
+
+        val upcoming = buildUpcomingDues(listOf(debt), balances, emptyList(), today).rows
+        assertEquals(DueStatus.PAID, upcoming.first { it.installmentNumber == 1 }.status)
+        assertFalse(upcoming.first { it.installmentNumber == 1 }.canSettle)
+
+        val pickerOptions = settlementInstallmentOptions(debt, balances)
+        assertEquals(listOf(2, 3), pickerOptions.map { it.installmentNumber })
+        assertEquals(2, nextInstallmentShortcut(debt, balances)?.installmentNumber)
+    }
+
 }
