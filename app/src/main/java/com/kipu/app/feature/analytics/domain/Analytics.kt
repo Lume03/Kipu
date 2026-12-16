@@ -19,11 +19,15 @@ data class AnalyticsPeriod(val start: LocalDate, val endInclusive: LocalDate, va
     fun isPartial(today: LocalDate): Boolean = !endInclusive.isBefore(today)
 
     /**
-     * The period to compare against. A month-aligned period is compared with the same days of the month before
-     * (so a month in progress never looks like savings); any other range with the equally long range before it.
+     * Compare whole months against the same number of preceding months; compare other ranges by day count.
      */
     fun previous(): AnalyticsPeriod {
-        if (start.dayOfMonth == 1) {
+        val aligned = start.dayOfMonth == 1 && endInclusive.dayOfMonth == endInclusive.lengthOfMonth()
+        if (aligned && YearMonth.from(start) != YearMonth.from(endInclusive)) {
+            val months = java.time.temporal.ChronoUnit.MONTHS.between(YearMonth.from(start), YearMonth.from(endInclusive)) + 1
+            return AnalyticsPeriod(start.minusMonths(months), start.minusDays(1), zone)
+        }
+        if (aligned) {
             val previousStart = start.minusMonths(1)
             val span = java.time.temporal.ChronoUnit.DAYS.between(start, endInclusive)
             val previousMonthEnd = previousStart.withDayOfMonth(previousStart.lengthOfMonth())
