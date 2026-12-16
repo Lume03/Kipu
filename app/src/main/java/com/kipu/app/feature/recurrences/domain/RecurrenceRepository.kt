@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonObject
 
 interface RecurrenceRepository {
+    suspend fun reconcileOwnerReminders(userId: String) {}
     suspend fun retryFailed(userId: String, commandId: String): Boolean = false
     suspend fun discardLocal(userId: String, commandId: String): Boolean = false
 

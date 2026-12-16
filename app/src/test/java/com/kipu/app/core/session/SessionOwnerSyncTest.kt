@@ -11,6 +11,18 @@ import org.junit.Test
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(application = android.app.Application::class, sdk = [28])
 class SessionOwnerSyncTest {
+    @Test fun `logout and owner switch cancel previous owner recurrence reminders`() = runTest {
+        val reminders = mockk<com.kipu.app.feature.recurrences.data.sync.RecurrenceReminderScheduler>(relaxed = true)
+        val repository = mockk<com.kipu.app.feature.recurrences.domain.RecurrenceRepository>(relaxed = true)
+        val coordinator = SessionCoordinatorImpl(null, recurrenceReminderScheduler = reminders, recurrenceRepository = dagger.Lazy { repository })
+        coordinator.setActiveOwner("A")
+        coordinator.setActiveOwner("B")
+        coordinator.clearActiveOwner(true)
+        verify(exactly = 1) { reminders.cancelOwner("A") }
+        verify(exactly = 1) { reminders.cancelOwner("B") }
+        coVerify(exactly = 1) { repository.reconcileOwnerReminders("A") }
+        coVerify(exactly = 1) { repository.reconcileOwnerReminders("B") }
+    }
     @Test fun `owner switch cancels previous sync and late response is rejected`() = runTest {
         val scheduler = mockk<MovementSyncScheduler>(relaxed = true)
         val instruments = mockk<com.kipu.app.feature.accounts.data.sync.InstrumentSyncScheduler>(relaxed = true)

@@ -27,6 +27,7 @@ interface RecurrenceReminderScheduler {
     fun schedule(request: RecurrenceReminderRequest)
     fun scheduleNext(request: RecurrenceReminderRequest) = schedule(request)
     fun cancel(userId: String, recurrenceId: String)
+    fun cancelOwner(userId: String)
 
     companion object {
         fun workName(request: RecurrenceReminderRequest): String =
@@ -78,6 +79,13 @@ class WorkManagerRecurrenceReminderScheduler @Inject constructor(
     override fun cancel(userId: String, recurrenceId: String) {
         workManager.cancelAllWorkByTag(RecurrenceReminderScheduler.sourceTag(userId, recurrenceId))
         cancelPostedNotification(userId, recurrenceId)
+    }
+
+    override fun cancelOwner(userId: String) {
+        workManager.cancelAllWorkByTag(RecurrenceReminderScheduler.ownerTag(userId))
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
+        val prefix = "recurrence-reminder:$userId:"
+        manager.activeNotifications.filter { it.tag?.startsWith(prefix) == true }.forEach { manager.cancel(it.tag, it.id) }
     }
 
     private fun cancelPostedNotification(userId: String, recurrenceId: String) {

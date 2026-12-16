@@ -77,6 +77,38 @@ class RecurrenceDatesAndRemindersTest {
         assertEquals(ListenableWorker.Result.retry(), worker().doWork())
     }
 
+    @Test fun ownerMismatchStopsWithoutDelivering() = runTest {
+        every { session.currentOwner } returns LocalOwner("other")
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+        coVerify(exactly = 0) { dao.get(any(), any()); events.upsert(any()); schedules.upsert(any()) }
+    }
+
+    @Test fun pendingAndChangedRulesStopRetryingAfterLimit() = runTest {
+        coEvery { dao.get("owner", "rule") } returns entity().copy(syncState = "PENDING")
+        assertEquals(ListenableWorker.Result.success(), worker(attempts = 6).doWork())
+        verify(exactly = 1) { reminderScheduler.scheduleNext(any()) }
+        coEvery { dao.get("owner", "rule") } returnsMany listOf(entity(), entity().copy(revision = 2))
+        assertEquals(ListenableWorker.Result.retry(), worker(attempts = 5).doWork())
+        coEvery { dao.get("owner", "rule") } returnsMany listOf(entity(), entity().copy(revision = 2))
+        assertEquals(ListenableWorker.Result.success(), worker(attempts = 6).doWork())
+        verify(exactly = 2) { reminderScheduler.scheduleNext(any()) }
+        coVerify(exactly = 0) { events.upsert(any()) }
+    }
+
+    @Test fun cancelOwnerCancelsOnlyThatOwnersTaggedWork() {
+        val manager = mockk<WorkManager>(relaxed = true)
+        WorkManagerRecurrenceReminderScheduler(context, manager, clock).cancelOwner("owner")
+        verify(exactly = 1) { manager.cancelAllWorkByTag("recurrence-reminder-owner:owner") }
+    }
+
+    @Test fun pastDueReminderIsSkippedAndNextOccurrenceScheduled() = runTest {
+        coEvery { dao.get("owner", "rule") } returns entity()
+        val late = Clock.fixed(Instant.parse("2026-11-03T15:00:00Z"), ZoneOffset.UTC)
+        assertEquals(ListenableWorker.Result.success(), worker(workerClock = late).doWork())
+        verify { reminderScheduler.scheduleNext(RecurrenceReminderRequest("owner", "rule", LocalDate.parse("2026-12-01"), 1)) }
+        coVerify(exactly = 0) { events.upsert(any()); schedules.upsert(any()) }
+    }
+
     @Test fun reminderFormatsReadableSpanishDate() {
         assertEquals("20 dic", formatRecurrenceReminderDate(LocalDate.parse("2026-12-20")))
     }
@@ -129,14 +161,15 @@ class RecurrenceDatesAndRemindersTest {
         coVerify(exactly = 0) { schedules.upsert(any()) }
     }
 
-    private fun worker() = RecurrenceReminderWorker(
+    private fun worker(attempts: Int = 0, workerClock: Clock = clock) = RecurrenceReminderWorker(
         context, mockk<WorkerParameters> {
             every { inputData } returns workDataOf(
                 RecurrenceReminderWorker.KEY_USER_ID to "owner", RecurrenceReminderWorker.KEY_RECURRENCE_ID to "rule",
                 RecurrenceReminderWorker.KEY_DUE_DATE to "2026-11-01", RecurrenceReminderWorker.KEY_LEAD_DAYS to 1,
             )
+            every { runAttemptCount } returns attempts
         }, dao, session, object : DebtNotificationPermissionChecker { override fun canPostDebtReminder() = false },
-        schedules, events, ReminderReconciliationCoordinator(), store, reminderScheduler,
+        schedules, events, ReminderReconciliationCoordinator(), store, reminderScheduler, workerClock,
     )
     private fun entity() = RecurrenceEntity(
         "rule", "owner", "{}", "FIXED", "MONTHLY", 1, null, "2026-10-01", null, "2026-11-01", 1,

@@ -32,6 +32,7 @@ import java.time.LocalDate
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -73,6 +74,9 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
     }
 
     private val reconciliationMutex = Mutex()
+    override suspend fun reconcileOwnerReminders(userId: String) {
+        recurrenceDao.observeAll(userId).first().forEach { reconcileReminderSafely(userId, it.id) }
+    }
     override fun observeAll(userId: String): Flow<List<RecurrenceRule>> {
         return recurrenceDao.observeAll(userId).map { rows -> rows.map { it.toDomain() } }
     }
