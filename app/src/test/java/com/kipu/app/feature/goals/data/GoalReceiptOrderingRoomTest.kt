@@ -16,6 +16,20 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class GoalReceiptOrderingRoomTest {
+    @Test fun rejectedOrConflictedContributionRecalculatesStoredGoalStatus() = runBlocking {
+        for (state in listOf("REJECTED", "CONFLICT")) {
+            val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), KipuDatabase::class.java).allowMainThreadQueries().build()
+            try {
+                val local = GoalLocalDataSource(db, db.goalDao(), db.goalOutboxDao(), db.movementDao())
+                db.goalDao().upsertGoal(GoalEntity("goal", "owner", "Meta", 100, "PEN", status="COMPLETED", revision=1, syncState="PENDING", createdAt=1, updatedAt=2))
+                val command = GoalOutboxEntity("owner", "op", "goal", "RESERVE_GOAL", "hash", expectedRevision=0, payload="{}", createdAt=1, updatedAt=1)
+                db.goalOutboxDao().insert(command)
+                db.goalDao().insertEvent(GoalEventEntity("event", "owner", "goal", eventType="ALLOCATION", deltaMinor=100, currencyCode="PEN", operationId="op", occurredAt=1, createdAt=1))
+                assertTrue(local.finishRemoteCommand(command, state, null, null))
+                assertEquals("ACTIVE", db.goalDao().getGoal("owner", "goal")!!.status)
+            } finally { db.close() }
+        }
+    }
     @Test fun olderCompositeReceiptPreservesLaterCompletedProjectionAndPendingState() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), KipuDatabase::class.java).allowMainThreadQueries().build()
         try {

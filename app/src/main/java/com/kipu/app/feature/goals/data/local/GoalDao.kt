@@ -49,6 +49,9 @@ interface GoalDao {
     @Query("SELECT * FROM goals WHERE user_id = :userId AND id = :goalId LIMIT 1")
     suspend fun getGoal(userId: String, goalId: String): GoalEntity?
 
+    @Query("UPDATE goals SET status = :status WHERE user_id = :userId AND id = :goalId")
+    suspend fun updateDerivedStatus(userId: String, goalId: String, status: String)
+
     @Query("SELECT * FROM goals WHERE user_id = :userId AND id = :goalId LIMIT 1")
     suspend fun getGoalIncludingArchived(userId: String, goalId: String): GoalEntity?
 

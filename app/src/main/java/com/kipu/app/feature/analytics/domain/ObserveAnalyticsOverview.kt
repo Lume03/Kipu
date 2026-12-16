@@ -40,14 +40,13 @@ class ObserveAnalyticsOverview @Inject constructor(
         val endOfMonth = YearMonth.from(today).atEndOfMonth()
         val goalsPart = combine(goals.observeGoals(owner), goals.observeBackingAccounts(owner)) { all, backing -> all to backing }
             .flatMapLatest { (all, backing) ->
-                val active = all.filter { it.status == GoalStatus.ACTIVE }
                 val reserved = backing.associate { it.id to it.reserved.coerceAtMost(it.confirmedBalance) }
-                if (active.isEmpty()) flowOf(reserved to null)
-                else combine(active.map { goal -> goals.observeEvents(owner, goal.id).map { GoalProgressCalculator.calculate(goal, it) } }) { progress ->
-                    val best = progress.filter { it.status == GoalStatus.ACTIVE && it.reserved.minorUnits > 0L }
-                        .maxByOrNull { it.progressPercent } ?: progress.first()
-                    val goal = active.first { it.id == best.goalId }
-                    reserved to GoalSnapshot(goal.id, goal.name, best.reserved, best.target, goal.iconKey)
+                if (all.isEmpty()) flowOf(reserved to null)
+                else combine(all.map { goal -> goals.observeEvents(owner, goal.id).map { GoalProgressCalculator.calculate(goal, it) } }) { progress ->
+                    val active = progress.filter { it.status == GoalStatus.ACTIVE }
+                    val best = active.filter { it.reserved.minorUnits > 0L }.maxByOrNull { it.progressPercent } ?: active.firstOrNull()
+                    val goal = all.firstOrNull { it.id == best?.goalId }
+                    reserved to if (goal != null && best != null) GoalSnapshot(goal.id, goal.name, best.reserved, best.target, goal.iconKey) else null
                 }
             }.catch { emit(emptyMap<String, Money>() to null) }
         val duesPart = dues(owner).map { snapshot ->

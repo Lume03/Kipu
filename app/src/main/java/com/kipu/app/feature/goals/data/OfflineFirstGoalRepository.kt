@@ -238,7 +238,9 @@ class OfflineFirstGoalRepository @Inject constructor(
         val goalRow = local.getGoal(userId, goalId)
             ?: return GoalCommandResult.Rejected("GOAL_NOT_FOUND")
         if (goalRow.syncState == DELETE_PENDING) return GoalCommandResult.Rejected("GOAL_DELETE_PENDING")
-        val goal = goalRow.toDomain()
+        val rawGoal = goalRow.toDomain()
+        val oldEvents = local.getEvents(userId, goalId).map { it.toDomain() }
+        val goal = rawGoal.copy(status = GoalProgressCalculator.calculate(rawGoal, oldEvents).status)
         val resolvedAccountId = backingAccountId ?: goal.linkedAccountId
             ?: return GoalCommandResult.Rejected("BACKING_ACCOUNT_REQUIRED")
         val account = local.getBackingAccountPosition(userId, resolvedAccountId)
@@ -286,7 +288,6 @@ class OfflineFirstGoalRepository @Inject constructor(
             is GoalPlanResult.Valid -> result.value
             is GoalPlanResult.Invalid -> return GoalCommandResult.Rejected(result.code)
         }
-        val oldEvents = local.getEvents(userId, goalId).map { it.toDomain() }
         val newStatus = GoalProgressCalculator.calculate(goal, oldEvents + plan.event).status
         val updatedGoal = goal.copy(
             status = newStatus,

@@ -8,6 +8,7 @@ import com.kipu.app.feature.goals.domain.model.GoalCommandEnvelope
 import com.kipu.app.feature.goals.domain.model.GoalCommandResult
 import com.kipu.app.feature.goals.domain.model.GoalCommandType
 import com.kipu.app.feature.goals.domain.model.GoalEvent
+import com.kipu.app.feature.goals.domain.GoalProgressCalculator
 import com.kipu.app.feature.movements.data.local.LocalCommandReceiptEntity
 import com.kipu.app.feature.movements.data.local.LedgerEntryEntity
 import com.kipu.app.feature.movements.data.local.MovementDao
@@ -229,11 +230,13 @@ class GoalLocalDataSource @Inject constructor(
             }
             "CONFLICT" -> {
                 com.kipu.app.core.sync.LocalRejectionCompensator(database).neutralize(command.userId, command.operationId, errorCode ?: "GOAL_CONFLICT")
+                affectedGoalIds.forEach { refreshDerivedStatus(command.userId, it) }
                 affectedGoalIds.forEach { goalDao.updateSyncState(command.userId, it, "CONFLICT") }
                 movementDao.updateCommandReceiptStatus(command.userId, command.operationId, "CONFLICT", now)
             }
             "REJECTED" -> {
                 com.kipu.app.core.sync.LocalRejectionCompensator(database).neutralize(command.userId, command.operationId, errorCode ?: "GOAL_REJECTED")
+                affectedGoalIds.forEach { refreshDerivedStatus(command.userId, it) }
                 affectedGoalIds.forEach { goalDao.updateSyncState(command.userId, it, "FAILED") }
                 movementDao.updateCommandReceiptStatus(command.userId, command.operationId, "REJECTED", now)
             }
@@ -243,6 +246,12 @@ class GoalLocalDataSource @Inject constructor(
             }
         }
         true
+    }
+
+    private suspend fun refreshDerivedStatus(userId: String, goalId: String) {
+        val goal = goalDao.getGoal(userId, goalId)?.toDomain() ?: return
+        val status = GoalProgressCalculator.calculate(goal, goalDao.getEvents(userId, goalId).map { it.toDomain() }).status
+        goalDao.updateDerivedStatus(userId, goalId, status.name)
     }
 
     private suspend fun hasPendingForGoal(userId: String, goalId: String): Boolean =
