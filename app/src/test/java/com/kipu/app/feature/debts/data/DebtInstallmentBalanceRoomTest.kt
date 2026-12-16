@@ -10,6 +10,9 @@ import com.kipu.app.feature.debts.data.sync.DebtChangeApplyResult
 import com.kipu.app.feature.debts.data.sync.DebtChangeFeedApplier
 import com.kipu.app.feature.debts.domain.model.*
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.Assert.assertTrue
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -17,16 +20,95 @@ import com.kipu.app.core.database.KipuDatabase
 import com.kipu.app.feature.debts.data.local.DebtEntity
 import com.kipu.app.feature.debts.data.local.DebtEventEntity
 import com.kipu.app.feature.debts.data.local.DebtInstallmentEntity
+import com.kipu.app.feature.movements.data.local.MovementOutboxEntity
 import com.kipu.app.feature.movements.data.local.TransactionEntity
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class DebtInstallmentBalanceRoomTest {
+    @Test fun `pending settlement void defers older debt and installment rows until acknowledged`() = runBlocking {
+        val db = testDatabase()
+        try {
+            val dao = db.debtDao()
+            dao.insertDebt(DebtEntity("debt", "owner", "PAYABLE", "Vendor", 1000, "PEN", "2026-01-01",
+                revision = 3, loanInstallmentCount = 5))
+            dao.upsertInstallment(DebtInstallmentEntity("quota", "owner", "debt", 1, "2026-02-01", 1000,
+                status = "PENDING", revision = 3))
+            seedSettlementVoid(db)
+            val applier = DebtChangeFeedApplier(db, dao, db.movementDao())
+            val installment = SyncChangeItemDto(1, "DEBT_INSTALLMENT", "quota", 1, "UPSERT", Json.parseToJsonElement(
+                """{"id":"quota","user_id":"owner","debt_id":"debt","installment_number":1,"due_date":"2026-02-01","amount_minor":1000,"status":"PAID"}""",
+            ))
+            val changes = listOf(installment, debtChange(2, 1, 1000), debtChange(3, 2, 1000))
+            assertEquals(DebtChangeApplyResult.Applied(3, 3),
+                applier.applyPage("owner", PullChangesResponseDto(changes, 3)))
+            assertEquals("PENDING", dao.getDebt("owner", "debt")?.syncState)
+            assertTrue(db.debtOutboxDao().getRemoteSnapshots("owner", "debt").isEmpty())
+            assertEquals("PENDING", dao.getInstallment("owner", "debt", "quota")?.status)
+            assertEquals(3L, dao.getInstallment("owner", "debt", "quota")?.revision)
+
+            db.movementDao().updateOutboxResult("owner", "void", "SYNCED", null, null)
+            assertEquals(DebtChangeApplyResult.Applied(4, 1), applier.applyPage("owner", feed(debtChange(4, 3, 1000))))
+            assertEquals("SYNCED", dao.getDebt("owner", "debt")?.syncState)
+            assertEquals(3L, dao.getDebt("owner", "debt")?.revision)
+        } finally { db.close() }
+    }
+
+    @Test fun `a later settlement waits for its debt void but the void cannot block its own prerequisite`() = runBlocking {
+        val db = testDatabase()
+        try {
+            val debtId = java.util.UUID.randomUUID().toString()
+            val account = java.util.UUID.randomUUID().toString()
+            db.accountDao().insert(AccountEntity(account, "owner", account, "Cash", "CASH", "PEN",
+                null, null, null, 0, 1, createdAt = 1, updatedAt = 1))
+            db.debtDao().insertDebt(DebtEntity(debtId, "owner", "PAYABLE", "Vendor", 1000, "PEN", "2026-01-01",
+                revision = 3))
+            seedSettlementVoid(db, debtId)
+            val outbox = db.debtOutboxDao()
+            val opening = DebtOutboxEntity("owner", "payment", debtId, "SETTLE_DEBT", "hash", "{}",
+                createdAt = 2, updatedAt = 2)
+            outbox.insert(opening)
+            assertEquals("payment", outbox.claimPending("owner", 3).single().operationId)
+            outbox.updateResult("owner", "payment", "SYNCED", 0, null, null, 3)
+
+            val first = identity()
+            val second = identity()
+            val local = local(db)
+            assertTrue(local.settleDebt("owner", SettleDebtCommand(first, debtId, 3, account, 100, occurredAt = 1))
+                is DebtCommandResult.Applied)
+            assertTrue(local.settleDebt("owner", SettleDebtCommand(second, debtId, 4, account, 100, occurredAt = 1))
+                is DebtCommandResult.Applied)
+            val now = System.currentTimeMillis()
+            assertTrue(outbox.claimPending("owner", now).isEmpty())
+            db.movementDao().updateOutboxResult("owner", "void", "SYNCED", null, null)
+            for ((operationId, serverRevision) in listOf(first.operationId to 3L, second.operationId to 4L)) {
+                val claimed = outbox.claimPending("owner", now + 1).single()
+                assertEquals(operationId, claimed.operationId)
+                val expectedRevision = Json.parseToJsonElement(claimed.payload).jsonObject
+                    .getValue("expected_revision").jsonPrimitive.long
+                assertEquals(serverRevision, expectedRevision)
+                assertTrue(outbox.completeClaimed(claimed, "SYNCED", null, null, now + 2))
+            }
+        } finally { db.close() }
+    }
+
+    private suspend fun seedSettlementVoid(db: KipuDatabase, debtId: String = "debt") {
+        db.movementDao().insertTransactions(listOf(
+            TransactionEntity("payment", "owner", "EXPENSE", 300, "PEN", occurredAt = 1, status = "VOIDED"),
+            TransactionEntity("interest", "owner", "EXPENSE", 20, "PEN", occurredAt = 1, status = "VOIDED"),
+        ))
+        db.debtDao().insertEvent(DebtEventEntity("event", "owner", debtId, transactionId = "payment",
+            interestTransactionId = "interest", eventType = "PAYMENT", amountMinor = 300, occurredAt = 1))
+        db.movementDao().insertOutbox(MovementOutboxEntity("void", "owner", "void-cmd", "interest", "{}",
+            commandType = "VOID_TRANSACTION", createdAt = 2, updatedAt = 2))
+    }
+
     @Test fun `historical disbursement amount follows newer parent across feed pages`() = runBlocking {
         val db = testDatabase()
         try {
@@ -89,6 +171,12 @@ class DebtInstallmentBalanceRoomTest {
             assertTrue(local.settleDebt("owner", command) is DebtCommandResult.Applied)
             assertEquals(-300L, db.financialMovementDao().getAccountBalance("owner", account))
             db.debtOutboxDao().updateResult("owner", operationId, "FAILED_PERMANENT", 1, null, "REJECTED", now)
+            val movementDao = db.movementDao()
+            movementDao.insertOutbox(MovementOutboxEntity("waiting-void", "owner", "void-cmd", operationId, "{}",
+                commandType = "VOID_TRANSACTION", state = "RETRY", nextAttemptAt = now + 1000,
+                lastErrorCode = "WAITING_DEBT_SETTLEMENT"))
+            movementDao.insertOutbox(MovementOutboxEntity("parked-void", "owner", "parked-cmd", operationId, "{}",
+                commandType = "VOID_TRANSACTION", state = "CONFLICT", lastErrorCode = "DEBT_SETTLEMENT_DEPENDENCY_FAILED"))
             assertTrue(local.recoverCommand("owner", operationId, discard = true))
             val restored = requireNotNull(dao.observeSummary("owner", debtId).first())
             assertEquals(1000L, restored.remainingPrincipalMinor)
@@ -101,6 +189,12 @@ class DebtInstallmentBalanceRoomTest {
             assertEquals(0L, db.financialMovementDao().getAccountBalance("owner", account))
             assertEquals("DISCARDED", db.debtOutboxDao().get("owner", operationId)?.state)
             assertEquals("REJECTED", db.movementDao().getReceipt("owner", operationId)?.status)
+            for (id in listOf("waiting-void", "parked-void")) {
+                val void = requireNotNull(movementDao.getOutboxById("owner", id))
+                assertEquals("DISCARDED", void.state)
+                assertNull(void.nextAttemptAt)
+                assertNull(void.leaseUntil)
+            }
         } finally { db.close() }
     }
 

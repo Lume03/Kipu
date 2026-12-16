@@ -248,6 +248,9 @@ interface DebtDao {
     @Query("UPDATE debts SET sync_state = :syncState WHERE user_id = :userId AND id = :debtId")
     suspend fun updateSyncState(userId: String, debtId: String, syncState: String): Int
 
+    @Query("UPDATE debts SET sync_state = 'PENDING' WHERE user_id = :userId AND id = :debtId AND sync_state <> 'CONFLICT'")
+    suspend fun markPendingUnlessConflict(userId: String, debtId: String): Int
+
     @Query("UPDATE debts SET sync_state = :syncState, revision = MAX(revision, :revision) WHERE user_id = :userId AND id = :debtId")
     suspend fun updateRemoteRevision(userId: String, debtId: String, revision: Long, syncState: String): Int
 

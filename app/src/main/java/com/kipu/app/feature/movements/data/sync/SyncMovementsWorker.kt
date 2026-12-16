@@ -430,6 +430,14 @@ class SyncMovementsWorker @AssistedInject constructor(
         if (settlement != null) {
             // Settlements are created by the debt outbox, not the movement outbox.
             val opening = settlement.transactionId?.let { database.debtOutboxDao().get(cmd.userId, it) }
+            if (opening?.state == "DISCARDED") {
+                // A discarded local payment has no server transaction to void.
+                return ownerTransaction(cmd.userId) {
+                    val discarded = movementDao.completeClaimedOutbox(cmd, "DISCARDED", null, "DEBT_COMMAND_DISCARDED")
+                    if (discarded) movementDao.updateCommandReceiptStatus(cmd.userId, cmd.idempotencyKey, "REJECTED", now)
+                    discarded
+                }
+            }
             if (opening?.state in setOf("CONFLICT", "FAILED_PERMANENT")) {
                 ownerTransaction(cmd.userId) {
                     if (movementDao.completeClaimedOutbox(cmd, "CONFLICT", null, "DEBT_SETTLEMENT_DEPENDENCY_FAILED",
@@ -570,11 +578,13 @@ class SyncMovementsWorker @AssistedInject constructor(
         for (id in listOfNotNull(event.transactionId, event.interestTransactionId)) {
             movementDao.getTransactionById(userId, id)?.let { movementDao.updateTransaction(it.copy(syncStatus = syncStatus)) }
         }
-        database.debtDao().updateSyncState(userId, event.debtId, when (syncStatus) {
-            "CONFLICT" -> "CONFLICT"
-            "FAILED_PERMANENT" -> "FAILED"
-            else -> "PENDING" // Debt hydration confirms the authoritative lifecycle and revision.
-        })
+        val debtDao = database.debtDao()
+        when (syncStatus) {
+            "CONFLICT" -> debtDao.updateSyncState(userId, event.debtId, "CONFLICT")
+            "FAILED_PERMANENT" -> debtDao.updateSyncState(userId, event.debtId, "FAILED")
+            // Debt hydration confirms the authoritative lifecycle and revision, not the void RPC.
+            else -> debtDao.markPendingUnlessConflict(userId, event.debtId)
+        }
     }
 
     private suspend fun retryCommand(cmd: MovementOutboxEntity, now: Long, errorCode: String) {

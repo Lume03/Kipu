@@ -143,10 +143,7 @@ class DebtLocalDataSource @Inject constructor(
             when (queued.commandType) {
                 CORRECT_DEBT_PRINCIPAL -> undoPrincipalCorrection(queued)
                 SETTLE_DEBT_COMMAND -> {
-                    val event = debtDao.getSettlementEventForTransaction(userId, queued.operationId)
-                    listOfNotNull(event?.transactionId, event?.interestTransactionId).forEach {
-                        compensator.neutralize(userId, it, "DEBT_COMMAND_DISCARDED")
-                    }
+                    discardSettlementMovements(queued, compensator, "DEBT_COMMAND_DISCARDED", now)
                     financialMovementDao.updateOperationStatus(userId, queued.operationId, "VOIDED")
                 }
                 CLOSE_DEBT_COMMAND -> reverseClosureEvent(userId, queued.operationId, now)
@@ -207,10 +204,7 @@ class DebtLocalDataSource @Inject constructor(
             when (queued.commandType) {
                 CORRECT_DEBT_PRINCIPAL -> undoPrincipalCorrection(queued)
                 SETTLE_DEBT_COMMAND -> {
-                    val event = debtDao.getSettlementEventForTransaction(userId, queued.operationId)
-                    listOfNotNull(event?.transactionId, event?.interestTransactionId).forEach {
-                        compensator.neutralize(userId, it, "DEBT_PRINCIPAL_CORRECTION_DISCARDED")
-                    }
+                    discardSettlementMovements(queued, compensator, "DEBT_PRINCIPAL_CORRECTION_DISCARDED", now)
                 }
                 CLOSE_DEBT_COMMAND -> reverseClosureEvent(userId, queued.operationId, now)
             }
@@ -237,6 +231,27 @@ class DebtLocalDataSource @Inject constructor(
             .applyPendingSnapshots(userId, debtId)
         debtDao.updateSyncState(userId, debtId, if (debtOutboxDao.countPendingForDebt(userId, debtId) > 0) "PENDING" else "SYNCED")
     }
+
+    private suspend fun discardSettlementMovements(
+        command: DebtOutboxEntity,
+        compensator: com.kipu.app.core.sync.LocalRejectionCompensator,
+        reason: String,
+        now: Long,
+    ) {
+        val userId = command.userId
+        val event = debtDao.getSettlementEventForTransaction(userId, command.operationId) ?: return
+        for (id in listOfNotNull(event.transactionId, event.interestTransactionId).distinct()) {
+            compensator.neutralize(userId, id, reason)
+            // Recovery already neutralized this leg. Retire even parked voids without another ledger effect.
+            movementDao.getAllOutboxForTransaction(userId, id)
+                .filter { it.commandType == "VOID_TRANSACTION" && it.state !in setOf("SYNCED", "DISCARDED") }
+                .forEach { void ->
+                    movementDao.updateOutboxResult(userId, void.id, "DISCARDED", null, "DEBT_COMMAND_DISCARDED", now)
+                    movementDao.updateCommandReceiptStatus(userId, void.idempotencyKey, "REJECTED", now)
+                }
+        }
+    }
+
     suspend fun openDebt(
         userId: String,
         command: OpenDebtCommand,

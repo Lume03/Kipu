@@ -6,8 +6,20 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 
+private const val UNRESOLVED_SETTLEMENT_VOIDS = """
+    SELECT 1 FROM debt_events AS payment
+    JOIN movement_outbox AS movement_void ON movement_void.user_id = payment.user_id
+        AND movement_void.aggregate_id IN (payment.transaction_id, payment.interest_transaction_id)
+    WHERE payment.event_type = 'PAYMENT' AND movement_void.command_type = 'VOID_TRANSACTION'
+      AND movement_void.state NOT IN ('SYNCED', 'DISCARDED')
+"""
+
 @Dao
 interface DebtOutboxDao {
+    @Query("SELECT EXISTS(" + UNRESOLVED_SETTLEMENT_VOIDS +
+        " AND payment.user_id = :userId AND payment.debt_id = :debtId)")
+    suspend fun hasUnresolvedSettlementVoid(userId: String, debtId: String): Boolean
+
     @Query("""
         SELECT EXISTS(SELECT 1 FROM debt_command_outbox
             WHERE user_id = :userId AND debt_id = :debtId AND command_type != 'REMOTE_SNAPSHOT'
@@ -79,7 +91,25 @@ interface DebtOutboxDao {
     @Query("SELECT * FROM debt_command_outbox WHERE user_id = :userId AND operation_id = :operationId LIMIT 1")
     suspend fun get(userId: String, operationId: String): DebtOutboxEntity?
 
-    @Query("SELECT c.* FROM debt_command_outbox c WHERE user_id = :userId AND (state IN ('PENDING','RETRY') OR (state='IN_FLIGHT' AND lease_until <= :now)) AND (next_attempt_at IS NULL OR next_attempt_at <= :now) AND (lease_until IS NULL OR lease_until <= :now) AND NOT EXISTS (SELECT 1 FROM debt_command_outbox prior WHERE prior.user_id=c.user_id AND prior.debt_id=c.debt_id AND (prior.created_at<c.created_at OR (prior.created_at=c.created_at AND prior.rowid<c.rowid)) AND prior.command_type<>'REMOTE_SNAPSHOT' AND prior.state NOT IN ('SYNCED','DISCARDED')) ORDER BY created_at ASC, c.rowid ASC LIMIT :limit")
+    @Query("""
+        SELECT c.* FROM debt_command_outbox c
+        WHERE c.user_id = :userId
+          AND (c.state IN ('PENDING','RETRY') OR (c.state='IN_FLIGHT' AND c.lease_until <= :now))
+          AND (c.next_attempt_at IS NULL OR c.next_attempt_at <= :now)
+          AND (c.lease_until IS NULL OR c.lease_until <= :now)
+          AND NOT EXISTS (SELECT 1 FROM debt_command_outbox prior
+            WHERE prior.user_id=c.user_id AND prior.debt_id=c.debt_id
+              AND (prior.created_at<c.created_at OR (prior.created_at=c.created_at AND prior.rowid<c.rowid))
+              AND prior.command_type<>'REMOTE_SNAPSHOT' AND prior.state NOT IN ('SYNCED','DISCARDED'))
+          AND NOT EXISTS (""" + UNRESOLVED_SETTLEMENT_VOIDS + """
+            AND payment.user_id=c.user_id AND payment.debt_id=c.debt_id
+            AND movement_void.created_at <= c.created_at
+            -- The void itself waits for this payment; do not block the prerequisite.
+            AND NOT EXISTS (SELECT 1 FROM debt_command_outbox opening
+                WHERE opening.user_id=payment.user_id AND opening.operation_id=payment.transaction_id
+                  AND opening.state <> 'SYNCED'))
+          ORDER BY c.created_at ASC, c.rowid ASC LIMIT :limit
+    """)
     suspend fun getClaimable(userId: String, now: Long, limit: Int): List<DebtOutboxEntity>
 
     @Query("UPDATE debt_command_outbox SET state = 'RETRY', next_attempt_at = NULL, lease_until = NULL WHERE user_id = :userId AND state = 'WAITING_FOR_AUTH'")

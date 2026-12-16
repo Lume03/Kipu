@@ -247,6 +247,7 @@ class DebtChangeFeedApplier @Inject constructor(
 
     private suspend fun deferPendingDebtChange(debt: DebtEntity?, change: SyncChangeItemDto): Boolean {
         if (debt?.syncState != "PENDING" || change.revision > debt.revision) return false
+        if (hasPendingSettlementVoid(debt)) return true
         val command = database.debtOutboxDao().getEarliestUnresolvedCommand(debt.userId, debt.id) ?: return false
         val baseRevision = movementDao.getReceipt(debt.userId, command.operationId)?.expectedRevision
         if (baseRevision == null || change.revision > baseRevision) {
@@ -255,6 +256,9 @@ class DebtChangeFeedApplier @Inject constructor(
         }
         return true
     }
+
+    private suspend fun hasPendingSettlementVoid(debt: DebtEntity): Boolean =
+        debt.syncState == "PENDING" && database.debtOutboxDao().hasUnresolvedSettlementVoid(debt.userId, debt.id)
 
     private fun DebtEventEntity.isHistoricalDisbursement(): Boolean =
         eventType == DebtEventType.DISBURSEMENT.name && transactionId == null &&
@@ -350,6 +354,10 @@ class DebtChangeFeedApplier @Inject constructor(
         val dueDate = runCatching { LocalDate.parse(remote.dueDate) }.getOrNull()
             ?: throw InvalidDebtChangePage("INVALID_DEBT_INSTALLMENT_DATE")
         val existing = debtDao.getInstallment(userId, remote.debtId, remote.id)
+        // Installments have independent revisions. Keep new/newer rows available for feed events.
+        if (!acceptRemote && existing != null && change.revision <= existing.revision &&
+            hasPendingSettlementVoid(parent)
+        ) return
         if (!acceptRemote && database.debtOutboxDao().hasUnresolvedDebtCommand(userId, parent.id)) {
             // Rollback can overwrite or cancel even installments already applied from the feed.
             saveConflictSnapshot(userId, parent.id, change, deferred = true)
