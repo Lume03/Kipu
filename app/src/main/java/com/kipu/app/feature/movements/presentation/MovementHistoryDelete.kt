@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -36,6 +37,9 @@ internal fun canDeleteFromHistory(item: TransactionItem): Boolean =
     item.transaction.status == TransactionStatus.VOIDED ||
         (item.transaction.status in setOf(TransactionStatus.ACTIVE, TransactionStatus.CONFIRMED, TransactionStatus.REVISED) && canVoidMovement(item))
 
+internal fun swipeVoidDismissThresholdPx(totalDistance: Float, minRevealPx: Float): Float =
+    minOf(totalDistance * 0.45f, maxOf(minRevealPx, totalDistance * 0.36f))
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DeletableTransactionRow(
@@ -51,10 +55,15 @@ internal fun DeletableTransactionRow(
     val actionLabel = if (isActiveDebtPayment) "Anular pago" else "Eliminar"
     val currentOnDelete by rememberUpdatedState(onDelete)
     val currentEligible by rememberUpdatedState(eligible)
-    val dismiss = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
-        if (value == SwipeToDismissBoxValue.EndToStart && currentEligible) currentOnDelete()
-        false // Keep the row until confirmation and durable success, as in receipts.
-    })
+    val density = LocalDensity.current
+    val minRevealPx = with(density) { (if (density.fontScale >= 1.3f) 140.dp else 124.dp).toPx() }
+    val dismiss = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart && currentEligible) currentOnDelete()
+            false // Keep the row until confirmation and durable success, as in receipts.
+        },
+        positionalThreshold = { totalDistance -> swipeVoidDismissThresholdPx(totalDistance, minRevealPx) },
+    )
     SwipeToDismissBox(
         state = dismiss,
         enableDismissFromStartToEnd = false,
@@ -63,11 +72,31 @@ internal fun DeletableTransactionRow(
             if (eligible) customActions = listOf(CustomAccessibilityAction(if (isActiveDebtPayment) actionLabel else "Eliminar del historial") { onDelete(); true })
         },
         backgroundContent = {
-            Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.DeleteOutline, null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                Spacer(Modifier.width(8.dp))
-                Text(actionLabel, color = MaterialTheme.colorScheme.onErrorContainer)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.errorContainer)
+                    .padding(start = 12.dp, end = 16.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         },
     ) {

@@ -211,6 +211,8 @@ data class TransactionItem(
     val voidBlockCode: String? = null,
     val cardAlias: String? = null,
     val cardLastFourDigits: String? = null,
+    val debtCounterpartyName: String? = null,
+    val debtInstallmentNumber: Int? = null,
 )
 
 internal val TransactionItem.rowTitle: String
@@ -231,8 +233,38 @@ internal val TransactionItem.rowTitle: String
             }
     }
 
+internal fun TransactionItem.debtSettlementSubtitle(): String? {
+    val kind = (transaction.operationKind?.takeUnless { it.equals("STANDARD", ignoreCase = true) }
+        ?: transaction.legacyKind)?.uppercase(java.util.Locale.ROOT)
+    val isInterest = kind == "DEBT_AMORTIZATION"
+    val isPrincipal = kind == "DEBT_PAYMENT"
+    if (!isPrincipal && !isInterest) return null
+    val counterparty = debtCounterpartyName?.trim()?.takeIf(String::isNotEmpty)
+        ?: debtCounterpartyFromNote(transaction.note)
+        ?: return null
+    val prefix = when {
+        isInterest -> "Interés"
+        transaction.type == MovementType.INCOME -> "Cobro"
+        else -> "Pago"
+    }
+    val installmentSuffix = debtInstallmentNumber?.let { " · Cuota $it" }.orEmpty()
+    return "$prefix $counterparty$installmentSuffix"
+}
+
+private fun debtCounterpartyFromNote(note: String?): String? {
+    val text = note?.trim() ?: return null
+    val prefixes = listOf("Pago de deuda:", "Cobro de deuda:", "Interés de deuda:")
+    val matched = prefixes.firstOrNull { text.startsWith(it, ignoreCase = true) } ?: return null
+    return text.substring(matched.length).trim().takeIf(String::isNotEmpty)
+}
+
 internal val TransactionItem.rowSubtitle: String
     get() {
+        val debtLabel = debtSettlementSubtitle()
+        if (debtLabel != null) {
+            val account = sourceAccountAlias ?: destinationAccountAlias
+            return if (account != null) "$debtLabel · $account" else debtLabel
+        }
         val card = cardAlias ?: cardLastFourDigits?.let { "•••• $it" } ?: "Tarjeta"
         val channel = WalletPaymentChannel.entries.firstOrNull { it.name == transaction.paymentChannel }
         return when {

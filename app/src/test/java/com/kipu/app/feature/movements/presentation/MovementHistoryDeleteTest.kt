@@ -169,6 +169,46 @@ class MovementHistoryDeleteTest {
         assertFalse(canVoidMovement(orphan))
     }
 
+    @Test fun debtPaymentAndInterestRowsIdentifyDebtAndInstallmentInSubtitle() {
+        val principal = item.copy(
+            transaction = item.transaction.copy(operationKind = "DEBT_PAYMENT", note = "Pago de deuda: QA95_YAPECREDITO"),
+            sourceAccountAlias = "QA95_WALLET1",
+            debtCounterpartyName = "QA95_YAPECREDITO",
+            debtInstallmentNumber = 2,
+        )
+        assertEquals("Pago QA95_YAPECREDITO · Cuota 2", principal.debtSettlementSubtitle())
+        assertEquals("Pago QA95_YAPECREDITO · Cuota 2 · QA95_WALLET1", principal.rowSubtitle)
+
+        val interest = item.copy(
+            transaction = item.transaction.copy(operationKind = "DEBT_AMORTIZATION", note = "Interés de deuda: QA95_YAPECREDITO"),
+            sourceAccountAlias = "QA95_WALLET1",
+            categoryName = "Bancos",
+            debtCounterpartyName = "QA95_YAPECREDITO",
+            debtInstallmentNumber = 2,
+        )
+        assertEquals("Interés QA95_YAPECREDITO · Cuota 2", interest.debtSettlementSubtitle())
+        assertEquals("Interés QA95_YAPECREDITO · Cuota 2 · QA95_WALLET1", interest.rowSubtitle)
+
+        val generalPayment = principal.copy(debtInstallmentNumber = null)
+        assertEquals("Pago QA95_YAPECREDITO", generalPayment.debtSettlementSubtitle())
+        assertEquals("Pago QA95_YAPECREDITO · QA95_WALLET1", generalPayment.rowSubtitle)
+
+        val receivable = principal.copy(
+            transaction = principal.transaction.copy(type = MovementType.INCOME),
+            debtCounterpartyName = "Carlos",
+            debtInstallmentNumber = null,
+            sourceAccountAlias = null,
+        )
+        assertEquals("Cobro Carlos", receivable.rowSubtitle)
+    }
+
+    @Test fun swipeVoidDismissThresholdKeepsRevealUncoveredBeforeTrigger() {
+        // 360dp card (e.g. 1080px at 3x) with 124dp (372px) reveal minimum.
+        val threshold = swipeVoidDismissThresholdPx(totalDistance = 1080f, minRevealPx = 372f)
+        assertTrue(threshold >= 372f)
+        assertTrue(threshold <= 1080f * 0.45f)
+    }
+
     @Test fun ownerChangeDuringVoidDoesNotLeaveConfirmationBusy() = runTest {
         every { display.observe("other") } returns flowOf(emptySet())
         coEvery { maintenance.void("owner", any()) } coAnswers {

@@ -9,6 +9,7 @@ import com.kipu.app.feature.debts.data.local.DebtEventEntity
 import com.kipu.app.feature.debts.data.local.DebtInstallmentEntity
 import com.kipu.app.feature.movements.domain.model.MovementMutationResult
 import com.kipu.app.feature.movements.domain.model.MovementRevisionCommand
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -92,5 +93,29 @@ class MovementLocalDataSourceDebtVoidTest {
         assertEquals("ACTIVE", debtDao.getDebt(owner, "debt")?.status)
         assertEquals("PENDING", debtDao.getInstallment(owner, "debt", "quota")?.status)
         assertEquals(1, dao.getAllOutboxForTransaction(owner, interest).size)
+    }
+
+    @Test fun debtMovementMetadataAndLastUsedAccountResolveFromLocalTables() = runTest {
+        val principal = insertExpense("DEBT_PAYMENT", 24228).transactionId
+        val interest = insertExpense("DEBT_AMORTIZATION", 2616).transactionId
+        val debtDao = db.debtDao()
+        debtDao.insertDebt(DebtEntity("debt-meta", owner, "PAYABLE", "QA95_YAPECREDITO", 150000, "PEN", "2026-12-15", status = "ACTIVE"))
+        debtDao.upsertInstallment(DebtInstallmentEntity("inst-2", owner, "debt-meta", 2, "2027-01-15", 24228, status = "PAID", plannedInterestMinor = 2616))
+        debtDao.insertEvent(DebtEventEntity(
+            id = "payment-2", userId = owner, debtId = "debt-meta", transactionId = principal, interestTransactionId = interest,
+            installmentId = "inst-2", eventType = "PAYMENT", amountMinor = 24228, principalDeltaMinor = -24228, occurredAt = 100L,
+        ))
+        val rows = listOf(
+            requireNotNull(dao.getTransactionById(owner, principal)),
+            requireNotNull(dao.getTransactionById(owner, interest)),
+        )
+        val metadata = local.getDebtMovementMetadata(owner, rows)
+        assertEquals("QA95_YAPECREDITO", metadata[principal]?.counterpartyName)
+        assertEquals(2, metadata[principal]?.installmentNumber)
+        assertFalse(requireNotNull(metadata[principal]).isInterest)
+        assertEquals("QA95_YAPECREDITO", metadata[interest]?.counterpartyName)
+        assertEquals(2, metadata[interest]?.installmentNumber)
+        assertTrue(requireNotNull(metadata[interest]).isInterest)
+        assertEquals("cash", dao.observeLastUsedDebtAccountId(owner, "debt-meta").first())
     }
 }

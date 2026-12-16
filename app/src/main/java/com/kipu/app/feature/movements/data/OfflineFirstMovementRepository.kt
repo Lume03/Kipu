@@ -8,6 +8,7 @@ import com.kipu.app.feature.categories.data.local.MerchantCatalogDao
 import com.kipu.app.feature.debts.data.sync.DebtSyncScheduler
 import com.kipu.app.feature.debts.data.sync.NoOpDebtSyncScheduler
 import com.kipu.app.feature.movements.data.local.BalanceProjectionStore
+import com.kipu.app.feature.movements.data.local.DebtMovementMetadataRow
 import com.kipu.app.feature.movements.data.local.MovementLocalDataSource
 import com.kipu.app.feature.movements.data.local.TransactionEntity
 import com.kipu.app.feature.movements.data.local.toDomain
@@ -76,8 +77,9 @@ class OfflineFirstMovementRepository @Inject constructor(
             val accountsById = accounts.associateBy { it.id }
             val cardsById = cards.associateBy { it.id }
             val voidBlockCodes = localDataSource.getVoidBlockCodes(userId, entities)
+            val debtMetadata = loadDebtMetadata(userId, entities)
             entities.mapNotNull { entity ->
-                buildTransactionItem(userId, entity, categoriesById, merchantsById, accountsById, cardsById, voidBlockCodes[entity.id])
+                buildTransactionItem(userId, entity, categoriesById, merchantsById, accountsById, cardsById, voidBlockCodes[entity.id], debtMetadata[entity.id])
             }
         }
 
@@ -282,9 +284,21 @@ class OfflineFirstMovementRepository @Inject constructor(
         val accounts = accountDao.observeAll(userId, includeDeleted = true).first().associateBy { it.id }
         val cards = cardDao.observeAll(userId, includeDeleted = true).first().associateBy { it.id }
         val voidBlockCodes = localDataSource.getVoidBlockCodes(userId, entities)
+        val debtMetadata = loadDebtMetadata(userId, entities)
         return entities.mapNotNull { entity ->
-            buildTransactionItem(userId, entity, presentations, merchants, accounts, cards, voidBlockCodes[entity.id])
+            buildTransactionItem(userId, entity, presentations, merchants, accounts, cards, voidBlockCodes[entity.id], debtMetadata[entity.id])
         }
+    }
+
+    private suspend fun loadDebtMetadata(
+        userId: String,
+        entities: List<TransactionEntity>,
+    ): Map<String, DebtMovementMetadataRow> {
+        val debtRows = entities.filter {
+            it.operationKind in DEBT_SETTLEMENT_KINDS || it.legacyKind in DEBT_SETTLEMENT_KINDS
+        }
+        if (debtRows.isEmpty()) return emptyMap()
+        return localDataSource.getDebtMovementMetadata(userId, debtRows)
     }
 
     private suspend fun buildTransactionItem(
@@ -295,6 +309,7 @@ class OfflineFirstMovementRepository @Inject constructor(
         accountsById: Map<String, com.kipu.app.feature.accounts.data.local.AccountEntity>,
         cardsById: Map<String, com.kipu.app.feature.accounts.data.local.CardEntity>,
         voidBlockCode: String?,
+        debtMetadata: DebtMovementMetadataRow? = null,
     ): TransactionItem? = try {
         val domain = entity.toDomain()
         val sourceAlias = domain.sourceAccountId?.let { accountsById[it]?.alias }
@@ -309,6 +324,8 @@ class OfflineFirstMovementRepository @Inject constructor(
             destinationAccountAlias = destAlias,
             cardAlias = card?.alias,
             cardLastFourDigits = card?.lastFourDigits,
+            debtCounterpartyName = debtMetadata?.counterpartyName,
+            debtInstallmentNumber = debtMetadata?.installmentNumber,
             categoryName = category?.name,
             categoryIcon = category?.icon,
             merchantName = domain.merchantProvisionalText ?: merchant?.name,
@@ -333,6 +350,8 @@ class OfflineFirstMovementRepository @Inject constructor(
         null
     }
 }
+
+private val DEBT_SETTLEMENT_KINDS = setOf("DEBT_PAYMENT", "DEBT_AMORTIZATION")
 
 private fun MovementRevisionPayload.affectsBudgetConsumption(): Boolean =
     type == MovementType.EXPENSE || operationKind.equals("REFUND", ignoreCase = true)

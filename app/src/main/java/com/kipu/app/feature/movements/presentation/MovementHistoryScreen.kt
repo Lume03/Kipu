@@ -873,7 +873,7 @@ fun TransactionRow(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = emeraldColors.secondaryMuted,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f, fill = false)

@@ -104,6 +104,7 @@ import com.kipu.app.feature.debts.domain.model.DebtDueBalance
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.domain.model.DebtSummary
+import com.kipu.app.feature.debts.presentation.PRINCIPAL_EXCEEDS_INSTALLMENT
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class QuickMovementViewModelTest {
@@ -315,6 +316,42 @@ class QuickMovementViewModelTest {
                     it.principalMinor == 25900L && it.interestMinor == 844L && it.interestCategoryId == bankInterestCategoryId.value
             })
         }
+    }
+
+    @Test fun debtPrincipalExceedingInstallmentSetsInlineAmountErrorNotGeneralError() = runTest {
+        fakeCategoriesRepo.includeInterestCategory = true
+        val repository = debtRepositoryForExpense()
+        val vm = newViewModel(debtRepository = repository)
+        advanceUntilIdle()
+        vm.onApplicationSelected("debt")
+        assertEquals("first", vm.uiState.value.selectedDebtInstallmentId)
+
+        vm.onAmountChanged("300")
+        assertEquals(PRINCIPAL_EXCEEDS_INSTALLMENT, vm.uiState.value.amountError)
+        assertNull(vm.uiState.value.generalError)
+
+        vm.onSave()
+        advanceUntilIdle()
+        assertEquals(PRINCIPAL_EXCEEDS_INSTALLMENT, vm.uiState.value.amountError)
+        assertNull(vm.uiState.value.generalError)
+        io.mockk.coVerify(exactly = 0) { repository.settleDebt(any(), any()) }
+
+        vm.onAmountChanged("200")
+        assertNull(vm.uiState.value.amountError)
+
+        // Repository rejection also maps to inline amountError, not generalError.
+        coEvery { repository.settleDebt(testUserId.value, any()) } returns DebtCommandResult.Rejected("INSTALLMENT_PRINCIPAL_EXCEEDED")
+        vm.onSave()
+        advanceUntilIdle()
+        assertEquals(PRINCIPAL_EXCEEDS_INSTALLMENT, vm.uiState.value.amountError)
+        assertNull(vm.uiState.value.generalError)
+
+        // Invalid debt interest sets inline debtInterestError and clears when corrected.
+        vm.onDebtInterestChanged("12.345")
+        assertNotNull(vm.uiState.value.debtInterestError)
+        assertNull(vm.uiState.value.generalError)
+        vm.onDebtInterestChanged("28.44")
+        assertNull(vm.uiState.value.debtInterestError)
     }
 
     @Test

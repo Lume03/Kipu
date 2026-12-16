@@ -734,6 +734,19 @@ class MovementLocalDataSource @Inject constructor(
         }
     }
 
+    suspend fun getDebtMovementMetadata(
+        userId: String,
+        rows: List<TransactionEntity>,
+    ): Map<String, DebtMovementMetadataRow> {
+        val ids = rows.filter {
+            it.operationKind in DEBT_SETTLEMENT_KINDS || it.legacyKind in DEBT_SETTLEMENT_KINDS
+        }.map { it.id }
+        if (ids.isEmpty()) return emptyMap()
+        return ids.chunked(500)
+            .flatMap { chunk -> movementDao.getDebtMovementMetadata(userId, chunk) }
+            .associateBy { it.transactionId }
+    }
+
     suspend fun getVoidBlockCode(userId: String, transactionId: String): String? {
         if (getRefundedAmount(userId, transactionId) > 0L) return "PURCHASE_HAS_ACTIVE_REFUNDS"
         val tx = movementDao.getTransactionById(userId, transactionId) ?: return null
@@ -1800,6 +1813,8 @@ class MovementLocalDataSource @Inject constructor(
         ).planLockedResourceIds
     }
 }
+
+private val DEBT_SETTLEMENT_KINDS = setOf("DEBT_PAYMENT", "DEBT_AMORTIZATION")
 
 private fun TransactionEntity.isLocallyRefundEligible(): Boolean {
     if (statementHistorical || type != MovementType.EXPENSE.name ||

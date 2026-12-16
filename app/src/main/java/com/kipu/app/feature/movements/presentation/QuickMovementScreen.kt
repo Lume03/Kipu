@@ -66,6 +66,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -413,11 +414,22 @@ fun QuickMovementContent(
     val offline = rememberNetworkOffline()
     val balanceMasked = LocalBalanceMasked.current
     val hasApplication = uiState.selectedApplicationId != null
+    val selectedDebt = if (uiState.type != MovementType.TRANSFER) {
+        uiState.availableDebts.firstOrNull { it.debtId == uiState.selectedApplicationId }
+    } else null
+    val isDebtExpenseLink = uiState.type == MovementType.EXPENSE && selectedDebt != null
     val installments = if (uiState.type == MovementType.EXPENSE)
         uiState.debtInstallments[uiState.selectedApplicationId].orEmpty() else emptyList()
     val selectedInstallment = installments.firstOrNull { it.installmentId == uiState.selectedDebtInstallmentId }
-    val debtCurrency = uiState.availableDebts.firstOrNull { it.debtId == uiState.selectedApplicationId }?.currencyCode
-        ?: uiState.currency
+    val debtCurrency = selectedDebt?.currencyCode ?: uiState.currency
+    val debtPrincipalMinor = com.kipu.app.feature.debts.domain.DebtAmountParser.toMinorUnits(uiState.amountText)
+    val debtInterestMinor = if (selectedInstallment != null) {
+        com.kipu.app.feature.debts.domain.DebtAmountParser.toNonNegativeMinorUnits(uiState.debtInterestAmount)
+    } else 0L
+    val debtTotalOutflowMinor = if (debtPrincipalMinor != null && debtInterestMinor != null) {
+        debtPrincipalMinor + debtInterestMinor
+    } else debtPrincipalMinor
+    val debtPrincipalLimit = selectedInstallment?.remainingMinor ?: selectedDebt?.remainingPrincipalMinor
     val showExpenseOptions = uiState.type == MovementType.EXPENSE && !hasApplication
     val showRecurrence = showExpenseOptions && uiState.selectedSourceCardId == null
     val showNote = !hasApplication && (uiState.selectedDestinationCardId == null || uiState.isFromActionDraft)
@@ -434,9 +446,19 @@ fun QuickMovementContent(
     }
 
     // Separate field validation errors from general transient errors
-    val fieldErrors = remember(uiState.amountError, uiState.accountError, uiState.categoryError, uiState.destinationAccountError, uiState.creditPurchaseValidation, uiState.selectedSourceCardId, uiState.type) {
+    val fieldErrors = remember(
+        uiState.amountError,
+        uiState.debtInterestError,
+        uiState.accountError,
+        uiState.categoryError,
+        uiState.destinationAccountError,
+        uiState.creditPurchaseValidation,
+        uiState.selectedSourceCardId,
+        uiState.type,
+    ) {
         listOfNotNull(
             uiState.amountError,
+            uiState.debtInterestError,
             uiState.accountError,
             uiState.categoryError,
             uiState.destinationAccountError,
@@ -587,13 +609,16 @@ fun QuickMovementContent(
                 }
             }
 
-            // Hero Type-Tinted Amount Card
-            val (heroBg, heroBorder, heroText) = when (uiState.type) {
-                MovementType.EXPENSE -> Triple(emeraldColors.expenseBg, emeraldColors.expenseBorder, emeraldColors.expenseText)
-                MovementType.INCOME -> Triple(emeraldColors.incomeBg, emeraldColors.incomeBorder, emeraldColors.incomeText)
-                MovementType.TRANSFER -> Triple(emeraldColors.transferBg, emeraldColors.transferBorder, emeraldColors.primaryText)
+            // Hero Amount Card (neutral payment breakdown when an expense is linked to a debt)
+            val (heroBg, heroBorder, heroText) = when {
+                isDebtExpenseLink -> Triple(emeraldColors.surfaceCard, emeraldColors.borderSubtle, emeraldColors.primaryText)
+                uiState.type == MovementType.EXPENSE -> Triple(emeraldColors.expenseBg, emeraldColors.expenseBorder, emeraldColors.expenseText)
+                uiState.type == MovementType.INCOME -> Triple(emeraldColors.incomeBg, emeraldColors.incomeBorder, emeraldColors.incomeText)
+                else -> Triple(emeraldColors.transferBg, emeraldColors.transferBorder, emeraldColors.primaryText)
             }
-            val effectiveBorder = if (uiState.amountError != null) emeraldColors.expenseText else heroBorder
+            val effectiveBorder = if (uiState.amountError != null || uiState.debtInterestError != null) {
+                emeraldColors.expenseText
+            } else heroBorder
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -608,19 +633,21 @@ fun QuickMovementContent(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = when (uiState.type) {
-                                MovementType.EXPENSE -> "MONTO DEL GASTO"
-                                MovementType.INCOME -> "MONTO DEL INGRESO"
-                                MovementType.TRANSFER -> "MONTO A TRANSFERIR"
+                            text = when {
+                                isDebtExpenseLink -> "TOTAL A PAGAR"
+                                uiState.type == MovementType.EXPENSE -> "MONTO DEL GASTO"
+                                uiState.type == MovementType.INCOME -> "MONTO DEL INGRESO"
+                                else -> "MONTO A TRANSFERIR"
                             },
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.6.sp,
                             ),
-                            color = when (uiState.type) {
-                                MovementType.EXPENSE -> emeraldColors.expenseText
-                                MovementType.INCOME -> emeraldColors.incomeText
-                                MovementType.TRANSFER -> emeraldColors.transferBlue
+                            color = when {
+                                isDebtExpenseLink -> emeraldColors.primaryDeep
+                                uiState.type == MovementType.EXPENSE -> emeraldColors.expenseText
+                                uiState.type == MovementType.INCOME -> emeraldColors.incomeText
+                                else -> emeraldColors.transferBlue
                             },
                         )
 
@@ -642,7 +669,7 @@ fun QuickMovementContent(
                         val isPen = uiState.currency == "PEN"
                         val isUsd = uiState.currency == "USD"
 
-                        if (hasPen && hasUsd) {
+                        if (hasPen && hasUsd && !isDebtExpenseLink) {
                             FlowRow(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
@@ -671,88 +698,344 @@ fun QuickMovementContent(
                                 )
                             }
                         } else {
+                            val activeCurrency = if (isDebtExpenseLink) debtCurrency else if (hasUsd) "USD" else "PEN"
                             Text(
-                                text = if (hasUsd) "USD ($)" else "PEN (S/)",
+                                text = "$activeCurrency (${currencySymbol(activeCurrency)})",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = emeraldColors.secondaryMuted,
                                 modifier = Modifier
                                     .testTag("currency_single_option")
-                                    .semantics { contentDescription = "Moneda ${if (hasUsd) "USD" else "PEN"}" },
+                                    .semantics { contentDescription = "Moneda $activeCurrency" },
                             )
                         }
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    val signPrefix = when (uiState.type) {
-                        MovementType.EXPENSE -> "− "
-                        MovementType.INCOME -> "+ "
-                        MovementType.TRANSFER -> ""
-                    }
-                    val currSymbol = "${currencySymbol(uiState.currency)} "
-
-                    if (selectedInstallment != null) Text("Principal", style = MaterialTheme.typography.labelLarge)
-                    OutlinedTextField(
-                        value = uiState.amountText,
-                        onValueChange = onAmountChanged,
-                        placeholder = {
-                            Text(
-                                "0.00",
-                                style = MaterialTheme.typography.headlineLarge.copy(
+                    if (isDebtExpenseLink) {
+                        val totalText = formatMoney(debtTotalOutflowMinor ?: 0L, debtCurrency, balanceMasked)
+                        val capitalText = formatMoney(debtPrincipalMinor ?: 0L, debtCurrency, balanceMasked)
+                        val interestText = formatMoney(debtInterestMinor ?: 0L, debtCurrency, balanceMasked)
+                        Text(
+                            text = totalText,
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = emeraldColors.primaryText,
+                            modifier = Modifier.testTag("quick_debt_total_hero"),
+                        )
+                        Text(
+                            text = "Capital $capitalText · Interés $interestText",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            color = emeraldColors.secondaryMuted,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .testTag("quick_debt_breakdown"),
+                        )
+                        HorizontalDivider(
+                            color = emeraldColors.borderSubtle,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                        )
+                        OutlinedTextField(
+                            value = uiState.amountText,
+                            onValueChange = onAmountChanged,
+                            label = { Text("Capital") },
+                            placeholder = { Text("0.00", color = emeraldColors.secondaryMuted) },
+                            prefix = { Text("${currencySymbol(debtCurrency)} ", color = emeraldColors.secondaryMuted) },
+                            supportingText = {
+                                val error = uiState.amountError
+                                if (error != null) {
+                                    Text(
+                                        text = error,
+                                        color = emeraldColors.expenseText,
+                                        modifier = Modifier.testTag("amount_inline_error"),
+                                    )
+                                } else if (debtPrincipalLimit != null) {
+                                    Text(
+                                        text = "Máximo ${formatMoney(debtPrincipalLimit, debtCurrency, balanceMasked)}",
+                                        color = emeraldColors.secondaryMuted,
+                                    )
+                                }
+                            },
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                                color = emeraldColors.primaryText,
+                            ),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            isError = uiState.amountError != null,
+                            singleLine = true,
+                            enabled = !uiState.isSaving,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = emeraldColors.primaryDeep,
+                                unfocusedBorderColor = emeraldColors.borderSubtle,
+                                errorBorderColor = emeraldColors.expenseText,
+                                focusedContainerColor = emeraldColors.surfaceCard,
+                                unfocusedContainerColor = emeraldColors.surfaceCard,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("input_amount")
+                                .semantics { contentDescription = "Capital a amortizar" },
+                        )
+                        if (selectedInstallment != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            val interestFieldLabel = if ((selectedInstallment.suggestedInterestMinor ?: 0L) > 0L) {
+                                "Interés de la cuota"
+                            } else {
+                                "Interés"
+                            }
+                            OutlinedTextField(
+                                value = uiState.debtInterestAmount,
+                                onValueChange = onDebtInterestChanged,
+                                label = { Text(interestFieldLabel) },
+                                placeholder = { Text("0.00", color = emeraldColors.secondaryMuted) },
+                                prefix = { Text("${currencySymbol(debtCurrency)} ", color = emeraldColors.secondaryMuted) },
+                                supportingText = {
+                                    val interestError = uiState.debtInterestError
+                                    if (interestError != null) {
+                                        Text(
+                                            text = interestError,
+                                            color = emeraldColors.expenseText,
+                                            modifier = Modifier.testTag("debt_interest_inline_error"),
+                                        )
+                                    } else {
+                                        Text(
+                                            text = uiState.debtInterestCategory?.let { "Categoría: ${it.name}" }
+                                                ?: MISSING_DEBT_INTEREST_CATEGORY,
+                                            color = emeraldColors.secondaryMuted,
+                                        )
+                                    }
+                                },
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = FontWeight.SemiBold,
                                     fontFeatureSettings = "tnum",
-                                    fontWeight = FontWeight.Bold,
-                                    color = emeraldColors.secondaryMuted,
-                                )
+                                    color = emeraldColors.primaryText,
+                                ),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                isError = uiState.debtInterestError != null,
+                                singleLine = true,
+                                enabled = !uiState.isSaving,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = emeraldColors.primaryDeep,
+                                    unfocusedBorderColor = emeraldColors.borderSubtle,
+                                    errorBorderColor = emeraldColors.expenseText,
+                                    focusedContainerColor = emeraldColors.surfaceCard,
+                                    unfocusedContainerColor = emeraldColors.surfaceCard,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("quick_debt_interest"),
                             )
-                        },
-                        prefix = {
-                            Text(
-                                "$signPrefix$currSymbol",
-                                style = MaterialTheme.typography.headlineLarge.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = heroText,
+                        }
+                    } else {
+                        val signPrefix = when (uiState.type) {
+                            MovementType.EXPENSE -> "− "
+                            MovementType.INCOME -> "+ "
+                            MovementType.TRANSFER -> ""
+                        }
+                        val currSymbol = "${currencySymbol(uiState.currency)} "
+
+                        OutlinedTextField(
+                            value = uiState.amountText,
+                            onValueChange = onAmountChanged,
+                            placeholder = {
+                                Text(
+                                    "0.00",
+                                    style = MaterialTheme.typography.headlineLarge.copy(
+                                        fontFeatureSettings = "tnum",
+                                        fontWeight = FontWeight.Bold,
+                                        color = emeraldColors.secondaryMuted,
+                                    )
                                 )
-                            )
-                        },
-                        textStyle = MaterialTheme.typography.headlineLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum",
-                            color = heroText,
-                        ),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        isError = uiState.amountError != null,
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent,
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            errorBorderColor = Color.Transparent,
-                        ),
+                            },
+                            prefix = {
+                                Text(
+                                    "$signPrefix$currSymbol",
+                                    style = MaterialTheme.typography.headlineLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = heroText,
+                                    )
+                                )
+                            },
+                            textStyle = MaterialTheme.typography.headlineLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
+                                color = heroText,
+                            ),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            isError = uiState.amountError != null,
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                errorBorderColor = Color.Transparent,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 60.dp)
+                                .testTag("input_amount")
+                                .semantics { contentDescription = "Monto de la transacción" },
+                        )
+
+                        if (uiState.amountError != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .padding(top = 4.dp)
+                                    .testTag("amount_inline_error"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = emeraldColors.expenseText,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = uiState.amountError,
+                                    color = emeraldColors.expenseText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Linked debt summary card shown outside "Más opciones" once a debt is selected.
+            if (selectedDebt != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = emeraldColors.surfaceCard,
+                    border = BorderStroke(1.dp, emeraldColors.borderSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_linked_debt_summary"),
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 60.dp)
-                            .testTag("input_amount")
-                            .semantics { contentDescription = "Monto de la transacción" },
-                    )
-
-                    if (uiState.amountError != null) {
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = !uiState.isSaving) { showApplicationPicker = true }
+                                .testTag("quick_apply_to")
+                                .semantics {
+                                    contentDescription = "Vincular: ${applicationLabel.substringBefore(" (")}, ${selectedDebt.counterpartyName}"
+                                },
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(emeraldColors.incomeBg),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Link,
+                                    contentDescription = null,
+                                    tint = emeraldColors.primaryDeep,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = if (uiState.type == MovementType.EXPENSE) "Deuda vinculada" else "Préstamo vinculado",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = emeraldColors.secondaryMuted,
+                                )
+                                Text(
+                                    text = selectedDebt.counterpartyName,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = emeraldColors.primaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "Saldo pendiente",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = emeraldColors.secondaryMuted,
+                                    )
+                                    Text(
+                                        text = formatMoney(selectedDebt.remainingPrincipalMinor, debtCurrency, balanceMasked),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                        color = emeraldColors.primaryText,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
                             Icon(
-                                imageVector = Icons.Default.Warning,
+                                imageVector = Icons.Default.ExpandMore,
                                 contentDescription = null,
-                                tint = emeraldColors.expenseText,
-                                modifier = Modifier.size(14.dp),
+                                tint = emeraldColors.secondaryMuted,
+                                modifier = Modifier.size(20.dp),
                             )
-                            Text(
-                                text = uiState.amountError,
-                                color = emeraldColors.expenseText,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                        }
+                        if (installments.isNotEmpty()) {
+                            HorizontalDivider(color = emeraldColors.borderSubtle)
+                            val installmentChipLabel = selectedInstallment?.let {
+                                "Cuota ${it.installmentNumber} · vence ${formatShortSpanishDate(it.dueDate, includeYear = false)} · ${formatMoney(it.totalMinor, debtCurrency, balanceMasked)}"
+                            } ?: if (uiState.selectedDebtInstallmentId == null) {
+                                "Pago general (sin cuota)"
+                            } else {
+                                "Seleccionar cuota"
+                            }
+                            OutlinedButton(
+                                onClick = { showInstallmentPicker = true },
+                                enabled = !uiState.isSaving,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, emeraldColors.borderSubtle),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("quick_debt_installment"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = installmentChipLabel,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                        color = emeraldColors.primaryText,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.ExpandMore,
+                                        contentDescription = null,
+                                        tint = emeraldColors.secondaryMuted,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -991,169 +1274,145 @@ fun QuickMovementContent(
                 )
             }
 
+            val showLinkInOptional = !uiState.requiresCreditCard && uiState.assistantProposalId == null && selectedDebt == null
+            val hasOptionalSectionContent = showExpenseOptions || showNote || showLinkInOptional || (showRecurrence && onOpenRecurrenceForm == null)
             val addedOptions = listOfNotNull(
                 uiState.merchantName.takeIf { showExpenseOptions && it.isNotBlank() },
                 "Nota".takeIf { showNote && uiState.note.isNotBlank() },
-                applicationName,
+                applicationName.takeIf { selectedDebt == null },
                 "Repite".takeIf { showRecurrence && uiState.registerRecurrenceAfterSave },
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .toggleable(
-                        value = showOptionalFields,
-                        role = Role.Button,
-                        onValueChange = { showOptionalFields = it },
-                    )
-                    .semantics {
-                        stateDescription = if (showOptionalFields) "Expandido" else "Contraído"
-                    }
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Más opciones",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = emeraldColors.secondaryMuted,
-                    )
-                    if (!showOptionalFields) {
+            if (hasOptionalSectionContent) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = showOptionalFields,
+                            role = Role.Button,
+                            onValueChange = { showOptionalFields = it },
+                        )
+                        .semantics {
+                            stateDescription = if (showOptionalFields) "Expandido" else "Contraído"
+                        }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (addedOptions.isNotEmpty()) addedOptions.joinToString(" · ")
-                            else if (uiState.type == MovementType.EXPENSE) "Comercio, nota, vincular, repetir"
-                            else "Nota, vincular",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "Más opciones",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = emeraldColors.secondaryMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                }
-                if (!showOptionalFields && addedOptions.isNotEmpty()) {
-                    Surface(
-                        shape = CircleShape,
-                        color = emeraldColors.incomeBg,
-                        contentColor = emeraldColors.incomeText,
-                    ) {
-                        Text(
-                            text = if (addedOptions.size == 1) "1 agregado" else "${addedOptions.size} agregados",
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-                Icon(
-                    imageVector = if (showOptionalFields) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null,
-                    tint = emeraldColors.secondaryMuted,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-
-            AnimatedVisibility(
-                visible = showOptionalFields,
-                enter = fadeIn(tween(animDuration)) + expandVertically(tween(animDuration)),
-                exit = fadeOut(tween(animDuration)) + shrinkVertically(tween(animDuration)),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (showExpenseOptions) {
-                        MerchantSelectionRow(
-                            merchantName = uiState.merchantName,
-                            onOpenMerchantPicker = onOpenMerchantPicker,
-                            onClearMerchant = onClearMerchant,
-                        )
-                    }
-                    if (showNote) {
-                        OutlinedTextField(
-                            value = uiState.note,
-                            onValueChange = onNoteChanged,
-                            placeholder = { Text(stringResource(R.string.movement_note_placeholder), color = emeraldColors.secondaryMuted) },
-                            supportingText = if (uiState.selectedDestinationCardId != null) ({
-                                Text(stringResource(R.string.text_action_card_payment_note))
-                            }) else null,
-                            maxLines = 3,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = emeraldColors.primaryDeep,
-                                unfocusedBorderColor = emeraldColors.borderSubtle,
-                                focusedContainerColor = emeraldColors.surfaceCard,
-                                unfocusedContainerColor = emeraldColors.surfaceCard,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("input_note"),
-                        )
-                    }
-                    if (!uiState.requiresCreditCard && uiState.assistantProposalId == null) CalmEmeraldSelectionRow(
-                        icon = Icons.Default.Link,
-                        iconContainer = emeraldColors.transferBg,
-                        iconTint = emeraldColors.transferBlue,
-                        label = applicationLabel,
-                        value = applicationName ?: "Sin vincular",
-                        supportingText = when {
-                            !hasApplication -> null
-                            uiState.type == MovementType.TRANSFER -> "Traslado y reserva de meta en una sola operación."
-                            selectedInstallment != null -> "El interés se registra por separado como gasto."
-                            else -> "Solo principal: no se registra ingreso ni gasto operativo."
-                        },
-                        onClick = { if (!uiState.isSaving) showApplicationPicker = true },
-                        modifier = Modifier.testTag("quick_apply_to").semantics {
-                            contentDescription = "Vincular: ${applicationLabel.substringBefore(" (")}, ${applicationName ?: "sin vincular"}"
-                        },
-                    )
-                    if (installments.isNotEmpty()) {
-                        OutlinedButton(onClick = { showInstallmentPicker = true }, enabled = !uiState.isSaving,
-                            modifier = Modifier.testTag("quick_debt_installment")) {
-                            Text(selectedInstallment?.let { "Cuota ${it.installmentNumber}" }
-                                ?: if (uiState.selectedDebtInstallmentId == null) "Pago general (sin cuota)" else "Seleccionar cuota")
+                        if (!showOptionalFields) {
+                            Text(
+                                text = if (addedOptions.isNotEmpty()) addedOptions.joinToString(" · ")
+                                else if (uiState.type == MovementType.EXPENSE) "Comercio, nota, vincular, repetir"
+                                else "Nota, vincular",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = emeraldColors.secondaryMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
-                    if (selectedInstallment != null) {
-                        OutlinedTextField(
-                            value = uiState.debtInterestAmount,
-                            onValueChange = onDebtInterestChanged,
-                            label = { Text("Interés") },
-                            supportingText = {
-                                Text(uiState.debtInterestCategory?.let { "Categoría: ${it.name}" }
-                                    ?: MISSING_DEBT_INTEREST_CATEGORY)
-                            },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            enabled = !uiState.isSaving,
-                            modifier = Modifier.fillMaxWidth().testTag("quick_debt_interest"),
-                        )
-                        val principal = com.kipu.app.feature.debts.domain.DebtAmountParser.toMinorUnits(uiState.amountText)
-                        val interest = com.kipu.app.feature.debts.domain.DebtAmountParser.toNonNegativeMinorUnits(uiState.debtInterestAmount)
-                        if (principal != null && interest != null) {
-                            Text("Total: ${formatMoney(principal + interest, debtCurrency, balanceMasked)}")
-                        }
-                    }
-                    if (showExpenseOptions && onOpenRecurrenceForm != null && !uiState.requiresCreditCard) {
-                        OutlinedButton(onClick = onOpenRecurrenceForm, modifier = Modifier.fillMaxWidth().testTag("quick_register_recurrence")) {
-                            Text("Programar suscripción / pago recurrente")
-                        }
-                    }
-                    if (onOpenRecurrenceForm == null && showExpenseOptions && !showRecurrence) {
-                        Text("Repetir no está disponible con tarjeta de crédito", style = MaterialTheme.typography.bodySmall, color = emeraldColors.secondaryMuted)
-                    }
-                    if (showRecurrence && onOpenRecurrenceForm == null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                                .toggleable(value = uiState.registerRecurrenceAfterSave, role = Role.Switch, onValueChange = onRegisterRecurrenceChanged)
-                                .testTag("quick_register_recurrence"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    if (!showOptionalFields && addedOptions.isNotEmpty()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = emeraldColors.incomeBg,
+                            contentColor = emeraldColors.incomeText,
                         ) {
-                            Text("Repetir este gasto", style = MaterialTheme.typography.bodyLarge, color = emeraldColors.primaryText,
-                                modifier = Modifier.weight(1f))
-                            androidx.compose.material3.Switch(checked = uiState.registerRecurrenceAfterSave, onCheckedChange = null,
-                                colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = emeraldColors.primaryDeep, checkedThumbColor = emeraldColors.onPrimaryDeep))
+                            Text(
+                                text = if (addedOptions.size == 1) "1 agregado" else "${addedOptions.size} agregados",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
                         }
-                        if (uiState.registerRecurrenceAfterSave) {
-                            QuickRecurrencePanel(uiState.recurrenceConfig, uiState.occurredAt, onRecurrenceConfigChanged)
+                    }
+                    Icon(
+                        imageVector = if (showOptionalFields) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = emeraldColors.secondaryMuted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = showOptionalFields,
+                    enter = fadeIn(tween(animDuration)) + expandVertically(tween(animDuration)),
+                    exit = fadeOut(tween(animDuration)) + shrinkVertically(tween(animDuration)),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (showExpenseOptions) {
+                            MerchantSelectionRow(
+                                merchantName = uiState.merchantName,
+                                onOpenMerchantPicker = onOpenMerchantPicker,
+                                onClearMerchant = onClearMerchant,
+                            )
+                        }
+                        if (showNote) {
+                            OutlinedTextField(
+                                value = uiState.note,
+                                onValueChange = onNoteChanged,
+                                placeholder = { Text(stringResource(R.string.movement_note_placeholder), color = emeraldColors.secondaryMuted) },
+                                supportingText = if (uiState.selectedDestinationCardId != null) ({
+                                    Text(stringResource(R.string.text_action_card_payment_note))
+                                }) else null,
+                                maxLines = 3,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = emeraldColors.primaryDeep,
+                                    unfocusedBorderColor = emeraldColors.borderSubtle,
+                                    focusedContainerColor = emeraldColors.surfaceCard,
+                                    unfocusedContainerColor = emeraldColors.surfaceCard,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("input_note"),
+                            )
+                        }
+                        if (showLinkInOptional) CalmEmeraldSelectionRow(
+                            icon = Icons.Default.Link,
+                            iconContainer = emeraldColors.transferBg,
+                            iconTint = emeraldColors.transferBlue,
+                            label = applicationLabel,
+                            value = applicationName ?: "Sin vincular",
+                            supportingText = when {
+                                !hasApplication -> null
+                                uiState.type == MovementType.TRANSFER -> "Traslado y reserva de meta en una sola operación."
+                                else -> "Solo principal: no se registra ingreso ni gasto operativo."
+                            },
+                            onClick = { if (!uiState.isSaving) showApplicationPicker = true },
+                            modifier = Modifier.testTag("quick_apply_to").semantics {
+                                contentDescription = "Vincular: ${applicationLabel.substringBefore(" (")}, ${applicationName ?: "sin vincular"}"
+                            },
+                        )
+                        if (showExpenseOptions && onOpenRecurrenceForm != null && !uiState.requiresCreditCard) {
+                            OutlinedButton(onClick = onOpenRecurrenceForm, modifier = Modifier.fillMaxWidth().testTag("quick_register_recurrence")) {
+                                Text("Programar suscripción / pago recurrente")
+                            }
+                        }
+                        if (onOpenRecurrenceForm == null && showExpenseOptions && !showRecurrence) {
+                            Text("Repetir no está disponible con tarjeta de crédito", style = MaterialTheme.typography.bodySmall, color = emeraldColors.secondaryMuted)
+                        }
+                        if (showRecurrence && onOpenRecurrenceForm == null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                                    .toggleable(value = uiState.registerRecurrenceAfterSave, role = Role.Switch, onValueChange = onRegisterRecurrenceChanged)
+                                    .testTag("quick_register_recurrence"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("Repetir este gasto", style = MaterialTheme.typography.bodyLarge, color = emeraldColors.primaryText,
+                                    modifier = Modifier.weight(1f))
+                                androidx.compose.material3.Switch(checked = uiState.registerRecurrenceAfterSave, onCheckedChange = null,
+                                    colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = emeraldColors.primaryDeep, checkedThumbColor = emeraldColors.onPrimaryDeep))
+                            }
+                            if (uiState.registerRecurrenceAfterSave) {
+                                QuickRecurrencePanel(uiState.recurrenceConfig, uiState.occurredAt, onRecurrenceConfigChanged)
+                            }
                         }
                     }
                 }
@@ -1170,7 +1429,9 @@ fun QuickMovementContent(
 
         // Sticky Pinned Footer Save Button
         val saveButtonText = if (uiState.selectedApplicationId != null) when (uiState.type) {
-            MovementType.EXPENSE -> "Aplicar pago de principal"
+            MovementType.EXPENSE -> debtTotalOutflowMinor?.let { total ->
+                "Registrar pago de ${formatMoney(total, debtCurrency, balanceMasked)}"
+            } ?: "Registrar pago"
             MovementType.INCOME -> "Aplicar cobro de principal"
             MovementType.TRANSFER -> "Confirmar aporte a meta"
         } else when (uiState.type) {
@@ -1299,11 +1560,10 @@ fun QuickMovementContent(
                         showInstallmentPicker = false
                     },
                 )
-                val dueDateFormatter = remember { DateTimeFormatter.ofPattern("dd MMM", Locale.forLanguageTag("es-PE")) }
                 installments.forEach { installment ->
                     MovementApplicationOptionRow(
                         title = "Cuota ${installment.installmentNumber}",
-                        subtitle = "vence ${installment.dueDate.format(dueDateFormatter)} · ${formatMoney(installment.totalMinor, debtCurrency, balanceMasked)}",
+                        subtitle = "vence ${formatShortSpanishDate(installment.dueDate, includeYear = false)} · ${formatMoney(installment.totalMinor, debtCurrency, balanceMasked)}",
                         selected = installment == selectedInstallment,
                         enabled = !uiState.isSaving,
                         onClick = {
@@ -1434,6 +1694,8 @@ private fun MovementApplicationOptionRow(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = if (enabled) colors.primaryText else colors.secondaryMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = subtitle,
