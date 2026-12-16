@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -162,6 +163,7 @@ class MovementHistoryViewModel @Inject constructor(
     private val syncScheduler: com.kipu.app.feature.movements.data.sync.MovementSyncScheduler? = null,
     private val displayPreferences: com.kipu.app.feature.movements.data.MovementDisplayPreferences? = null,
     private val movementLineItems: MovementLineItemStore? = null,
+    private val debtRepository: com.kipu.app.feature.debts.domain.DebtRepository? = null,
 ) : ViewModel() {
 
     private val deleteState = MutableStateFlow(MovementDeleteState())
@@ -623,6 +625,20 @@ class MovementHistoryViewModel @Inject constructor(
     }
 
     fun onCloseDetail() { detailJob?.cancel(); _detail.value = HistoryDetailState() }
+
+    /** Resolves the debt id of a disbursement link; other links are returned unchanged. */
+    suspend fun resolveGeneratedLink(item: TransactionItem, link: GeneratedMovementLink): GeneratedMovementLink {
+        val repository = debtRepository
+        if (link !is GeneratedMovementLink.Debt || link.debtId != null || repository == null) return link
+        val debts = try {
+            repository.observeDebts(item.transaction.userId).first()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return link.copy(debtId = matchDisbursementDebt(item, debts))
+    }
 
     fun onOpenRefund(item: TransactionItem) {
         val owner = (sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId ?: return

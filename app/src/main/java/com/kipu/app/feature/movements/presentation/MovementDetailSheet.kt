@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kipu.app.R
@@ -77,6 +78,7 @@ fun MovementDetailSheet(
     recurrenceName: String? = null,
     onOpenRecurrence: () -> Unit = {},
     lineItems: List<com.kipu.app.feature.movements.domain.model.MovementLineItem> = emptyList(),
+    onOpenGeneratedOrigin: ((GeneratedMovementLink) -> Unit)? = null,
 ) {
     val emeraldColors = rememberCalmEmeraldColors()
     val reducedMotion = rememberReducedMotionEnabled()
@@ -756,6 +758,55 @@ fun MovementDetailSheet(
                     Text("Parte de: $recurrenceName")
                 }
             }
+            // System-generated movements (debt disbursements, card payments, goal funding, openings)
+            // cannot be edited or voided here: say why and open the place that manages them.
+            val generatedOrigin = if (voided) null else generatedMovementOrigin(item)
+            if (generatedOrigin != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = emeraldColors.surfaceCard,
+                    border = BorderStroke(1.dp, emeraldColors.borderSubtle),
+                    modifier = Modifier.fillMaxWidth().testTag("detail_generated_origin"),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                tint = emeraldColors.primaryDeep,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = generatedOrigin.explanation,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        val link = generatedOrigin.link
+                        if (link != null && generatedOrigin.actionLabel != null && onOpenGeneratedOrigin != null) {
+                            OutlinedButton(
+                                onClick = { onOpenGeneratedOrigin(link) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    .testTag("detail_open_generated_origin"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, emeraldColors.primaryDeep),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = emeraldColors.primaryDeep),
+                            ) {
+                                Text(generatedOrigin.actionLabel, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(6.dp))
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
             if (!voided && item.voidBlockCode != null) {
                 Text(movementVoidError(item.voidBlockCode), style = MaterialTheme.typography.bodyMedium)
             }
@@ -901,36 +952,36 @@ private fun DetailRow(
             )
         }
     } else {
+        // The label keeps its natural width (labels are short) and the value takes the rest, wrapping
+        // onto a second line when long. Measuring the value first squeezed the label to one letter per line.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f, fill = false),
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconColor,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+            )
             Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = value,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                maxLines = 1,
+                textAlign = TextAlign.End,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
         }
     }

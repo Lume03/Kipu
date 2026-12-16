@@ -26,6 +26,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.assistant.domain.AssistantOrigin
+import com.kipu.app.feature.movements.presentation.GeneratedMovementLink
 import com.kipu.app.feature.movements.presentation.MovementEditorRoute
 import com.kipu.app.feature.movements.presentation.MovementHistoryRoute
 import com.kipu.app.feature.movements.presentation.QuickMovementBottomSheet
@@ -228,5 +229,14 @@ internal fun MovementHistoryContent(navController: NavController, historyEntry: 
             onOpenRecurrences = { navController.navigate("recurrences") },
             onOpenAssistant = { navController.navigateToAssistant(AssistantOrigin.MOVIMIENTOS) },
             initialDetailId = historyEntry.arguments?.getString("transactionId"),
+            onOpenGeneratedOrigin = { link ->
+                when (link) {
+                    is GeneratedMovementLink.Debt -> link.debtId?.let(navController::navigateToDebtDetail)
+                        ?: navController.navigateToPlanning(PlanningTab.DEBTS)
+                    is GeneratedMovementLink.Card -> navController.navigateToCardDetail(link.cardId)
+                    is GeneratedMovementLink.Account -> navController.navigateToAccountDetail(link.accountId)
+                    GeneratedMovementLink.Goals -> navController.navigateToGoals()
+                }
+            },
         )
 }

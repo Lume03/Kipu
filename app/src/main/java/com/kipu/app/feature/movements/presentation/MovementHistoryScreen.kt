@@ -152,6 +152,7 @@ fun MovementHistoryRoute(
     onOpenRecurrences: (() -> Unit)? = null,
     onOpenAssistant: (() -> Unit)? = null,
     initialDetailId: String? = null,
+    onOpenGeneratedOrigin: ((GeneratedMovementLink) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var openedInitialDetail by rememberSaveable(initialDetailId) { mutableStateOf(false) }
@@ -579,6 +580,15 @@ fun MovementHistoryRoute(
             onDiscardRejected = viewModel::onDiscardRejectedMovement,
             receiptAttached = detailReceipt.attached,
             lineItems = products,
+            onOpenGeneratedOrigin = onOpenGeneratedOrigin?.let { open ->
+                { link ->
+                    scope.launch {
+                        val resolved = viewModel.resolveGeneratedLink(item, link)
+                        viewModel.onCloseDetail()
+                        open(resolved)
+                    }
+                }
+            },
             onAttachReceipt = detailReceipt.attach,
             onOpenReceipt = detailReceipt.open,
             recurrenceName = recurrenceState.expectedPayments.firstOrNull { it.matchedTransactionId == item.transaction.id }

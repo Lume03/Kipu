@@ -53,8 +53,8 @@ class MovementFilterVisualEvidenceTest {
         compose.onNodeWithText("Listo").performClick()
         compose.onNodeWithTag("btn_toggle_filter_period").performScrollTo().performClick()
         compose.onNodeWithTag("btn_filter_dates").performScrollTo().performClick()
-        compose.onNodeWithTag("filter_date_from-calendar").performScrollTo().performClick()
-        save("$prefix-calendar-${if (dark) "dark" else "light"}.png", hasTestTag("filter_date_from-dialog"))
+        compose.onNodeWithTag("filter_date_from").performScrollTo().performClick()
+        save("$prefix-calendar-${if (dark) "dark" else "light"}.png", (androidx.compose.ui.test.isDialog() and androidx.compose.ui.test.hasAnyDescendant(hasTestTag("filter_date_from-confirm"))))
         compose.onNodeWithText("Cancelar").performClick()
     }
 
@@ -129,8 +129,8 @@ class MovementFilterVisualEvidenceTest {
         compose.onNodeWithTag("btn_filter_dates").performScrollTo().performClick()
         compose.onNodeWithTag("filter_date_to").performScrollTo()
         saveWindow("$prefix-08-personalizado.png")
-        compose.onNodeWithTag("filter_date_from-calendar").performScrollTo().performClick()
-        save("$prefix-09-calendario.png", hasTestTag("filter_date_from-dialog"))
+        compose.onNodeWithTag("filter_date_from").performScrollTo().performClick()
+        save("$prefix-09-calendario.png", (androidx.compose.ui.test.isDialog() and androidx.compose.ui.test.hasAnyDescendant(hasTestTag("filter_date_from-confirm"))))
         compose.onNodeWithTag("filter_date_from-cancel").performClick()
         compose.onNodeWithTag("btn_toggle_filter_period").performScrollTo().performClick()
 

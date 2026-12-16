@@ -55,7 +55,6 @@ import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -140,16 +139,19 @@ private fun MovementEntryContent(onVoice: () -> Unit, onWrite: () -> Unit, onFor
     ) {
         Text(stringResource(R.string.text_movement_entry_title), style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.semantics { heading() })
-        // Manual entry first: it is the most direct route; the assistant methods follow.
-        EntryOption(Icons.AutoMirrored.Filled.List, R.string.movement_entry_manual, R.string.movement_entry_manual_description, onClick = onForm,
-            modifier = Modifier.testTag("movement_entry_form"))
-        EntryOption(Icons.Default.Mic, R.string.text_movement_voice, R.string.voice_movement_entry_description, onClick = onVoice,
-            modifier = Modifier.testTag("movement_entry_voice"))
-        EntryOption(Icons.Default.Edit, R.string.text_movement_write, R.string.text_movement_write_description, onClick = onWrite,
-            modifier = Modifier.testTag("movement_entry_write"))
-        onRecurrence?.let {
-            EntryOption(Icons.AutoMirrored.Filled.List, R.string.text_movement_recurrence,
-                R.string.text_movement_recurrence_description, onClick = it)
+        // Owner-approved order: voice, phrase, form, recurring. Each option has its own icon.
+        movementEntryOptions(recurrenceAvailable = onRecurrence != null).forEach { option ->
+            when (option) {
+                MovementEntryOption.VOICE -> EntryOption(Icons.Default.Mic, R.string.text_movement_voice,
+                    R.string.voice_movement_entry_description, onClick = onVoice, modifier = Modifier.testTag("movement_entry_voice"))
+                MovementEntryOption.WRITE -> EntryOption(Icons.Rounded.FormatQuote, R.string.text_movement_write,
+                    R.string.text_movement_write_description, onClick = onWrite, modifier = Modifier.testTag("movement_entry_write"))
+                MovementEntryOption.FORM -> EntryOption(Icons.Default.Edit, R.string.movement_entry_manual,
+                    R.string.movement_entry_manual_description, onClick = onForm, modifier = Modifier.testTag("movement_entry_form"))
+                MovementEntryOption.RECURRENCE -> EntryOption(Icons.Rounded.Autorenew, R.string.text_movement_recurrence,
+                    R.string.text_movement_recurrence_description, onClick = { onRecurrence?.invoke() },
+                    modifier = Modifier.testTag("movement_entry_recurrence"))
+            }
         }
         Text(stringResource(R.string.voice_movement_shortcut), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)

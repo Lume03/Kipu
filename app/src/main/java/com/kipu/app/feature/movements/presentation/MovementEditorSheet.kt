@@ -39,7 +39,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -47,7 +46,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,6 +80,7 @@ import com.kipu.app.feature.accounts.domain.model.Account
 import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.ui.component.KipuAmountCard
 import com.kipu.app.ui.component.KipuBottomSheet
+import com.kipu.app.ui.component.KipuFullScreenPage
 import com.kipu.app.ui.component.KipuChipTone
 import com.kipu.app.ui.component.KipuDatePickerDialog
 import com.kipu.app.ui.component.KipuFieldRow
@@ -201,16 +200,16 @@ fun MovementEditorSheet(
     receiptMessage: String? = null,
     onLineItemsChanged: (List<MovementLineItemInput>) -> Unit = {},
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    KipuBottomSheet(
+    // Full-screen page like the movement detail it is opened from: the editor has many fields, so
+    // it gets the whole height, a header with close and title, and the save action pinned below.
+    // Back goes through onClose, which asks before discarding unsaved changes.
+    KipuFullScreenPage(
         onDismissRequest = onClose,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
         modifier = modifier.testTag("editor_sheet"),
     ) {
         MovementEditorContent(
+            modifier = Modifier.weight(1f),
+            fillHeight = true,
             uiState = uiState,
             onAmountChanged = onAmountChanged,
             onSourceAccountSelected = onSourceAccountSelected,
@@ -269,6 +268,7 @@ fun MovementEditorContent(
     onOpenReceipt: (() -> Unit)? = null,
     receiptMessage: String? = null,
     onLineItemsChanged: (List<MovementLineItemInput>) -> Unit = {},
+    fillHeight: Boolean = false,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val ec = rememberCalmEmeraldColors()
@@ -310,7 +310,7 @@ fun MovementEditorContent(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.movement_edit_title),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = ec.primaryText,
                 )
                 if (!uiState.isLoading) {
@@ -350,7 +350,7 @@ fun MovementEditorContent(
         } else {
             Column(
                 modifier = Modifier
-                    .weight(1f, fill = false)
+                    .weight(1f, fill = fillHeight)
                     .verticalScroll(scrollState)
                     .padding(horizontal = 20.dp),
             ) {

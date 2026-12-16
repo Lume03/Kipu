@@ -209,8 +209,8 @@ class MovementFiltersIssue19Test {
         compose.onNodeWithText("Listo").assertIsDisplayed().performClick()
         compose.onNodeWithTag("btn_toggle_filter_period").performScrollTo().performClick()
         compose.onNodeWithTag("btn_filter_dates").performScrollTo().performClick()
-        compose.onNodeWithTag("filter_date_from-calendar").performScrollTo().performClick()
-        val dateDialog = compose.onNodeWithTag("filter_date_from-dialog")
+        compose.onNodeWithTag("filter_date_from").performScrollTo().performClick()
+        val dateDialog = compose.onNode((androidx.compose.ui.test.isDialog() and androidx.compose.ui.test.hasAnyDescendant(hasTestTag("filter_date_from-confirm"))))
         dateDialog.assertIsDisplayed()
         val viewportWidth = with(compose.density) {
             InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.widthPixels.toDp()
@@ -218,7 +218,7 @@ class MovementFiltersIssue19Test {
         val dialogBounds = dateDialog.getUnclippedBoundsInRoot()
         assertTrue("Date dialog must fit the viewport", dialogBounds.right - dialogBounds.left <= viewportWidth)
         saveCompactEvidence("after-compact-calendar-input-dark.png",
-            hasTestTag("filter_date_from-dialog"))
+            (androidx.compose.ui.test.isDialog() and androidx.compose.ui.test.hasAnyDescendant(hasTestTag("filter_date_from-confirm"))))
         compose.onNodeWithText("Cancelar").performClick()
     }
 

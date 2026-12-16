@@ -149,12 +149,9 @@ class MovementSwipeReceiptsTest {
         compose.onNodeWithTag("receipt_candidate_receipt-fixture").performClick()
         compose.onNodeWithTag("editor_sheet").assertIsDisplayed()
         assertEquals(1, compositions)
-        compose.onNodeWithTag("editor_sheet").performTouchInput {
-            down(topCenter + androidx.compose.ui.geometry.Offset(0f, 40f))
-            moveBy(androidx.compose.ui.geometry.Offset(0f, height * 0.3f), delayMillis = 250)
-        }
-        capture("receipts-editor-background.png")
-        compose.onNodeWithTag("editor_sheet").performTouchInput { cancel() }
+        capture("receipts-editor-full-screen.png")
+        // The editor is a full-screen page: its close button returns to the receipts.
+        compose.onNodeWithTag("btn_close_editor").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("editor_sheet").assertDoesNotExist()
         compose.onNodeWithTag("receipt_candidate_receipt-fixture").assertIsDisplayed()

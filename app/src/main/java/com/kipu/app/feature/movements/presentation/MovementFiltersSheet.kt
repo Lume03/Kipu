@@ -53,7 +53,7 @@ import com.kipu.app.R
 import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.movements.domain.model.*
 import com.kipu.app.ui.component.KipuBottomSheet
-import com.kipu.app.ui.component.KipuOptionalDateField
+import com.kipu.app.ui.component.KipuDateRangeFields
 import com.kipu.app.ui.component.currencySymbol
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -227,15 +227,15 @@ private fun MovementFiltersSheetContent(
         modifier = Modifier.testTag("panel_advanced_filters"),
         footer = {
             // STICKY BOTTOM BAR
-            Surface(
-                tonalElevation = 4.dp,
-                shadowElevation = 8.dp,
-                color = themeColors.surface,
+            // Same surface as the sheet: no elevation tint or shadow band, only a hairline divider.
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
                     .onSizeChanged { footerHeightPx = it.height }
                     .testTag("sticky_filter_footer")
             ) {
+                HorizontalDivider(color = semanticColors.borderSubtle, thickness = 1.dp)
                 FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -490,7 +490,7 @@ private fun MovementFiltersSheetContent(
         // Scrollable content body: a compact list of sections, only one open at a time.
         Column(
             modifier = Modifier
-                .weight(1f)
+                .weight(1f, fill = false)
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 8.dp)
@@ -541,35 +541,31 @@ private fun MovementFiltersSheetContent(
                         }
                     }
                     if (customSelected) {
-                        KipuOptionalDateField(
-                            value = draft.fromDate,
-                            onValueChange = { updateDraft(draft.copy(fromDate = it)) },
-                            label = "Desde",
-                            calendarContentDescription = "Elegir fecha desde",
-                            tag = "filter_date_from",
-                            calendarOnly = true,
+                        // Two compact boxes side by side; errors stay below the pair.
+                        KipuDateRangeFields(
+                            start = draft.fromDate,
+                            onStartChange = { updateDraft(draft.copy(fromDate = it)) },
+                            end = draft.toDate,
+                            onEndChange = { updateDraft(draft.copy(toDate = it)) },
+                            startTag = "filter_date_from",
+                            endTag = "filter_date_to",
+                            startError = errors["from"] != null,
+                            endError = errors["to"] != null,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         FilterFieldError("from", errors["from"])
-                        KipuOptionalDateField(
-                            value = draft.toDate,
-                            onValueChange = { updateDraft(draft.copy(toDate = it)) },
-                            label = "Hasta",
-                            calendarContentDescription = "Elegir fecha hasta",
-                            tag = "filter_date_to",
-                            calendarOnly = true,
-                        )
                         FilterFieldError("to", errors["to"])
                     }
                 }
 
                 FilterGroupDivider()
 
-                // Tipo de movimiento: mutually exclusive, shown as a radio list.
-                val typeOptions = listOf(
-                    Triple<MovementType?, String, Color?>(null, "Todos", null),
-                    Triple(MovementType.EXPENSE, "Gastos", semanticColors.expenseText),
-                    Triple(MovementType.INCOME, "Ingresos", semanticColors.incomeText),
-                    Triple(MovementType.TRANSFER, "Transferencias", semanticColors.transferBlue),
+                // Tipo de movimiento: mutually exclusive, the same tiles as the "Fecha" presets.
+                val typeOptions = listOf<Pair<MovementType?, String>>(
+                    null to "Todos",
+                    MovementType.EXPENSE to "Gastos",
+                    MovementType.INCOME to "Ingresos",
+                    MovementType.TRANSFER to "Transferencias",
                 )
                 FilterSection(
                     tag = "btn_toggle_filter_type",
@@ -580,15 +576,26 @@ private fun MovementFiltersSheetContent(
                     open = openSection == SECTION_TYPE,
                     onToggle = { toggleSection(SECTION_TYPE) },
                 ) {
-                    Column(Modifier.fillMaxWidth().selectableGroup()) {
-                        typeOptions.forEach { (type, label, dot) ->
-                            FilterRadioRow(
-                                label = label,
-                                selected = draft.movementType == type,
-                                dotColor = dot,
-                                modifier = Modifier.testTag("filter_type_${type?.name?.lowercase() ?: "all"}"),
-                                onClick = { updateDraft(draft.copy(movementType = type)) },
-                            )
+                    Column(
+                        modifier = Modifier.fillMaxWidth().selectableGroup(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        typeOptions.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                pair.forEach { (type, label) ->
+                                    FilterOptionTile(
+                                        label = label,
+                                        selected = draft.movementType == type,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("filter_type_${type?.name?.lowercase() ?: "all"}"),
+                                        onClick = { updateDraft(draft.copy(movementType = type)) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -941,44 +948,6 @@ private fun FilterOptionTile(
                 maxLines = 2,
             )
         }
-    }
-}
-
-/** Radio row for mutually exclusive options. */
-@Composable
-private fun FilterRadioRow(
-    label: String,
-    selected: Boolean,
-    dotColor: Color?,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val colors = rememberKipuColors()
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        RadioButton(
-            selected = selected,
-            onClick = null,
-            colors = RadioButtonDefaults.colors(selectedColor = colors.primary, unselectedColor = colors.inkSecondary),
-            modifier = Modifier.padding(start = 4.dp),
-        )
-        if (dotColor != null) Box(Modifier.size(8.dp).background(dotColor, CircleShape))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            ),
-            color = colors.inkPrimary,
-            modifier = Modifier.weight(1f),
-        )
     }
 }
 
