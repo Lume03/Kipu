@@ -92,10 +92,10 @@ class AnalyticsOverviewTest {
         assertEquals(pen(5_000), matching.incomeTotals.getValue(Currency.PEN))
     }
 
-    @Test fun previousPeriodComparesTheSameDaysOfTheMonthBefore() {
+    @Test fun previousPeriodComparesAnEquallyLongRangeForPartialMonths() {
         val previous = november.previous()
-        assertEquals(LocalDate.of(2026, 10, 1), previous.start)
-        assertEquals(LocalDate.of(2026, 10, 24), previous.endInclusive)
+        assertEquals(LocalDate.of(2026, 10, 8), previous.start)
+        assertEquals(LocalDate.of(2026, 10, 31), previous.endInclusive)
         val closed = AnalyticsPeriod(LocalDate.of(2026, 3, 1), LocalDate.of(2026, 3, 31), zone).previous()
         assertEquals(LocalDate.of(2026, 2, 1) to LocalDate.of(2026, 2, 28), closed.start to closed.endInclusive)
         val range = AnalyticsPeriod(LocalDate.of(2026, 11, 10), LocalDate.of(2026, 11, 16), zone).previous()
