@@ -10,6 +10,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.rounded.NorthEast
+import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.SouthWest
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,9 +20,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -32,19 +35,16 @@ import androidx.compose.ui.unit.sp
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.core.finance.domain.model.Money
 import com.kipu.app.feature.debts.domain.model.*
+import com.kipu.app.ui.component.KipuIconTile
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.MoneyText
 import com.kipu.app.ui.component.toDisplay
 import com.kipu.app.ui.theme.CalmEmeraldColors
 import com.kipu.app.ui.theme.rememberPlanningColors
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-import java.util.Locale
 
 private val upcomingDueDateFormatter = com.kipu.app.ui.component.kipuDateFormatter("d MMM yyyy")
-private val dayFormatter = DateTimeFormatter.ofPattern("d", Locale.forLanguageTag("es-PE"))
-private val monthFormatter = com.kipu.app.ui.component.kipuDateFormatter("MMM")
 private val nextDueFormatter = com.kipu.app.ui.component.kipuDateFormatter("d MMM")
 
 /** Time groups of the list: overdue first, then the coming week, then everything else. */
@@ -287,7 +287,7 @@ private fun DueSummarySection(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val itemsLabel = if (count == 1) "1 $singularLabel" else "$count $pluralLabel"
             val next = nextDue?.takeIf { overdueCount == 0 }
-                ?.let { " · el próximo, ${it.format(nextDueFormatter).trimEnd('.')}" }.orEmpty()
+                ?.let { " · próximo ${it.format(nextDueFormatter).trimEnd('.')}" }.orEmpty()
             Text(itemsLabel + next, style = MaterialTheme.typography.bodyMedium, color = colors.secondaryMuted)
             if (overdueCount > 0) {
                 val late = if (overdueCount == 1) overdueSingular else overduePlural
@@ -394,81 +394,81 @@ internal fun upcomingDueRowDescription(row: UpcomingDue, isMasked: Boolean): Str
         "vence ${row.dueDate.format(upcomingDueDateFormatter)}, $amountPart"
 }
 
-@Composable
-private fun UpcomingDueRow(row: UpcomingDue, today: LocalDate, colors: CalmEmeraldColors, onOpen: () -> Unit) {
-    val masked = LocalBalanceMasked.current
-    val overdue = row.status == DueStatus.OVERDUE
-    val isReceivable = row.origin == DueOrigin.DEBT && row.obligationType == DebtObligationType.RECEIVABLE
+/** Visual type of a due row; each one gets its own icon and theme color. */
+internal enum class UpcomingDueKind { CARD_INSTALLMENT, DEBT_PAYABLE, DEBT_RECEIVABLE }
+
+internal fun UpcomingDue.kind(): UpcomingDueKind = when {
+    origin == DueOrigin.CARD -> UpcomingDueKind.CARD_INSTALLMENT
+    obligationType == DebtObligationType.RECEIVABLE -> UpcomingDueKind.DEBT_RECEIVABLE
+    else -> UpcomingDueKind.DEBT_PAYABLE
+}
+
+/** Card rows are titled "Comercio · Tarjeta": the store leads, the card goes to the second line. */
+internal fun upcomingDueTitle(row: UpcomingDue): String =
+    if (row.origin == DueOrigin.CARD) row.title.substringBefore(" · ") else row.title
+
+internal fun upcomingDueSubtitle(row: UpcomingDue): String {
     val installment = row.installmentNumber?.let { "Cuota $it/${row.installmentCount}" }
-    // Card rows are titled "Comercio · Tarjeta": the store leads, the card goes below.
-    val name = if (row.origin == DueOrigin.CARD) row.title.substringBefore(" · ") else row.title
-    val directionLabel = when {
-        row.origin == DueOrigin.CARD -> row.title.substringAfter(" · ", "").takeIf(String::isNotBlank)
-        isReceivable -> "Te deben"
-        else -> "Debes"
+    val context = when (row.kind()) {
+        UpcomingDueKind.CARD_INSTALLMENT -> row.title.substringAfter(" · ", "").takeIf(String::isNotBlank)
+        UpcomingDueKind.DEBT_PAYABLE -> "Por pagar"
+        UpcomingDueKind.DEBT_RECEIVABLE -> "Por cobrar"
     }
-    val subtitle = listOfNotNull(directionLabel, installment).joinToString(" · ")
-    val days = ChronoUnit.DAYS.between(today, row.dueDate)
-    val relative = when {
+    return listOfNotNull(installment, context).joinToString(" · ")
+}
+
+internal fun relativeDueLabel(today: LocalDate, dueDate: LocalDate): String {
+    val days = ChronoUnit.DAYS.between(today, dueDate)
+    return when {
         days < 0 -> if (days == -1L) "Hace 1 día" else "Hace ${-days} días"
         days == 0L -> "Hoy"
         days == 1L -> "Mañana"
         else -> "En $days días"
     }
+}
+
+private data class DueKindStyle(val icon: ImageVector, val background: Color, val tint: Color)
+
+private fun UpcomingDueKind.style(colors: CalmEmeraldColors): DueKindStyle = when (this) {
+    UpcomingDueKind.CARD_INSTALLMENT -> DueKindStyle(Icons.Rounded.CreditCard, colors.transferBg, colors.transferBlue)
+    UpcomingDueKind.DEBT_PAYABLE -> DueKindStyle(Icons.Rounded.NorthEast, colors.expenseBg, colors.expenseText)
+    UpcomingDueKind.DEBT_RECEIVABLE -> DueKindStyle(Icons.Rounded.SouthWest, colors.incomeBg, colors.incomeText)
+}
+
+@Composable
+private fun UpcomingDueRow(row: UpcomingDue, today: LocalDate, colors: CalmEmeraldColors, onOpen: () -> Unit) {
+    val masked = LocalBalanceMasked.current
+    val overdue = row.status == DueStatus.OVERDUE
+    val style = row.kind().style(colors)
     val description = upcomingDueRowDescription(row, isMasked = masked)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 68.dp)
             .testTag("upcoming_due_${row.id}")
             .clickable(role = Role.Button, onClick = onOpen)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
             .semantics(mergeDescendants = true) { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(
-            Modifier.size(width = 48.dp, height = 52.dp)
-                .background(if (overdue) colors.expenseBg else colors.pillTrack, RoundedCornerShape(12.dp))
-                .clearAndSetSemantics { },
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-        ) {
-            Text(
-                row.dueDate.format(dayFormatter), fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                color = if (overdue) colors.expenseText else colors.primaryText,
-            )
-            Text(
-                row.dueDate.format(monthFormatter).uppercase().trimEnd('.'), fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                color = if (overdue) colors.expenseText else colors.secondaryMuted,
-            )
-        }
+        KipuIconTile(style.icon, style.background, style.tint)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.primaryText,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-                )
-                if (row.origin == DueOrigin.DEBT) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (isReceivable) colors.incomeBg else colors.expenseBg,
-                    ) {
-                        Text(
-                            if (isReceivable) "Te deben" else "Debes",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isReceivable) colors.incomeText else colors.expenseText,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-            }
-            Text(subtitle, fontSize = 12.sp, color = colors.secondaryMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                upcomingDueTitle(row), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
+                color = colors.primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                upcomingDueSubtitle(row), style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             MoneyText(
-                row.outstanding, style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-                fontWeight = FontWeight.ExtraBold, color = colors.primaryText,
+                row.outstanding, style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = if (row.kind() == UpcomingDueKind.DEBT_RECEIVABLE) colors.incomeText else colors.primaryText,
             )
             Text(
-                relative, fontSize = 12.sp, fontWeight = if (overdue) FontWeight.Bold else FontWeight.Normal,
+                relativeDueLabel(today, row.dueDate), style = MaterialTheme.typography.bodySmall,
+                fontWeight = if (overdue) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (overdue) colors.expenseText else colors.secondaryMuted,
             )
         }

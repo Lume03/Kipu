@@ -295,10 +295,13 @@ class BudgetScreensTest {
     @Test fun thresholdStepperUpdatesOnlyItsThresholdAndKeepsOneHundredFixed() {
         var input by mutableStateOf(BudgetFormInput())
         compose.setContent { BudgetFormScreen(formState(input = input), {}, { input = it(input) }, {}, {}, {}, {}) }
-        compose.onNodeWithTag("budget_threshold_0_plus").performScrollTo().performClick()
+        compose.onNodeWithTag("budget_threshold_0_value").performScrollTo().performClick()
+        compose.onNodeWithTag("budget_threshold_0_plus").performClick()
+        compose.onNodeWithTag("budget_threshold_confirm").performClick()
         compose.runOnIdle { assertEquals(listOf(5100, 8000, 10000), BudgetFormParser.parseThresholdsBps(input.thresholdsText)) }
-        compose.onNodeWithTag("budget_threshold_2_plus").assertDoesNotExist()
-        compose.onNodeWithText("100 %").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("budget_threshold_2_value").assertDoesNotExist()
+        compose.onNodeWithTag("budget_threshold_fixed").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("100 %").assertIsDisplayed()
     }
 
     @Test fun finishedBudgetsHaveAnExplicitEntryAndKeepTheirDetailAccessible() {

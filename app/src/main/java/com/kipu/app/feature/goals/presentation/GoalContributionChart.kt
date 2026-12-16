@@ -95,14 +95,15 @@ internal fun GoalMonthlyContributions(events: List<GoalEvent>, goal: Goal, reser
             }
             if (buckets.all { it.minor == 0L }) Text("Sin aportes en este periodo.", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
-            Text("Solo aportes confirmados. Los retiros y reasignaciones no se suman aquí.", style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
+            Text("Solo aportes confirmados.", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                style = MaterialTheme.typography.labelSmall, color = colors.secondaryMuted)
             (if (scale == GoalChartScale.MONTH) goalMonthlySuggestion(goal, reservedMinor, LocalDate.now()) else null)?.let { suggestion ->
-                Surface(color = colors.incomeBg, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().testTag("goal_monthly_suggestion")) {
+                Surface(color = colors.pillTrack, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().testTag("goal_monthly_suggestion")) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Para llegar a tu fecha", fontWeight = FontWeight.Bold, color = colors.incomeText)
                         MoneyText(suggestion, currency = goal.currency, fontWeight = FontWeight.Bold)
                         Text("al mes sugerido, hasta ${goal.targetDate?.format(DateTimeFormatter.ofPattern("MMMM yyyy", locale))}", style = MaterialTheme.typography.bodyMedium)
-                        Text("Lo que falta dividido entre los meses restantes, incluido este mes. Es una guía, no un cargo automático.", style = MaterialTheme.typography.bodySmall, color = colors.incomeText)
+                        Text("Es una guía, no un cargo automático.", style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
                     }
                 }
             }

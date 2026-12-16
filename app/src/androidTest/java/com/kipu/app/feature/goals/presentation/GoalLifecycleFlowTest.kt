@@ -48,7 +48,7 @@ class GoalLifecycleFlowTest {
     @Test
     fun deficitOffersDepositReleaseAndReassignmentOptions() {
         val backing = account("account", 40_000L, -10_000L).copy(shortfall = Money(10_000, Currency.PEN))
-        compose.setContent { GoalBackingStatus(listOf(backing)) }
+        compose.setContent { GoalBackingStatus(listOf(backing), onDeposit = {}, onRelease = {}, onReassign = {}) }
         compose.onNodeWithText("Ingresar fondos", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Liberar reservas", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Reasignar reservas", substring = true).assertIsDisplayed()
@@ -91,8 +91,9 @@ class GoalLifecycleFlowTest {
         val state = detailState(goal, events, listOf(account("account", 20_000L, 0L)))
         compose.setContent { GoalDetailScreen(state, {}, {}, { _, _, _ -> }, { _, _, _ -> }, {}) }
 
-        compose.onNodeWithText("Completaste el objetivo. La reserva permanece intacta hasta que decidas liberarla o reasignarla.").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("goal_archive").assertIsNotEnabled()
+        compose.onNodeWithTag("goal_completed_banner").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Meta lograda").assertIsDisplayed()
+        compose.onNodeWithTag("goal_archive").assertDoesNotExist()
         compose.onNodeWithText("Historial de la meta").performScrollTo().assertIsDisplayed()
     }
 
@@ -236,7 +237,7 @@ class GoalLifecycleFlowTest {
     }
 
     @Test
-    fun archivedGoalExplainsUnavailableActionsAndOffersSafeReturnWithoutFinancialCommands() {
+    fun archivedGoalShowsStatusBannerWithoutDisabledActionsOrFinancialCommands() {
         val archivedGoal = goal("goal-archived", "Viaje", GoalStatus.ARCHIVED, 100_000L)
         var backCalls = 0
         var contributeCalls = 0
@@ -254,15 +255,14 @@ class GoalLifecycleFlowTest {
             )
         }
 
-        compose.onNodeWithText("Archivada").assertIsDisplayed()
         compose.onNodeWithTag("goal_archived_explanation").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("solo las metas activas aceptan aportes", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("elige otra meta activa", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Meta archivada").assertIsDisplayed()
+        compose.onNodeWithText("Ya no recibe aportes ni retiros", substring = true).assertIsDisplayed()
         compose.onAllNodesWithText("Aportar").assertCountEquals(0)
-        compose.onNodeWithTag("goal_release").assertIsNotEnabled()
-        compose.onNodeWithTag("goal_reassign").assertIsNotEnabled()
-        compose.onNodeWithTag("goal_archive").assertIsNotEnabled()
-        compose.onNodeWithTag("goal_archived_back_to_list").performClick()
+        compose.onNodeWithTag("goal_release").assertDoesNotExist()
+        compose.onNodeWithTag("goal_reassign").assertDoesNotExist()
+        compose.onNodeWithTag("goal_archive").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Volver").performClick()
 
         compose.runOnIdle {
             assertEquals(1, backCalls)

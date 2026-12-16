@@ -40,7 +40,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.filled.CheckCircle
 import com.kipu.app.ui.component.PlanningNotice
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -65,7 +64,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.kipu.app.core.finance.domain.MoneyInputParser
 import com.kipu.app.core.finance.domain.model.Money
-import com.kipu.app.feature.movements.presentation.AccountSelectionRow
+import com.kipu.app.feature.movements.presentation.AccountBadge
+import com.kipu.app.feature.movements.presentation.SelectionIndicator
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import com.kipu.app.feature.movements.presentation.formatAccountSubtitle
 import com.kipu.app.feature.goals.domain.model.GoalBackingAccount
 import com.kipu.app.feature.goals.domain.model.GoalStatus
@@ -206,16 +216,21 @@ fun GoalContributionSheet(
                         }, label = { Text("Retirar") }, modifier = Modifier.weight(1f).testTag("goal_funds_withdraw"))
                     }
                 }
-                KipuCard(containerColor = colors.surfaceCard, borderColor = null, shape = RoundedCornerShape(24.dp), elevation = 1.dp) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Monto", style = MaterialTheme.typography.titleSmall, color = colors.secondaryMuted)
+                KipuCard(containerColor = colors.surfaceCard, borderColor = colors.borderSubtle, shape = RoundedCornerShape(20.dp), elevation = 0.dp) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(if (withdrawing) "¿Cuánto quieres retirar?" else "¿Cuánto quieres aportar?",
+                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = colors.primaryText)
                         OutlinedTextField(
                             value = amountText,
                             onValueChange = { amountText = it.filter { char -> char.isDigit() || char == '.' || char == ',' } },
-                            label = { Text("Importe") },
-                            prefix = { Text(goal.currency.symbol(), color = colors.primaryDeep, style = MaterialTheme.typography.headlineMedium) },
-                            textStyle = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                            placeholder = { Text("0.00", style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold), color = colors.secondaryMuted.copy(alpha = 0.6f)) },
+                            prefix = { Text(goal.currency.symbol() + " ", color = colors.secondaryMuted, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)) },
+                            textStyle = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold, color = colors.primaryText, fontFeatureSettings = "tnum"),
                             shape = RoundedCornerShape(16.dp),
+                            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                unfocusedBorderColor = colors.borderSubtle,
+                                focusedBorderColor = colors.primaryDeep,
+                            ),
                             singleLine = true,
                             isError = amountText.isNotBlank() && amount == null,
                             supportingText = {
@@ -228,11 +243,10 @@ fun GoalContributionSheet(
                     }
                 }
                 if (withdrawing) {
-                    Text("Liberar de la reserva", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("El dinero vuelve a estar disponible en la misma cuenta. No crea ingreso ni transfiere dinero.", style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
+                    Text("Retirar de la cuenta", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     releasable.forEach { account ->
                         GoalAccountRow(account, Money(reserves[account.id] ?: 0L, account.currency),
-                            releaseAccount?.id == account.id, "Reservado en esta meta") { releaseAccountId = account.id }
+                            releaseAccount?.id == account.id, "Reservado aquí") { releaseAccountId = account.id }
                     }
                     if (releasable.isEmpty()) PlanningNotice("Sin dinero reservado", "Esta meta no tiene reservas que puedas retirar.")
                     if (amount != null && amount.minorUnits > maxRelease) PlanningNotice("Revisa el importe", "El importe supera lo reservado en esta cuenta para esta meta.", isError = true)
@@ -243,14 +257,13 @@ fun GoalContributionSheet(
                     }
                     withdrawalState?.errorMessage?.let { PlanningNotice("No se pudo retirar", it, isError = true) }
                     withdrawalState?.message?.let { PlanningNotice("Cambios guardados", it) }
+                    GoalFundsFootnote("El dinero vuelve a tu disponible en la misma cuenta.")
                     androidx.compose.material3.TextButton(onClick = onNavigateBack, modifier = Modifier.testTag("goal_release_cancel")) { Text("Volver a la meta") }
                 } else {
                 Text("Aportar desde", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("Disponible = saldo confirmado menos lo reservado en todas tus metas.",
-                    style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
                 Column(Modifier.selectableGroup().testTag("goal_backing_account_picker"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     accounts.forEach { account ->
-                        GoalAccountRow(account, account.available, account.id == chosenBackingId, "Disponible para reservar") {
+                        GoalAccountRow(account, account.available, account.id == chosenBackingId, "Disponible") {
                             focusManager.clearFocus()
                             keyboard?.hide()
                             backingAccountId = account.id
@@ -260,29 +273,17 @@ fun GoalContributionSheet(
                 if (accounts.isEmpty()) PlanningNotice("Necesitas una cuenta", "No hay cuentas activas con la misma moneda de esta meta. Agrega una para poder aportar.")
                 else if (selectedBacking == null) PlanningNotice("Elige una cuenta", "Selecciona la cuenta desde la que quieres reservar el dinero.")
                 if (selectedBacking != null && amount != null && !effectiveTransfer) {
-                    Surface(shape = RoundedCornerShape(16.dp), color = if (selectedBacking.available < amount) colors.expenseBg else colors.incomeBg) {
-                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (selectedBacking.available < amount) {
-                                Text("Saldo insuficiente", fontWeight = FontWeight.Bold, color = colors.expenseText)
-                                Text("El importe supera el disponible de esta cuenta. Reduce el aporte o elige otra cuenta.", style = MaterialTheme.typography.bodyMedium, color = colors.primaryText)
-                            } else {
-                                Text("Dinero disponible después", style = MaterialTheme.typography.bodyMedium, color = colors.primaryDeep)
-                                MoneyText(selectedBacking.available.minus(amount), fontWeight = FontWeight.Bold, color = colors.primaryDeep)
-                            }
+                    if (selectedBacking.available < amount) {
+                        PlanningNotice("Saldo insuficiente", "Reduce el aporte o elige otra cuenta.", isError = true)
+                    } else {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Queda disponible", style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted, modifier = Modifier.weight(1f))
+                            MoneyText(selectedBacking.available.minus(amount), style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold, color = colors.primaryText)
                         }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = confirmTransfer,
-                        onCheckedChange = { confirmTransfer = it },
-                        modifier = Modifier.testTag("goal_transfer_toggle"),
-                    )
-                    Column {
-                        Text("Confirmar traslado interno", style = MaterialTheme.typography.bodyMedium)
-                        Text("Solo se moverá dinero entre cuentas de Kipu si activas esta opción.", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
+                GoalTransferSwitchRow(confirmTransfer) { confirmTransfer = it }
                 if (confirmTransfer) {
                     AccountChoice(
                         title = "Cuenta origen",
@@ -312,7 +313,10 @@ fun GoalContributionSheet(
                     if (selectedSource == null) PlanningNotice("Elige la cuenta origen", "Selecciona desde qué cuenta se hará el traslado interno.")
                     else if (amount != null && selectedSource.available < amount) PlanningNotice("Saldo insuficiente en origen", "Reduce el importe o selecciona otra cuenta origen.", isError = true)
                 }
-                CardNote(effectiveTransfer)
+                GoalFundsFootnote(
+                    if (effectiveTransfer) "El traslado y el aporte se guardan juntos; no es gasto ni ingreso."
+                    else "El dinero se queda en tu cuenta; puedes retirarlo cuando quieras.",
+                )
                 }
                 state.errorMessage?.let { PlanningNotice("No se pudo guardar", it, isError = true) }
                 state.message?.let { PlanningNotice("Aporte guardado", it) }
@@ -379,11 +383,37 @@ private fun AccountChoice(
     }
 }
 
+/** One muted line that explains the effect of the operation, instead of a tinted notice box. */
 @Composable
-private fun CardNote(confirmTransfer: Boolean) {
-    PlanningNotice("Tu dinero sigue siendo tuyo",
-        if (confirmTransfer) "El traslado entre tus cuentas y el aporte se guardan juntos. No se crea gasto ni ingreso."
-        else "El aporte aparta dinero para esta meta. El dinero permanece en tu cuenta y podrás retirarlo de la reserva cuando lo necesites.")
+private fun GoalFundsFootnote(text: String) {
+    val colors = rememberPlanningColors()
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Info, null, tint = colors.secondaryMuted, modifier = Modifier.size(16.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
+    }
+}
+
+/** Opt-in internal transfer as a labeled switch row; the whole row toggles it. */
+@Composable
+private fun GoalTransferSwitchRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val colors = rememberPlanningColors()
+    Surface(shape = RoundedCornerShape(16.dp), color = colors.surfaceCard, border = BorderStroke(1.dp, colors.borderSubtle)) {
+        Row(
+            Modifier.fillMaxWidth()
+                .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+                .testTag("goal_transfer_toggle")
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Trasladar desde otra cuenta", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = colors.primaryText)
+                Text("Mueve dinero entre tus cuentas antes de reservar.", style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
+            }
+            Switch(checked = checked, onCheckedChange = null, colors = SwitchDefaults.colors(
+                checkedTrackColor = colors.primaryDeep, checkedThumbColor = colors.onPrimaryDeep))
+        }
+    }
 }
 
 private fun parseContributionAmount(raw: String, currency: com.kipu.app.core.finance.domain.model.Currency): Money? =
@@ -391,20 +421,43 @@ private fun parseContributionAmount(raw: String, currency: com.kipu.app.core.fin
 
 private fun Long.asCurrency(): String = BigDecimal.valueOf(this, 2).toPlainString()
 
+/**
+ * Account choice on a neutral surface: the selection is the primary border and radio, never a tinted fill.
+ * Reuses the shared account badge and radio indicator of the movement account picker.
+ */
 @Composable
 private fun GoalAccountRow(account: GoalBackingAccount, balance: Money, selected: Boolean, label: String, onSelect: () -> Unit) {
     val colors = rememberPlanningColors()
-    AccountSelectionRow(
-        alias = account.name,
-        subtitle = formatAccountSubtitle(account.accountType, account.currency.name, account.preset),
-        type = account.accountType,
-        preset = account.preset,
-        balance = balance,
-        isSelected = selected,
-        onSelect = onSelect,
-        statusText = label,
-        amountColor = if (balance.minorUnits < 0L) colors.expenseText else colors.primaryText,
-        statusColor = colors.incomeText,
-        testTag = "goal_account_${account.id}",
-    )
+    val masked = LocalBalanceMasked.current
+    val subtitle = formatAccountSubtitle(account.accountType, account.currency.name, account.preset)
+    val amount = if (masked) "Monto oculto" else "${balance.currency.symbol()} ${com.kipu.app.ui.component.formatMinorUnits(balance.minorUnits)}"
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        shape = shape,
+        color = colors.surfaceCard,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) colors.primaryDeep else colors.borderSubtle),
+        modifier = Modifier.fillMaxWidth()
+            .clip(shape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .testTag("goal_account_${account.id}")
+            .semantics(mergeDescendants = true) {
+                contentDescription = "${account.name}. $subtitle. $label: $amount" + if (selected) ". Seleccionada" else ". No seleccionada"
+            },
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AccountBadge(alias = account.name, type = account.accountType, preset = account.preset)
+            Column(Modifier.weight(1f)) {
+                Text(account.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
+                    color = colors.primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                MoneyText(balance, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
+                    color = if (balance.minorUnits < 0L) colors.expenseText else colors.primaryText)
+                Text(label, style = MaterialTheme.typography.labelSmall, color = colors.secondaryMuted)
+            }
+            SelectionIndicator(selected = selected, multiSelect = false)
+        }
+    }
 }

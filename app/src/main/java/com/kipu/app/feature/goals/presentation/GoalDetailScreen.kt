@@ -170,13 +170,22 @@ fun GoalDetailScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = colors.primaryDeep, contentColor = colors.onPrimaryDeep),
                             modifier = Modifier.weight(1f).heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp),
                         ) { Icon(Icons.Default.Add, null); Text("Aportar", Modifier.padding(start = 6.dp)) }
-                        if (releasableAccounts.isNotEmpty()) Button(
-                            onClick = { openDialog = GoalDetailDialog.RELEASE },
-                            enabled = !state.isSaving,
-                            colors = ButtonDefaults.buttonColors(containerColor = if (goal.status == GoalStatus.COMPLETED) colors.primaryDeep else colors.surfaceCard,
-                                contentColor = if (goal.status == GoalStatus.COMPLETED) colors.onPrimaryDeep else colors.primaryDeep),
-                            modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("goal_release"), shape = RoundedCornerShape(16.dp),
-                        ) { Text(if (goal.status == GoalStatus.COMPLETED) "Liberar dinero" else "Retirar") }
+                        // Contributing is the primary action; withdrawing is secondary (outlined) unless the goal is done.
+                        if (releasableAccounts.isNotEmpty()) {
+                            if (goal.status == GoalStatus.COMPLETED) Button(
+                                onClick = { openDialog = GoalDetailDialog.RELEASE },
+                                enabled = !state.isSaving,
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.primaryDeep, contentColor = colors.onPrimaryDeep),
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("goal_release"), shape = RoundedCornerShape(16.dp),
+                            ) { Text("Liberar dinero") }
+                            else OutlinedButton(
+                                onClick = { openDialog = GoalDetailDialog.RELEASE },
+                                enabled = !state.isSaving,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.primaryDeep),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primaryDeep),
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("goal_release"), shape = RoundedCornerShape(16.dp),
+                            ) { Icon(Icons.Default.Remove, null); Text("Retirar", Modifier.padding(start = 6.dp)) }
+                        }
                     }
                 }
             }
@@ -225,18 +234,14 @@ fun GoalDetailScreen(
                         }
                     }
                 }
+                // Status banners carry no disabled buttons: only actions that are possible are shown.
                 if (goal.status == GoalStatus.COMPLETED) {
-                    Text("Completaste el objetivo. La reserva permanece intacta hasta que decidas liberarla o reasignarla.")
-                    OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.testTag("goal_archive")) { Text("Archivar") }
+                    GoalStatusBanner(Icons.Default.EmojiEvents, "Meta lograda",
+                        "Tu reserva sigue intacta hasta que la liberes o la reasignes.", positive = true, tag = "goal_completed_banner")
                 }
                 if (goal.status == GoalStatus.ARCHIVED) {
-                    Text("Archivada")
-                    Text("Esta meta está archivada: solo las metas activas aceptan aportes; elige otra meta activa para continuar.",
-                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("goal_archived_explanation"))
-                    OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.testTag("goal_release")) { Text("Liberar") }
-                    OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.testTag("goal_reassign")) { Text("Reasignar") }
-                    OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.testTag("goal_archive")) { Text("Archivar") }
-                    TextButton(onClick = onNavigateBack, modifier = Modifier.testTag("goal_archived_back_to_list")) { Text("Volver a metas") }
+                    GoalStatusBanner(Icons.Default.Archive, "Meta archivada",
+                        "Ya no recibe aportes ni retiros. Su historial se conserva.", positive = false, tag = "goal_archived_explanation")
                 }
                 GoalBackingStatus(
                     accounts = state.backingAccounts.filter { (goalReservedAccounts[it.id] ?: 0L) > 0L },
@@ -434,6 +439,36 @@ private fun parseAmount(raw: String, currency: com.kipu.app.core.finance.domain.
 
 
 private fun Long.moneyText(): String = BigDecimal.valueOf(this, 2).toPlainString()
+
+/** Compact status card: tinted icon tile, short title and one line of context; no actions. */
+@Composable
+private fun GoalStatusBanner(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    body: String,
+    positive: Boolean,
+    tag: String,
+) {
+    val colors = rememberPlanningColors()
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surfaceCard,
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.borderSubtle),
+        modifier = Modifier.fillMaxWidth().testTag(tag),
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            com.kipu.app.ui.component.KipuIconTile(
+                icon,
+                background = if (positive) colors.incomeBg else colors.pillTrack,
+                tint = if (positive) colors.incomeText else colors.secondaryMuted,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = colors.primaryText)
+                Text(body, style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
+            }
+        }
+    }
+}
 
 @Composable
 private fun GoalSummaryAmount(label: String, money: Money, modifier: Modifier = Modifier) {
