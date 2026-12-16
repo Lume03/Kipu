@@ -67,6 +67,7 @@ fun DebtScheduleItem.withDueBalance(balance: DebtDueBalance?): DebtScheduleItem 
         principalMinor = remainingPrincipal,
         plannedInterestMinor = remainingInterest,
         status = if (covered) "PAID" else status,
+        coveredByGeneralPayment = covered && balance.generalCoveredMinor > 0L,
     )
 }
 

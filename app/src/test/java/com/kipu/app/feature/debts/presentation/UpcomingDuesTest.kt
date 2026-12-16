@@ -254,9 +254,16 @@ class UpcomingDuesTest {
         val first = projected.first { it.id == "i1" }
         val second = projected.first { it.id == "i2" }
         assertEquals("PAID", first.status)
+        assertTrue(first.coveredByGeneralPayment)
         assertEquals(0L, first.dueAmountMinor())
         assertEquals("PENDING", second.status)
+        assertFalse(second.coveredByGeneralPayment)
         assertEquals(17_964L, second.principalMinor)
+
+        val directPaid = DebtScheduleItem("paid", 1, overdueDate, 23_736L, status = "PAID", plannedInterestMinor = 3_108L)
+            .withDueBalance(DebtDueBalance("debt", "paid", 1, overdueDate, 23_736L, 0L, settled, null, 0L))
+        assertEquals("PAID", directPaid.status)
+        assertFalse(directPaid.coveredByGeneralPayment)
 
         val upcoming = buildUpcomingDues(listOf(debt), balances, emptyList(), today).rows
         assertEquals(DueStatus.PAID, upcoming.first { it.installmentNumber == 1 }.status)

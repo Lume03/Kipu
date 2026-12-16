@@ -892,6 +892,11 @@ private fun FixedLoanInstallmentCard(
             semanticColors.incomeBg,
             semanticColors.incomeText,
         )
+        FixedLoanInstallmentRowStatus.COVERED_BY_GENERAL_PAYMENT -> Triple(
+            "Cubierta por pago general",
+            semanticColors.incomeBg,
+            semanticColors.incomeText,
+        )
         FixedLoanInstallmentRowStatus.NEXT -> Triple(
             "Próxima",
             semanticColors.warningBg,
@@ -925,7 +930,8 @@ private fun FixedLoanInstallmentCard(
     val borderColor = when {
         row.status == FixedLoanInstallmentRowStatus.OVERDUE && isHighlighted -> semanticColors.expenseText
         isHighlighted -> semanticColors.warningAmber
-        row.status == FixedLoanInstallmentRowStatus.PAID -> semanticColors.incomeBorder
+        row.status == FixedLoanInstallmentRowStatus.PAID ||
+            row.status == FixedLoanInstallmentRowStatus.COVERED_BY_GENERAL_PAYMENT -> semanticColors.incomeBorder
         else -> emeraldColors.borderSubtle
     }
 
@@ -962,6 +968,7 @@ private fun FixedLoanInstallmentCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         if (row.status == FixedLoanInstallmentRowStatus.PAID ||
+                            row.status == FixedLoanInstallmentRowStatus.COVERED_BY_GENERAL_PAYMENT ||
                             row.status == FixedLoanInstallmentRowStatus.PAID_BEFORE_KIPU
                         ) {
                             Icon(
@@ -978,10 +985,10 @@ private fun FixedLoanInstallmentCard(
                             )
                         }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
                                 "Cuota ${row.number}",

@@ -179,9 +179,9 @@ internal fun settlementInsufficientBalanceWarning(
 ): String? {
     if (!payable || accountBalanceMinor == null || paymentTotalMinor == null) return null
     if (paymentTotalMinor <= accountBalanceMinor) return null
-    if (isMasked) return "Saldo insuficiente: quedará en negativo"
+    if (isMasked) return "Tu cuenta quedará en negativo"
     val deficitMinor = paymentTotalMinor - accountBalanceMinor
-    return "Saldo insuficiente: quedará en ${currencySymbol(currencyCode)} -${formatMinorUnits(deficitMinor)}"
+    return "Tu cuenta quedará en ${currencySymbol(currencyCode)} -${formatMinorUnits(deficitMinor)}"
 }
 
 /**

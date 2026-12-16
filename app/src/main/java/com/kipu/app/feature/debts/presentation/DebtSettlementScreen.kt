@@ -62,6 +62,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -292,6 +293,42 @@ fun DebtSettlementScreen(
                             )
                         }
                     }
+                    AnimatedVisibility(
+                        visible = insufficientBalanceWarning != null,
+                        enter = reducedMotionEnterTransition(reducedMotion),
+                        exit = reducedMotionExitTransition(reducedMotion),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = colors.warningBg,
+                            border = BorderStroke(1.dp, colors.warningBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settlement-insufficient-balance-warning"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = colors.warningText,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = insufficientBalanceWarning.orEmpty(),
+                                    color = colors.warningText,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
                     Button(
                         onClick = onSave,
                         enabled = canSave,
@@ -325,6 +362,7 @@ fun DebtSettlementScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 1. Cabecera: deuda, saldo pendiente y tipo.
+            val isLargeFont = LocalDensity.current.fontScale >= 1.25f
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = colors.surfaceCard,
@@ -335,7 +373,7 @@ fun DebtSettlementScreen(
                     modifier = Modifier
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                         .semantics(mergeDescendants = true) {},
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = if (isLargeFont) Alignment.Top else Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     KipuIconTile(
@@ -343,14 +381,21 @@ fun DebtSettlementScreen(
                         background = if (payable) colors.expenseBg else colors.incomeBg,
                         tint = typeText,
                     )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             debt.counterpartyName,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = colors.primaryText,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (isLargeFont) {
+                            KipuStatusChip(
+                                text = if (payable) "Yo debo" else "Me deben",
+                                tone = if (payable) KipuChipTone.DANGER else KipuChipTone.POSITIVE,
+                                contentColor = typeText,
+                            )
+                        }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -371,11 +416,13 @@ fun DebtSettlementScreen(
                             )
                         }
                     }
-                    KipuStatusChip(
-                        text = if (payable) "Yo debo" else "Me deben",
-                        tone = if (payable) KipuChipTone.DANGER else KipuChipTone.POSITIVE,
-                        contentColor = typeText,
-                    )
+                    if (!isLargeFont) {
+                        KipuStatusChip(
+                            text = if (payable) "Yo debo" else "Me deben",
+                            tone = if (payable) KipuChipTone.DANGER else KipuChipTone.POSITIVE,
+                            contentColor = typeText,
+                        )
+                    }
                 }
             }
 
@@ -576,43 +623,6 @@ fun DebtSettlementScreen(
                         else -> null
                     },
                 )
-                AnimatedVisibility(
-                    visible = insufficientBalanceWarning != null,
-                    enter = reducedMotionEnterTransition(reducedMotion),
-                    exit = reducedMotionExitTransition(reducedMotion),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = colors.warningBg,
-                        border = BorderStroke(1.dp, colors.warningBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
-                            .testTag("settlement-insufficient-balance-warning"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.WarningAmber,
-                                contentDescription = null,
-                                tint = colors.warningText,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = insufficientBalanceWarning.orEmpty(),
-                                color = colors.warningText,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontWeight = FontWeight.Medium,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
                 KipuFieldRowDivider()
                 KipuFieldRow(
                     icon = Icons.Rounded.CalendarToday,

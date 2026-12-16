@@ -41,6 +41,7 @@ data class DebtScheduleItem(
     val status: String = "PENDING",
     val revision: Long = 1L,
     val plannedInterestMinor: Long? = null,
+    val coveredByGeneralPayment: Boolean = false,
 )
 
 data class DebtSchedulePlan(

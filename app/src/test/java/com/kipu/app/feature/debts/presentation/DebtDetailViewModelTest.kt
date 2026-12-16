@@ -124,6 +124,7 @@ class DebtDetailViewModelTest {
         val paidRow = loaded.first { it.id == "i1" }
         assertEquals(20_000L, paidRow.principalMinor)
         assertEquals(2_000L, paidRow.plannedInterestMinor)
+        assertEquals(false, paidRow.coveredByGeneralPayment)
 
         val partialRow = loaded.first { it.id == "i2" }
         assertEquals(15_000L, partialRow.principalMinor)
@@ -186,8 +187,10 @@ class DebtDetailViewModelTest {
         val first = vm.state.value.installments.first { it.id == "i1" }
         val second = vm.state.value.installments.first { it.id == "i2" }
         assertEquals("PAID", first.status)
+        assertEquals(true, first.coveredByGeneralPayment)
         assertEquals(0L, first.dueAmountMinor())
         assertEquals("PENDING", second.status)
+        assertEquals(false, second.coveredByGeneralPayment)
         assertEquals(120_000L, second.principalMinor)
     }
 }

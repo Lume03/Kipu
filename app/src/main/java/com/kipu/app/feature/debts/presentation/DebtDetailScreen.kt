@@ -593,7 +593,16 @@ private fun ActiveDebtDetailView(
                             modifier = Modifier.size(44.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                if (paid) Icon(Icons.Rounded.Check, "Cuota ${installment.installmentNumber}: pagada", tint = foreground, modifier = Modifier.size(20.dp))
+                                if (paid) Icon(
+                                    Icons.Rounded.Check,
+                                    if (installment.coveredByGeneralPayment) {
+                                        "Cuota ${installment.installmentNumber}: cubierta por pago general"
+                                    } else {
+                                        "Cuota ${installment.installmentNumber}: pagada"
+                                    },
+                                    tint = foreground,
+                                    modifier = Modifier.size(20.dp),
+                                )
                                 else Text(installment.installmentNumber.toString(), color = foreground, fontWeight = FontWeight.Bold)
                             }
                         }
@@ -723,6 +732,8 @@ internal fun DebtInstallmentRow(
     val interest = installment.plannedInterestMinor
     val isOverdue = installment.status in setOf("PENDING", "PARTIAL", "PLANNED") && installment.dueDate.isBefore(LocalDate.now())
     val (badgeLabel, badgeBg, badgeFg) = when {
+        installment.status == "PAID" && installment.coveredByGeneralPayment ->
+            Triple("Cubierta por pago general", colors.incomeBg, colors.primaryDeep)
         installment.status == "PAID" -> Triple("Pagada", colors.incomeBg, colors.primaryDeep)
         installment.status == "CANCELLED" -> Triple("Cuota cancelada", colors.expenseBg, colors.expenseText)
         installment.status == "PARTIAL" -> Triple("Pago parcial", colors.warningBg, colors.warningText)

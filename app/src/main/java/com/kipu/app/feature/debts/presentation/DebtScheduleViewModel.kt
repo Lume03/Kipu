@@ -45,6 +45,7 @@ import kotlinx.coroutines.launch
 enum class FixedLoanInstallmentRowStatus {
     PAID_BEFORE_KIPU,
     PAID,
+    COVERED_BY_GENERAL_PAYMENT,
     PARTIAL,
     NEXT,
     OVERDUE,
@@ -589,6 +590,8 @@ internal fun buildFixedLoanScheduleProjection(
         val principal = saved?.takeIf { it.plannedInterestMinor != null }?.principalMinor ?: item.principalMinor
         val interest = saved?.plannedInterestMinor ?: item.interestMinor
         val rowStatus = when {
+            saved?.status == "PAID" && saved.coveredByGeneralPayment ->
+                FixedLoanInstallmentRowStatus.COVERED_BY_GENERAL_PAYMENT
             saved?.status == "PAID" -> FixedLoanInstallmentRowStatus.PAID
             saved?.status == "CANCELLED" || (saved != null && saved.plannedInterestMinor == null) ->
                 FixedLoanInstallmentRowStatus.CANCELLED
@@ -633,6 +636,7 @@ internal fun buildFixedLoanScheduleProjection(
         kipuRows.filter {
             it.status !in setOf(
                 FixedLoanInstallmentRowStatus.PAID,
+                FixedLoanInstallmentRowStatus.COVERED_BY_GENERAL_PAYMENT,
                 FixedLoanInstallmentRowStatus.CANCELLED,
                 FixedLoanInstallmentRowStatus.PAID_BEFORE_KIPU,
             )

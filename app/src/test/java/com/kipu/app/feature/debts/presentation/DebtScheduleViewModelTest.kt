@@ -360,6 +360,89 @@ class DebtScheduleViewModelTest {
     }
 
     @Test
+    fun generalPaymentCoveredInstallmentUsesDedicatedStatusInViewModelAndProjection() = runTest(dispatcher) {
+        val userId = "88000000-0000-4000-8000-000000000001"
+        val nextDue = LocalDate.of(2026, 12, 15)
+        val loanDebt = debt(userId).copy(
+            principalMinor = 74_557L,
+            remainingPrincipalMinor = 25_822L,
+            dueDate = nextDue,
+            originalLoanPrincipalMinor = 200_000L,
+            fixedPaymentMinor = 26_844L,
+            loanPeriodicRate = 0.039554334565,
+            loanInstallmentCount = 9,
+            loanPreviouslyPaid = 6,
+            loanFrequency = "MONTHLY",
+        )
+        val rawInstallments = listOf(
+            com.kipu.app.feature.debts.domain.model.DebtScheduleItem("i7", 7, nextDue, 23_895L, status = "PAID", plannedInterestMinor = 2_949L),
+            com.kipu.app.feature.debts.domain.model.DebtScheduleItem("i8", 8, nextDue.plusMonths(1), 24_840L, status = "PENDING", plannedInterestMinor = 2_004L),
+            com.kipu.app.feature.debts.domain.model.DebtScheduleItem("i9", 9, nextDue.plusMonths(2), 25_822L, status = "PENDING", plannedInterestMinor = 1_021L),
+        )
+        val dueBalances = listOf(
+            com.kipu.app.feature.debts.domain.model.DebtDueBalance(
+                debtId = DEBT_ID,
+                installmentId = "i7",
+                installmentNumber = 7,
+                dueDate = nextDue,
+                plannedMinor = 23_895L,
+                remainingMinor = 0L,
+                lastSettlementAt = null,
+                lastGeneralSettlementAt = null,
+                remainingPlannedInterestMinor = 0L,
+                generalCoveredMinor = 0L,
+            ),
+            com.kipu.app.feature.debts.domain.model.DebtDueBalance(
+                debtId = DEBT_ID,
+                installmentId = "i8",
+                installmentNumber = 8,
+                dueDate = nextDue.plusMonths(1),
+                plannedMinor = 24_840L,
+                remainingMinor = 0L,
+                lastSettlementAt = null,
+                lastGeneralSettlementAt = null,
+                remainingPlannedInterestMinor = 0L,
+                generalCoveredMinor = 24_840L,
+            ),
+            com.kipu.app.feature.debts.domain.model.DebtDueBalance(
+                debtId = DEBT_ID,
+                installmentId = "i9",
+                installmentNumber = 9,
+                dueDate = nextDue.plusMonths(2),
+                plannedMinor = 25_822L,
+                remainingMinor = 25_822L,
+                lastSettlementAt = null,
+                lastGeneralSettlementAt = null,
+                remainingPlannedInterestMinor = 1_021L,
+                generalCoveredMinor = 0L,
+            ),
+        )
+        val repository = mockk<DebtRepository>()
+        val session = mockk<SessionCoordinator> {
+            every { localAccess } returns MutableStateFlow(LocalAccess.Available(userId, RemoteSession.Absent))
+        }
+        every { repository.observeDebt(userId, DEBT_ID) } returns flowOf(loanDebt)
+        every { repository.observeInstallments(userId, DEBT_ID) } returns flowOf(rawInstallments)
+        every { repository.observeDueBalances(userId) } returns flowOf(dueBalances)
+
+        val vm = DebtScheduleViewModel(SavedStateHandle(mapOf("debtId" to DEBT_ID)), repository, session)
+        advanceUntilIdle()
+
+        val stateInstallment7 = vm.state.value.installments.first { it.id == "i7" }
+        val stateInstallment8 = vm.state.value.installments.first { it.id == "i8" }
+        assertFalse(stateInstallment7.coveredByGeneralPayment)
+        assertTrue(stateInstallment8.coveredByGeneralPayment)
+        org.junit.Assert.assertEquals("PAID", stateInstallment8.status)
+
+        val projection = requireNotNull(buildFixedLoanScheduleProjection(loanDebt, vm.state.value.installments, today = LocalDate.of(2027, 2, 1)))
+        org.junit.Assert.assertEquals(FixedLoanInstallmentRowStatus.PAID, projection.kipuRows[0].status)
+        org.junit.Assert.assertEquals(FixedLoanInstallmentRowStatus.COVERED_BY_GENERAL_PAYMENT, projection.kipuRows[1].status)
+        org.junit.Assert.assertEquals(FixedLoanInstallmentRowStatus.NEXT, projection.kipuRows[2].status)
+        org.junit.Assert.assertEquals(9, projection.nextRow?.number)
+        org.junit.Assert.assertEquals(1_021L, projection.pendingInterestMinor)
+    }
+
+    @Test
     fun recalculateFixedLoanEmitsSetDebtScheduleWithFixedLoanAndPreventsGenericCancel() = runTest(dispatcher) {
         val userId = "88000000-0000-4000-8000-000000000001"
         val nextDue = LocalDate.of(2026, 12, 15)

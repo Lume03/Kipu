@@ -217,12 +217,22 @@ class DebtSettlementViewModelTest {
 
     @Test fun insufficientBalanceWarningFormatsDeficitAndIsNonBlocking() {
         assertEquals(
-            "Saldo insuficiente: quedará en S/ -168.44",
+            "Tu cuenta quedará en S/ -168.44",
             settlementInsufficientBalanceWarning(
                 payable = true,
                 currencyCode = "PEN",
                 accountBalanceMinor = 10_000L,
                 paymentTotalMinor = 26_844L,
+            ),
+        )
+        assertEquals(
+            "Tu cuenta quedará en negativo",
+            settlementInsufficientBalanceWarning(
+                payable = true,
+                currencyCode = "PEN",
+                accountBalanceMinor = 10_000L,
+                paymentTotalMinor = 26_844L,
+                isMasked = true,
             ),
         )
         assertNull(
