@@ -25,6 +25,17 @@ interface MovementDao {
     """)
     suspend fun getPurchasesWithPayments(userId: String, ids: List<String>): List<String>
 
+    @Query("""
+        SELECT t.id FROM transactions t
+        WHERE t.user_id = :userId AND t.id IN (:ids)
+          AND NOT EXISTS (
+              SELECT 1 FROM debt_events e
+              WHERE e.user_id = t.user_id AND e.event_type = 'PAYMENT'
+                AND (e.transaction_id = t.id OR e.interest_transaction_id = t.id)
+          )
+    """)
+    suspend fun getDebtTransactionsMissingPaymentEvent(userId: String, ids: List<String>): List<String>
+
     @Query("SELECT * FROM local_command_receipts WHERE user_id=:owner AND idempotency_key IN (:keys)")
     suspend fun getCorrelationReceipts(owner: String, keys: List<String>): List<LocalCommandReceiptEntity>
     @Query("SELECT * FROM transactions WHERE user_id=:owner AND id IN (:ids)")

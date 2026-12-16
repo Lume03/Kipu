@@ -80,8 +80,7 @@ fun isSpecializedMovement(item: TransactionItem): Boolean {
 
 /** These two grouped debt operations have an explicit atomic reversal in the domain. */
 internal fun isDebtSettlementMovement(item: TransactionItem): Boolean =
-    (item.transaction.operationKind ?: item.transaction.legacyKind?.takeIf { it == "DEBT_PAYMENT" }) in
-        setOf("DEBT_PAYMENT", "DEBT_AMORTIZATION")
+    item.transaction.operationKind in setOf("DEBT_PAYMENT", "DEBT_AMORTIZATION")
 
 internal fun canVoidMovement(item: TransactionItem): Boolean =
     item.voidBlockCode == null && (!isSpecializedMovement(item) || isDebtSettlementMovement(item) ||

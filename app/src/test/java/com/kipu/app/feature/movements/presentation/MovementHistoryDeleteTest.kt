@@ -128,6 +128,60 @@ class MovementHistoryDeleteTest {
         coVerify(exactly = 1) { maintenance.void("owner", match { it.transactionId == "movement" && it.expectedRevision == 1L }) }
         coVerify(exactly = 0) { display.hide(any(), any()) }
     }
+    @Test fun interestSwipeRoutesToGroupedVoidOnceAndNeverHides() = runTest {
+        val interest = item.copy(transaction = item.transaction.copy(operationKind = "DEBT_AMORTIZATION", amountMinor = 200))
+        coEvery { debtDao.getSettlementEventForTransaction("owner", "movement") } returns DebtEventEntity(
+            id = "event", userId = "owner", debtId = "debt", transactionId = "principal",
+            interestTransactionId = "movement", eventType = "PAYMENT", amountMinor = 1500, occurredAt = 1,
+        )
+        coEvery { movementRepository.getTransactionById("owner", "movement") } returns interest.transaction
+        vm.onSelectTransactionForDelete(interest)
+        advanceUntilIdle()
+        assertEquals(1700L, vm.uiState.value.debtVoidTotalMinor)
+        assertEquals(interest, vm.uiState.value.selectedTransactionForVoid)
+        vm.onConfirmVoid(null)
+        vm.onConfirmVoid(null)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { maintenance.void("owner", match { it.transactionId == interest.transaction.id }) }
+        coVerify(exactly = 0) { display.hide(any(), any()) }
+    }
+
+    @Test fun alreadyVoidedDebtPaymentCanBeHiddenWithoutReversal() = runTest {
+        head = head.copy(financialState = MovementFinancialState.VOIDED)
+        val payment = item.copy(transaction = item.transaction.copy(operationKind = "DEBT_PAYMENT", status = TransactionStatus.VOIDED))
+        vm.onSelectTransactionForDelete(payment)
+        advanceUntilIdle()
+        assertEquals(payment, vm.uiState.value.selectedTransactionForDelete)
+        assertNull(vm.uiState.value.selectedTransactionForVoid)
+        vm.onConfirmDelete()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { maintenance.void(any(), any()) }
+        coVerify(exactly = 1) { display.hide("owner", "movement") }
+    }
+
+    @Test fun legacyOnlyAndOrphanDebtPaymentsCannotSwipe() {
+        val legacy = item.copy(transaction = item.transaction.copy(operationKind = null, legacyKind = "DEBT_PAYMENT"))
+        assertFalse(canDeleteFromHistory(legacy))
+        assertFalse(canVoidMovement(legacy))
+        val orphan = item.copy(transaction = item.transaction.copy(operationKind = "DEBT_PAYMENT"),
+            voidBlockCode = "SETTLEMENT_EVENT_NOT_FOUND")
+        assertFalse(canDeleteFromHistory(orphan))
+        assertFalse(canVoidMovement(orphan))
+    }
+
+    @Test fun ownerChangeDuringVoidDoesNotLeaveConfirmationBusy() = runTest {
+        every { display.observe("other") } returns flowOf(emptySet())
+        coEvery { maintenance.void("owner", any()) } coAnswers {
+            access.value = LocalAccess.Available("other", RemoteSession.Absent)
+            MovementMutationResult.Success(head, false)
+        }
+        vm.onSelectTransactionForVoid(item)
+        vm.onConfirmVoid(null)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isVoiding)
+        assertNull(vm.uiState.value.selectedTransactionForVoid)
+    }
+
     @Test fun cardPurchaseAndRefundCanDeleteUnlessLocallyBlocked() {
         for (kind in listOf("CARD_PURCHASE", "REFUND")) {
             val candidate = item.copy(transaction = item.transaction.copy(

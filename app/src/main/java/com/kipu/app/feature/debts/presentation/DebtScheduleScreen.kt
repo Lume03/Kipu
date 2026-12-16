@@ -2202,7 +2202,7 @@ private fun AdjustmentsAndClosureTab(
                     )
                     if (isForgivenessExceeded) {
                         Text(
-                            "El monto supera el saldo (${formatMoneyTextDisplay(formatMinorUnits(debt.remainingPrincipalMinor), kipuCurrency.symbol(), isMasked)}).",
+                            "$PRINCIPAL_EXCEEDS_REMAINING (${formatMoneyTextDisplay(formatMinorUnits(debt.remainingPrincipalMinor), kipuCurrency.symbol(), isMasked)}).",
                             style = MaterialTheme.typography.labelSmall,
                             color = semanticColors.expenseText,
                         )

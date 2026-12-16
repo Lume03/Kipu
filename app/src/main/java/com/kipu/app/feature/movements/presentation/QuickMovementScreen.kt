@@ -143,6 +143,7 @@ import com.kipu.app.core.di.LIMA_BUSINESS_ZONE
 import androidx.compose.runtime.saveable.rememberSaveable
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
@@ -389,7 +390,7 @@ fun QuickMovementContent(
     onRecurrenceConfigChanged: (QuickRecurrenceConfig) -> Unit = {},
     onOpenRecurrenceForm: (() -> Unit)? = null,
     onApplicationSelected: (String?) -> Unit = {},
-    onDebtInstallmentSelected: (String) -> Unit = {},
+    onDebtInstallmentSelected: (String?) -> Unit = {},
     onDebtInterestChanged: (String) -> Unit = {},
     onAddLineItem: () -> Unit = {},
     onChangeLineItem: (Int, MovementLineItemInput) -> Unit = { _, _ -> },
@@ -415,6 +416,8 @@ fun QuickMovementContent(
     val installments = if (uiState.type == MovementType.EXPENSE)
         uiState.debtInstallments[uiState.selectedApplicationId].orEmpty() else emptyList()
     val selectedInstallment = installments.firstOrNull { it.installmentId == uiState.selectedDebtInstallmentId }
+    val debtCurrency = uiState.availableDebts.firstOrNull { it.debtId == uiState.selectedApplicationId }?.currencyCode
+        ?: uiState.currency
     val showExpenseOptions = uiState.type == MovementType.EXPENSE && !hasApplication
     val showRecurrence = showExpenseOptions && uiState.selectedSourceCardId == null
     val showNote = !hasApplication && (uiState.selectedDestinationCardId == null || uiState.isFromActionDraft)
@@ -1104,7 +1107,8 @@ fun QuickMovementContent(
                     if (installments.isNotEmpty()) {
                         OutlinedButton(onClick = { showInstallmentPicker = true }, enabled = !uiState.isSaving,
                             modifier = Modifier.testTag("quick_debt_installment")) {
-                            Text(selectedInstallment?.let { "Cuota ${it.installmentNumber}" } ?: "Seleccionar cuota")
+                            Text(selectedInstallment?.let { "Cuota ${it.installmentNumber}" }
+                                ?: if (uiState.selectedDebtInstallmentId == null) "Pago general (sin cuota)" else "Seleccionar cuota")
                         }
                     }
                     if (selectedInstallment != null) {
@@ -1112,6 +1116,10 @@ fun QuickMovementContent(
                             value = uiState.debtInterestAmount,
                             onValueChange = onDebtInterestChanged,
                             label = { Text("Interés") },
+                            supportingText = {
+                                Text(uiState.debtInterestCategory?.let { "Categoría: ${it.name}" }
+                                    ?: MISSING_DEBT_INTEREST_CATEGORY)
+                            },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             enabled = !uiState.isSaving,
@@ -1120,7 +1128,7 @@ fun QuickMovementContent(
                         val principal = com.kipu.app.feature.debts.domain.DebtAmountParser.toMinorUnits(uiState.amountText)
                         val interest = com.kipu.app.feature.debts.domain.DebtAmountParser.toNonNegativeMinorUnits(uiState.debtInterestAmount)
                         if (principal != null && interest != null) {
-                            Text("Total: ${formatMoney(principal + interest, uiState.currency, balanceMasked)}")
+                            Text("Total: ${formatMoney(principal + interest, debtCurrency, balanceMasked)}")
                         }
                     }
                     if (showExpenseOptions && onOpenRecurrenceForm != null && !uiState.requiresCreditCard) {
@@ -1280,11 +1288,22 @@ fun QuickMovementContent(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp).selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Seleccionar cuota", style = MaterialTheme.typography.titleLarge)
+                Text("Aplicar pago", style = MaterialTheme.typography.titleLarge)
+                MovementApplicationOptionRow(
+                    title = "Pago general (sin cuota)",
+                    subtitle = "Solo principal, sin interés",
+                    selected = uiState.selectedDebtInstallmentId == null,
+                    enabled = !uiState.isSaving,
+                    onClick = {
+                        onDebtInstallmentSelected(null)
+                        showInstallmentPicker = false
+                    },
+                )
+                val dueDateFormatter = remember { DateTimeFormatter.ofPattern("dd MMM", Locale.forLanguageTag("es-PE")) }
                 installments.forEach { installment ->
                     MovementApplicationOptionRow(
                         title = "Cuota ${installment.installmentNumber}",
-                        subtitle = formatMoney(installment.totalMinor, uiState.currency, balanceMasked),
+                        subtitle = "vence ${installment.dueDate.format(dueDateFormatter)} · ${formatMoney(installment.totalMinor, debtCurrency, balanceMasked)}",
                         selected = installment == selectedInstallment,
                         enabled = !uiState.isSaving,
                         onClick = {

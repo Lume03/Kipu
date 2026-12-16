@@ -86,7 +86,7 @@ class DebtSettlementFlowTest {
             )
         }
 
-        compose.onNodeWithText("El principal supera el saldo pendiente.").assertIsDisplayed()
+        compose.onNodeWithText("El monto supera lo pendiente de la deuda").assertIsDisplayed()
         compose.onNodeWithTag("settlement-save").assertIsNotEnabled()
     }
 

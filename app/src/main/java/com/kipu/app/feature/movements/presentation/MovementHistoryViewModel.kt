@@ -914,8 +914,14 @@ class MovementHistoryViewModel @Inject constructor(
 
         _voidState.update { it.copy(isVoiding = true, errorMessage = null) }
         viewModelScope.launch {
+            fun isCurrentOwner(): Boolean {
+                if ((sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId == userId) return true
+                _voidState.update { if (it.selectedItem === targetItem) VoidDialogState() else it }
+                return false
+            }
             try {
                 val head = maintenanceRepository?.getRevisionHead(userId, targetItem.transaction.id)
+                if (!isCurrentOwner()) return@launch
                 if (head == null) {
                     _voidState.update { it.copy(isVoiding = false, errorMessage = "No se pudo obtener la revisión del movimiento") }
                     onCompleted(false, "No se pudo obtener la revisión del movimiento")
@@ -936,7 +942,7 @@ class MovementHistoryViewModel @Inject constructor(
                 )
 
                 val result = voidTransactionUseCase?.invoke(userId, command)
-                if ((sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId != userId) return@launch
+                if (!isCurrentOwner()) return@launch
                 when (result) {
                     is MovementMutationResult.Success -> {
                         if (isDebtSettlementMovement(targetItem)) _datasetInvalidation.update { it + 1 }
@@ -950,7 +956,8 @@ class MovementHistoryViewModel @Inject constructor(
                     }
                     is MovementMutationResult.Rejected -> {
                         val message = when (result.code) {
-                            "CARD_PURCHASE_HAS_PAYMENTS", "PURCHASE_HAS_ACTIVE_REFUNDS" -> movementVoidError(result.code)
+                            "CARD_PURCHASE_HAS_PAYMENTS", "PURCHASE_HAS_ACTIVE_REFUNDS",
+                            "SETTLEMENT_EVENT_NOT_FOUND" -> movementVoidError(result.code)
                             "OPERATION_SPECIALIZED" -> "No se puede anular un movimiento especializado desde el historial genérico"
                             "ALREADY_VOIDED_FOR_EDIT" -> "El movimiento ya se encuentra anulado"
                             else -> "No se pudo anular el movimiento (${result.code})"
@@ -965,6 +972,7 @@ class MovementHistoryViewModel @Inject constructor(
                     }
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (e: Exception) {
+                if (!isCurrentOwner()) return@launch
                 val errorMsg = e.message ?: "Error al anular movimiento"
                 _voidState.update { it.copy(isVoiding = false, errorMessage = errorMsg) }
                 onCompleted(false, errorMsg)
@@ -1234,5 +1242,6 @@ internal fun refundRejectionMessage(code: String): String = when (code.uppercase
 internal fun movementVoidError(code: String): String = when (code) {
     "CARD_PURCHASE_HAS_PAYMENTS" -> "Esta compra ya tiene pagos aplicados. Si el banco te la devolvió, registra un reembolso"
     "PURCHASE_HAS_ACTIVE_REFUNDS" -> "Elimina primero los reembolsos de esta compra."
+    "SETTLEMENT_EVENT_NOT_FOUND" -> "Anula este pago desde el detalle de la deuda."
     else -> "No se pudo anular el movimiento ($code)"
 }

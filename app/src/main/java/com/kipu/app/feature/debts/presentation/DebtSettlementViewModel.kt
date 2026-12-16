@@ -79,6 +79,7 @@ data class DebtSettlementUiState(
 
 data class DebtSettlementInstallmentShortcut(
     val installmentNumber: Int,
+    val dueDate: LocalDate,
     val remainingMinor: Long,
     val installmentId: String? = null,
     val suggestedInterestMinor: Long? = null,
@@ -108,6 +109,7 @@ internal fun settlementInstallmentOptions(
     .map {
         DebtSettlementInstallmentShortcut(
             installmentNumber = requireNotNull(it.installmentNumber),
+            dueDate = requireNotNull(it.dueDate),
             remainingMinor = minOf(requireNotNull(it.remainingMinor), debt.remainingPrincipalMinor),
             installmentId = it.installmentId,
             suggestedInterestMinor = it.remainingPlannedInterestMinor,
@@ -130,8 +132,8 @@ private val DEFAULT_INTEREST_CATEGORY_IDS = listOf(
     "00000000-0000-0000-0000-000000000009",
 )
 
-internal fun defaultSettlementInterestCategoryId(eligibleIds: List<String>): String? =
-    DEFAULT_INTEREST_CATEGORY_IDS.firstOrNull { it in eligibleIds } ?: eligibleIds.firstOrNull()
+internal fun preferredSettlementInterestCategoryId(eligibleIds: Collection<String>): String? =
+    DEFAULT_INTEREST_CATEGORY_IDS.firstOrNull { it in eligibleIds }
 
 internal const val PRINCIPAL_EXCEEDS_REMAINING = "El monto supera lo pendiente de la deuda"
 internal const val PRINCIPAL_EXCEEDS_INSTALLMENT = "El monto supera lo pendiente de la cuota"
@@ -244,7 +246,8 @@ class DebtSettlementViewModel @Inject constructor(
                                         ?: accounts.firstOrNull()?.id,
                                     selectedInterestCategoryId = current.selectedInterestCategoryId
                                         ?.takeIf { id -> categories.any { it.id == id } }
-                                        ?: defaultSettlementInterestCategoryId(categories.map { it.id }),
+                                        ?: preferredSettlementInterestCategoryId(categories.map { it.id })
+                                        ?: categories.firstOrNull()?.id,
                                     isLoading = false,
                                 )
                             }

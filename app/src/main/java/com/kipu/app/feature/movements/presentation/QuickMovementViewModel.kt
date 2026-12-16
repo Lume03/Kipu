@@ -76,7 +76,7 @@ import com.kipu.app.feature.debts.presentation.DebtSettlementInstallmentShortcut
 import com.kipu.app.feature.debts.presentation.PRINCIPAL_EXCEEDS_INSTALLMENT
 import com.kipu.app.feature.debts.presentation.PRINCIPAL_EXCEEDS_REMAINING
 import com.kipu.app.feature.debts.presentation.debtSettlementCommand
-import com.kipu.app.feature.debts.presentation.defaultSettlementInterestCategoryId
+import com.kipu.app.feature.debts.presentation.preferredSettlementInterestCategoryId
 import com.kipu.app.feature.debts.presentation.settlementInstallmentOptions
 import com.kipu.app.feature.debts.presentation.toPaymentInput
 import com.kipu.app.feature.goals.domain.GoalRepository
@@ -122,6 +122,9 @@ internal fun CategoryItem.toCategoryOption(parent: CategoryItem? = null): Catego
     parentName = parent?.displayName,
     color = color,
 )
+
+internal const val MISSING_DEBT_INTEREST_CATEGORY =
+    "No hay categoría de intereses activa; regístralo desde Registrar pago en la deuda"
 
 internal const val INSUFFICIENT_SOURCE_FUNDS = "Saldo insuficiente en la cuenta de origen."
 
@@ -186,7 +189,13 @@ data class QuickMovementUiState(
     val assistantReceiptKey: String? = null,
     val lineItems: List<MovementLineItemInput> = emptyList(),
     val lineItemsError: Boolean = false,
-)
+) {
+    val debtInterestCategory: CategoryOption?
+        get() {
+            val id = preferredSettlementInterestCategoryId(availableCategories.map { it.id })
+            return availableCategories.firstOrNull { it.id == id }
+        }
+}
 
 private data class CreditPreviewInput(
     val type: MovementType,
@@ -361,12 +370,16 @@ class QuickMovementViewModel @Inject constructor(
         if (ownerId != null) {
             debtRepository?.let { repository ->
                 viewModelScope.launch {
-                    combine(repository.observeDebts(ownerId), repository.observeDueBalances(ownerId)) { debts, balances ->
+                    val dueBalances = repository.observeDueBalances(ownerId).catch { emit(emptyList()) }
+                    combine(repository.observeDebts(ownerId), dueBalances) { debts, balances ->
                         val activeDebts = debts.filter { debt ->
                             debt.userId == ownerId && debt.status == DebtLifecycleStatus.ACTIVE && debt.remainingPrincipalMinor > 0L
                         }
                         activeDebts to activeDebts.filter { it.obligationType == DebtObligationType.PAYABLE }
-                            .associate { it.debtId to settlementInstallmentOptions(it, balances) }
+                            .associate { debt ->
+                                debt.debtId to settlementInstallmentOptions(debt, balances)
+                                    .filter { it.suggestedInterestMinor != null }
+                            }
                     }.catch {
                         _uiState.update { it.copy(availableDebts = emptyList(), debtInstallments = emptyMap(),
                             generalError = "No se pudieron cargar las deudas y préstamos.") }
@@ -594,14 +607,15 @@ class QuickMovementViewModel @Inject constructor(
         }
     }
 
-    fun onDebtInstallmentSelected(id: String) = _uiState.update { current ->
+    fun onDebtInstallmentSelected(id: String?) = _uiState.update { current ->
         if (current.isSaving || current.type != MovementType.EXPENSE) return@update current
-        val installment = current.debtInstallments[current.selectedApplicationId]?.firstOrNull { it.installmentId == id }
-            ?: return@update current
+        val options = current.debtInstallments[current.selectedApplicationId] ?: return@update current
+        val installment = options.firstOrNull { it.installmentId == id }
+        if (id != null && installment == null) return@update current
         current.copy(
-            selectedDebtInstallmentId = id,
-            amountText = installment.remainingMinor.toPaymentInput(),
-            debtInterestAmount = installment.suggestedInterestMinor?.toPaymentInput() ?: "0",
+            selectedDebtInstallmentId = installment?.installmentId,
+            amountText = installment?.remainingMinor?.toPaymentInput() ?: current.amountText,
+            debtInterestAmount = installment?.suggestedInterestMinor?.toPaymentInput() ?: "0",
             amountError = null, accountError = null, generalError = null,
         )
     }
@@ -1401,8 +1415,7 @@ class QuickMovementViewModel @Inject constructor(
                 error("Elige una obligación activa de la misma moneda que la cuenta.")
                 return
             }
-            if (state.type == MovementType.EXPENSE && installment == null &&
-                (state.selectedDebtInstallmentId != null || !state.debtInstallments[debt.debtId].isNullOrEmpty())) {
+            if (state.selectedDebtInstallmentId != null && installment == null) {
                 error("Elige una cuota pendiente.")
                 return
             }
@@ -1416,8 +1429,8 @@ class QuickMovementViewModel @Inject constructor(
                     return
                 }
                 if (interestMinor > 0L) {
-                    interestCategoryId = defaultSettlementInterestCategoryId(state.availableCategories.map { it.id }) ?: run {
-                        error("No hay una categoría activa para registrar el interés.")
+                    interestCategoryId = state.debtInterestCategory?.id ?: run {
+                        error(MISSING_DEBT_INTEREST_CATEGORY)
                         return
                     }
                 }

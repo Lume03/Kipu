@@ -724,15 +724,22 @@ class MovementLocalDataSource @Inject constructor(
         val paid = rows.filter { it.operationKind == "CARD_PURCHASE" }.map { it.id }.chunked(500).flatMap {
             movementDao.getPurchasesWithPayments(userId, it)
         }.toSet()
+        val orphanDebtPayments = rows.filter {
+            it.status != "VOIDED" && it.operationKind in setOf("DEBT_PAYMENT", "DEBT_AMORTIZATION")
+        }.map { it.id }.chunked(500).flatMap { movementDao.getDebtTransactionsMissingPaymentEvent(userId, it) }
         return buildMap {
             paid.forEach { put(it, "CARD_PURCHASE_HAS_PAYMENTS") }
             refunds.forEach { put(it, "PURCHASE_HAS_ACTIVE_REFUNDS") }
+            orphanDebtPayments.forEach { put(it, "SETTLEMENT_EVENT_NOT_FOUND") }
         }
     }
 
     suspend fun getVoidBlockCode(userId: String, transactionId: String): String? {
         if (getRefundedAmount(userId, transactionId) > 0L) return "PURCHASE_HAS_ACTIVE_REFUNDS"
         val tx = movementDao.getTransactionById(userId, transactionId) ?: return null
+        if (tx.status != "VOIDED" && tx.operationKind in setOf("DEBT_PAYMENT", "DEBT_AMORTIZATION") &&
+            movementDao.getDebtTransactionsMissingPaymentEvent(userId, listOf(transactionId)).isNotEmpty()
+        ) return "SETTLEMENT_EVENT_NOT_FOUND"
         if (tx.operationKind == "CARD_PURCHASE" && database.creditDao().getInstallmentsForTransaction(userId,transactionId)
             .any { database.creditDao().getAllocatedMinorForInstallment(userId,it.id) > 0L }) return "CARD_PURCHASE_HAS_PAYMENTS"
         return null
@@ -1149,11 +1156,10 @@ class MovementLocalDataSource @Inject constructor(
             if (currentHead.financialState == MovementFinancialState.VOIDED) {
                 return@withTransaction MovementMutationResult.Success(currentHead, isDuplicate = true)
             }
-            val settlementEvent = if (txEntity.operationKind in setOf("DEBT_PAYMENT", "DEBT_AMORTIZATION")) {
-                database.debtDao().getSettlementEventForTransaction(userId, txEntity.id)
+            if (txEntity.operationKind in setOf("DEBT_PAYMENT", "DEBT_AMORTIZATION")) {
+                val settlementEvent = database.debtDao().getSettlementEventForTransaction(userId, txEntity.id)
                     ?.takeIf { it.eventType == "PAYMENT" }
-            } else null
-            if (settlementEvent != null) {
+                    ?: return@withTransaction MovementMutationResult.Rejected("SETTLEMENT_EVENT_NOT_FOUND")
                 return@withTransaction commitGroupedDebtSettlementVoid(
                     userId = userId,
                     command = command,

@@ -195,6 +195,95 @@ class QuickMovementViewModelTest {
         )
     }
 
+    private val bankInterestCategoryId = CategoryId("00000000-0000-0000-0000-000000000901")
+
+    private fun debtRepositoryForExpense(fixed: Boolean = true): DebtRepository {
+        val opened = LocalDate.of(2025, 1, 1)
+        val debt = DebtSummary("debt", testUserId.value, DebtObligationType.PAYABLE, "YapeCrédito", 50000L,
+            50000L, "PEN", opened, null, null, null, DebtLifecycleStatus.ACTIVE, "SYNCED", 3L)
+        return mockk {
+            every { observeDebts(testUserId.value) } returns flowOf(listOf(debt))
+            every { observeDueBalances(testUserId.value) } returns flowOf(listOf(
+                DebtDueBalance("debt", "first", 1, opened.plusMonths(1), 24000L, 24000L, null, null, 2844L.takeIf { fixed }),
+                DebtDueBalance("debt", "second", 2, opened.plusMonths(2), 26000L, 26000L, null, null, 844L.takeIf { fixed }),
+            ))
+            coEvery { settleDebt(testUserId.value, any()) } returns DebtCommandResult.Applied("debt", 4L, 0L)
+        }
+    }
+
+    @Test fun fixedDebtGeneralPaymentCanExceedOneInstallment() = runTest {
+        val repository = debtRepositoryForExpense()
+        val vm = newViewModel(debtRepository = repository)
+        advanceUntilIdle()
+        vm.onApplicationSelected("debt")
+        assertEquals("first", vm.uiState.value.selectedDebtInstallmentId)
+        vm.onDebtInstallmentSelected(null)
+        vm.onAmountChanged("500")
+        vm.onSave()
+        advanceUntilIdle()
+        io.mockk.coVerify(exactly = 1) {
+            repository.settleDebt(testUserId.value, match {
+                it.installmentId == null && it.principalMinor == 50000L && it.interestMinor == 0L && it.interestCategoryId == null
+            })
+        }
+    }
+
+    @Test fun nonFixedDebtKeepsGeneralPayment() = runTest {
+        val repository = debtRepositoryForExpense(fixed = false)
+        val vm = newViewModel(debtRepository = repository)
+        advanceUntilIdle()
+        vm.onApplicationSelected("debt")
+        assertNull(vm.uiState.value.selectedDebtInstallmentId)
+        assertTrue(vm.uiState.value.debtInstallments["debt"].orEmpty().isEmpty())
+        vm.onAmountChanged("300")
+        vm.onSave()
+        advanceUntilIdle()
+        io.mockk.coVerify(exactly = 1) {
+            repository.settleDebt(testUserId.value, match { it.installmentId == null && it.principalMinor == 30000L })
+        }
+    }
+
+    @Test fun dueBalanceFailureDoesNotDisableGeneralPayment() = runTest {
+        val repository = debtRepositoryForExpense()
+        every { repository.observeDueBalances(testUserId.value) } returns kotlinx.coroutines.flow.flow { error("balance unavailable") }
+        val vm = newViewModel(debtRepository = repository)
+        advanceUntilIdle()
+        assertEquals("debt", vm.uiState.value.availableDebts.single().debtId)
+        vm.onApplicationSelected("debt")
+        assertNull(vm.uiState.value.selectedDebtInstallmentId)
+        vm.onAmountChanged("300")
+        vm.onSave()
+        advanceUntilIdle()
+        io.mockk.coVerify(exactly = 1) { repository.settleDebt(testUserId.value, match { it.installmentId == null }) }
+    }
+
+    @Test fun insufficientDebtPaymentFundsAreAnAccountErrorAndClearAfterEditingAmount() = runTest {
+        val repository = debtRepositoryForExpense(fixed = false)
+        coEvery { repository.settleDebt(testUserId.value, any()) } returns DebtCommandResult.Rejected("INSUFFICIENT_FUNDS")
+        val vm = newViewModel(debtRepository = repository)
+        advanceUntilIdle()
+        vm.onApplicationSelected("debt")
+        vm.onAmountChanged("400")
+        vm.onSave()
+        advanceUntilIdle()
+        assertEquals(INSUFFICIENT_SOURCE_FUNDS, vm.uiState.value.accountError)
+        assertNull(vm.uiState.value.generalError)
+        vm.onAmountChanged("350")
+        assertNull(vm.uiState.value.accountError)
+    }
+
+    @Test fun missingPreferredInterestCategoryBlocksInsteadOfUsingAnUnrelatedCategory() = runTest {
+        val repository = debtRepositoryForExpense()
+        val vm = newViewModel(debtRepository = repository)
+        advanceUntilIdle()
+        vm.onApplicationSelected("debt")
+        assertNull(vm.uiState.value.debtInterestCategory)
+        vm.onSave()
+        advanceUntilIdle()
+        assertEquals(MISSING_DEBT_INTEREST_CATEGORY, vm.uiState.value.generalError)
+        io.mockk.coVerify(exactly = 0) { repository.settleDebt(any(), any()) }
+    }
+
     @Test fun linkedExpenseUsesWalletBackingAccountAndSelectedInstallment() = runTest {
         val wallet = fakeInstrumentsRepo.accounts.first().copy(
             id = AccountId.generate(),
@@ -204,21 +293,13 @@ class QuickMovementViewModelTest {
             linkedAccountId = testAccountId,
         )
         fakeInstrumentsRepo.accounts = fakeInstrumentsRepo.accounts + wallet
-        val opened = LocalDate.of(2025, 1, 1)
-        val debt = DebtSummary("debt", testUserId.value, DebtObligationType.PAYABLE, "YapeCrédito", 50000L,
-            50000L, "PEN", opened, null, null, null, DebtLifecycleStatus.ACTIVE, "SYNCED", 3L)
-        val repository = mockk<DebtRepository> {
-            every { observeDebts(testUserId.value) } returns flowOf(listOf(debt))
-            every { observeDueBalances(testUserId.value) } returns flowOf(listOf(
-                DebtDueBalance("debt", "first", 1, opened.plusMonths(1), 24000L, 24000L, null, null, 2844L),
-                DebtDueBalance("debt", "second", 2, opened.plusMonths(2), 26000L, 26000L, null, null, 844L),
-            ))
-            coEvery { settleDebt(testUserId.value, any()) } returns DebtCommandResult.Applied("debt", 4L, 26000L)
-        }
+        fakeCategoriesRepo.includeInterestCategory = true
+        val repository = debtRepositoryForExpense()
         val vm = newViewModel(debtRepository = repository)
         advanceUntilIdle()
         vm.onSourceAccountSelected(wallet.id.value)
-        vm.onApplicationSelected(debt.debtId)
+        vm.onApplicationSelected("debt")
+        assertEquals("Bancos", vm.uiState.value.debtInterestCategory?.name)
         assertEquals("first", vm.uiState.value.selectedDebtInstallmentId)
         assertEquals("240.00", vm.uiState.value.amountText)
         assertEquals("28.44", vm.uiState.value.debtInterestAmount)
@@ -231,7 +312,7 @@ class QuickMovementViewModelTest {
         io.mockk.coVerify(exactly = 1) {
             repository.settleDebt(testUserId.value, match {
                 it.accountId == testAccountId.value && it.installmentId == "second" &&
-                    it.principalMinor == 25900L && it.interestMinor == 844L && it.interestCategoryId != null
+                    it.principalMinor == 25900L && it.interestMinor == 844L && it.interestCategoryId == bankInterestCategoryId.value
             })
         }
     }
@@ -1231,6 +1312,8 @@ class QuickMovementViewModelTest {
         private val incomeCategoryId: CategoryId,
     ) : CategoriesRepository {
         val premium = MutableStateFlow(false)
+        var includeInterestCategory = false
+        private val interestCategoryId = CategoryId("00000000-0000-0000-0000-000000000901")
         override fun observePremiumVerified(userId: UserId): Flow<Boolean> = premium
         val preferenceCategoryId = CategoryId.generate()
         private val preferences = MutableStateFlow<List<MerchantCategoryPreference>>(emptyList())
@@ -1252,14 +1335,18 @@ class QuickMovementViewModelTest {
                 isActive = true,
                 categoryType = CategoryType.EXPENSE,
             ),
-        )
+        ) + listOfNotNull(interestCategoryId.takeIf { includeInterestCategory }?.let {
+            Category(it, null, null, CategoryOrigin.SYSTEM, true, categoryType = CategoryType.EXPENSE)
+        })
 
         override fun observeCategories(userId: UserId): Flow<List<Category>> = flowOf(categories())
         override fun observeCategoryPresentations(userId: UserId): Flow<List<CategoryPresentation>> = flowOf(listOf(
             CategoryPresentation(categoryId, this.userId, "Alimentación", "restaurant", "#ffffff"),
             CategoryPresentation(incomeCategoryId, this.userId, "Salario", "work", "#ffffff"),
             CategoryPresentation(preferenceCategoryId, this.userId, "Compras", "shopping_cart", "#ffffff"),
-        ))
+        ) + listOfNotNull(interestCategoryId.takeIf { includeInterestCategory }?.let {
+            CategoryPresentation(it, this.userId, "Bancos", "account_balance", "#ffffff")
+        }))
         override suspend fun getCategory(categoryId: CategoryId): Category? = categories().firstOrNull { it.id == categoryId }
         override suspend fun createCategory(category: Category, presentation: CategoryPresentation): Result<Category> = Result.success(category)
         override suspend fun setCategoryActive(categoryId: CategoryId, isActive: Boolean): Result<Unit> = Result.failure(UnsupportedOperationException())
