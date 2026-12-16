@@ -45,9 +45,10 @@ private val DarkColorScheme = darkColorScheme(
     onError = Color(0xFF450A0A),
     errorContainer = Color(0xFF501D21),
     onErrorContainer = Color(0xFFFCA5A5),
-    inverseSurface = KipuBackground,
-    inverseOnSurface = KipuOnSurface,
-    inversePrimary = KipuPrimary,
+    // Snackbars use the inverse roles: a raised navy tone keeps them dark in dark mode instead of a white patch.
+    inverseSurface = Color(0xFF26344B),
+    inverseOnSurface = KipuInverseOnSurface,
+    inversePrimary = Color(0xFF14B8A6),
     surfaceTint = KipuSelectionRing,
 )
 

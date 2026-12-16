@@ -1,5 +1,6 @@
 package com.kipu.app.feature.accounts.presentation.detail
 
+import com.kipu.app.feature.accounts.presentation.dashboard.latestCreditAlert
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import com.kipu.app.ui.component.BrandLogo
@@ -354,7 +355,8 @@ fun AccountDetailScreen(
         currentBalance = currentBalance,
         effectiveOpeningMinor = effectiveOpeningMinor,
         creditCardSummary = creditCardSummary,
-        creditNotifications = creditNotifications.filter { it.cardId == instrumentId },
+        // One notice per card; the full history lives in Notificaciones.
+        creditNotifications = listOfNotNull(latestCreditAlert(creditNotifications.filter { it.cardId == instrumentId })),
         cardMovements = effectiveCardMovements,
         cardMovementsLoading = cardMovements == null && movementsState.isLoading,
         cardMovementsError = cardMovements == null && movementsState.failed,

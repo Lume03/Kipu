@@ -588,7 +588,7 @@ internal fun DashboardCreditCardRow(item: CreditCardWithSummary, onClick: () -> 
                     )
                     Column(Modifier.weight(1f)) {
                         com.kipu.app.ui.component.EntitySyncNotice(com.kipu.app.core.sync.SyncModule.CARD, card.id.value, compact = true)
-                        Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp), fontWeight = FontWeight.ExtraBold, color = colors.primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp), fontWeight = FontWeight.ExtraBold, color = colors.primaryText, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("${card.issuer} · ${card.network} ·", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = colors.secondaryMuted)
                             MaskedCardReference(card.lastFourDigits, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = colors.secondaryMuted)

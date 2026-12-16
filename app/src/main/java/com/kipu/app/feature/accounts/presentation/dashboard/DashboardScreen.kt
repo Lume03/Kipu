@@ -68,7 +68,6 @@ import com.kipu.app.feature.accounts.domain.model.AccountPreset
 import com.kipu.app.feature.accounts.domain.model.AccountType
 import com.kipu.app.feature.accounts.domain.model.Card as DomainCard
 import com.kipu.app.feature.accounts.domain.model.CreditCard
-import com.kipu.app.feature.accounts.domain.model.CreditUtilizationNotification
 import com.kipu.app.feature.accounts.domain.model.DebitCard
 import com.kipu.app.feature.accounts.domain.model.FinancialDashboardData
 import com.kipu.app.feature.accounts.presentation.AccountUiEvent
@@ -114,7 +113,6 @@ fun DashboardScreen(
     val scope = rememberCoroutineScope()
     val state by viewModel.dashboardUiState.collectAsStateWithLifecycle()
     val instruments by viewModel.instrumentsUiState.collectAsStateWithLifecycle()
-    val creditNotifications by viewModel.creditNotifications.collectAsStateWithLifecycle()
     val creditNotificationsError by viewModel.creditNotificationsError.collectAsStateWithLifecycle()
     var showQuotaSelection by remember { mutableStateOf(false) }
     var showRegisterMovementSheet by rememberSaveable { mutableStateOf(false) }
@@ -215,7 +213,6 @@ fun DashboardScreen(
                             listState = listState,
                             data = state.dashboardData,
                             instruments = instruments,
-                            creditNotifications = creditNotifications,
                             isMasked = isMasked,
                             isFirstUse = shouldShowEmptyDashboard(state, instruments),
                             isArchivedExpanded = isArchivedExpanded,
@@ -366,7 +363,6 @@ internal fun EmptyDashboardContent(
     DashboardContent(
         data = null,
         instruments = InstrumentsUiState(isLoading = false),
-        creditNotifications = emptyList(),
         isMasked = LocalBalanceMasked.current,
         isFirstUse = true,
         isArchivedExpanded = false,
@@ -389,7 +385,6 @@ private fun DashboardContent(
     listState: LazyListState = rememberLazyListState(),
     data: FinancialDashboardData?,
     instruments: InstrumentsUiState,
-    creditNotifications: List<CreditUtilizationNotification>,
     isMasked: Boolean,
     isFirstUse: Boolean,
     isArchivedExpanded: Boolean,
@@ -509,34 +504,6 @@ private fun DashboardContent(
         if (onNavigateToCalendar != null) {
             item(key = "calendar_entry") { DashboardCalendarEntryCard(onClick = onNavigateToCalendar) }
         }
-        val creditAlerts = dashboardCreditAlerts(creditNotifications, activeCreditCards.map { it.card })
-        if (creditAlerts.isNotEmpty()) {
-            items(creditAlerts, key = { it.notification.id }) { alert ->
-                val notification = alert.notification
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dashboard_credit_alert_${notification.cardId}")
-                        .clickable { onCardClick(notification.cardId) },
-                    colors = CardDefaults.cardColors(containerColor = emeraldColors.warningBg),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, emeraldColors.warningBorder),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Text(
-                            alert.title,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = emeraldColors.warningText,
-                        )
-                        Text(notification.body, style = MaterialTheme.typography.bodySmall, color = emeraldColors.primaryText)
-                    }
-                }
-            }
-        }
-
         item(key = "accounts_section_header") {
             DashboardSectionHeader(
                 title = "Cuentas y efectivo",

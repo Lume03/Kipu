@@ -6,7 +6,7 @@ import com.kipu.app.core.finance.domain.model.UserId
 import com.kipu.app.feature.accounts.domain.model.CardNetwork
 import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.feature.accounts.domain.model.CreditUtilizationNotification
-import com.kipu.app.feature.accounts.presentation.dashboard.dashboardCreditAlerts
+import com.kipu.app.feature.accounts.presentation.dashboard.latestCreditAlert
 import com.kipu.app.feature.accounts.presentation.dashboard.heroSnapOffset
 import com.kipu.app.feature.analytics.presentation.ringAmountAbove
 import com.kipu.app.feature.assistant.domain.AssistantError
@@ -43,44 +43,32 @@ class Lot6VisualRulesTest {
         assertEquals(emptySet<PlanningTab>(), planningLimitedTabs(planningLimitedTabsMask(emptyList())))
     }
 
-    // 5.4 At most one alert per active card, the latest threshold, named after the card.
-    @Test fun dashboardShowsOnlyTheLatestAlertOfEachActiveCard() {
+    // 5.4 Credit notices leave "Mi dinero"; a card detail shows only its latest one.
+    @Test fun cardShowsOnlyItsLatestCreditAlert() {
         val visa = card("visa", alias = "BCP Visa")
-        val alerts = dashboardCreditAlerts(
+        val latest = latestCreditAlert(
             listOf(
                 notification("n50", visa, "Uso de crédito: 50%", "2026-12-01T10:00:00Z"),
                 notification("n80", visa, "Uso de crédito: 80%", "2026-12-10T10:00:00Z"),
             ),
-            listOf(visa),
         )
-        assertEquals(listOf("n80"), alerts.map { it.notification.id })
-        assertEquals("Uso de crédito: 80% · BCP Visa", alerts.single().title)
+        assertEquals("n80", latest?.id)
     }
 
-    @Test fun dashboardShowsTheHighestThresholdWhenOnePurchaseCrossesSeveral() {
+    @Test fun cardShowsTheHighestThresholdWhenOnePurchaseCrossesSeveral() {
         val visa = card("visa", alias = "BCP Visa")
         val at = "2026-12-16T01:54:08.883976Z"
-        val alerts = dashboardCreditAlerts(
+        val latest = latestCreditAlert(
             listOf(
                 notification("n50", visa, "Uso de crédito: 50%", at, eventKey = "credit-utilization-v1:u:visa:tx:5000"),
                 notification("n80", visa, "Uso de crédito: 80%", at, eventKey = "credit-utilization-v1:u:visa:tx:8000"),
             ),
-            listOf(visa),
         )
-        assertEquals("Uso de crédito: 80% · BCP Visa", alerts.single().title)
+        assertEquals("n80", latest?.id)
     }
 
-    @Test fun dashboardShowsNoAlertWithoutActiveCreditCards() {
-        val archived = card("old", alias = "Vieja").copy(isArchived = true)
-        val notifications = listOf(notification("n1", archived, "Uso de crédito: 50%", "2026-12-01T10:00:00Z"))
-        assertTrue(dashboardCreditAlerts(notifications, emptyList()).isEmpty())
-        assertTrue(dashboardCreditAlerts(notifications, listOf(archived)).isEmpty())
-    }
-
-    @Test fun cardWithoutAliasIsNamedByIssuerAndLastDigits() {
-        val card = card("c", alias = null)
-        val alert = dashboardCreditAlerts(listOf(notification("n", card, "Uso de crédito: 50%", "2026-12-01T10:00:00Z")), listOf(card))
-        assertEquals("Uso de crédito: 50% · BCP •1234", alert.single().title)
+    @Test fun cardWithoutNoticesShowsNone() {
+        assertNull(latestCreditAlert(emptyList()))
     }
 
     // 5.4 The balance hero never rests half hidden under the fixed header.
