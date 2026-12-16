@@ -1,5 +1,6 @@
 package com.kipu.app.feature.notifications.data
 
+import com.kipu.app.feature.accounts.data.remote.parseFeedInstant
 import com.kipu.app.core.database.DatabaseTransactionRunner
 import com.kipu.app.feature.notifications.data.local.AppNotificationDao
 import com.kipu.app.feature.notifications.data.local.AppNotificationEntity
@@ -244,8 +245,8 @@ class OfflineFirstNotificationsRepository @Inject constructor(
         referenceEntityType = referenceEntityType,
         referenceEntityId = referenceEntityId,
         isRead = isRead,
-        createdAt = Instant.parse(createdAt),
-        deletedAt = deletedAt?.let(Instant::parse),
+        createdAt = parseFeedInstant(createdAt),
+        deletedAt = deletedAt?.let(::parseFeedInstant),
         eventPayloadJson = eventPayload?.toString() ?: "{}",
     )
 

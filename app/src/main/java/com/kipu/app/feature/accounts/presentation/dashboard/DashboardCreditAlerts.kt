@@ -1,7 +1,7 @@
 package com.kipu.app.feature.accounts.presentation.dashboard
 
 import com.kipu.app.feature.accounts.domain.model.CreditUtilizationNotification
-import java.time.Instant
+import com.kipu.app.feature.accounts.data.remote.parseFeedInstant
 
 /**
  * The one credit-usage notice worth showing for a card: the most recent one and, when one purchase
@@ -18,4 +18,5 @@ fun latestCreditAlert(notifications: List<CreditUtilizationNotification>): Credi
 /** Threshold in basis points from the server event key ("credit-utilization-v1:…:8000"). */
 private fun thresholdBps(eventKey: String?): Int = eventKey?.substringAfterLast(':')?.toIntOrNull() ?: 0
 
-private fun createdAtMillis(raw: String): Long = runCatching { Instant.parse(raw).toEpochMilli() }.getOrDefault(Long.MIN_VALUE)
+// Server timestamps carry an offset ("+00:00"), which Instant.parse rejects on Android.
+private fun createdAtMillis(raw: String): Long = runCatching { parseFeedInstant(raw).toEpochMilli() }.getOrDefault(Long.MIN_VALUE)
