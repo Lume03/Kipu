@@ -92,13 +92,9 @@ interface AnalyticsDao {
               AND r.status IN ('ACTIVE','CONFIRMED','REVISED')
               AND r.sync_status NOT IN ('CONFLICT','FAILED_PERMANENT')), 0) AS refunded_minor
         FROM transactions t
-        WHERE t.user_id = :owner AND t.type = 'EXPENSE'
-          AND t.status IN ('ACTIVE','CONFIRMED','REVISED')
-          AND t.sync_status NOT IN ('CONFLICT','FAILED_PERMANENT')
+        WHERE t.user_id = :owner
           AND t.occurred_at >= :fromMillis AND t.occurred_at < :toMillis
-          AND (t.operation_kind IS NULL OR UPPER(t.operation_kind) IN ('STANDARD','CARD_PURCHASE','DEBT_AMORTIZATION'))
-          AND COALESCE(UPPER(t.legacy_kind), '') NOT IN ('DEBT_DISBURSEMENT','DEBT_PAYMENT','GOAL_FUNDING','REFUND','OPENING','ADJUSTMENT','REVERSAL','CARD_PAYMENT_CASH')
-    """)
+          AND """ + com.kipu.app.core.finance.OPERATING_EXPENSE_SQL)
     fun observeExpenses(owner: String, fromMillis: Long, toMillis: Long): Flow<List<AnalyticsExpenseEntity>>
 
     @Query("""

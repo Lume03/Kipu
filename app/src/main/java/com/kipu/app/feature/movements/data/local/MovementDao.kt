@@ -451,20 +451,12 @@ interface MovementDao {
 
     @Query(
         """
-        SELECT * FROM transactions 
-        WHERE user_id = :userId 
-          AND type = 'EXPENSE' 
-          AND status IN ('ACTIVE', 'CONFIRMED', 'REVISED') 
-          AND currency_code = :currencyCode 
-          AND occurred_at >= :fromInclusive 
-          AND occurred_at < :toExclusive
-          AND (operation_kind IS NULL OR UPPER(operation_kind) IN (
-              'STANDARD', 'CARD_PURCHASE', 'DEBT_AMORTIZATION'
-          ))
-          AND COALESCE(UPPER(legacy_kind), '') NOT IN (
-              'DEBT_DISBURSEMENT', 'DEBT_PAYMENT', 'GOAL_FUNDING', 'REFUND'
-          )
-        """
+        SELECT t.* FROM transactions t
+        WHERE t.user_id = :userId
+          AND t.currency_code = :currencyCode
+          AND t.occurred_at >= :fromInclusive
+          AND t.occurred_at < :toExclusive
+          AND """ + com.kipu.app.core.finance.OPERATING_EXPENSE_SQL
     )
     suspend fun getExpensesInPeriod(
         userId: String,
