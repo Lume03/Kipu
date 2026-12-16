@@ -98,6 +98,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.util.UUID
+import com.kipu.app.feature.debts.domain.DebtRepository
+import com.kipu.app.feature.debts.domain.model.DebtCommandResult
+import com.kipu.app.feature.debts.domain.model.DebtDueBalance
+import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
+import com.kipu.app.feature.debts.domain.model.DebtObligationType
+import com.kipu.app.feature.debts.domain.model.DebtSummary
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class QuickMovementViewModelTest {
@@ -155,6 +161,7 @@ class QuickMovementViewModelTest {
     private fun newViewModel(
         savedState: SavedStateHandle = SavedStateHandle(),
         handoff: ActionDraftHandoff = mockk(),
+        debtRepository: DebtRepository? = null,
     ): QuickMovementViewModel {
         val validator = RegisterTransactionValidator()
         val registerUseCase = RegisterTransaction(fakeMovementRepo, validator)
@@ -184,7 +191,49 @@ class QuickMovementViewModelTest {
             budgetCategories = budgetCategoryLookup,
             savedStateHandle = savedState,
             actionDraftHandoff = handoff,
+            debtRepository = debtRepository,
         )
+    }
+
+    @Test fun linkedExpenseUsesWalletBackingAccountAndSelectedInstallment() = runTest {
+        val wallet = fakeInstrumentsRepo.accounts.first().copy(
+            id = AccountId.generate(),
+            alias = "Yape",
+            type = AccountType.DIGITAL_WALLET,
+            preset = com.kipu.app.feature.accounts.domain.model.AccountPreset.YAPE,
+            linkedAccountId = testAccountId,
+        )
+        fakeInstrumentsRepo.accounts = fakeInstrumentsRepo.accounts + wallet
+        val opened = LocalDate.of(2025, 1, 1)
+        val debt = DebtSummary("debt", testUserId.value, DebtObligationType.PAYABLE, "YapeCrédito", 50000L,
+            50000L, "PEN", opened, null, null, null, DebtLifecycleStatus.ACTIVE, "SYNCED", 3L)
+        val repository = mockk<DebtRepository> {
+            every { observeDebts(testUserId.value) } returns flowOf(listOf(debt))
+            every { observeDueBalances(testUserId.value) } returns flowOf(listOf(
+                DebtDueBalance("debt", "first", 1, opened.plusMonths(1), 24000L, 24000L, null, null, 2844L),
+                DebtDueBalance("debt", "second", 2, opened.plusMonths(2), 26000L, 26000L, null, null, 844L),
+            ))
+            coEvery { settleDebt(testUserId.value, any()) } returns DebtCommandResult.Applied("debt", 4L, 26000L)
+        }
+        val vm = newViewModel(debtRepository = repository)
+        advanceUntilIdle()
+        vm.onSourceAccountSelected(wallet.id.value)
+        vm.onApplicationSelected(debt.debtId)
+        assertEquals("first", vm.uiState.value.selectedDebtInstallmentId)
+        assertEquals("240.00", vm.uiState.value.amountText)
+        assertEquals("28.44", vm.uiState.value.debtInterestAmount)
+        vm.onDebtInstallmentSelected("second")
+        assertEquals("260.00", vm.uiState.value.amountText)
+        assertEquals("8.44", vm.uiState.value.debtInterestAmount)
+        vm.onAmountChanged("259.00")
+        vm.onSave()
+        advanceUntilIdle()
+        io.mockk.coVerify(exactly = 1) {
+            repository.settleDebt(testUserId.value, match {
+                it.accountId == testAccountId.value && it.installmentId == "second" &&
+                    it.principalMinor == 25900L && it.interestMinor == 844L && it.interestCategoryId != null
+            })
+        }
     }
 
     @Test

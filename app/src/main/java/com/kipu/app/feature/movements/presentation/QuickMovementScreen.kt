@@ -266,6 +266,8 @@ fun QuickMovementBottomSheet(
             onDestinationAccountSelected = viewModel::onDestinationAccountSelected,
             onDestinationCardSelected = viewModel::onDestinationCardSelected,
             onApplicationSelected = viewModel::onApplicationSelected,
+            onDebtInstallmentSelected = viewModel::onDebtInstallmentSelected,
+            onDebtInterestChanged = viewModel::onDebtInterestChanged,
             onCategorySelected = viewModel::onCategorySelected,
             onRememberCategoryChanged = viewModel::onRememberCategoryChanged,
             onOpenMerchantPicker = { showMerchantPicker = true },
@@ -387,6 +389,8 @@ fun QuickMovementContent(
     onRecurrenceConfigChanged: (QuickRecurrenceConfig) -> Unit = {},
     onOpenRecurrenceForm: (() -> Unit)? = null,
     onApplicationSelected: (String?) -> Unit = {},
+    onDebtInstallmentSelected: (String) -> Unit = {},
+    onDebtInterestChanged: (String) -> Unit = {},
     onAddLineItem: () -> Unit = {},
     onChangeLineItem: (Int, MovementLineItemInput) -> Unit = { _, _ -> },
     onRemoveLineItem: (Int) -> Unit = {},
@@ -396,6 +400,7 @@ fun QuickMovementContent(
     val reducedMotion = rememberReducedMotionEnabled()
     val animDuration = if (reducedMotion) 0 else KipuMotionTokens.SegmentMillis
     var showApplicationPicker by remember { mutableStateOf(false) }
+    var showInstallmentPicker by remember { mutableStateOf(false) }
     var showCategoryPicker by remember { mutableStateOf(false) }
     var showSourceAccountPicker by remember { mutableStateOf(false) }
     var showDestinationAccountPicker by remember { mutableStateOf(false) }
@@ -407,6 +412,9 @@ fun QuickMovementContent(
     val offline = rememberNetworkOffline()
     val balanceMasked = LocalBalanceMasked.current
     val hasApplication = uiState.selectedApplicationId != null
+    val installments = if (uiState.type == MovementType.EXPENSE)
+        uiState.debtInstallments[uiState.selectedApplicationId].orEmpty() else emptyList()
+    val selectedInstallment = installments.firstOrNull { it.installmentId == uiState.selectedDebtInstallmentId }
     val showExpenseOptions = uiState.type == MovementType.EXPENSE && !hasApplication
     val showRecurrence = showExpenseOptions && uiState.selectedSourceCardId == null
     val showNote = !hasApplication && (uiState.selectedDestinationCardId == null || uiState.isFromActionDraft)
@@ -680,6 +688,7 @@ fun QuickMovementContent(
                     }
                     val currSymbol = "${currencySymbol(uiState.currency)} "
 
+                    if (selectedInstallment != null) Text("Principal", style = MaterialTheme.typography.labelLarge)
                     OutlinedTextField(
                         value = uiState.amountText,
                         onValueChange = onAmountChanged,
@@ -778,7 +787,7 @@ fun QuickMovementContent(
                 ?: if (uiState.requiresCreditCard) "Seleccionar tarjeta de crédito" else "Seleccionar cuenta"
             val sourceSubtitle = selectedSourceAccount?.let { account ->
                 val balance = accountBalances[account.linkedAccountId?.value ?: account.id.value]?.toDisplay(balanceMasked) ?: "no disponible"
-                if (uiState.accountError != null) "Saldo: $balance · Insuficiente"
+                if (uiState.accountError == INSUFFICIENT_SOURCE_FUNDS) "Saldo: $balance · Insuficiente"
                 else "${accountTypeLabel(account.type)} ${account.currency.name} · Saldo $balance"
             } ?: selectedSourceCard?.let { card ->
                 val debt = creditCardDebts[card.id.value]?.let { " · Deuda ${it.toDisplay(balanceMasked)}" }.orEmpty()
@@ -1084,6 +1093,7 @@ fun QuickMovementContent(
                         supportingText = when {
                             !hasApplication -> null
                             uiState.type == MovementType.TRANSFER -> "Traslado y reserva de meta en una sola operación."
+                            selectedInstallment != null -> "El interés se registra por separado como gasto."
                             else -> "Solo principal: no se registra ingreso ni gasto operativo."
                         },
                         onClick = { if (!uiState.isSaving) showApplicationPicker = true },
@@ -1091,6 +1101,28 @@ fun QuickMovementContent(
                             contentDescription = "Vincular: ${applicationLabel.substringBefore(" (")}, ${applicationName ?: "sin vincular"}"
                         },
                     )
+                    if (installments.isNotEmpty()) {
+                        OutlinedButton(onClick = { showInstallmentPicker = true }, enabled = !uiState.isSaving,
+                            modifier = Modifier.testTag("quick_debt_installment")) {
+                            Text(selectedInstallment?.let { "Cuota ${it.installmentNumber}" } ?: "Seleccionar cuota")
+                        }
+                    }
+                    if (selectedInstallment != null) {
+                        OutlinedTextField(
+                            value = uiState.debtInterestAmount,
+                            onValueChange = onDebtInterestChanged,
+                            label = { Text("Interés") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            enabled = !uiState.isSaving,
+                            modifier = Modifier.fillMaxWidth().testTag("quick_debt_interest"),
+                        )
+                        val principal = com.kipu.app.feature.debts.domain.DebtAmountParser.toMinorUnits(uiState.amountText)
+                        val interest = com.kipu.app.feature.debts.domain.DebtAmountParser.toNonNegativeMinorUnits(uiState.debtInterestAmount)
+                        if (principal != null && interest != null) {
+                            Text("Total: ${formatMoney(principal + interest, uiState.currency, balanceMasked)}")
+                        }
+                    }
                     if (showExpenseOptions && onOpenRecurrenceForm != null && !uiState.requiresCreditCard) {
                         OutlinedButton(onClick = onOpenRecurrenceForm, modifier = Modifier.fillMaxWidth().testTag("quick_register_recurrence")) {
                             Text("Programar suscripción / pago recurrente")
@@ -1239,6 +1271,32 @@ fun QuickMovementContent(
         )
     }
 
+    if (showInstallmentPicker && installments.isNotEmpty()) {
+        KipuBottomSheet(
+            onDismissRequest = { showInstallmentPicker = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp).selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Seleccionar cuota", style = MaterialTheme.typography.titleLarge)
+                installments.forEach { installment ->
+                    MovementApplicationOptionRow(
+                        title = "Cuota ${installment.installmentNumber}",
+                        subtitle = formatMoney(installment.totalMinor, uiState.currency, balanceMasked),
+                        selected = installment == selectedInstallment,
+                        enabled = !uiState.isSaving,
+                        onClick = {
+                            onDebtInstallmentSelected(requireNotNull(installment.installmentId))
+                            showInstallmentPicker = false
+                        },
+                    )
+                }
+            }
+        }
+    }
+
     if (showApplicationPicker) {
         MovementApplicationBottomSheet(
             uiState = uiState,
@@ -1378,7 +1436,7 @@ private fun MovementApplicationBottomSheet(
     val colors = rememberCalmEmeraldColors()
     val balanceMasked = LocalBalanceMasked.current
     val (title, subtitle) = when (uiState.type) {
-        MovementType.EXPENSE -> "Vincular a una deuda" to "Registra este gasto como pago de principal"
+        MovementType.EXPENSE -> "Vincular a una deuda" to "Registra un pago de la deuda o de una cuota"
         MovementType.INCOME -> "Vincular a un préstamo" to "Registra este ingreso como cobro de principal"
         MovementType.TRANSFER -> "Vincular a una meta" to "Cuenta esta transferencia como aporte"
     }

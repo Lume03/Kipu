@@ -106,7 +106,7 @@ class UpcomingDuesTest {
         assertEquals(listOf(110L), calendar.map { it.amount!!.minorUnits })
         val upcoming = buildUpcomingDues(listOf(debt), balances, emptyList(), today).rows
         assertEquals(listOf(0L, 110L), upcoming.map { it.outstanding.minorUnits })
-        assertEquals(2, nextInstallmentShortcut(debt, balances, today)?.installmentNumber)
+        assertEquals(2, nextInstallmentShortcut(debt, balances)?.installmentNumber)
     }
 
     @Test fun `general payment combined with a partial linked payment covers the oldest rows only`() {

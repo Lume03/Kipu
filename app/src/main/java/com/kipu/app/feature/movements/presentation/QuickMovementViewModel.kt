@@ -67,13 +67,18 @@ import com.kipu.app.feature.movements.domain.model.MovementType
 import com.kipu.app.feature.movements.domain.model.RegisterTransactionCommand
 import com.kipu.app.feature.movements.domain.model.RegisterTransactionResult
 import com.kipu.app.feature.debts.domain.DebtRepository
-import com.kipu.app.feature.debts.domain.DebtCommandHasher
+import com.kipu.app.feature.debts.domain.DebtAmountParser
 import com.kipu.app.feature.debts.domain.model.DebtSummary
 import com.kipu.app.feature.debts.domain.model.DebtObligationType
 import com.kipu.app.feature.debts.domain.model.DebtLifecycleStatus
-import com.kipu.app.feature.debts.domain.model.DebtCommandIdentity
 import com.kipu.app.feature.debts.domain.model.DebtCommandResult
-import com.kipu.app.feature.debts.domain.model.SettleDebtCommand
+import com.kipu.app.feature.debts.presentation.DebtSettlementInstallmentShortcut
+import com.kipu.app.feature.debts.presentation.PRINCIPAL_EXCEEDS_INSTALLMENT
+import com.kipu.app.feature.debts.presentation.PRINCIPAL_EXCEEDS_REMAINING
+import com.kipu.app.feature.debts.presentation.debtSettlementCommand
+import com.kipu.app.feature.debts.presentation.defaultSettlementInterestCategoryId
+import com.kipu.app.feature.debts.presentation.settlementInstallmentOptions
+import com.kipu.app.feature.debts.presentation.toPaymentInput
 import com.kipu.app.feature.goals.domain.GoalRepository
 import com.kipu.app.feature.goals.domain.model.Goal
 import com.kipu.app.feature.goals.domain.model.GoalStatus
@@ -118,8 +123,13 @@ internal fun CategoryItem.toCategoryOption(parent: CategoryItem? = null): Catego
     color = color,
 )
 
+internal const val INSUFFICIENT_SOURCE_FUNDS = "Saldo insuficiente en la cuenta de origen."
+
 data class QuickMovementUiState(
     val availableDebts: List<DebtSummary> = emptyList(),
+    val debtInstallments: Map<String, List<DebtSettlementInstallmentShortcut>> = emptyMap(),
+    val selectedDebtInstallmentId: String? = null,
+    val debtInterestAmount: String = "0",
     val availableGoals: List<Goal> = emptyList(),
     val selectedApplicationId: String? = null,
     val type: MovementType = MovementType.EXPENSE,
@@ -351,12 +361,17 @@ class QuickMovementViewModel @Inject constructor(
         if (ownerId != null) {
             debtRepository?.let { repository ->
                 viewModelScope.launch {
-                    repository.observeDebts(ownerId).catch {
-                        _uiState.update { it.copy(generalError = "No se pudieron cargar las deudas y préstamos.") }
-                    }.collect { debts ->
-                        _uiState.update { it.copy(availableDebts = debts.filter { debt ->
+                    combine(repository.observeDebts(ownerId), repository.observeDueBalances(ownerId)) { debts, balances ->
+                        val activeDebts = debts.filter { debt ->
                             debt.userId == ownerId && debt.status == DebtLifecycleStatus.ACTIVE && debt.remainingPrincipalMinor > 0L
-                        }) }
+                        }
+                        activeDebts to activeDebts.filter { it.obligationType == DebtObligationType.PAYABLE }
+                            .associate { it.debtId to settlementInstallmentOptions(it, balances) }
+                    }.catch {
+                        _uiState.update { it.copy(availableDebts = emptyList(), debtInstallments = emptyMap(),
+                            generalError = "No se pudieron cargar las deudas y préstamos.") }
+                    }.collect { (debts, installments) ->
+                        _uiState.update { it.copy(availableDebts = debts, debtInstallments = installments) }
                     }
                 }
             }
@@ -525,6 +540,8 @@ class QuickMovementViewModel @Inject constructor(
                 ?: eligibleAccounts.firstOrNull()
             current.copy(
                 selectedApplicationId = if (typeChanged) null else current.selectedApplicationId,
+                selectedDebtInstallmentId = if (typeChanged) null else current.selectedDebtInstallmentId,
+                debtInterestAmount = if (typeChanged) "0" else current.debtInterestAmount,
                 registerRecurrenceAfterSave = current.registerRecurrenceAfterSave && type == MovementType.EXPENSE,
                 type = type,
                 availableCategories = options,
@@ -557,23 +574,50 @@ class QuickMovementViewModel @Inject constructor(
     fun onApplicationSelected(id: String?) {
         if (_uiState.value.isSaving || _uiState.value.requiresCreditCard || _uiState.value.assistantProposalId != null ||
             _uiState.value.selectedApplicationId == id) return
-        _uiState.update { current -> current.copy(
-            selectedApplicationId = id,
-            selectedSourceCardId = if (id != null) null else current.selectedSourceCardId,
-            selectedDestinationCardId = if (id != null) null else current.selectedDestinationCardId,
-            selectedSourceAccountId = current.selectedSourceAccountId ?: current.availableAccounts.firstOrNull()?.id?.value,
-            currency = current.availableAccounts.firstOrNull { it.id.value == current.selectedSourceAccountId }?.currency?.name
-                ?: current.availableAccounts.firstOrNull()?.currency?.name ?: current.currency,
-            selectedCategoryId = null, selectedCategoryName = null, selectedCategoryIcon = null,
-            categoryError = null, generalError = null, registerRecurrenceAfterSave = false,
-            budgetImpacts = emptyList(),
-        ) }
+        _uiState.update { current ->
+            val installment = if (current.type == MovementType.EXPENSE) current.debtInstallments[id]?.firstOrNull() else null
+            current.copy(
+                selectedApplicationId = id,
+                selectedDebtInstallmentId = installment?.installmentId,
+                amountText = installment?.remainingMinor?.toPaymentInput() ?: current.amountText,
+                debtInterestAmount = installment?.suggestedInterestMinor?.toPaymentInput() ?: "0",
+                amountError = null, accountError = null,
+                selectedSourceCardId = if (id != null) null else current.selectedSourceCardId,
+                selectedDestinationCardId = if (id != null) null else current.selectedDestinationCardId,
+                selectedSourceAccountId = current.selectedSourceAccountId ?: current.availableAccounts.firstOrNull()?.id?.value,
+                currency = current.availableAccounts.firstOrNull { it.id.value == current.selectedSourceAccountId }?.currency?.name
+                    ?: current.availableAccounts.firstOrNull()?.currency?.name ?: current.currency,
+                selectedCategoryId = null, selectedCategoryName = null, selectedCategoryIcon = null,
+                categoryError = null, generalError = null, registerRecurrenceAfterSave = false,
+                budgetImpacts = emptyList(),
+            )
+        }
+    }
+
+    fun onDebtInstallmentSelected(id: String) = _uiState.update { current ->
+        if (current.isSaving || current.type != MovementType.EXPENSE) return@update current
+        val installment = current.debtInstallments[current.selectedApplicationId]?.firstOrNull { it.installmentId == id }
+            ?: return@update current
+        current.copy(
+            selectedDebtInstallmentId = id,
+            amountText = installment.remainingMinor.toPaymentInput(),
+            debtInterestAmount = installment.suggestedInterestMinor?.toPaymentInput() ?: "0",
+            amountError = null, accountError = null, generalError = null,
+        )
+    }
+
+    fun onDebtInterestChanged(value: String) = _uiState.update { current ->
+        if (current.isSaving) current else current.copy(
+            debtInterestAmount = value.filter { it.isDigit() || it == '.' || it == ',' }.replace(',', '.'),
+            accountError = null, generalError = null,
+        )
     }
 
     fun onAmountChanged(amount: String) {
         val sanitized = amount.filter { it.isDigit() || it == '.' || it == ',' }
             .replace(',', '.')
-        _uiState.update { it.copy(amountText = sanitized, amountError = null) }
+        _uiState.update { it.copy(amountText = sanitized, amountError = null,
+            accountError = it.accountError.takeUnless { error -> error == INSUFFICIENT_SOURCE_FUNDS }) }
     }
 
     fun onSourceAccountSelected(accountId: String) {
@@ -1275,11 +1319,14 @@ class QuickMovementViewModel @Inject constructor(
                         "Pago de tarjeta guardado · Pendiente de sincronización", MovementType.TRANSFER))
                     resetForm()
                 }, onFailure = { error ->
-                    _uiState.update { it.copy(isSaving = false, generalError = when (error.message) {
-                        "Insufficient funds in source account" -> "Saldo insuficiente en la cuenta de origen"
-                        "Payment amount exceeds current card debt" -> "El pago supera la deuda actual de la tarjeta"
-                        else -> "No se pudo guardar el pago de tarjeta. Revisa la cuenta y el monto e intenta de nuevo."
-                    }) }
+                    _uiState.update {
+                        if (error.message == "Insufficient funds in source account") {
+                            it.copy(isSaving = false, accountError = INSUFFICIENT_SOURCE_FUNDS)
+                        } else it.copy(isSaving = false, generalError = when (error.message) {
+                            "Payment amount exceeds current card debt" -> "El pago supera la deuda actual de la tarjeta"
+                            else -> "No se pudo guardar el pago de tarjeta. Revisa la cuenta y el monto e intenta de nuevo."
+                        })
+                    }
                 })
             }
             return
@@ -1330,6 +1377,10 @@ class QuickMovementViewModel @Inject constructor(
         val currency = source.currency
         val debt = state.availableDebts.firstOrNull { it.debtId == state.selectedApplicationId }
         val goal = state.availableGoals.firstOrNull { it.id == state.selectedApplicationId }
+        val installment = state.debtInstallments[state.selectedApplicationId]
+            ?.firstOrNull { it.installmentId == state.selectedDebtInstallmentId }
+        var interestMinor = 0L
+        var interestCategoryId: String? = null
         if (state.type == MovementType.TRANSFER) {
             if (goal?.status == GoalStatus.LOCKED_BY_PLAN) {
                 error("Esta meta no tiene cupo activo en Free. En Metas, selecciona su cupo o sustituye una meta activa antes de aportar. No se guardó ningún movimiento.")
@@ -1350,12 +1401,29 @@ class QuickMovementViewModel @Inject constructor(
                 error("Elige una obligación activa de la misma moneda que la cuenta.")
                 return
             }
-            if (amountMinor > debt.remainingPrincipalMinor) {
-                error("El principal supera el saldo pendiente.")
+            if (state.type == MovementType.EXPENSE && installment == null &&
+                (state.selectedDebtInstallmentId != null || !state.debtInstallments[debt.debtId].isNullOrEmpty())) {
+                error("Elige una cuota pendiente.")
                 return
             }
+            if (amountMinor > (installment?.remainingMinor ?: debt.remainingPrincipalMinor)) {
+                error(if (installment != null) PRINCIPAL_EXCEEDS_INSTALLMENT else PRINCIPAL_EXCEEDS_REMAINING)
+                return
+            }
+            if (installment != null) {
+                interestMinor = DebtAmountParser.toNonNegativeMinorUnits(state.debtInterestAmount) ?: run {
+                    error("Revisa el interés; usa hasta dos decimales y no un monto negativo.")
+                    return
+                }
+                if (interestMinor > 0L) {
+                    interestCategoryId = defaultSettlementInterestCategoryId(state.availableCategories.map { it.id }) ?: run {
+                        error("No hay una categoría activa para registrar el interés.")
+                        return
+                    }
+                }
+            }
         }
-        _uiState.update { it.copy(isSaving = true, generalError = null) }
+        _uiState.update { it.copy(isSaving = true, generalError = null, accountError = null) }
         viewModelScope.launch {
             try {
                 val message = if (state.type == MovementType.TRANSFER) {
@@ -1374,21 +1442,23 @@ class QuickMovementViewModel @Inject constructor(
                     }
                 } else {
                     val repository = debtRepository ?: run { error("Deudas no disponibles."); return@launch }
-                    val selected = requireNotNull(debt)
-                    val canonical = listOf("SETTLE_DEBT_V1", userId, selected.debtId, selected.revision.toString(),
-                        source.id.value, amountMinor.toString(), "0", "", "", state.occurredAt.toString()).joinToString("|")
-                    val command = SettleDebtCommand(
-                        identity = DebtCommandIdentity(UUID.randomUUID().toString(), DebtCommandHasher.sha256(canonical)),
-                        debtId = selected.debtId, expectedRevision = selected.revision, accountId = source.id.value,
-                        principalMinor = amountMinor, occurredAt = state.occurredAt,
+                    val command = debtSettlementCommand(
+                        UUID.randomUUID().toString(), userId, requireNotNull(debt),
+                        (source.linkedAccountId ?: source.id).value, amountMinor, interestMinor,
+                        interestCategoryId, installment?.installmentId, state.occurredAt,
                     )
                     when (val result = repository.settleDebt(userId, command)) {
                         is DebtCommandResult.Applied, is DebtCommandResult.Duplicate -> null
                         is DebtCommandResult.Conflict -> "La deuda cambió. Revisa el saldo pendiente antes de reintentar."
                         is DebtCommandResult.Retryable -> "El pago o cobro está pendiente de sincronización. Revisa la deuda antes de reintentar."
                         is DebtCommandResult.Rejected -> when (result.code) {
-                            "PRINCIPAL_EXCEEDS_REMAINING" -> "El principal supera el saldo pendiente."
-                            "INSUFFICIENT_FUNDS" -> "Saldo insuficiente en la cuenta de origen."
+                            "PRINCIPAL_EXCEEDS_REMAINING" -> PRINCIPAL_EXCEEDS_REMAINING
+                            "INSTALLMENT_PRINCIPAL_EXCEEDED" -> PRINCIPAL_EXCEEDS_INSTALLMENT
+                            "INSTALLMENT_NOT_FOUND" -> "La cuota seleccionada ya no está disponible."
+                            "INSUFFICIENT_FUNDS" -> {
+                                _uiState.update { it.copy(isSaving = false, accountError = INSUFFICIENT_SOURCE_FUNDS) }
+                                return@launch
+                            }
                             else -> "No se pudo aplicar el principal (${result.code})."
                         }
                     }
@@ -1601,6 +1671,7 @@ class QuickMovementViewModel @Inject constructor(
             QuickMovementUiState(
                 type = MovementType.EXPENSE,
                 availableDebts = current.availableDebts,
+                debtInstallments = current.debtInstallments,
                 availableGoals = current.availableGoals,
                 availableAccounts = current.availableAccounts,
                 availableCreditCards = current.availableCreditCards,

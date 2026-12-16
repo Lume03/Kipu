@@ -389,7 +389,7 @@ fun DebtSettlementScreen(
                                 enabled = !state.isSaving,
                                 label = {
                                     Text(
-                                        "Cuota ${installment.installmentNumber} · ${debtMoney(debt.currencyCode, installment.remainingMinor)}",
+                                        "Cuota ${installment.installmentNumber} · ${debtMoney(debt.currencyCode, installment.totalMinor)}",
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                 },
@@ -405,8 +405,8 @@ fun DebtSettlementScreen(
                     exit = reducedMotionExitTransition(reducedMotion),
                 ) {
                     Text(
-                        if (state.selectedInstallmentId != null) "El principal supera el saldo de la cuota."
-                        else "El principal supera el saldo pendiente.",
+                        if (state.selectedInstallmentId != null) PRINCIPAL_EXCEEDS_INSTALLMENT
+                        else PRINCIPAL_EXCEEDS_REMAINING,
                         color = colors.expenseText,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 6.dp),
@@ -558,7 +558,9 @@ fun DebtSettlementScreen(
             }
 
             state.errorMessage?.let { message ->
-                if (message != "El principal supera el saldo pendiente.") SettlementErrorBanner(message)
+                if (!principalTooHigh || message !in setOf(PRINCIPAL_EXCEEDS_REMAINING, PRINCIPAL_EXCEEDS_INSTALLMENT)) {
+                    SettlementErrorBanner(message)
+                }
             }
 
             Spacer(Modifier.height(4.dp))
