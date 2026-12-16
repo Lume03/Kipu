@@ -593,17 +593,19 @@ internal fun DashboardCreditCardRow(item: CreditCardWithSummary, onClick: () -> 
                             Text("${card.issuer} · ${card.network} ·", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = colors.secondaryMuted)
                             MaskedCardReference(card.lastFourDigits, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = colors.secondaryMuted)
                         }
-                    }
-                }
-                if (statusLabel != null) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(statusBg)
-                            .border(1.dp, statusText.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 3.dp),
-                    ) {
-                        Text(statusLabel, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp), fontWeight = FontWeight.Bold, color = statusText)
+                        // Under the name, so a long card name keeps the full row width.
+                        if (statusLabel != null) {
+                            Box(
+                                Modifier
+                                    .padding(top = 6.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(statusBg)
+                                    .border(1.dp, statusText.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                            ) {
+                                Text(statusLabel, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp), fontWeight = FontWeight.Bold, color = statusText)
+                            }
+                        }
                     }
                 }
             }
