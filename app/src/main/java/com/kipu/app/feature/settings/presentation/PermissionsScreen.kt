@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -33,7 +32,6 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -72,7 +70,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -179,6 +176,7 @@ fun PermissionsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val colors = rememberCalmEmeraldColors()
+    var ocrExpandRequest by rememberSaveable { mutableStateOf(0) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -213,6 +211,14 @@ fun PermissionsScreen(
         }
     }
 
+    // OCR local expands inline instead of opening a dialog so all its info and consent live in the row menu.
+    LaunchedEffect(state.showRationaleFor) {
+        if (state.showRationaleFor == PermissionSource.YAPE_RECEIPT_OCR) {
+            ocrExpandRequest += 1
+            viewModel.dismissRationale()
+        }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = colors.background,
@@ -222,7 +228,6 @@ fun PermissionsScreen(
                     Text(
                         "Permisos y Automatización",
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 18.sp,
                     )
                 },
                 navigationIcon = {
@@ -237,7 +242,7 @@ fun PermissionsScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = colors.surfaceCard,
+                    containerColor = colors.background,
                     titleContentColor = colors.primaryText,
                 ),
             )
@@ -259,7 +264,7 @@ fun PermissionsScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 PermissionSafetyBanner()
@@ -267,7 +272,7 @@ fun PermissionsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "FUENTES DISPONIBLES",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = colors.secondaryMuted,
                         modifier = Modifier
@@ -276,7 +281,7 @@ fun PermissionsScreen(
                     )
 
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(18.dp),
                         color = colors.surfaceCard,
                         border = BorderStroke(1.dp, colors.borderSubtle),
                         modifier = Modifier.fillMaxWidth(),
@@ -285,7 +290,7 @@ fun PermissionsScreen(
                             state.items.forEachIndexed { index, item ->
                                 if (index > 0) {
                                     HorizontalDivider(
-                                        modifier = Modifier.padding(start = 62.dp),
+                                        modifier = Modifier.padding(start = 72.dp),
                                         color = colors.borderSubtle,
                                     )
                                 }
@@ -294,11 +299,13 @@ fun PermissionsScreen(
                                     isPremiumUser = state.isPremiumUser,
                                     onShowRationale = { viewModel.showRationale(item.source) },
                                     onGrantConsent = { viewModel.showRationale(item.source) },
+                                    onConfirmInlineConsent = { viewModel.grantConsent(item.source) },
                                     onRevokeConsent = { viewModel.revokeConsent(item.source) },
                                     onOpenSettings = {
                                         viewModel.onSettingsOpened(item.source)
                                         onOpenSettingsIntent(item.source)
                                     },
+                                    expandRequest = if (item.source == PermissionSource.YAPE_RECEIPT_OCR) ocrExpandRequest else 0,
                                 )
                             }
                         }
@@ -308,7 +315,7 @@ fun PermissionsScreen(
         }
     }
 
-    // Contextual Rationale Dialog
+    // Contextual Rationale Sheets (YAPE_RECEIPT_OCR expands inline inside its row menu)
     state.showRationaleFor?.let { source ->
         val item = state.items.find { it.source == source }
         if (item != null && source == PermissionSource.OTHER_APP_NOTIFICATION_CONTENT) {
@@ -328,56 +335,6 @@ fun PermissionsScreen(
                 },
                 onDismiss = { viewModel.dismissRationale() },
             )
-        } else if (item != null) {
-            AlertDialog(
-                onDismissRequest = { viewModel.dismissRationale() },
-                icon = {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = null,
-                        tint = colors.primaryDeep,
-                    )
-                },
-                title = { Text(item.title) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(item.rationale)
-                        if (item.requiresPremium) {
-                            Text(
-                                "Nota: Requiere suscripción activa al Plan Premium.",
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.error,
-                                fontSize = 12.sp,
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            viewModel.grantConsent(source)
-                            if (source == PermissionSource.OWN_NOTIFICATIONS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.primaryDeep,
-                            contentColor = colors.onPrimaryDeep,
-                        ),
-                        modifier = Modifier.height(48.dp),
-                    ) {
-                        Text("Aceptar y Continuar")
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { viewModel.dismissRationale() },
-                        modifier = Modifier.height(48.dp),
-                    ) {
-                        Text("Cerrar")
-                    }
-                },
-            )
         }
     }
 }
@@ -391,16 +348,25 @@ private fun PermissionSourceRow(
     onGrantConsent: () -> Unit,
     onRevokeConsent: () -> Unit,
     onOpenSettings: () -> Unit,
+    onConfirmInlineConsent: () -> Unit = {},
+    expandRequest: Int = 0,
 ) {
     val colors = rememberCalmEmeraldColors()
     val scheme = MaterialTheme.colorScheme
     val status = resolvePermissionStatus(item, isPremiumUser)
+    val isInlineOcr = item.source == PermissionSource.YAPE_RECEIPT_OCR
     var expanded by rememberSaveable(item.source.name) {
         mutableStateOf(status.kind == PermissionStatusKind.NEEDS_PERMISSION)
     }
 
     LaunchedEffect(status.kind) {
         if (status.kind == PermissionStatusKind.NEEDS_PERMISSION) {
+            expanded = true
+        }
+    }
+
+    LaunchedEffect(expandRequest) {
+        if (expandRequest > 0) {
             expanded = true
         }
     }
@@ -431,10 +397,10 @@ private fun PermissionSourceRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 64.dp)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .heightIn(min = 72.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier
@@ -449,7 +415,7 @@ private fun PermissionSourceRow(
                     icon = item.source.icon(),
                     background = iconBg,
                     tint = iconTint,
-                    size = 38.dp,
+                    size = 44.dp,
                 )
                 Column(
                     modifier = Modifier.weight(1f),
@@ -457,7 +423,7 @@ private fun PermissionSourceRow(
                 ) {
                     Text(
                         text = item.title,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.primaryText,
                         maxLines = 2,
@@ -467,13 +433,13 @@ private fun PermissionSourceRow(
                         text = item.description,
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.secondaryMuted,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.padding(top = 1.dp),
+                        modifier = Modifier.padding(top = 2.dp),
                     ) {
                         Text(
                             text = if (expanded) "Ocultar detalles" else "Más info",
@@ -485,7 +451,7 @@ private fun PermissionSourceRow(
                             imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                             contentDescription = null,
                             tint = colors.primaryDeep,
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -497,7 +463,12 @@ private fun PermissionSourceRow(
                     Switch(
                         checked = isChecked,
                         onCheckedChange = { checked ->
-                            if (checked) onGrantConsent() else onRevokeConsent()
+                            if (checked) {
+                                // Require explicit inline confirmation before enabling OCR local.
+                                if (isInlineOcr) expanded = true else onGrantConsent()
+                            } else {
+                                onRevokeConsent()
+                            }
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = colors.onPrimaryDeep,
@@ -533,7 +504,7 @@ private fun PermissionSourceRow(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 62.dp, end = 12.dp, bottom = 10.dp),
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (status.kind == PermissionStatusKind.ACTIVE) {
@@ -545,11 +516,13 @@ private fun PermissionSourceRow(
                         textStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     )
                 }
-                Text(
-                    text = item.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.primaryText,
-                )
+                if (isInlineOcr) {
+                    Text(
+                        text = item.rationale,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.primaryText,
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = "Dispositivo: ${deviceAuthorizationLabel(item.deviceAuth)}",
@@ -574,86 +547,120 @@ private fun PermissionSourceRow(
                 }
 
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (status.showEnableAction) {
+                    if (isInlineOcr) {
+                        if (!item.isProcessingAuthorized) {
+                            Button(
+                                onClick = {
+                                    expanded = false
+                                    onConfirmInlineConsent()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.primaryDeep,
+                                    contentColor = colors.onPrimaryDeep,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                modifier = Modifier.heightIn(min = 40.dp),
+                            ) {
+                                Text(
+                                    text = "Aceptar y Continuar",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            TextButton(
+                                onClick = { expanded = false },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 40.dp),
+                            ) {
+                                Text(
+                                    text = "Cerrar",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.secondaryMuted,
+                                )
+                            }
+                        }
+                    } else {
+                        if (status.showEnableAction) {
+                            TextButton(
+                                onClick = onGrantConsent,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 40.dp),
+                            ) {
+                                Text(
+                                    text = "Habilitar",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.primaryDeep,
+                                )
+                            }
+                        }
+
                         TextButton(
-                            onClick = onGrantConsent,
+                            onClick = onShowRationale,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier.heightIn(min = 40.dp),
                         ) {
                             Text(
-                                text = "Habilitar",
+                                text = "Explicación",
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
                                 color = colors.primaryDeep,
                             )
                         }
-                    }
 
-                    TextButton(
-                        onClick = onShowRationale,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.heightIn(min = 40.dp),
-                    ) {
-                        Text(
-                            text = "Explicación",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.primaryDeep,
-                        )
-                    }
-
-                    if (status.showSettingsAction) {
-                        TextButton(
-                            onClick = onOpenSettings,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .testTag("permission_open_settings_${item.source.name}")
-                                .semantics {
-                                    contentDescription = "Abrir ajustes del sistema"
-                                },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Settings,
-                                contentDescription = null,
-                                tint = if (status.kind == PermissionStatusKind.NEEDS_PERMISSION) {
-                                    colors.primaryDeep
-                                } else {
-                                    colors.secondaryMuted
-                                },
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Abrir ajustes",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (status.kind == PermissionStatusKind.NEEDS_PERMISSION) {
-                                    FontWeight.SemiBold
-                                } else {
-                                    FontWeight.Medium
-                                },
-                                color = if (status.kind == PermissionStatusKind.NEEDS_PERMISSION) {
-                                    colors.primaryDeep
-                                } else {
-                                    colors.secondaryMuted
-                                },
-                            )
+                        if (status.showSettingsAction) {
+                            TextButton(
+                                onClick = onOpenSettings,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("permission_open_settings_${item.source.name}")
+                                    .semantics {
+                                        contentDescription = "Abrir ajustes del sistema"
+                                    },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = null,
+                                    tint = if (status.kind == PermissionStatusKind.NEEDS_PERMISSION) {
+                                        colors.primaryDeep
+                                    } else {
+                                        colors.secondaryMuted
+                                    },
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Abrir ajustes",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (status.kind == PermissionStatusKind.NEEDS_PERMISSION) {
+                                        FontWeight.SemiBold
+                                    } else {
+                                        FontWeight.Medium
+                                    },
+                                    color = if (status.kind == PermissionStatusKind.NEEDS_PERMISSION) {
+                                        colors.primaryDeep
+                                    } else {
+                                        colors.secondaryMuted
+                                    },
+                                )
+                            }
                         }
-                    }
 
-                    if (status.showRevokeAction) {
-                        TextButton(
-                            onClick = onRevokeConsent,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.heightIn(min = 40.dp),
-                        ) {
-                            Text(
-                                text = "Revocar",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.expenseText,
-                            )
+                        if (status.showRevokeAction) {
+                            TextButton(
+                                onClick = onRevokeConsent,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 40.dp),
+                            ) {
+                                Text(
+                                    text = "Revocar",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.expenseText,
+                                )
+                            }
                         }
                     }
                 }
@@ -702,7 +709,7 @@ private fun PermissionComponentsThemePreview() = KipuTheme {
     ) {
         PermissionSafetyBanner()
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             color = colors.surfaceCard,
             border = BorderStroke(1.dp, colors.borderSubtle),
         ) {
@@ -724,7 +731,7 @@ private fun PermissionComponentsThemePreview() = KipuTheme {
                     onOpenSettings = {},
                 )
                 HorizontalDivider(
-                    modifier = Modifier.padding(start = 62.dp),
+                    modifier = Modifier.padding(start = 72.dp),
                     color = colors.borderSubtle,
                 )
                 PermissionSourceRow(

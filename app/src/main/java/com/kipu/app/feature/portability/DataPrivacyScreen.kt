@@ -46,7 +46,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.R
 import com.kipu.app.ui.component.KipuIconTile
@@ -77,11 +76,13 @@ fun DataPrivacyScreen(
         containerColor = colors.background,
         topBar = {
             TopAppBar(
-                title = { Text("Datos y privacidad", fontWeight = FontWeight.SemiBold, fontSize = 18.sp) },
+                title = { Text("Datos y privacidad", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
+                    IconButton(onClick = onNavigateBack, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver")
+                    }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.surfaceCard),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
             )
         },
     ) { padding ->
@@ -90,7 +91,7 @@ fun DataPrivacyScreen(
                 .padding(padding)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PrivacyHero(state.pending, state.busy, onRefresh = viewModel::refresh)
@@ -99,26 +100,26 @@ fun DataPrivacyScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
+                        .heightIn(min = 72.dp)
                         .toggleable(movementAiEnabled, role = Role.Switch, onValueChange = viewModel::setMovementAiEnabled)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     KipuIconTile(
                         icon = Icons.Default.AutoAwesome,
                         background = colors.incomeBg,
                         tint = colors.primaryDeep,
-                        size = 32.dp,
+                        size = 44.dp,
                     )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Text(
                                 stringResource(R.string.text_movement_ai_consent_title),
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = colors.primaryText,
                             )
@@ -128,14 +129,14 @@ fun DataPrivacyScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable(role = Role.Button) { showAiPrivacyInfo = true }
-                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
                                     .testTag("movement_ai_more_info"),
                             ) {
                                 Icon(
                                     Icons.Outlined.Info,
                                     contentDescription = "Más información sobre privacidad de IA",
                                     tint = colors.primaryDeep,
-                                    modifier = Modifier.size(13.dp),
+                                    modifier = Modifier.size(14.dp),
                                 )
                                 Text(
                                     "Más info",
@@ -179,14 +180,14 @@ fun DataPrivacyScreen(
                     PrivacyAction(Icons.Outlined.CloudDownload, "Restaurar mis datos", "Trae lo sincronizado (requiere Internet)", ready) { confirmation = "restore" }
                 }
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    Icon(Icons.Outlined.Info, contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.size(13.dp))
+                    Icon(Icons.Outlined.Info, contentDescription = null, tint = colors.secondaryMuted, modifier = Modifier.padding(top = 1.dp).size(16.dp))
                     Text(
-                        "Tu suscripción Premium se gestiona en Google Play; restaurar no la cambia.",
-                        style = MaterialTheme.typography.labelSmall,
+                        "Restaurar no cambia tu plan Premium en Google Play.",
+                        style = MaterialTheme.typography.bodySmall,
                         color = colors.secondaryMuted,
                     )
                 }
@@ -247,18 +248,18 @@ fun DataPrivacyScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     SectionLabel("Zona de riesgo")
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(18.dp),
                         color = colors.surfaceCard,
                         border = BorderStroke(1.dp, colors.expenseBorder),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                "Borra tu cuenta y todos tus datos de Kipu. No se puede deshacer.",
-                                style = MaterialTheme.typography.labelSmall,
+                                "Borra tu cuenta y todos tus datos. No se puede deshacer.",
+                                style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Normal,
                                 color = colors.secondaryMuted,
                             )
@@ -278,7 +279,7 @@ fun DataPrivacyScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(role = Role.Button) { uriHandler.openUri("https://logo.dev") }
-                    .padding(vertical = 4.dp)
+                    .padding(vertical = 2.dp)
                     .testTag("logo_dev_attribution"),
             )
         }
@@ -357,7 +358,7 @@ internal fun privacyConfirmationCopy(action: String, pendingCount: Int): Privacy
     )
 }
 
-/** Compact brand header: screen purpose plus live sync status that gates export and restore. */
+/** Brand header matching Bloqueo local's hero scale: screen purpose plus live sync status. */
 @Composable
 private fun PrivacyHero(pending: PendingLocalSummary?, busy: Boolean, onRefresh: () -> Unit) {
     val colors = rememberCalmEmeraldColors()
@@ -365,60 +366,70 @@ private fun PrivacyHero(pending: PendingLocalSummary?, busy: Boolean, onRefresh:
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(Brush.linearGradient(listOf(colors.heroGradientStart, colors.heroGradientEnd)))
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Box(
-                Modifier.size(30.dp).background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp)),
+                Modifier.size(48.dp).background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Outlined.Shield, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(Icons.Outlined.Shield, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     "Tus datos son tuyos",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .size(6.dp)
-                            .background(if (total == null || total == 0) Color(0xFF6EE7B7) else Color(0xFFFCD34D), CircleShape),
-                    )
-                    Text(
-                        when {
-                            busy -> "Procesando…"
-                            total == null -> "Revisando cambios…"
-                            total == 0 -> "Todo sincronizado · llévatelos o recupéralos"
-                            total == 1 -> "1 cambio sin sincronizar"
-                            else -> "$total cambios sin sincronizar"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Normal,
-                        color = Color.White.copy(alpha = 0.9f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    "Exporta o recupera tu cuenta cuando quieras.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.85f),
+                )
             }
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .background(if (total == null || total == 0) Color(0xFF6EE7B7) else Color(0xFFFCD34D), CircleShape),
+            )
+            Text(
+                when {
+                    busy -> "Procesando…"
+                    total == null -> "Revisando cambios…"
+                    total == 0 -> "Todo sincronizado"
+                    total == 1 -> "1 cambio sin sincronizar"
+                    else -> "$total cambios sin sincronizar"
+                },
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
             if (busy) {
-                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
                 }
             } else {
-                IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Outlined.Refresh, "Actualizar pendientes", tint = Color.White, modifier = Modifier.size(18.dp))
+                IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.Refresh, "Actualizar pendientes", tint = Color.White, modifier = Modifier.size(22.dp))
                 }
             }
         }
@@ -437,7 +448,7 @@ private fun PrivacyHero(pending: PendingLocalSummary?, busy: Boolean, onRefresh:
 private fun SectionLabel(text: String) {
     Text(
         text.uppercase(),
-        style = MaterialTheme.typography.labelSmall,
+        style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
         color = rememberCalmEmeraldColors().secondaryMuted,
         modifier = Modifier.padding(start = 4.dp).semantics { heading() },
@@ -448,7 +459,7 @@ private fun SectionLabel(text: String) {
 private fun ActionGroup(content: @Composable ColumnScope.() -> Unit) {
     val colors = rememberCalmEmeraldColors()
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         color = colors.surfaceCard,
         border = BorderStroke(1.dp, colors.borderSubtle),
         modifier = Modifier.fillMaxWidth(),
@@ -457,7 +468,7 @@ private fun ActionGroup(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun ActionDivider() {
-    HorizontalDivider(Modifier.padding(start = 54.dp), color = rememberCalmEmeraldColors().borderSubtle)
+    HorizontalDivider(Modifier.padding(start = 74.dp), color = rememberCalmEmeraldColors().borderSubtle)
 }
 
 @Composable
@@ -466,23 +477,23 @@ private fun PrivacyAction(icon: ImageVector, title: String, subtitle: String, en
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 72.dp)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .alpha(if (enabled) 1f else 0.5f)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         KipuIconTile(
             icon = icon,
             background = colors.incomeBg,
             tint = colors.primaryDeep,
-            size = 32.dp,
+            size = 44.dp,
         )
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 title,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.primaryText,
                 maxLines = 1,
@@ -500,7 +511,6 @@ private fun PrivacyAction(icon: ImageVector, title: String, subtitle: String, en
             Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
             tint = colors.secondaryMuted,
-            modifier = Modifier.size(18.dp),
         )
     }
 }
