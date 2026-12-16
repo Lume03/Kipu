@@ -32,6 +32,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.R
 import com.kipu.app.core.finance.domain.model.Money
+import com.kipu.app.feature.accounts.domain.creditOperationLimitError
 import com.kipu.app.feature.accounts.domain.model.CreditCard
 import com.kipu.app.feature.accounts.domain.model.CreditProductReference
 import com.kipu.app.feature.accounts.domain.model.PurchaseCandidate
@@ -157,8 +158,11 @@ fun InstallmentSimulatorScreen(
         })
     }
     val validation = remember(draft) { validateCreditPurchaseDraft(draft) }
-    val preview = remember(candidate, card, validation.terms) {
-        validation.terms?.let { terms -> runCatching { SimulateInstallments()(candidate, card, terms = terms) } }
+    val limitError = creditOperationLimitError(candidate.amount.minorUnits, candidate.amount.currency)
+    val preview = remember(candidate, card, validation.terms, limitError) {
+        validation.terms?.takeIf { limitError == null }?.let { terms ->
+            runCatching { SimulateInstallments()(candidate, card, terms = terms) }
+        }
     }
     val simulation = preview?.getOrNull()
     val date = remember(candidate.occurredAt) {
@@ -175,6 +179,7 @@ fun InstallmentSimulatorScreen(
             Text("${card.issuer} •••• ${card.lastFourDigits}", style = MaterialTheme.typography.bodySmall, color = colors.secondaryMuted)
             Text(stringResource(R.string.credit_simulator_principal), style = MaterialTheme.typography.labelMedium)
             MoneyText(candidate.amount, style = MaterialTheme.typography.headlineMedium, color = colors.primaryDeep)
+            if (limitError != null) Text(limitError, color = MaterialTheme.colorScheme.error)
             Text(stringResource(R.string.credit_simulator_date, date), style = MaterialTheme.typography.bodySmall)
             MerchantSelectionRow(merchantName, onOpenMerchantPicker, onClearMerchant)
             CategorySelectionRow(selectedCategory?.name, selectedCategory?.icon, required = true,

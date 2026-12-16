@@ -126,6 +126,7 @@ import com.kipu.app.feature.categories.presentation.components.MerchantAvatar
 import com.kipu.app.feature.categories.presentation.components.MerchantLogoDrawables
 import com.kipu.app.feature.categories.presentation.components.MovementCategoryIconAvatar
 import com.kipu.app.feature.categories.presentation.components.getMerchantVisualProfile
+import com.kipu.app.feature.accounts.domain.creditOperationLimitError
 import com.kipu.app.feature.accounts.domain.model.Account
 import com.kipu.app.feature.accounts.domain.model.AccountPreset
 import com.kipu.app.feature.accounts.domain.model.AccountType
@@ -490,6 +491,8 @@ fun AccountDetailScreen(
 
     if (showPurchaseDraft && card is CreditCard) {
         val parsedMinor = remember(purchaseAmount) { MoneyInputParser.parseMinorUnits(purchaseAmount) }
+        val limitError = creditOperationLimitError(parsedMinor, card.currency)
+        val amountValid = parsedMinor != null && parsedMinor > 0L && limitError == null
         KipuBottomSheet(onDismissRequest = { showPurchaseDraft = false }) {
             Column(Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -503,11 +506,11 @@ fun AccountDetailScreen(
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
                     visualTransformation = if (isMasked) androidx.compose.ui.text.input.PasswordVisualTransformation('•') else androidx.compose.ui.text.input.VisualTransformation.None,
                     singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    isError = purchaseAmount.isNotBlank() && (parsedMinor == null || parsedMinor <= 0L),
-                    supportingText = { Text("Ingresa un monto mayor a cero.") },
+                    isError = purchaseAmount.isNotBlank() && !amountValid,
+                    supportingText = { Text(limitError ?: "Ingresa un monto mayor a cero.") },
                 )
                 Button(onClick = {
-                    if (parsedMinor != null && parsedMinor > 0L) {
+                    if (parsedMinor != null && amountValid) {
                         purchaseCandidate = PurchaseCandidate(
                             id = UUID.randomUUID().toString(), cardId = card.id,
                             amount = Money(parsedMinor, card.currency), merchant = "Compra con tarjeta",
@@ -515,7 +518,7 @@ fun AccountDetailScreen(
                         )
                         showPurchaseDraft = false
                     }
-                }, enabled = parsedMinor != null && parsedMinor > 0L,
+                }, enabled = amountValid,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Ver simulación") }
             }
         }

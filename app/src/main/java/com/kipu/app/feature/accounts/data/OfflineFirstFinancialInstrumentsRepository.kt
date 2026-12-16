@@ -1,5 +1,6 @@
 package com.kipu.app.feature.accounts.data
 
+import com.kipu.app.feature.accounts.domain.creditOperationLimitError
 import com.kipu.app.feature.accounts.domain.model.stableCreditTransactionId
 import androidx.room.withTransaction
 import com.kipu.app.core.logging.SecureLog
@@ -1300,6 +1301,9 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
         operationId: OperationId,
     ): Result<Unit> {
         val userId = currentUserId() ?: return Result.failure(IllegalStateException("No active owner session"))
+        creditOperationLimitError(paymentAmount.minorUnits, paymentAmount.currency)?.let {
+            return Result.failure(IllegalArgumentException(it))
+        }
         val nowMicros = System.currentTimeMillis() * 1000L
         val nowMillis = System.currentTimeMillis()
         val transactionId = stableCreditTransactionId(userId, operationId.value, "payment")
@@ -1548,6 +1552,9 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
     ): Result<Unit> {
         val installments = terms.installmentsCount
         val userId = currentUserId() ?: return Result.failure(IllegalStateException("No active owner session"))
+        creditOperationLimitError(amount.minorUnits, amount.currency)?.let {
+            return Result.failure(IllegalArgumentException(it))
+        }
         val nowMicros = System.currentTimeMillis() * 1000L
         val nowMillis = System.currentTimeMillis()
         val transactionId = stableCreditTransactionId(userId, operationId.value, "purchase")
@@ -1752,7 +1759,9 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                         updatedAt = nowMillis,
                     )
                 }
-                creditDao.insertInstallments(if (bill == null) schedule else reconcileStatementSchedule(schedule, bill, amount.minorUnits))
+                creditDao.insertInstallments(if (bill == null) schedule else reconcileStatementSchedule(
+                    schedule, bill, amount.minorUnits, card.billingDay ?: 1, card.dueDay ?: 1,
+                ))
                 database.movementDao().insertOrUpdateReceipt(
                     com.kipu.app.feature.movements.data.local.LocalCommandReceiptEntity(
                         userId = userId,
@@ -1811,7 +1820,9 @@ class OfflineFirstFinancialInstrumentsRepository @Inject constructor(
                     InstallmentCalculator.simulate(cardId, amount, bill.count, java.time.LocalDate.ofEpochDay(first.dueDate),
                         card.dueDay ?: 1, terms = bill.terms.copy(roundingPolicy = rounding)).schedule
                 } else emptyList()
-                val updated = reconcileStatementSchedule(current, bill, purchase.amountMinor, estimates)
+                val updated = reconcileStatementSchedule(
+                    current, bill, purchase.amountMinor, card.billingDay ?: 1, card.dueDay ?: 1, estimates,
+                )
                 if (current == updated) return@withTransaction 0
                 val now = System.currentTimeMillis()
                 credit.updateInstallments(updated.map { it.copy(updatedAt = now) })

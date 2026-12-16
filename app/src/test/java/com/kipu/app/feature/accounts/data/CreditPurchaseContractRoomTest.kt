@@ -38,6 +38,34 @@ class CreditPurchaseContractRoomTest {
             accepted.installmentsCount, operation, f.categoryId, terms = accepted).getOrThrow()
         return requireNotNull(requireNotNull(f.db.movementDao().getReceipt(f.owner, operation.value)).transactionId)
     }
+    @Test fun `credit purchase and payment enforce the inclusive per operation cap before writing`() = runBlocking {
+        val max = Money(10_000_000, Currency.PEN)
+        val tooMuch = Money(max.minorUnits + 1, max.currency)
+        val source = AccountId.generate()
+        f.repository.createLiquidAccount(
+            Account(source, UserId(f.owner), "Ahorro", AccountType.SAVINGS, Currency.PEN,
+                initialBalance = tooMuch, openedAt = instant),
+            f.operation(),
+        ).getOrThrow()
+        val expectedMessage = "El monto máximo por operación es S/ 100,000.00"
+
+        val purchaseOp = f.operation()
+        val rejectedPurchase = ConfirmCreditPurchase(f.repository)(
+            f.cardId, tooMuch, "Tienda", instant, 1, purchaseOp, f.categoryId,
+        )
+        assertEquals(expectedMessage, rejectedPurchase.exceptionOrNull()?.message)
+        assertNull(f.db.movementDao().getReceipt(f.owner, purchaseOp.value))
+        assertNull(f.db.instrumentSyncDao().getByOperationId(f.owner, purchaseOp.value))
+        ConfirmCreditPurchase(f.repository)(f.cardId, max, "Tienda", instant, 1, purchaseOp, f.categoryId).getOrThrow()
+
+        val paymentOp = f.operation()
+        val rejectedPayment = f.repository.payCreditCard(f.cardId, source, tooMuch, instant, paymentOp)
+        assertEquals(expectedMessage, rejectedPayment.exceptionOrNull()?.message)
+        assertNull(f.db.movementDao().getReceipt(f.owner, paymentOp.value))
+        assertNull(f.db.instrumentSyncDao().getByOperationId(f.owner, paymentOp.value))
+        f.repository.payCreditCard(f.cardId, source, max, instant, paymentOp).getOrThrow()
+        assertEquals(0L, f.repository.observeCardDebt(f.cardId).first().minorUnits)
+    }
     @Test fun `credit card with debt cannot be archived and remains unchanged`() = runBlocking {
         purchase()
         val before = f.db.cardDao().getById(f.owner, f.cardId.value)

@@ -32,6 +32,7 @@ import com.kipu.app.core.finance.domain.MoneyInputParser
 import com.kipu.app.core.finance.domain.model.AccountId
 import com.kipu.app.core.finance.domain.model.CardId
 import com.kipu.app.core.finance.domain.model.Money
+import com.kipu.app.feature.accounts.domain.creditOperationLimitError
 import com.kipu.app.feature.accounts.domain.model.AccountWithBalance
 import com.kipu.app.feature.accounts.domain.model.CreditCardWithSummary
 import com.kipu.app.feature.accounts.domain.model.AccountType
@@ -79,6 +80,9 @@ fun PayCardDialog(
     var amountInput by remember(card.id, isMasked) { mutableStateOf(initialPayCardAmountInput(debt.minorUnits, isMasked)) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
+    val minorUnits = parseAmountToMinorUnits(amountInput)
+    val limitError = creditOperationLimitError(minorUnits, card.currency)
+    val amountError = limitError ?: errorMessage
 
     KipuBottomSheet(
         onDismissRequest = onDismiss,
@@ -167,9 +171,9 @@ fun PayCardDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     visualTransformation = if (isMasked) PasswordVisualTransformation('•') else VisualTransformation.None,
                     singleLine = true,
-                    isError = errorMessage != null,
+                    isError = amountError != null,
                     supportingText = {
-                        errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        amountError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     },
                     modifier = Modifier.fillMaxWidth().semantics {
                         if (isMasked) {
@@ -212,7 +216,6 @@ fun PayCardDialog(
                     modifier = Modifier.fillMaxWidth(),
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = colors.primaryDeep, contentColor = colors.onPrimaryDeep),
                     onClick = {
-                        val minorUnits = parseAmountToMinorUnits(amountInput)
                         if (minorUnits == null || minorUnits <= 0L) {
                             errorMessage = "Ingresa un monto mayor a cero"
                             return@Button
@@ -245,7 +248,7 @@ fun PayCardDialog(
                             },
                         )
                     },
-                    enabled = !isSubmitting && selectedAccount != null && debt.minorUnits > 0L,
+                    enabled = !isSubmitting && selectedAccount != null && debt.minorUnits > 0L && limitError == null,
                 ) {
                     Text(if (isSubmitting) "Procesando..." else "Confirmar Pago")
                 }
