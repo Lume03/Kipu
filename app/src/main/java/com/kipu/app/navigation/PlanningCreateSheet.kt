@@ -13,12 +13,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TextButton
 import androidx.compose.foundation.background
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,10 +49,8 @@ fun PlanningCreateSheet(
     barHeight: Dp,
     onDismiss: () -> Unit,
     onSelect: (PlanningTab) -> Unit,
-    onCreateRecurrence: (() -> Unit)? = null,
     limitedTabs: Set<PlanningTab> = emptySet(),
     onSeePlans: () -> Unit = {},
-    onManageRecurrences: (() -> Unit)? = null,
 ) {
     var explainedTab by rememberSaveable { mutableStateOf<PlanningTab?>(null) }
     KipuAnchoredMenu(onDismiss = onDismiss, barHeight = barHeight) {
@@ -85,21 +81,6 @@ fun PlanningCreateSheet(
                 if (limited && explainedTab == tab) {
                     PlanningLimitNotice(tab = tab, onSeePlans = onSeePlans)
                 }
-            }
-            onCreateRecurrence?.let { createRecurrence ->
-                PlanningCreateRow(
-                    icon = Icons.Default.Autorenew,
-                    title = "Pago recurrente",
-                    subtitle = "Streaming, internet, alquiler u otro pago periódico",
-                    tag = "planning_create_recurrence",
-                    onClick = createRecurrence,
-                )
-            }
-            onManageRecurrences?.let { manage ->
-                TextButton(
-                    onClick = manage,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("planning_manage_recurrences"),
-                ) { Text("Ver mis pagos recurrentes") }
             }
         }
     }

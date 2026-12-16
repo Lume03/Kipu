@@ -111,6 +111,9 @@ class PermissionsScreenTest {
         composeTestRule.onNodeWithText("Puedes registrar movimientos manualmente sin estos permisos.").assertIsDisplayed()
         composeTestRule.onNodeWithText("Notificaciones de Kipu").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Lectura de Notificaciones Bancarias").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("OCR local de comprobantes Yape").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Premium").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Dispositivo: Concedido en sistema").assertDoesNotExist()
     }
 
     @Test
@@ -125,8 +128,9 @@ class PermissionsScreenTest {
             )
         }
 
-        val explanationButtons = composeTestRule.onAllNodes(androidx.compose.ui.test.hasText("Explicación"))
-        explanationButtons[0].performClick()
+        composeTestRule.onNodeWithTag("permission_toggle_details_${PermissionSource.OWN_NOTIFICATIONS.name}")
+            .performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Explicación").performScrollTo().performClick()
 
         composeTestRule.onNodeWithTag("notifications_explainer_sheet").assertIsDisplayed()
         composeTestRule.onNodeWithTag("notifications_explainer_enable").assertIsDisplayed()
@@ -146,10 +150,11 @@ class PermissionsScreenTest {
         }
         composeTestRule.runOnIdle { model.grantConsent(source) }
         composeTestRule.waitUntil { model.uiState.value.items.any { it.source == source && it.isProcessingAuthorized } }
-        val card = hasContentDescription("OCR local de comprobantes Yape. Estado: Activo")
-        composeTestRule.onNode(card).performScrollTo().assertIsDisplayed()
-        composeTestRule.onNode(hasContentDescription("Abrir ajustes del sistema") and hasAnyAncestor(card)).assertDoesNotExist()
-        composeTestRule.onNode(hasText("Revocar") and hasAnyAncestor(card)).performScrollTo().performClick()
+        val row = hasContentDescription("OCR local de comprobantes Yape. Estado: Activo")
+        composeTestRule.onNode(row).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("permission_toggle_details_${source.name}").performScrollTo().performClick()
+        composeTestRule.onNode(hasContentDescription("Abrir ajustes del sistema") and hasAnyAncestor(row)).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("permission_switch_${source.name}").performScrollTo().performClick()
         composeTestRule.waitUntil { dao.consents.value.any { it.source == source.name && it.consentState == "REVOKED" } }
         composeTestRule.runOnIdle { assertEquals(emptyList<PermissionSource>(), opened) }
     }
@@ -174,7 +179,7 @@ class PermissionsScreenTest {
         composeTestRule.onNodeWithTag("capture_consent_check").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("capture_consent_confirm").assertIsEnabled().performClick()
         composeTestRule.waitUntil { opened.size == 1 }
-        composeTestRule.onNodeWithText("Falta activar en Android").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Falta permiso").performScrollTo().assertIsDisplayed()
         composeTestRule.runOnIdle {
             assertEquals(listOf(source), opened)
             assertEquals(DeviceAuthorization.DENIED, gateway.listenerAuth)
@@ -189,6 +194,6 @@ class PermissionsScreenTest {
         composeTestRule.waitUntil { model.uiState.value.items.any { it.source == source && it.isProcessingAuthorized } }
         composeTestRule.onNodeWithContentDescription("Lectura de Notificaciones Bancarias. Estado: Activo")
             .performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Falta activar en Android").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Falta permiso").assertDoesNotExist()
     }
 }

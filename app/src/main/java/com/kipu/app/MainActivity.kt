@@ -746,14 +746,6 @@ class MainActivity : FragmentActivity() {
                                             handle[PLANNING_CREATE_REQUEST_KEY] = true
                                         }
                                     },
-                                    onCreateRecurrence = {
-                                        showPlanningCreate = false
-                                        showRecurrenceForm = true
-                                    },
-                                    onManageRecurrences = {
-                                        showPlanningCreate = false
-                                        navController.navigate("recurrences") { launchSingleTop = true }
-                                    },
                                 )
                             }
 

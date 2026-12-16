@@ -1,13 +1,16 @@
 package com.kipu.app.feature.settings.presentation
 
-import com.kipu.app.ui.theme.KipuThemePreviews
-import com.kipu.app.ui.theme.KipuTheme
-import com.kipu.app.ui.theme.rememberKipuColors
-import com.kipu.app.ui.theme.rememberCalmEmeraldColors
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,59 +21,152 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.DisposableEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kipu.app.feature.settings.domain.model.ConsentState
 import com.kipu.app.feature.settings.domain.model.DeviceAuthorization
 import com.kipu.app.feature.settings.domain.model.PermissionSource
+import com.kipu.app.ui.component.KipuChipTone
+import com.kipu.app.ui.component.KipuIconTile
+import com.kipu.app.ui.component.KipuStatusChip
+import com.kipu.app.ui.theme.KipuTheme
+import com.kipu.app.ui.theme.KipuThemePreviews
+import com.kipu.app.ui.theme.rememberCalmEmeraldColors
 
-private val KipuTeal: Color @Composable get() = MaterialTheme.colorScheme.primary
+internal enum class PermissionStatusKind {
+    ACTIVE,
+    NEEDS_PERMISSION,
+    PREMIUM_REQUIRED,
+    INACTIVE,
+}
+
+internal enum class PermissionTrailingControl {
+    SWITCH,
+    STATUS_CHIP,
+}
+
+internal data class PermissionStatusSpec(
+    val kind: PermissionStatusKind,
+    val label: String,
+    val tone: KipuChipTone,
+    val trailingControl: PermissionTrailingControl,
+    val showEnableAction: Boolean,
+    val showSettingsAction: Boolean,
+    val showRevokeAction: Boolean,
+)
+
+internal fun resolvePermissionStatus(
+    item: PermissionItemUiState,
+    isPremiumUser: Boolean,
+): PermissionStatusSpec {
+    val requiresPremiumUpgrade = item.requiresPremium && !isPremiumUser
+    val needsDevicePermission = item.needsAndroidActivation || (
+        item.source == PermissionSource.OWN_NOTIFICATIONS &&
+            item.consentState == ConsentState.GRANTED &&
+            item.deviceAuth != DeviceAuthorization.GRANTED
+        )
+    return when {
+        requiresPremiumUpgrade -> PermissionStatusSpec(
+            kind = PermissionStatusKind.PREMIUM_REQUIRED,
+            label = "Premium",
+            tone = KipuChipTone.NEUTRAL,
+            trailingControl = PermissionTrailingControl.STATUS_CHIP,
+            showEnableAction = true,
+            showSettingsAction = false,
+            showRevokeAction = item.consentState == ConsentState.GRANTED,
+        )
+        needsDevicePermission -> PermissionStatusSpec(
+            kind = PermissionStatusKind.NEEDS_PERMISSION,
+            label = "Falta permiso",
+            tone = KipuChipTone.WARNING,
+            trailingControl = PermissionTrailingControl.STATUS_CHIP,
+            showEnableAction = false,
+            showSettingsAction = true,
+            showRevokeAction = item.consentState == ConsentState.GRANTED,
+        )
+        item.isProcessingAuthorized -> PermissionStatusSpec(
+            kind = PermissionStatusKind.ACTIVE,
+            label = "Activo",
+            tone = KipuChipTone.POSITIVE,
+            trailingControl = PermissionTrailingControl.SWITCH,
+            showEnableAction = false,
+            showSettingsAction = item.source != PermissionSource.YAPE_RECEIPT_OCR,
+            showRevokeAction = false,
+        )
+        else -> PermissionStatusSpec(
+            kind = PermissionStatusKind.INACTIVE,
+            label = "Inactivo",
+            tone = KipuChipTone.NEUTRAL,
+            trailingControl = PermissionTrailingControl.SWITCH,
+            showEnableAction = false,
+            showSettingsAction = item.source != PermissionSource.YAPE_RECEIPT_OCR,
+            showRevokeAction = false,
+        )
+    }
+}
+
+internal fun deviceAuthorizationLabel(auth: DeviceAuthorization): String = when (auth) {
+    DeviceAuthorization.NOT_APPLICABLE -> "No requiere permiso de Android"
+    DeviceAuthorization.GRANTED -> "Concedido en sistema"
+    else -> "Desactivado en sistema"
+}
+
+internal fun consentStateLabel(state: ConsentState): String =
+    if (state == ConsentState.GRANTED) "Consentimiento otorgado" else "Sin consentimiento de cuenta"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,6 +178,7 @@ fun PermissionsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val colors = rememberCalmEmeraldColors()
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -118,13 +215,14 @@ fun PermissionsScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = colors.background,
         topBar = {
             TopAppBar(
                 title = {
                     Text(
                         "Permisos y Automatización",
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 20.sp,
+                        fontSize = 18.sp,
                     )
                 },
                 navigationIcon = {
@@ -139,8 +237,8 @@ fun PermissionsScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    containerColor = colors.surfaceCard,
+                    titleContentColor = colors.primaryText,
                 ),
             )
         },
@@ -153,7 +251,7 @@ fun PermissionsScreen(
                     .padding(innerPadding),
                 contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator(color = KipuTeal)
+                CircularProgressIndicator(color = colors.primaryDeep)
             }
         } else {
             Column(
@@ -161,31 +259,50 @@ fun PermissionsScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Guarantee Banner (FR-017)
                 PermissionSafetyBanner()
 
-                Text(
-                    text = "Fuentes Disponibles",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = KipuTeal,
-                )
-
-                // List of permission cards
-                state.items.forEach { item ->
-                    PermissionCard(
-                        item = item,
-                        onShowRationale = { viewModel.showRationale(item.source) },
-                        onGrantConsent = { viewModel.showRationale(item.source) },
-                        onRevokeConsent = { viewModel.revokeConsent(item.source) },
-                        onOpenSettings = {
-                            viewModel.onSettingsOpened(item.source)
-                            onOpenSettingsIntent(item.source)
-                        },
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "FUENTES DISPONIBLES",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.secondaryMuted,
+                        modifier = Modifier
+                            .padding(start = 4.dp)
+                            .semantics { heading() },
                     )
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colors.surfaceCard,
+                        border = BorderStroke(1.dp, colors.borderSubtle),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            state.items.forEachIndexed { index, item ->
+                                if (index > 0) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 62.dp),
+                                        color = colors.borderSubtle,
+                                    )
+                                }
+                                PermissionSourceRow(
+                                    item = item,
+                                    isPremiumUser = state.isPremiumUser,
+                                    onShowRationale = { viewModel.showRationale(item.source) },
+                                    onGrantConsent = { viewModel.showRationale(item.source) },
+                                    onRevokeConsent = { viewModel.revokeConsent(item.source) },
+                                    onOpenSettings = {
+                                        viewModel.onSettingsOpened(item.source)
+                                        onOpenSettingsIntent(item.source)
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -218,7 +335,7 @@ fun PermissionsScreen(
                     Icon(
                         imageVector = Icons.Default.Info,
                         contentDescription = null,
-                        tint = KipuTeal,
+                        tint = colors.primaryDeep,
                     )
                 },
                 title = { Text(item.title) },
@@ -243,7 +360,10 @@ fun PermissionsScreen(
                                 notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = KipuTeal),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primaryDeep,
+                            contentColor = colors.onPrimaryDeep,
+                        ),
                         modifier = Modifier.height(48.dp),
                     ) {
                         Text("Aceptar y Continuar")
@@ -262,154 +382,279 @@ fun PermissionsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PermissionCard(
+private fun PermissionSourceRow(
     item: PermissionItemUiState,
+    isPremiumUser: Boolean,
     onShowRationale: () -> Unit,
     onGrantConsent: () -> Unit,
     onRevokeConsent: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val themeColors = rememberKipuColors()
-    val semanticColors = rememberCalmEmeraldColors()
-    val isGranted = item.isProcessingAuthorized
-    val statusText = when {
-        item.needsAndroidActivation -> "Falta activar en Android"
-        isGranted -> "Activo"
-        else -> "Inactivo"
+    val colors = rememberCalmEmeraldColors()
+    val scheme = MaterialTheme.colorScheme
+    val status = resolvePermissionStatus(item, isPremiumUser)
+    var expanded by rememberSaveable(item.source.name) {
+        mutableStateOf(status.kind == PermissionStatusKind.NEEDS_PERMISSION)
     }
 
-    Card(
+    LaunchedEffect(status.kind) {
+        if (status.kind == PermissionStatusKind.NEEDS_PERMISSION) {
+            expanded = true
+        }
+    }
+
+    val iconBg = when (status.kind) {
+        PermissionStatusKind.ACTIVE -> colors.incomeBg
+        PermissionStatusKind.NEEDS_PERMISSION -> colors.warningBg
+        PermissionStatusKind.PREMIUM_REQUIRED,
+        PermissionStatusKind.INACTIVE,
+        -> colors.pillTrack
+    }
+    val iconTint = when (status.kind) {
+        PermissionStatusKind.ACTIVE -> colors.primaryDeep
+        PermissionStatusKind.NEEDS_PERMISSION -> colors.warningText
+        PermissionStatusKind.PREMIUM_REQUIRED,
+        PermissionStatusKind.INACTIVE,
+        -> colors.secondaryMuted
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("permission_row_${item.source.name}")
             .semantics {
-                contentDescription = "${item.title}. Estado: $statusText"
+                contentDescription = "${item.title}. Estado: ${status.label}"
             },
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, themeColors.border),
-        shape = MaterialTheme.shapes.medium,
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .testTag("permission_toggle_details_${item.source.name}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column {
+                KipuIconTile(
+                    icon = item.source.icon(),
+                    background = iconBg,
+                    tint = iconTint,
+                    size = 38.dp,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
                         text = item.title,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.primaryText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = item.description,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.secondaryMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(top = 1.dp),
+                    ) {
+                        Text(
+                            text = if (expanded) "Ocultar detalles" else "Más info",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.primaryDeep,
+                        )
+                        Icon(
+                            imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = null,
+                            tint = colors.primaryDeep,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
+
+            when (status.trailingControl) {
+                PermissionTrailingControl.SWITCH -> {
+                    val isChecked = status.kind == PermissionStatusKind.ACTIVE
+                    Switch(
+                        checked = isChecked,
+                        onCheckedChange = { checked ->
+                            if (checked) onGrantConsent() else onRevokeConsent()
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colors.onPrimaryDeep,
+                            checkedTrackColor = colors.primaryDeep,
+                        ),
+                        modifier = Modifier
+                            .testTag("permission_switch_${item.source.name}")
+                            .semantics {
+                                contentDescription = if (isChecked) {
+                                    "Desactivar ${item.title}"
+                                } else {
+                                    "Activar ${item.title}"
+                                }
+                            },
                     )
                 }
-
-                // Processing status badge with icon + text
-                Surface(
-                    color = if (isGranted) themeColors.selectedSurface else themeColors.surfaceVariant,
-                    shape = MaterialTheme.shapes.extraSmall,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (isGranted) Icons.Default.CheckCircle else Icons.Default.Close,
-                            contentDescription = null,
-                            tint = if (isGranted) semanticColors.incomeText else themeColors.inkSecondary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = statusText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (isGranted) semanticColors.incomeText else themeColors.inkSecondary,
-                        )
-                    }
+                PermissionTrailingControl.STATUS_CHIP -> {
+                    val isPremium = status.kind == PermissionStatusKind.PREMIUM_REQUIRED
+                    KipuStatusChip(
+                        text = status.label,
+                        tone = status.tone,
+                        containerColor = if (isPremium) scheme.primaryContainer else null,
+                        contentColor = if (isPremium) scheme.onPrimaryContainer else null,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+                        textStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier.clickable(role = Role.Button) { expanded = !expanded },
+                    )
                 }
             }
+        }
 
-            if (item.needsAndroidActivation) {
-                OutlinedButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .testTag("permission_open_settings_${item.source.name}"),
-                ) {
-                    Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Abrir ajustes")
-                }
-            }
-
-            // Diagnostic details
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val devText = when (item.deviceAuth) {
-                    DeviceAuthorization.NOT_APPLICABLE -> "No requiere permiso de Android"
-                    DeviceAuthorization.GRANTED -> "Concedido en sistema"
-                    else -> "Desactivado en sistema"
-                }
-                val consentText = if (item.consentState == ConsentState.GRANTED) "Consentimiento otorgado" else "Sin consentimiento de cuenta"
-
-                Text("• Dispositivo: $devText", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("• Cuenta: $consentText", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (item.requiresPremium) {
-                    Text("• Nivel: Requiere Plan Premium", fontSize = 12.sp, color = KipuTeal, fontWeight = FontWeight.Medium)
-                }
-            }
-
-            // Action buttons (48dp touch targets)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        if (expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 62.dp, end = 12.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                OutlinedButton(
-                    onClick = onShowRationale,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                ) {
-                    Text("Explicación", fontSize = 13.sp)
+                if (status.kind == PermissionStatusKind.ACTIVE) {
+                    KipuStatusChip(
+                        text = status.label,
+                        tone = KipuChipTone.POSITIVE,
+                        contentColor = colors.incomeText,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        textStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    )
                 }
-
-                if (item.consentState == ConsentState.GRANTED) {
-                    Button(
-                        onClick = onRevokeConsent,
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                    ) {
-                        Text("Revocar", fontSize = 13.sp)
-                    }
-                } else {
-                    Button(
-                        onClick = onGrantConsent,
-                        colors = ButtonDefaults.buttonColors(containerColor = KipuTeal),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                    ) {
-                        Text("Habilitar", fontSize = 13.sp)
-                    }
-                }
-
-                if (!item.needsAndroidActivation && item.source != PermissionSource.YAPE_RECEIPT_OCR) {
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Abrir ajustes del sistema",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                Text(
+                    text = item.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.primaryText,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Dispositivo: ${deviceAuthorizationLabel(item.deviceAuth)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Normal,
+                        color = colors.secondaryMuted,
+                    )
+                    Text(
+                        text = "Cuenta: ${consentStateLabel(item.consentState)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Normal,
+                        color = colors.secondaryMuted,
+                    )
+                    if (item.requiresPremium) {
+                        Text(
+                            text = "Nivel: Requiere Plan Premium",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.primaryDeep,
                         )
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (status.showEnableAction) {
+                        TextButton(
+                            onClick = onGrantConsent,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.heightIn(min = 40.dp),
+                        ) {
+                            Text(
+                                text = "Habilitar",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.primaryDeep,
+                            )
+                        }
+                    }
+
+                    TextButton(
+                        onClick = onShowRationale,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 40.dp),
+                    ) {
+                        Text(
+                            text = "Explicación",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primaryDeep,
+                        )
+                    }
+
+                    if (status.showSettingsAction) {
+                        TextButton(
+                            onClick = onOpenSettings,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .testTag("permission_open_settings_${item.source.name}")
+                                .semantics {
+                                    contentDescription = "Abrir ajustes del sistema"
+                                },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = null,
+                                tint = if (status.kind == PermissionStatusKind.NEEDS_PERMISSION) {
+                                    colors.primaryDeep
+                                } else {
+                                    colors.secondaryMuted
+                                },
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Abrir ajustes",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (status.kind == PermissionStatusKind.NEEDS_PERMISSION) {
+                                    FontWeight.SemiBold
+                                } else {
+                                    FontWeight.Medium
+                                },
+                                color = if (status.kind == PermissionStatusKind.NEEDS_PERMISSION) {
+                                    colors.primaryDeep
+                                } else {
+                                    colors.secondaryMuted
+                                },
+                            )
+                        }
+                    }
+
+                    if (status.showRevokeAction) {
+                        TextButton(
+                            onClick = onRevokeConsent,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.heightIn(min = 40.dp),
+                        ) {
+                            Text(
+                                text = "Revocar",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.expenseText,
+                            )
+                        }
                     }
                 }
             }
@@ -417,46 +662,88 @@ private fun PermissionCard(
     }
 }
 
+private fun PermissionSource.icon(): ImageVector = when (this) {
+    PermissionSource.OWN_NOTIFICATIONS -> Icons.Outlined.Notifications
+    PermissionSource.OTHER_APP_NOTIFICATION_CONTENT -> Icons.Outlined.AccountBalance
+    PermissionSource.YAPE_RECEIPT_OCR -> Icons.Outlined.ReceiptLong
+}
 
 @Composable
 internal fun PermissionSafetyBanner() {
-    val semanticColors = rememberCalmEmeraldColors()
-    Surface(
-        color = semanticColors.incomeBg,
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth(),
+    val colors = rememberCalmEmeraldColors()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Default.Shield,
-                contentDescription = null,
-                tint = semanticColors.incomeText,
-                modifier = Modifier.size(24.dp),
-            )
-            Text(
-                text = "Puedes registrar movimientos manualmente sin estos permisos.",
-                fontSize = 13.sp,
-                color = semanticColors.incomeText,
-                fontWeight = FontWeight.Medium,
-            )
-        }
+        Icon(
+            imageVector = Icons.Outlined.Shield,
+            contentDescription = null,
+            tint = colors.secondaryMuted,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = "Puedes registrar movimientos manualmente sin estos permisos.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.secondaryMuted,
+        )
     }
 }
 
 @KipuThemePreviews
 @Composable
 private fun PermissionComponentsThemePreview() = KipuTheme {
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val colors = rememberCalmEmeraldColors()
+    Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         PermissionSafetyBanner()
-        PermissionCard(PermissionItemUiState(
-            source = PermissionSource.OWN_NOTIFICATIONS, title = "Avisos de Kipu",
-            description = "Permiso opcional", rationale = "Avisos de ejemplo",
-            deviceAuth = DeviceAuthorization.GRANTED, consentState = ConsentState.GRANTED,
-            isProcessingAuthorized = true,
-        ), {}, {}, {}, {})
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = colors.surfaceCard,
+            border = BorderStroke(1.dp, colors.borderSubtle),
+        ) {
+            Column {
+                PermissionSourceRow(
+                    item = PermissionItemUiState(
+                        source = PermissionSource.OWN_NOTIFICATIONS,
+                        title = "Notificaciones de Kipu",
+                        description = "Recordatorios de presupuesto, vencimientos de deudas y balances.",
+                        rationale = "Avisos de ejemplo",
+                        deviceAuth = DeviceAuthorization.GRANTED,
+                        consentState = ConsentState.GRANTED,
+                        isProcessingAuthorized = true,
+                    ),
+                    isPremiumUser = false,
+                    onShowRationale = {},
+                    onGrantConsent = {},
+                    onRevokeConsent = {},
+                    onOpenSettings = {},
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 62.dp),
+                    color = colors.borderSubtle,
+                )
+                PermissionSourceRow(
+                    item = PermissionItemUiState(
+                        source = PermissionSource.OTHER_APP_NOTIFICATION_CONTENT,
+                        title = "Lectura de Notificaciones Bancarias",
+                        description = "Sugerir transacciones automáticamente desde notificaciones bancarias.",
+                        rationale = "Requiere Premium",
+                        deviceAuth = DeviceAuthorization.DENIED,
+                        consentState = ConsentState.NOT_EXPLAINED,
+                        requiresPremium = true,
+                    ),
+                    isPremiumUser = false,
+                    onShowRationale = {},
+                    onGrantConsent = {},
+                    onRevokeConsent = {},
+                    onOpenSettings = {},
+                )
+            }
+        }
     }
 }

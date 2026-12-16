@@ -99,8 +99,9 @@ fun DataPrivacyScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 52.dp)
                         .toggleable(movementAiEnabled, role = Role.Switch, onValueChange = viewModel::setMovementAiEnabled)
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -108,9 +109,9 @@ fun DataPrivacyScreen(
                         icon = Icons.Default.AutoAwesome,
                         background = colors.incomeBg,
                         tint = colors.primaryDeep,
-                        size = 34.dp,
+                        size = 32.dp,
                     )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.Center,
@@ -152,7 +153,14 @@ fun DataPrivacyScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Switch(checked = movementAiEnabled, onCheckedChange = null)
+                    Switch(
+                        checked = movementAiEnabled,
+                        onCheckedChange = null,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colors.onPrimaryDeep,
+                            checkedTrackColor = colors.primaryDeep,
+                        ),
+                    )
                 }
             }
 
@@ -239,18 +247,19 @@ fun DataPrivacyScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     SectionLabel("Zona de riesgo")
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = colors.surfaceCard,
                         border = BorderStroke(1.dp, colors.expenseBorder),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
                                 "Borra tu cuenta y todos tus datos de Kipu. No se puede deshacer.",
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Normal,
                                 color = colors.secondaryMuted,
                             )
                             deletion()
@@ -356,35 +365,35 @@ private fun PrivacyHero(pending: PendingLocalSummary?, busy: Boolean, onRefresh:
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(Brush.linearGradient(listOf(colors.heroGradientStart, colors.heroGradientEnd)))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
-                Modifier.size(36.dp).background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp)),
+                Modifier.size(30.dp).background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Outlined.Shield, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.Shield, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     "Tus datos son tuyos",
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Box(
                         Modifier
-                            .size(7.dp)
+                            .size(6.dp)
                             .background(if (total == null || total == 0) Color(0xFF6EE7B7) else Color(0xFFFCD34D), CircleShape),
                     )
                     Text(
@@ -395,7 +404,8 @@ private fun PrivacyHero(pending: PendingLocalSummary?, busy: Boolean, onRefresh:
                             total == 1 -> "1 cambio sin sincronizar"
                             else -> "$total cambios sin sincronizar"
                         },
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Normal,
                         color = Color.White.copy(alpha = 0.9f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -403,12 +413,12 @@ private fun PrivacyHero(pending: PendingLocalSummary?, busy: Boolean, onRefresh:
                 }
             }
             if (busy) {
-                Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
                 }
             } else {
-                IconButton(onClick = onRefresh, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Outlined.Refresh, "Actualizar pendientes", tint = Color.White, modifier = Modifier.size(20.dp))
+                IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Outlined.Refresh, "Actualizar pendientes", tint = Color.White, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -438,7 +448,7 @@ private fun SectionLabel(text: String) {
 private fun ActionGroup(content: @Composable ColumnScope.() -> Unit) {
     val colors = rememberCalmEmeraldColors()
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = colors.surfaceCard,
         border = BorderStroke(1.dp, colors.borderSubtle),
         modifier = Modifier.fillMaxWidth(),
@@ -447,7 +457,7 @@ private fun ActionGroup(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun ActionDivider() {
-    HorizontalDivider(Modifier.padding(start = 56.dp), color = rememberCalmEmeraldColors().borderSubtle)
+    HorizontalDivider(Modifier.padding(start = 54.dp), color = rememberCalmEmeraldColors().borderSubtle)
 }
 
 @Composable
@@ -456,16 +466,19 @@ private fun PrivacyAction(icon: ImageVector, title: String, subtitle: String, en
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 50.dp)
+            .heightIn(min = 48.dp)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .alpha(if (enabled) 1f else 0.5f)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(34.dp).background(colors.incomeBg, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = colors.primaryDeep, modifier = Modifier.size(18.dp))
-        }
+        KipuIconTile(
+            icon = icon,
+            background = colors.incomeBg,
+            tint = colors.primaryDeep,
+            size = 32.dp,
+        )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 title,

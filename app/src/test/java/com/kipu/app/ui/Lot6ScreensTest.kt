@@ -34,17 +34,14 @@ class Lot6ScreensTest {
     @Test fun limitedOptionExplainsTheFreeLimitInsideTheMenu() {
         val selected = mutableListOf<PlanningTab>()
         var plans = 0
-        var manage = 0
         compose.setContent {
             KipuTheme {
                 PlanningCreateSheet(
                     barHeight = 0.dp,
                     onDismiss = {},
                     onSelect = { selected += it },
-                    onCreateRecurrence = {},
                     limitedTabs = setOf(PlanningTab.GOALS),
                     onSeePlans = { plans++ },
-                    onManageRecurrences = { manage++ },
                 )
             }
         }
@@ -57,9 +54,9 @@ class Lot6ScreensTest {
 
         compose.onNodeWithTag("planning_create_budgets").performClick()
         assertEquals(listOf(PlanningTab.BUDGETS), selected)
-        compose.onNodeWithText("Pago recurrente").assertIsDisplayed()
-        compose.onNodeWithTag("planning_manage_recurrences").performClick()
-        assertEquals(1, manage)
+        compose.onNodeWithText("Pago recurrente").assertDoesNotExist()
+        compose.onNodeWithTag("planning_create_recurrence").assertDoesNotExist()
+        compose.onNodeWithTag("planning_manage_recurrences").assertDoesNotExist()
     }
 
     @Test fun categoryPickerOpensAsAFullScreenFlatList() {
