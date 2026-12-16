@@ -720,6 +720,7 @@ fun MovementHistoryRoute(
             errorMessage = uiState.voidErrorMessage,
             currentSourceBalanceMinor = voidBalances.sourceMinorUnits,
             currentDestinationBalanceMinor = voidBalances.destinationMinorUnits,
+            debtSettlementTotalMinor = uiState.debtVoidTotalMinor,
         )
     }
 

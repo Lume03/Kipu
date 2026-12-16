@@ -1,6 +1,8 @@
 package com.kipu.app.feature.movements.presentation
 
 import com.kipu.app.core.session.*
+import com.kipu.app.feature.debts.data.local.DebtDao
+import com.kipu.app.feature.debts.data.local.DebtEventEntity
 import com.kipu.app.feature.movements.data.MovementDisplayPreferences
 import com.kipu.app.feature.movements.domain.*
 import com.kipu.app.feature.movements.domain.model.*
@@ -15,6 +17,8 @@ import org.junit.Assert.*
 class MovementHistoryDeleteTest {
     private val dispatcher = StandardTestDispatcher()
     private val maintenance = mockk<MovementMaintenanceRepository>()
+    private val debtDao = mockk<DebtDao>()
+    private val movementRepository = mockk<MovementRepository>(relaxed = true)
     private val display = mockk<MovementDisplayPreferences>()
     private val hidden = MutableStateFlow(emptySet<String>())
     private val access = MutableStateFlow<LocalAccess>(LocalAccess.Available("owner", RemoteSession.Absent))
@@ -37,8 +41,8 @@ class MovementHistoryDeleteTest {
             head = head.copy(financialState = MovementFinancialState.VOIDED, officialRevision = 2)
             MovementMutationResult.Success(head, false)
         }
-        vm = MovementHistoryViewModel(mockk(relaxed = true), session, VoidTransaction(maintenance), maintenance,
-            displayPreferences = display)
+        vm = MovementHistoryViewModel(movementRepository, session, VoidTransaction(maintenance), maintenance,
+            displayPreferences = display, debtDao = debtDao)
     }
     @After fun cleanup() { Dispatchers.resetMain() }
 
@@ -95,13 +99,33 @@ class MovementHistoryDeleteTest {
         assertNotNull(vm.uiState.value.selectedTransactionForDelete)
     }
     @Test fun specializedActiveFailedAndForeignRowsCannotDelete() = runTest {
-        for (tx in listOf(item.transaction.copy(operationKind = "DEBT_PAYMENT"),
-            item.transaction.copy(legacyKind = "OPENING"), item.transaction.copy(status = TransactionStatus.FAILED),
+        for (tx in listOf(item.transaction.copy(legacyKind = "OPENING"), item.transaction.copy(status = TransactionStatus.FAILED),
             item.transaction.copy(userId = "other"))) {
             vm.onSelectTransactionForDelete(item.copy(transaction = tx)); vm.onConfirmDelete()
         }
         advanceUntilIdle()
         coVerify(exactly = 0) { maintenance.void(any(), any()) }
+        coVerify(exactly = 0) { display.hide(any(), any()) }
+    }
+    @Test fun activeDebtPaymentSwipeOpensVoidAndDoesNotHide() = runTest {
+        val payment = item.copy(transaction = item.transaction.copy(operationKind = "DEBT_PAYMENT"))
+        coEvery { debtDao.getSettlementEventForTransaction("owner", "movement") } returns DebtEventEntity(
+            id = "event", userId = "owner", debtId = "debt", transactionId = "movement",
+            interestTransactionId = "interest", eventType = "PAYMENT", amountMinor = 1500L, occurredAt = 1L,
+        )
+        coEvery { movementRepository.getTransactionById("owner", "interest") } returns
+            item.transaction.copy(id = "interest", operationKind = "DEBT_AMORTIZATION", amountMinor = 200L)
+        assertTrue(canDeleteFromHistory(payment))
+        assertFalse(canDeleteFromHistory(payment.copy(voidBlockCode = "BLOCKED")))
+        vm.onSelectTransactionForDelete(payment)
+        advanceUntilIdle()
+        assertEquals(payment, vm.uiState.value.selectedTransactionForVoid)
+        assertEquals(1700L, vm.uiState.value.debtVoidTotalMinor)
+        assertNull(vm.uiState.value.selectedTransactionForDelete)
+        coVerify(exactly = 0) { maintenance.void(any(), any()) }
+        vm.onConfirmVoid(null)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { maintenance.void("owner", match { it.transactionId == "movement" && it.expectedRevision == 1L }) }
         coVerify(exactly = 0) { display.hide(any(), any()) }
     }
     @Test fun cardPurchaseAndRefundCanDeleteUnlessLocallyBlocked() {

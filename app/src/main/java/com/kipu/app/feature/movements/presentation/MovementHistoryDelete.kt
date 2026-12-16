@@ -34,7 +34,7 @@ import com.kipu.app.feature.movements.domain.model.TransactionStatus
 /** Specialized active operations retain their domain-specific reversal flows. */
 internal fun canDeleteFromHistory(item: TransactionItem): Boolean =
     item.transaction.status == TransactionStatus.VOIDED ||
-        (item.transaction.status in setOf(TransactionStatus.ACTIVE, TransactionStatus.CONFIRMED, TransactionStatus.REVISED) && item.voidBlockCode == null && (!isSpecializedMovement(item) || item.transaction.operationKind in setOf("CARD_PURCHASE", "REFUND")))
+        (item.transaction.status in setOf(TransactionStatus.ACTIVE, TransactionStatus.CONFIRMED, TransactionStatus.REVISED) && canVoidMovement(item))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,6 +47,8 @@ internal fun DeletableTransactionRow(
     enabled: Boolean = true,
 ) {
     val eligible = canDeleteFromHistory(item) && enabled
+    val isActiveDebtPayment = item.transaction.status != TransactionStatus.VOIDED && isDebtSettlementMovement(item)
+    val actionLabel = if (isActiveDebtPayment) "Anular pago" else "Eliminar"
     val currentOnDelete by rememberUpdatedState(onDelete)
     val currentEligible by rememberUpdatedState(eligible)
     val dismiss = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
@@ -58,14 +60,14 @@ internal fun DeletableTransactionRow(
         enableDismissFromStartToEnd = false,
         enableDismissFromEndToStart = eligible,
         modifier = modifier.clip(RoundedCornerShape(20.dp)).semantics {
-            if (eligible) customActions = listOf(CustomAccessibilityAction("Eliminar del historial") { onDelete(); true })
+            if (eligible) customActions = listOf(CustomAccessibilityAction(if (isActiveDebtPayment) actionLabel else "Eliminar del historial") { onDelete(); true })
         },
         backgroundContent = {
             Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 24.dp),
                 horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.DeleteOutline, null, tint = MaterialTheme.colorScheme.onErrorContainer)
                 Spacer(Modifier.width(8.dp))
-                Text("Eliminar", color = MaterialTheme.colorScheme.onErrorContainer)
+                Text(actionLabel, color = MaterialTheme.colorScheme.onErrorContainer)
             }
         },
     ) {

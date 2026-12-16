@@ -24,7 +24,9 @@ import com.kipu.app.feature.movements.domain.model.MovementRevisionCommand
 import com.kipu.app.feature.movements.domain.model.RefundTransactionCommand
 import com.kipu.app.feature.movements.domain.model.RefundTransactionError
 import com.kipu.app.feature.movements.domain.model.RefundTransactionResult
+import com.kipu.app.feature.debts.data.local.DebtDao
 import com.kipu.app.feature.movements.domain.model.MovementType
+import com.kipu.app.feature.movements.domain.model.TransactionStatus
 import com.kipu.app.feature.movements.domain.model.TransactionItem
 import com.kipu.app.feature.movements.domain.model.WalletPaymentChannel
 import com.kipu.app.feature.movements.domain.isRefundEligible
@@ -49,6 +51,7 @@ import javax.inject.Inject
 
 data class MovementHistoryUiState(
     val selectedTransactionForDelete: TransactionItem? = null,
+    val debtVoidTotalMinor: Long? = null,
     val isDeleting: Boolean = false,
     val deleteError: String? = null,
     val ownerId: String? = null,
@@ -108,6 +111,7 @@ data class MovementHistoryUiState(
 
 private data class VoidDialogState(
     val selectedItem: TransactionItem? = null,
+    val debtTotalMinor: Long? = null,
     val isVoiding: Boolean = false,
     val errorMessage: String? = null,
 )
@@ -164,6 +168,7 @@ class MovementHistoryViewModel @Inject constructor(
     private val displayPreferences: com.kipu.app.feature.movements.data.MovementDisplayPreferences? = null,
     private val movementLineItems: MovementLineItemStore? = null,
     private val debtRepository: com.kipu.app.feature.debts.domain.DebtRepository? = null,
+    private val debtDao: DebtDao? = null,
 ) : ViewModel() {
 
     private val deleteState = MutableStateFlow(MovementDeleteState())
@@ -369,6 +374,7 @@ class MovementHistoryViewModel @Inject constructor(
             mostUsedAccountId = history.summary.mostUsedAccountId.takeIf { matchesOwner },
             showRegisterSheet = showSheet && (sessionCoordinator.localAccess.value is LocalAccess.Available),
             selectedTransactionForVoid = voidState.selectedItem?.takeIf { it.transaction.userId == owner },
+            debtVoidTotalMinor = voidState.debtTotalMinor.takeIf { voidState.selectedItem?.transaction?.userId == owner },
             isVoiding = voidState.isVoiding,
             voidErrorMessage = voidState.errorMessage,
             showAdvancedFilterPanel = adv.showPanel,
@@ -808,6 +814,10 @@ class MovementHistoryViewModel @Inject constructor(
     fun onSelectTransactionForDelete(item: TransactionItem) {
         val owner = (sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId
         if (deleteState.value.busy || item.transaction.userId != owner || !canDeleteFromHistory(item)) return
+        if (item.transaction.status != TransactionStatus.VOIDED && isDebtSettlementMovement(item)) {
+            onSelectTransactionForVoid(item)
+            return
+        }
         deleteState.value = MovementDeleteState(item = item)
     }
 
@@ -830,7 +840,7 @@ class MovementHistoryViewModel @Inject constructor(
                 }
                 check(head.userId == owner && head.transactionId == item.transaction.id) { "Movimiento no disponible" }
                 if (head.financialState != MovementFinancialState.VOIDED) {
-                    check(canVoidMovement(item)) { "Anula este movimiento desde su sección de origen" }
+                    check(canVoidMovement(item) && !isDebtSettlementMovement(item)) { "Anula este movimiento desde su sección de origen" }
                     val command = deletion.command ?: MovementRevisionCommand.Void(
                         idempotencyKey = UUID.randomUUID().toString(), transactionId = item.transaction.id,
                         expectedRevision = head.commandBaseRevision, reason = "Eliminar del historial",
@@ -864,7 +874,28 @@ class MovementHistoryViewModel @Inject constructor(
     }
 
     fun onSelectTransactionForVoid(item: TransactionItem) {
-        _voidState.update { it.copy(selectedItem = item, errorMessage = null) }
+        if (_voidState.value.isVoiding) return
+        _voidState.value = VoidDialogState(selectedItem = item)
+        if (!isDebtSettlementMovement(item)) return
+        val tx = item.transaction
+        val owner = (sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId ?: return
+        if (tx.userId != owner) return
+        viewModelScope.launch {
+            val total = try {
+                val event = debtDao?.getSettlementEventForTransaction(owner, tx.id) ?: return@launch
+                val interest = if (event.interestTransactionId == null) 0L else
+                    movementRepository.getTransactionById(owner, event.interestTransactionId)?.amountMinor ?: return@launch
+                Math.addExact(event.amountMinor, interest)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@launch // The dialog still explains the grouped reversal if the total is not available locally.
+            }
+            _voidState.update {
+                if (it.selectedItem == item && (sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId == owner)
+                    it.copy(debtTotalMinor = total) else it
+            }
+        }
     }
 
     fun onDismissVoidDialog() {
@@ -905,8 +936,10 @@ class MovementHistoryViewModel @Inject constructor(
                 )
 
                 val result = voidTransactionUseCase?.invoke(userId, command)
+                if ((sessionCoordinator.localAccess.value as? LocalAccess.Available)?.userId != userId) return@launch
                 when (result) {
                     is MovementMutationResult.Success -> {
+                        if (isDebtSettlementMovement(targetItem)) _datasetInvalidation.update { it + 1 }
                         _voidState.update { it.copy(isVoiding = false, selectedItem = null) }
                         onCompleted(true, null)
                     }

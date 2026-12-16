@@ -97,6 +97,7 @@ fun VoidMovementDialog(
     errorMessage: String? = null,
     currentSourceBalanceMinor: Long? = null,
     currentDestinationBalanceMinor: Long? = null,
+    debtSettlementTotalMinor: Long? = null,
 ) {
     var reasonText by remember { mutableStateOf("") }
     val isSpecialized = remember(item) { !canVoidMovement(item) }
@@ -291,7 +292,12 @@ fun VoidMovementDialog(
                 } else {
                     // Concrete consequences description
                     val consequences = if (isDebtSettlementMovement(item)) {
-                        "Se revertirán juntos el capital y el interés asociado. El saldo pendiente y las cuotas se recalcularán; el pago quedará en el historial como anulado."
+                        val refund = debtSettlementTotalMinor?.takeIf { tx.type == MovementType.EXPENSE }?.let {
+                            val amount = formatMoneyTextDisplay(formatMinorUnits(it), currencySymbol(tx.currency), LocalBalanceMasked.current)
+                            val account = item.sourceAccountAlias?.let { "a $it" } ?: "a la cuenta de origen"
+                            "Esto anula el pago y devuelve $amount $account. "
+                        }.orEmpty()
+                        refund + "Se revertirán juntos el capital y el interés asociado. El saldo pendiente y las cuotas se recalcularán; el pago quedará en el historial como anulado."
                     } else when (tx.type) {
                         MovementType.TRANSFER -> stringResource(
                             R.string.movement_void_dialog_desc_transfer,
