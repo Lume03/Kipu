@@ -58,7 +58,7 @@ class WorkManagerRecurrenceReminderScheduler @Inject constructor(
         }
         if (cancelObsolete) cancelPostedNotificationIfObsolete(request.userId, request.recurrenceId, request.dueDate.toString())
         val fireAt = request.dueDate.minusDays(request.leadDays.toLong())
-            .atStartOfDay(businessZone).toInstant().toEpochMilli()
+            .atTime(9, 0).atZone(businessZone).toInstant().toEpochMilli()
         val work = OneTimeWorkRequestBuilder<RecurrenceReminderWorker>()
             .setInitialDelay((fireAt - clock.millis()).coerceAtLeast(0L), TimeUnit.MILLISECONDS)
             .setInputData(

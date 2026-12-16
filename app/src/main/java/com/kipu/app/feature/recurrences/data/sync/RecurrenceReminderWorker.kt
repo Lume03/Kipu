@@ -29,6 +29,9 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
+import com.kipu.app.ui.component.formatShortSpanishDate
+
+internal fun formatRecurrenceReminderDate(date: LocalDate): String = formatShortSpanishDate(date, includeYear = false)
 
 @HiltWorker
 class RecurrenceReminderWorker @AssistedInject constructor(
@@ -52,10 +55,11 @@ class RecurrenceReminderWorker @AssistedInject constructor(
             ?: return Result.failure()
         // Keep leadDays=0 suppressed until the notifications contract defines delivery.
         val leadDays = inputData.getInt(KEY_LEAD_DAYS, -1)
-        if (sessionCoordinator.currentOwner?.verifiedUserId != userId) return Result.success()
+        if (sessionCoordinator.currentOwner?.verifiedUserId != userId) return Result.retry()
 
         val recurrence = recurrenceDao.get(userId, recurrenceId) ?: return Result.success()
-        if (recurrence.status != "ACTIVE" || recurrence.syncState != "SYNCED" || !recurrence.isActive || recurrence.deletedAt != null ||
+        if (recurrence.status == "ACTIVE" && recurrence.isActive && recurrence.deletedAt == null && recurrence.syncState != "SYNCED") return Result.retry()
+        if (recurrence.status != "ACTIVE" || !recurrence.isActive || recurrence.deletedAt != null ||
             recurrence.reminderLeadDays != leadDays ||
             leadDays !in 1..30 || recurrence.endDate?.let { dueDate > LocalDate.parse(it) } == true
         ) return Result.success()
@@ -76,7 +80,7 @@ class RecurrenceReminderWorker @AssistedInject constructor(
             if (next != null) scheduler.scheduleNext(RecurrenceReminderRequest(userId, recurrenceId, next, leadDays))
             return Result.success()
         }
-        if (recurrenceDao.get(userId, recurrenceId) != recurrence) return Result.success()
+        if (recurrenceDao.get(userId, recurrenceId) != recurrence) return Result.retry()
         val nextFrom = maxOf(dueDate.plusDays(1), LocalDate.now(LIMA_BUSINESS_ZONE))
         val next = RecurrenceScheduleCalculator.nextOccurrence(anchor, recurrence.frequency, recurrence.intervalCount,
             recurrence.customIntervalUnit, true, end, nextFrom)
@@ -123,7 +127,7 @@ class RecurrenceReminderWorker @AssistedInject constructor(
                 NotificationCompat.Builder(applicationContext, CHANNEL_ID)
                     .setSmallIcon(com.kipu.app.R.drawable.ic_stat_kipu).setColor(KIPU_NOTIFICATION_COLOR)
                     .setContentTitle("Recordatorio de recurrencia")
-                    .setContentText("Tienes un movimiento recurrente planificado para el $dueDate.")
+                    .setContentText("Tienes un movimiento recurrente planificado para el ${formatRecurrenceReminderDate(dueDate)}.")
                     .setAutoCancel(true)
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .addExtras(android.os.Bundle().apply { putString(KEY_DUE_DATE, dueDate.toString()) })

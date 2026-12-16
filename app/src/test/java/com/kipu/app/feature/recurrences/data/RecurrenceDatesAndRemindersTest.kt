@@ -64,18 +64,27 @@ class RecurrenceDatesAndRemindersTest {
         assertEquals("2026-11-01", request.captured.workSpec.input.getString(RecurrenceReminderWorker.KEY_DUE_DATE))
     }
 
-    @Test fun reminderDelayUsesLimaMidnightAndInjectedClock() {
+    @Test fun reminderDelayUsesLimaNineAndInjectedClock() {
         val manager = mockk<WorkManager>(relaxed = true)
         val request = slot<OneTimeWorkRequest>()
         every { manager.enqueueUniqueWork(any(), any(), capture(request)) } returns mockk(relaxed = true)
         WorkManagerRecurrenceReminderScheduler(context, manager, clock).schedule(RecurrenceReminderRequest("owner", "rule", LocalDate.parse("2026-11-02"), 1))
-        assertEquals(10_800_000L, request.captured.workSpec.initialDelay)
+        assertEquals(43_200_000L, request.captured.workSpec.initialDelay)
+    }
+
+    @Test fun pendingReminderRetriesRatherThanEndingChain() = runTest {
+        coEvery { dao.get("owner", "rule") } returns entity().copy(syncState = "PENDING")
+        assertEquals(ListenableWorker.Result.retry(), worker().doWork())
+    }
+
+    @Test fun reminderFormatsReadableSpanishDate() {
+        assertEquals("20 dic", formatRecurrenceReminderDate(LocalDate.parse("2026-12-20")))
     }
 
     @Test fun pendingConflictedAndFailedActiveRulesNeverCreateReminderEvents() = runTest {
-        for (state in listOf("PENDING", "CONFLICT", "FAILED")) {
+        for (state in listOf("CONFLICT", "FAILED")) {
             coEvery { dao.get("owner", "rule") } returns entity().copy(syncState = state)
-            assertTrue(worker().doWork() is ListenableWorker.Result.Success)
+            assertEquals(ListenableWorker.Result.retry(), worker().doWork())
         }
         coVerify(exactly = 0) { events.upsert(any()) }
         coVerify(exactly = 0) { schedules.upsert(any()) }
