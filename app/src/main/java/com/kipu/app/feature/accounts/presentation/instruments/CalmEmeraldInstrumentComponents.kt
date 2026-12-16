@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -851,16 +852,12 @@ fun CalmEmeraldCreditProductCard(
                         fontSize = 15.sp,
                     ),
                     color = calmColors.primaryText,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = "$bankName · Red ${network.name}${tierLabel?.let { " · $it" }.orEmpty()}",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                    color = calmColors.secondaryMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (tierLabel != null) {
+                    CalmEmeraldPillBadge(tierLabel, calmColors.pillTrack, calmColors.secondaryMuted)
+                }
 
             }
 
@@ -1422,128 +1419,22 @@ fun CalmEmeraldCreditBankStepView(
     }
 }
 
-/**
- * "Por red y nivel": products grouped by card network and then by tier, each group collapsible.
- * Groups that contain the selected product start expanded.
- */
-@Composable
-internal fun CalmEmeraldCreditProductTree(
+internal data class CreditProductFilterResult(
+    val networkCounts: Map<CardNetwork, Int>,
+    val products: List<CatalogProductChoice>,
+)
+
+internal fun filterCreditProducts(
     products: List<CatalogProductChoice>,
-    bankName: String,
-    selectedProductName: String?,
-    onSelectProduct: (CatalogProductChoice) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val calmColors = rememberCalmEmeraldColors()
-    val byNetwork = remember(products) { products.groupBy { it.network } }
-    val openOverrides = rememberSaveable { mutableStateOf(mapOf<String, Boolean>()) }
-    fun toggle(key: String, currentOpen: Boolean) {
-        openOverrides.value = openOverrides.value + (key to !currentOpen)
-    }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            "POR RED Y NIVEL",
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, letterSpacing = 0.5.sp),
-            color = calmColors.secondaryMuted,
-        )
-        byNetwork.forEach { (network, networkProducts) ->
-            val netKey = "n:${network.name}"
-            val hasSelection = networkProducts.any { it.name == selectedProductName }
-            val defaultNetOpen = hasSelection || byNetwork.size == 1
-            val netOpen = openOverrides.value[netKey] ?: defaultNetOpen
-            val byTier = networkProducts.groupBy { it.stylePreset?.tierLabel ?: "Otros" }
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = calmColors.surfaceCard,
-                border = BorderStroke(1.5.dp, if (hasSelection) calmColors.primaryDeep else calmColors.borderSubtle),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 68.dp)
-                            .clickable(role = Role.Button) { toggle(netKey, netOpen) }
-                            .semantics { stateDescription = if (netOpen) "Expandido" else "Contraído" }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CardNetworkLogo(network, size = 40.dp)
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = when (network) {
-                                    CardNetwork.VISA -> "Visa"
-                                    CardNetwork.MASTERCARD -> "Mastercard"
-                                    CardNetwork.AMEX -> "American Express"
-                                    else -> "Otra red"
-                                },
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                color = calmColors.primaryText,
-                            )
-                            Text("$bankName · ${byTier.size} " + if (byTier.size == 1) "nivel" else "niveles",
-                                style = MaterialTheme.typography.bodySmall, color = calmColors.secondaryMuted)
-                        }
-                        if (hasSelection) CalmEmeraldPillBadge("1 elegida", calmColors.incomeBg, calmColors.incomeText)
-                        CalmEmeraldPillBadge("${networkProducts.size}", calmColors.pillTrack, calmColors.primaryText)
-                        Icon(
-                            if (netOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = null,
-                            tint = calmColors.secondaryMuted,
-                        )
-                    }
-                    if (netOpen) {
-                        Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            byTier.forEach { (tier, tierProducts) ->
-                                val tierKey = "t:${network.name}:$tier"
-                                val tierHasSelection = tierProducts.any { it.name == selectedProductName }
-                                val defaultTierOpen = tierHasSelection || byTier.size == 1
-                                val tierOpen = openOverrides.value[tierKey] ?: defaultTierOpen
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = calmColors.pillTrack,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 52.dp)
-                                        .clickable(role = Role.Button) { toggle(tierKey, tierOpen) }
-                                        .semantics { stateDescription = if (tierOpen) "Expandido" else "Contraído" },
-                                ) {
-                                    Row(
-                                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Text(tier, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = calmColors.primaryText, modifier = Modifier.weight(1f))
-                                        Text("${tierProducts.size}", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = calmColors.secondaryMuted)
-                                        Icon(
-                                            if (tierOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                            contentDescription = null,
-                                            tint = calmColors.secondaryMuted,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
-                                if (tierOpen) {
-                                    tierProducts.forEach { product ->
-                                        CalmEmeraldCreditProductCard(
-                                            name = product.name,
-                                            bankName = bankName,
-                                            network = product.network,
-                                            tierLabel = product.stylePreset?.tierLabel,
-                                            isSelected = selectedProductName == product.name,
-                                            onClick = { onSelectProduct(product) },
-                                            stylePreset = product.stylePreset,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
+    network: CardNetwork?,
+    query: String,
+): CreditProductFilterResult = CreditProductFilterResult(
+    networkCounts = products.groupingBy { it.network }.eachCount(),
+    products = products.filter {
+        (network == null || it.network == network) &&
+            it.name.contains(query.trim(), ignoreCase = true)
+    },
+)
 
 /**
  * Step 2: Credit Card Selector (Image 2).
@@ -1567,11 +1458,11 @@ fun CalmEmeraldCreditSelectView(
 ) {
     val calmColors = rememberCalmEmeraldColors()
 
-    val filteredProducts = remember(productsForBank, creditSearchQuery) {
-        productsForBank.filter { product ->
-            creditSearchQuery.isBlank() || product.name.contains(creditSearchQuery.trim(), ignoreCase = true)
-        }
+    var selectedNetwork by rememberSaveable(bank.code) { mutableStateOf<CardNetwork?>(null) }
+    val result = remember(productsForBank, creditSearchQuery, selectedNetwork) {
+        filterCreditProducts(productsForBank, selectedNetwork, creditSearchQuery)
     }
+    val filteredProducts = result.products
 
     Column(
         modifier = modifier
@@ -1638,6 +1529,36 @@ fun CalmEmeraldCreditSelectView(
             modifier = Modifier.fillMaxWidth(),
         )
 
+        if (result.networkCounts.size > 1) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val filters = listOf(null) + result.networkCounts.keys
+                filters.forEach { network ->
+                    val selected = selectedNetwork == network
+                    val label = when (network) {
+                        null -> "Todas"
+                        CardNetwork.VISA -> "Visa"
+                        CardNetwork.MASTERCARD -> "Mastercard"
+                        CardNetwork.AMEX -> "Amex"
+                        else -> "Otra red"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) calmColors.primaryDeep else calmColors.pillTrack,
+                        modifier = Modifier.clickable { selectedNetwork = network },
+                    ) {
+                        Text(
+                            text = label + (network?.let { " ${result.networkCounts[it]}" } ?: ""),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            color = if (selected) calmColors.onPrimaryDeep else calmColors.primaryText,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+        }
         if (filteredProducts.isEmpty()) {
             CalmEmeraldCreditSearchEmptyState(
                 searchQuery = creditSearchQuery,
@@ -1646,36 +1567,24 @@ fun CalmEmeraldCreditSelectView(
                 onChangeBank = onOpenBankPicker,
             )
         } else {
-            if (creditSearchQuery.isBlank()) {
-                CalmEmeraldCreditProductTree(
-                    products = filteredProducts,
-                    bankName = bank.name,
-                    selectedProductName = selectedProductName,
-                    onSelectProduct = onSelectProduct,
-                )
-            } else {
-                Text(
-                    text = "${filteredProducts.size} " + if (filteredProducts.size == 1) "RESULTADO" else "RESULTADOS",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, letterSpacing = 0.5.sp),
-                    color = calmColors.secondaryMuted,
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    filteredProducts.forEach { product ->
-                        CalmEmeraldCreditProductCard(
-                            name = product.name,
-                            bankName = bank.name,
-                            network = product.network,
-                            tierLabel = product.stylePreset?.tierLabel,
-                            isSelected = selectedProductName == product.name,
-                            onClick = { onSelectProduct(product) },
-                            stylePreset = product.stylePreset,
-                        )
-                    }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                filteredProducts.forEach { product ->
+                    CalmEmeraldCreditProductCard(
+                        name = product.name,
+                        bankName = bank.name,
+                        network = product.network,
+                        tierLabel = product.stylePreset?.tierLabel,
+                        isSelected = selectedProductName == product.name,
+                        onClick = { onSelectProduct(product) },
+                        stylePreset = product.stylePreset,
+                    )
                 }
             }
-
-            CalmEmeraldCustomCardActionCard(
-                onRegisterCustomCard = onRegisterCustomCard,
+            Text(
+                text = "?No encuentras tu tarjeta? Agregar manualmente ?",
+                color = calmColors.primaryDeep,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.clickable(onClick = onRegisterCustomCard).padding(vertical = 12.dp),
             )
         }
 
