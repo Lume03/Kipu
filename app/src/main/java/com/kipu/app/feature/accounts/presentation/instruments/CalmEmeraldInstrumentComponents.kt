@@ -1462,7 +1462,9 @@ fun CalmEmeraldCreditSelectView(
     val result = remember(productsForBank, creditSearchQuery, selectedNetwork) {
         filterCreditProducts(productsForBank, selectedNetwork, creditSearchQuery)
     }
-    val filteredProducts = result.products
+    // The chosen card stays visible on top when a chip or the search would hide it.
+    val pinned = productsForBank.firstOrNull { it.name == selectedProductName }?.takeIf { it !in result.products }
+    val filteredProducts = listOfNotNull(pinned) + result.products
 
     Column(
         modifier = modifier
@@ -1581,7 +1583,7 @@ fun CalmEmeraldCreditSelectView(
                 }
             }
             Text(
-                text = "?No encuentras tu tarjeta? Agregar manualmente ?",
+                text = "¿No encuentras tu tarjeta? Agregar manualmente →",
                 color = calmColors.primaryDeep,
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.clickable(onClick = onRegisterCustomCard).padding(vertical = 12.dp),
