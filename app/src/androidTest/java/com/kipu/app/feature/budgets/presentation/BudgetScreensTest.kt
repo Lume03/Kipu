@@ -292,16 +292,34 @@ class BudgetScreensTest {
         compose.runOnIdle { assertEquals("cat-food", input.categoryId) }
     }
 
-    @Test fun thresholdStepperUpdatesOnlyItsThresholdAndKeepsOneHundredFixed() {
-        var input by mutableStateOf(BudgetFormInput())
+    @Test fun thresholdSliderUpdatesSelectedMarkerInlineAndKeepsOneHundredFixed() {
+        var input by mutableStateOf(BudgetFormInput(limitText = "300"))
         compose.setContent { BudgetFormScreen(formState(input = input), {}, { input = it(input) }, {}, {}, {}, {}) }
-        compose.onNodeWithTag("budget_threshold_0_value").performScrollTo().performClick()
-        compose.onNodeWithTag("budget_threshold_0_plus").performClick()
-        compose.onNodeWithTag("budget_threshold_confirm").performClick()
+        compose.onNodeWithTag("budget_threshold_slider").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Primer aviso al gastar S/ 150").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Cerca del límite al gastar S/ 240").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Al llegar al límite (S/ 300)").performScrollTo().assertIsDisplayed()
+
+        compose.onNodeWithTag("budget_threshold_0_value")
+            .performScrollTo()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+            .assertContentDescriptionContains("Primer aviso, 50 por ciento", substring = true)
+            .performClick()
+        compose.onNodeWithTag("budget_threshold_0_plus").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf(5100, 8000, 10000), BudgetFormParser.parseThresholdsBps(input.thresholdsText)) }
         compose.onNodeWithTag("budget_threshold_2_value").assertDoesNotExist()
         compose.onNodeWithTag("budget_threshold_fixed").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("100 %").assertIsDisplayed()
+        compose.onNodeWithText("100 %").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun thresholdSliderShowsOnlyPercentsWhenLimitIsBlank() {
+        compose.setContent { BudgetFormScreen(formState(input = BudgetFormInput(limitText = "")), {}, {}, {}, {}, {}, {}) }
+        compose.onNodeWithTag("budget_threshold_slider").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("50 %").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("80 %").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("100 %").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Primer aviso al llegar al 50 %").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Al llegar al límite (100 %)").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun finishedBudgetsHaveAnExplicitEntryAndKeepTheirDetailAccessible() {

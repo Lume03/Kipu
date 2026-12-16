@@ -308,10 +308,9 @@ internal fun BudgetSummaryCard(item: BudgetListItem, onOpen: () -> Unit, onOptio
                     // Name with the period as a quiet tag; scope and dates on one short line below.
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         com.kipu.app.ui.component.EntitySyncNotice(com.kipu.app.core.sync.SyncModule.BUDGET, item.id, compact = true)
-                        // Up to three lines so long names stay readable at large font scales.
+                        // No line cap: the full name stays readable at large font scales.
                         Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f, fill = false).testTag("budget_name_${item.id}"), maxLines = 3,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            modifier = Modifier.weight(1f, fill = false).testTag("budget_name_${item.id}"))
                     }
                     val category = item.scopeLabel.substringAfterLast(" › ")
                     if (category != BudgetTexts.scopeTotal() && !category.equals(item.name, ignoreCase = true)) {
