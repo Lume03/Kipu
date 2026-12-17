@@ -238,7 +238,10 @@ class SyncDebtChangesWorker @AssistedInject constructor(
                 "FAILED_PERMANENT" -> "FAILED"
                 else -> "PENDING"
             }
-            if (state == "SYNCED" && outboxDao.countPendingForDebt(command.userId, command.debtId) > 0) {
+            if (state == "SYNCED" &&
+                (outboxDao.countPendingForDebt(command.userId, command.debtId) > 0 ||
+                    outboxDao.hasActiveSettlementVoid(command.userId, command.debtId))
+            ) {
                 debtDao.updateSyncState(command.userId, command.debtId, "PENDING")
             } else if (remoteRevision != null && (!principalCorrection || state == "SYNCED")) {
                 debtDao.updateRemoteRevision(command.userId, command.debtId, remoteRevision, debtSyncState)

@@ -6,19 +6,36 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 
-private const val UNRESOLVED_SETTLEMENT_VOIDS = """
+private const val SETTLEMENT_VOIDS = """
     SELECT 1 FROM debt_events AS payment
     JOIN movement_outbox AS movement_void ON movement_void.user_id = payment.user_id
         AND movement_void.aggregate_id IN (payment.transaction_id, payment.interest_transaction_id)
     WHERE payment.event_type = 'PAYMENT' AND movement_void.command_type = 'VOID_TRANSACTION'
-      AND movement_void.state NOT IN ('SYNCED', 'DISCARDED')
 """
+
+private const val ACTIVE_SETTLEMENT_VOIDS =
+    SETTLEMENT_VOIDS + " AND movement_void.state IN ('PENDING', 'RETRY', 'IN_FLIGHT', 'WAITING_FOR_AUTH')"
+
+private const val SYNCED_SETTLEMENT_VOIDS =
+    SETTLEMENT_VOIDS + " AND movement_void.state = 'SYNCED'"
 
 @Dao
 interface DebtOutboxDao {
-    @Query("SELECT EXISTS(" + UNRESOLVED_SETTLEMENT_VOIDS +
+    @Query("SELECT EXISTS(" + ACTIVE_SETTLEMENT_VOIDS +
         " AND payment.user_id = :userId AND payment.debt_id = :debtId)")
-    suspend fun hasUnresolvedSettlementVoid(userId: String, debtId: String): Boolean
+    suspend fun hasActiveSettlementVoid(userId: String, debtId: String): Boolean
+
+    @Query("SELECT EXISTS(" + SYNCED_SETTLEMENT_VOIDS +
+        " AND payment.user_id = :userId AND payment.debt_id = :debtId)")
+    suspend fun hasSyncedSettlementVoid(userId: String, debtId: String): Boolean
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM debt_command_outbox
+            WHERE user_id = :userId AND debt_id = :debtId AND command_type != 'REMOTE_SNAPSHOT'
+              AND state IN ('PENDING', 'RETRY', 'IN_FLIGHT', 'WAITING_FOR_AUTH')
+              AND created_at < :beforeCreatedAt)
+    """)
+    suspend fun hasActivePriorDebtCommand(userId: String, debtId: String, beforeCreatedAt: Long): Boolean
 
     @Query("""
         SELECT EXISTS(SELECT 1 FROM debt_command_outbox
@@ -101,7 +118,7 @@ interface DebtOutboxDao {
             WHERE prior.user_id=c.user_id AND prior.debt_id=c.debt_id
               AND (prior.created_at<c.created_at OR (prior.created_at=c.created_at AND prior.rowid<c.rowid))
               AND prior.command_type<>'REMOTE_SNAPSHOT' AND prior.state NOT IN ('SYNCED','DISCARDED'))
-          AND NOT EXISTS (""" + UNRESOLVED_SETTLEMENT_VOIDS + """
+          AND NOT EXISTS (""" + ACTIVE_SETTLEMENT_VOIDS + """
             AND payment.user_id=c.user_id AND payment.debt_id=c.debt_id
             AND movement_void.created_at <= c.created_at
             -- The void itself waits for this payment; do not block the prerequisite.

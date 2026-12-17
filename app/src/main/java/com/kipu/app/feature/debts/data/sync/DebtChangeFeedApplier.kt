@@ -231,7 +231,7 @@ class DebtChangeFeedApplier @Inject constructor(
             if (existing.syncState != "SYNCED") debtDao.updateDebt(entity.copy(createdAt = existing.createdAt))
             return
         }
-        if (!acceptRemote && existing != null && existing.syncState != "SYNCED" && !sameDebtContent(existing, entity)) {
+        if (!acceptRemote && existing != null && existing.syncState != "SYNCED") {
             throw StaleDebtRevision(remote.id, existing.revision, remote.revision)
         }
         debtDao.upsertDebt(entity.copy(createdAt = existing?.createdAt ?: entity.createdAt))
@@ -247,18 +247,20 @@ class DebtChangeFeedApplier @Inject constructor(
 
     private suspend fun deferPendingDebtChange(debt: DebtEntity?, change: SyncChangeItemDto): Boolean {
         if (debt?.syncState != "PENDING" || change.revision > debt.revision) return false
-        if (hasPendingSettlementVoid(debt)) return true
-        val command = database.debtOutboxDao().getEarliestUnresolvedCommand(debt.userId, debt.id) ?: return false
-        val baseRevision = movementDao.getReceipt(debt.userId, command.operationId)?.expectedRevision
-        if (baseRevision == null || change.revision > baseRevision) {
-            // An equal optimistic revision can describe another device's write, not our own echo.
-            saveConflictSnapshot(debt.userId, debt.id, change, deferred = true)
+        val outbox = database.debtOutboxDao()
+        val command = outbox.getEarliestUnresolvedCommand(debt.userId, debt.id)
+        if (command != null) {
+            val baseRevision = movementDao.getReceipt(debt.userId, command.operationId)?.expectedRevision
+            if (baseRevision == null || change.revision > baseRevision) {
+                // An equal optimistic revision can describe another device's write, not our own echo.
+                saveConflictSnapshot(debt.userId, debt.id, change, deferred = true)
+            }
+            return true
         }
-        return true
+        if (outbox.hasActiveSettlementVoid(debt.userId, debt.id)) return true
+        // Post-ACK window: older pre-void feed rows can arrive before the void's own server revision.
+        return change.revision < debt.revision && outbox.hasSyncedSettlementVoid(debt.userId, debt.id)
     }
-
-    private suspend fun hasPendingSettlementVoid(debt: DebtEntity): Boolean =
-        debt.syncState == "PENDING" && database.debtOutboxDao().hasUnresolvedSettlementVoid(debt.userId, debt.id)
 
     private fun DebtEventEntity.isHistoricalDisbursement(): Boolean =
         eventType == DebtEventType.DISBURSEMENT.name && transactionId == null &&
@@ -355,10 +357,11 @@ class DebtChangeFeedApplier @Inject constructor(
             ?: throw InvalidDebtChangePage("INVALID_DEBT_INSTALLMENT_DATE")
         val existing = debtDao.getInstallment(userId, remote.debtId, remote.id)
         // Installments have independent revisions. Keep new/newer rows available for feed events.
+        val outbox = database.debtOutboxDao()
         if (!acceptRemote && existing != null && change.revision <= existing.revision &&
-            hasPendingSettlementVoid(parent)
+            parent.syncState == "PENDING" && outbox.hasActiveSettlementVoid(userId, parent.id)
         ) return
-        if (!acceptRemote && database.debtOutboxDao().hasUnresolvedDebtCommand(userId, parent.id)) {
+        if (!acceptRemote && outbox.hasUnresolvedDebtCommand(userId, parent.id)) {
             // Rollback can overwrite or cancel even installments already applied from the feed.
             saveConflictSnapshot(userId, parent.id, change, deferred = true)
             // Keep applying new/newer rows so feed events can reference them before resolution.
@@ -366,6 +369,7 @@ class DebtChangeFeedApplier @Inject constructor(
         }
         if (!acceptRemote && existing != null && change.revision < existing.revision) {
             if (parent.syncState == "SYNCED") return
+            if (parent.syncState == "PENDING" && outbox.hasSyncedSettlementVoid(userId, parent.id)) return
             throw StaleDebtRevision(remote.debtId, existing.revision, change.revision)
         }
         val installment = DebtInstallmentEntity(

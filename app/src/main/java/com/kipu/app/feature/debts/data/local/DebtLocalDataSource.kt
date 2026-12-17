@@ -119,7 +119,7 @@ class DebtLocalDataSource @Inject constructor(
             debtOutboxDao.discardPendingForDebt(userId, cmd.debtId)
         }
         debtOutboxDao.unblock(userId,cmd.debtId)
-        debtDao.updateSyncState(userId,cmd.debtId,if(debtOutboxDao.countPendingForDebt(userId,cmd.debtId)>0) "PENDING" else "SYNCED")
+        debtDao.updateSyncState(userId, cmd.debtId, pendingOrSyncedState(userId, cmd.debtId))
         true
     }
 
@@ -160,7 +160,7 @@ class DebtLocalDataSource @Inject constructor(
         check(debtDao.updateDebt(baseline.debt.copy(updatedAt = now)) == 1)
         com.kipu.app.feature.debts.data.sync.DebtChangeFeedApplier(database, debtDao, movementDao, clock)
             .applyPendingSnapshots(userId, debtId)
-        debtDao.updateSyncState(userId, debtId, if (debtOutboxDao.countPendingForDebt(userId, debtId) > 0) "PENDING" else "SYNCED")
+        debtDao.updateSyncState(userId, debtId, pendingOrSyncedState(userId, debtId))
         return true
     }
 
@@ -229,8 +229,13 @@ class DebtLocalDataSource @Inject constructor(
         )) == 1)
         com.kipu.app.feature.debts.data.sync.DebtChangeFeedApplier(database, debtDao, movementDao, clock)
             .applyPendingSnapshots(userId, debtId)
-        debtDao.updateSyncState(userId, debtId, if (debtOutboxDao.countPendingForDebt(userId, debtId) > 0) "PENDING" else "SYNCED")
+        debtDao.updateSyncState(userId, debtId, pendingOrSyncedState(userId, debtId))
     }
+
+    private suspend fun pendingOrSyncedState(userId: String, debtId: String): String =
+        if (debtOutboxDao.countPendingForDebt(userId, debtId) > 0 ||
+            debtOutboxDao.hasActiveSettlementVoid(userId, debtId)
+        ) "PENDING" else "SYNCED"
 
     private suspend fun discardSettlementMovements(
         command: DebtOutboxEntity,

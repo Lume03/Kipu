@@ -451,6 +451,11 @@ class SyncMovementsWorker @AssistedInject constructor(
                 retryCommand(cmd, now, "WAITING_DEBT_SETTLEMENT")
                 return false
             }
+            if (database.debtOutboxDao().hasActivePriorDebtCommand(cmd.userId, settlement.debtId, cmd.createdAt)) {
+                debtSyncScheduler.schedule(cmd.userId)
+                retryCommand(cmd, now, "WAITING_PRIOR_DEBT_COMMAND")
+                return false
+            }
         }
         val requestDto = json.decodeFromString<ReviseOrVoidTransactionRequestDto>(cmd.payload)
         val response = ownerRequest(cmd.userId) { api.reviseOrVoidTransaction(requestDto, cmd.userId) }
@@ -541,7 +546,11 @@ class SyncMovementsWorker @AssistedInject constructor(
                             return@ownerTransaction true
                         }
                         OutboxPolicy.Failure.CONFLICT -> {
-                            movementDao.completeClaimedOutbox(cmd, "CONFLICT", null, "HTTP_409", MovementSyncStatus.CONFLICT.name)
+                            if (movementDao.completeClaimedOutbox(cmd, "CONFLICT", null, "HTTP_409", MovementSyncStatus.CONFLICT.name) &&
+                                settlement != null
+                            ) {
+                                updateSettlementSyncState(cmd.userId, settlement, "CONFLICT")
+                            }
                             return@ownerTransaction true
                         }
                         else -> Unit
