@@ -20,7 +20,11 @@ import com.kipu.app.feature.debts.domain.usecase.ObserveUpcomingDues
 import com.kipu.app.feature.goals.domain.GoalRepository
 import com.kipu.app.feature.home.domain.NetWorthSummary
 import com.kipu.app.feature.home.domain.ObserveNetWorthSummary
-import com.kipu.app.feature.plans.domain.VerifiedPlanAccess
+import com.kipu.app.feature.plans.data.entitlement.CachedOwnerPlanAccess
+import com.kipu.app.feature.plans.data.entitlement.EffectiveEntitlementEvaluator
+import com.kipu.app.feature.plans.data.local.FeatureAccessCacheDao
+import com.kipu.app.feature.plans.data.local.FeatureAccessCacheEntity
+import com.kipu.app.feature.plans.domain.model.OfflineEntitlementLeaseDecision
 import com.kipu.app.feature.settings.data.local.ProfilePreferencesDao
 import com.kipu.app.feature.widgets.data.WidgetDataProvider
 import com.kipu.app.feature.widgets.data.WidgetSessionStore
@@ -167,8 +171,16 @@ class WidgetRefresherAndSharedLoadTest {
         every { captureDao.observePending(owner) } returns flowOf(emptyList())
         coEvery { captureDao.all(owner) } returns emptyList()
 
-        val planAccess = mockk<VerifiedPlanAccess>()
-        coEvery { planAccess.isPremiumVerified(owner) } returns false
+        val cacheDao = mockk<FeatureAccessCacheDao>()
+        var cache: FeatureAccessCacheEntity? = FeatureAccessCacheEntity(UUID.fromString(owner), 1, "PREMIUM")
+        coEvery { cacheDao.get(UUID.fromString(owner)) } coAnswers { cache }
+        var lease: OfflineEntitlementLeaseDecision = OfflineEntitlementLeaseDecision.Allowed(1)
+        val evaluator = EffectiveEntitlementEvaluator { evaluatedOwner, entry ->
+            assertEquals(owner, evaluatedOwner)
+            if (entry != null) lease else OfflineEntitlementLeaseDecision.PremiumRequired
+        }
+        // The widget has a persisted owner even before the app session exists.
+        val planAccess = CachedOwnerPlanAccess(cacheDao, evaluator)
 
         val provider = WidgetDataProvider(
             session = session,
@@ -198,5 +210,12 @@ class WidgetRefresherAndSharedLoadTest {
         val after = provider.load()
         assertTrue(after is WidgetState.Ready)
         assertEquals(2, overviewBuilds)
+        assertTrue((after as WidgetState.Ready).data.captures.premium)
+
+        lease = OfflineEntitlementLeaseDecision.RevalidationRequired(OfflineEntitlementLeaseDecision.Reason.LEASE_EXPIRED)
+        assertEquals(false, (provider.load() as WidgetState.Ready).data.captures.premium)
+        cache = null
+        lease = OfflineEntitlementLeaseDecision.Allowed(1)
+        assertEquals(false, (provider.load() as WidgetState.Ready).data.captures.premium)
     }
 }

@@ -33,7 +33,7 @@ import com.kipu.app.feature.goals.domain.model.GoalEventType
 import com.kipu.app.feature.goals.domain.model.GoalStatus
 import com.kipu.app.feature.home.domain.NetWorthSummary
 import com.kipu.app.feature.home.domain.ObserveNetWorthSummary
-import com.kipu.app.feature.plans.domain.VerifiedPlanAccess
+import com.kipu.app.feature.plans.data.entitlement.CachedOwnerPlanAccess
 import com.kipu.app.feature.settings.data.local.ProfilePreferencesDao
 import com.kipu.app.ui.component.KipuBrand
 import com.kipu.app.ui.component.normalizeBrandKey
@@ -69,7 +69,7 @@ class WidgetDataProvider @Inject constructor(
     private val budgetAppearance: BudgetAppearanceStore,
     private val goals: GoalRepository,
     private val captureDao: CaptureCandidateDao,
-    private val planAccess: VerifiedPlanAccess,
+    private val planAccess: CachedOwnerPlanAccess,
     private val zone: ZoneId,
 ) {
     private val refreshMutex = Mutex()
