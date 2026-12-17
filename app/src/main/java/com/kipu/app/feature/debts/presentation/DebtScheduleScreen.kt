@@ -4,6 +4,10 @@ import com.kipu.app.ui.theme.rememberKipuColors
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import com.kipu.app.ui.component.KipuPrimaryButton
+import com.kipu.app.ui.component.KipuBottomSheet
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -1218,6 +1222,7 @@ private fun RecalculateFixedLoanDialog(
     }
     val paidInKipuCount = state.installments.count { it.plannedInterestMinor != null && it.status == "PAID" }
     val isHistorical = debt.openingMode.name == "HISTORICAL"
+    val fieldShape = RoundedCornerShape(14.dp)
 
     fun money(minor: Long): String = formatMoneyTextDisplay(
         amount = formatMinorUnits(minor),
@@ -1225,143 +1230,244 @@ private fun RecalculateFixedLoanDialog(
         isMasked = isMasked,
     )
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text("Recalcular préstamo", fontWeight = FontWeight.Bold)
+    KipuBottomSheet(
+        onDismissRequest = { if (!state.isSaving) onDismiss() },
+        containerColor = emeraldColors.surfaceCard,
+        modifier = Modifier.testTag("recalc-sheet"),
+        footer = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(color = emeraldColors.borderSubtle)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    KipuPrimaryButton(
+                        text = if (state.isSaving) "Recalculando…" else "Recalcular cuotas",
+                        onClick = onConfirm,
+                        enabled = preview != null && !state.isSaving,
+                        minimumHeight = 52.dp,
+                        textStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier.testTag("recalc-confirm"),
+                    )
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = !state.isSaving,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text("Cancelar", color = emeraldColors.primaryDeep, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
         },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text(
-                    "Actualiza los datos del préstamo para regenerar las cuotas pendientes de forma atómica.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = emeraldColors.secondaryMuted,
-                )
-                if (isHistorical && paidInKipuCount == 0) {
-                    OutlinedTextField(
-                        value = state.recalcOriginalPrincipal,
-                        onValueChange = onOriginalPrincipalChange,
-                        modifier = Modifier.fillMaxWidth().testTag("recalc-original-principal"),
-                        label = { Text("Monto prestado original") },
-                        prefix = { Text("${currencySymbol(debt.currencyCode)} ") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(semanticColors.incomeBg, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.SwapHoriz,
+                        contentDescription = null,
+                        tint = emeraldColors.primaryDeep,
+                        modifier = Modifier.size(24.dp),
                     )
                 }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Recalcular préstamo",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = emeraldColors.primaryText,
+                    )
+                    Text(
+                        "Cambia la cuota, el plazo o la fecha. Las cuotas ya pagadas no se tocan.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = emeraldColors.secondaryMuted,
+                    )
+                }
+            }
+
+            if (isHistorical && paidInKipuCount == 0) {
+                OutlinedTextField(
+                    value = state.recalcOriginalPrincipal,
+                    onValueChange = onOriginalPrincipalChange,
+                    modifier = Modifier.fillMaxWidth().testTag("recalc-original-principal"),
+                    label = { Text("Monto prestado original") },
+                    prefix = { Text("${currencySymbol(debt.currencyCode)} ") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = fieldShape,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 OutlinedTextField(
                     value = state.recalcFixedPayment,
                     onValueChange = onFixedPaymentChange,
-                    modifier = Modifier.fillMaxWidth().testTag("recalc-fixed-payment"),
+                    modifier = Modifier.weight(1.4f).testTag("recalc-fixed-payment"),
                     label = { Text("Cuota fija") },
                     prefix = { Text("${currencySymbol(debt.currencyCode)} ") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
+                    shape = fieldShape,
+                )
+                OutlinedTextField(
+                    value = state.recalcInstallmentCount,
+                    onValueChange = onInstallmentCountChange,
+                    modifier = Modifier.weight(1f).testTag("recalc-installment-count"),
+                    label = { Text("N.° cuotas") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = fieldShape,
+                )
+            }
+            if (isHistorical && paidInKipuCount == 0) {
+                OutlinedTextField(
+                    value = state.recalcPreviouslyPaid,
+                    onValueChange = onPreviouslyPaidChange,
+                    modifier = Modifier.fillMaxWidth().testTag("recalc-previously-paid"),
+                    label = { Text("Cuotas ya pagadas antes de Kipu") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = fieldShape,
+                )
+            }
+            KipuOptionalDateField(
+                value = state.recalcNextDueDate,
+                onValueChange = onNextDueDateChange,
+                label = "Próximo pago",
+                calendarContentDescription = "Seleccionar fecha del próximo pago",
+                tag = "recalc-next-due",
+                calendarOnly = true,
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Frecuencia de pago",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = emeraldColors.primaryText,
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = state.recalcInstallmentCount,
-                        onValueChange = onInstallmentCountChange,
-                        modifier = Modifier.weight(1f).testTag("recalc-installment-count"),
-                        label = { Text("Total cuotas") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                    )
-                    if (isHistorical && paidInKipuCount == 0) {
-                        OutlinedTextField(
-                            value = state.recalcPreviouslyPaid,
-                            onValueChange = onPreviouslyPaidChange,
-                            modifier = Modifier.weight(1f).testTag("recalc-previously-paid"),
-                            label = { Text("Ya pagadas") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                        )
-                    }
-                }
-                KipuOptionalDateField(
-                    value = state.recalcNextDueDate,
-                    onValueChange = onNextDueDateChange,
-                    label = "Próximo pago",
-                    calendarContentDescription = "Seleccionar fecha del próximo pago",
-                    tag = "recalc-next-due",
-                    calendarOnly = true,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(emeraldColors.pillTrack)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     LoanFrequency.entries.forEach { freq ->
-                        FilterChip(
-                            selected = state.recalcFrequency == freq,
-                            onClick = { onFrequencyChange(freq) },
-                            label = { Text(freq.label) },
-                        )
-                    }
-                }
-
-                if (preview != null) {
-                    val ratePct = String.format(Locale.US, "%.2f%%", preview.periodicRate * 100.0)
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = semanticColors.incomeBg,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        val selected = state.recalcFrequency == freq
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) emeraldColors.primaryDeep else Color.Transparent)
+                                .selectable(selected = selected, role = Role.RadioButton) { onFrequencyChange(freq) }
+                                .padding(horizontal = 4.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                "${preview.pending.size} cuotas pendientes · Tasa $ratePct",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = emeraldColors.primaryDeep,
-                            )
-                            Text(
-                                "Capital pendiente: ${money(preview.remainingPrincipalMinor)} · Interés pendiente: ${money(preview.pendingInterestMinor)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = emeraldColors.primaryDeep,
+                                freq.label,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (selected) emeraldColors.onPrimaryDeep else emeraldColors.secondaryMuted,
+                                maxLines = 1,
                             )
                         }
                     }
-                } else {
-                    Text(
-                        "Verifica que el total de las cuotas supere el monto prestado y la fecha sea válida.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = semanticColors.expenseText,
-                    )
                 }
+            }
 
-                state.errorMessage?.let { err ->
+            if (preview != null) {
+                val ratePct = String.format(Locale.US, "%.2f%%", preview.periodicRate * 100.0)
+                Surface(
+                    modifier = Modifier.fillMaxWidth().testTag("recalc-preview"),
+                    shape = RoundedCornerShape(16.dp),
+                    color = semanticColors.incomeBg,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            "Así quedará tu préstamo",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = emeraldColors.primaryDeep,
+                        )
+                        RecalcPreviewRow("Cuotas pendientes", "${preview.pending.size}", emeraldColors)
+                        RecalcPreviewRow("Capital pendiente", money(preview.remainingPrincipalMinor), emeraldColors)
+                        RecalcPreviewRow("Interés pendiente", money(preview.pendingInterestMinor), emeraldColors)
+                        RecalcPreviewRow("Tasa por periodo", ratePct, emeraldColors)
+                    }
+                }
+            } else {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = semanticColors.warningBg,
+                ) {
                     Text(
-                        err,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = semanticColors.expenseText,
+                        "Revisa los datos: el total de las cuotas debe superar lo que falta pagar y la fecha debe ser válida.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semanticColors.warningText,
+                        modifier = Modifier.padding(14.dp),
                     )
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                enabled = preview != null && !state.isSaving,
-                modifier = Modifier.testTag("recalc-confirm"),
-                colors = ButtonDefaults.buttonColors(containerColor = emeraldColors.primaryDeep),
-            ) {
-                Text(if (state.isSaving) "Recalculando…" else "Recalcular cuotas")
+
+            state.errorMessage?.let { err ->
+                Text(
+                    err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semanticColors.expenseText,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancelar")
-            }
-        },
-    )
+        }
+    }
+}
+
+@Composable
+private fun RecalcPreviewRow(
+    label: String,
+    value: String,
+    emeraldColors: com.kipu.app.ui.theme.CalmEmeraldColors,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            modifier = Modifier.weight(1f).padding(end = 12.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = emeraldColors.secondaryMuted,
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+            color = emeraldColors.primaryText,
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
