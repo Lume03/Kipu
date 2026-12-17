@@ -77,6 +77,8 @@ class OfflineFirstRecurrenceRepository @Inject constructor(
     override suspend fun reconcileOwnerReminders(userId: String) {
         recurrenceDao.observeAll(userId).first().forEach { reconcileReminderSafely(userId, it.id) }
     }
+    override suspend fun reconcileOwnerReminder(userId: String, recurrenceId: String) =
+        reconcileReminderSafely(userId, recurrenceId)
     override fun observeAll(userId: String): Flow<List<RecurrenceRule>> {
         return recurrenceDao.observeAll(userId).map { rows -> rows.map { it.toDomain() } }
     }

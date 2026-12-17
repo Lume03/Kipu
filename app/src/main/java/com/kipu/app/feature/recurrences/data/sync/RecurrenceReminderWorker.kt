@@ -30,7 +30,7 @@ import java.time.Instant
 import java.time.Clock
 import java.time.LocalDate
 import java.util.UUID
-import com.kipu.app.feature.recurrences.data.local.RecurrenceEntity
+import com.kipu.app.feature.recurrences.domain.RecurrenceRepository
 import com.kipu.app.ui.component.formatShortSpanishDate
 
 internal fun formatRecurrenceReminderDate(date: LocalDate): String = formatShortSpanishDate(date, includeYear = false)
@@ -48,8 +48,21 @@ class RecurrenceReminderWorker @AssistedInject constructor(
     private val expectedPayments: ExpectedPaymentStore,
     private val scheduler: RecurrenceReminderScheduler,
     private val clock: Clock = Clock.systemUTC(),
+    private val recurrenceRepository: dagger.Lazy<RecurrenceRepository>? = null,
 ) : CoroutineWorker(appContext, workerParams) {
-    override suspend fun doWork(): Result = coordinator.exclusive { runReminder() }
+    private var reconcileAfterWork = false
+
+    override suspend fun doWork(): Result {
+        val result = coordinator.exclusive { runReminder() }
+        if (reconcileAfterWork) {
+            val userId = inputData.getString(KEY_USER_ID) ?: return result
+            val recurrenceId = inputData.getString(KEY_RECURRENCE_ID) ?: return result
+            if (sessionCoordinator.currentOwner?.verifiedUserId == userId) {
+                recurrenceRepository?.get()?.reconcileOwnerReminder(userId, recurrenceId)
+            }
+        }
+        return result
+    }
 
     private suspend fun runReminder(): Result {
         val userId = inputData.getString(KEY_USER_ID)?.takeIf(String::isNotBlank) ?: return Result.failure()
@@ -63,8 +76,7 @@ class RecurrenceReminderWorker @AssistedInject constructor(
         val recurrence = recurrenceDao.get(userId, recurrenceId) ?: return Result.success()
         if (recurrence.status == "ACTIVE" && recurrence.isActive && recurrence.deletedAt == null && recurrence.syncState != "SYNCED") {
             if (runAttemptCount <= MAX_RETRY_ATTEMPTS) return Result.retry()
-            // Keep a future wakeup; receipt/feed reconciliation can replace it sooner.
-            scheduleCurrentRule(recurrence, LocalDate.now(clock.withZone(LIMA_BUSINESS_ZONE)))
+            reconcileAfterWork = true
             return Result.success()
         }
         if (recurrence.status != "ACTIVE" || !recurrence.isActive || recurrence.deletedAt != null ||
@@ -92,7 +104,7 @@ class RecurrenceReminderWorker @AssistedInject constructor(
         val latest = recurrenceDao.get(userId, recurrenceId)
         if (latest != recurrence) {
             if (runAttemptCount <= MAX_RETRY_ATTEMPTS) return Result.retry()
-            if (latest != null) scheduleCurrentRule(latest, today)
+            reconcileAfterWork = true
             return Result.success()
         }
         val nextFrom = maxOf(dueDate.plusDays(1), today)
@@ -152,15 +164,6 @@ class RecurrenceReminderWorker @AssistedInject constructor(
             // Permission can be revoked after the check; local persistence is already complete.
         }
         return Result.success()
-    }
-
-    private fun scheduleCurrentRule(rule: RecurrenceEntity, today: LocalDate) {
-        if (rule.status != "ACTIVE" || !rule.isActive || rule.deletedAt != null || rule.reminderLeadDays !in 1..30) return
-        val next = RecurrenceScheduleCalculator.nextOccurrence(
-            LocalDate.parse(rule.startDate), rule.frequency, rule.intervalCount, rule.customIntervalUnit,
-            true, rule.endDate?.let(LocalDate::parse), maxOf(LocalDate.parse(rule.nextDueDate), today.plusDays(rule.reminderLeadDays.toLong() + 1)),
-        ) ?: return
-        scheduler.scheduleNext(RecurrenceReminderRequest(rule.userId, rule.id, next, rule.reminderLeadDays))
     }
 
     private fun createChannel() {

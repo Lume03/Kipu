@@ -39,6 +39,7 @@ class RecurrenceDatesAndRemindersTest {
     private val events = mockk<LocalReminderEventDao>(relaxed = true)
     private val schedules = mockk<ReminderScheduleDao>(relaxed = true)
     private val reminderScheduler = mockk<RecurrenceReminderScheduler>(relaxed = true)
+    private val repository = mockk<RecurrenceRepository>(relaxed = true)
     private val session = mockk<SessionCoordinator> { every { currentOwner } returns LocalOwner("owner") }
 
     @Test fun expectedPaymentKeepsLimasCurrentOccurrenceAfterUtcChangesDay() = runTest {
@@ -86,12 +87,12 @@ class RecurrenceDatesAndRemindersTest {
     @Test fun pendingAndChangedRulesStopRetryingAfterLimit() = runTest {
         coEvery { dao.get("owner", "rule") } returns entity().copy(syncState = "PENDING")
         assertEquals(ListenableWorker.Result.success(), worker(attempts = 6).doWork())
-        verify(exactly = 1) { reminderScheduler.scheduleNext(any()) }
+        coVerify(exactly = 1) { repository.reconcileOwnerReminder("owner", "rule") }
         coEvery { dao.get("owner", "rule") } returnsMany listOf(entity(), entity().copy(revision = 2))
         assertEquals(ListenableWorker.Result.retry(), worker(attempts = 5).doWork())
         coEvery { dao.get("owner", "rule") } returnsMany listOf(entity(), entity().copy(revision = 2))
         assertEquals(ListenableWorker.Result.success(), worker(attempts = 6).doWork())
-        verify(exactly = 2) { reminderScheduler.scheduleNext(any()) }
+        coVerify(exactly = 2) { repository.reconcileOwnerReminder("owner", "rule") }
         coVerify(exactly = 0) { events.upsert(any()) }
     }
 
@@ -169,7 +170,7 @@ class RecurrenceDatesAndRemindersTest {
             )
             every { runAttemptCount } returns attempts
         }, dao, session, object : DebtNotificationPermissionChecker { override fun canPostDebtReminder() = false },
-        schedules, events, ReminderReconciliationCoordinator(), store, reminderScheduler, workerClock,
+        schedules, events, ReminderReconciliationCoordinator(), store, reminderScheduler, workerClock, dagger.Lazy { repository },
     )
     private fun entity() = RecurrenceEntity(
         "rule", "owner", "{}", "FIXED", "MONTHLY", 1, null, "2026-10-01", null, "2026-11-01", 1,
