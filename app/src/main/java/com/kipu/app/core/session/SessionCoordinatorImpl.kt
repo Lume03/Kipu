@@ -14,7 +14,7 @@ class SessionCoordinatorImpl @Inject constructor(
     private val movementSyncScheduler: com.kipu.app.feature.movements.data.sync.MovementSyncScheduler?,
     private val instrumentSyncScheduler: com.kipu.app.feature.accounts.data.sync.InstrumentSyncScheduler? = null,
     private val clearAssistantHistory: dagger.Lazy<com.kipu.app.feature.assistant.data.ClearAssistantHistory>? = null,
-    private val recurrenceReminderScheduler: com.kipu.app.feature.recurrences.data.sync.RecurrenceReminderScheduler? = null,
+    private val recurrenceReminderScheduler: dagger.Lazy<com.kipu.app.feature.recurrences.data.sync.RecurrenceReminderScheduler>? = null,
     private val recurrenceRepository: dagger.Lazy<com.kipu.app.feature.recurrences.domain.RecurrenceRepository>? = null,
 ) : SessionCoordinator {
     constructor() : this(null)
@@ -74,7 +74,7 @@ class SessionCoordinatorImpl @Inject constructor(
     private fun cancelOwnerSync(owner: String) {
         movementSyncScheduler?.cancelSync(owner)
         instrumentSyncScheduler?.cancelSync(owner)
-        recurrenceReminderScheduler?.cancelOwner(owner)
+        recurrenceReminderScheduler?.get()?.cancelOwner(owner)
     }
 
     private suspend fun deleteAssistantHistory(owner: String) = withContext(NonCancellable) {

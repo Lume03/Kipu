@@ -14,7 +14,7 @@ class SessionOwnerSyncTest {
     @Test fun `logout and owner switch cancel previous owner recurrence reminders`() = runTest {
         val reminders = mockk<com.kipu.app.feature.recurrences.data.sync.RecurrenceReminderScheduler>(relaxed = true)
         val repository = mockk<com.kipu.app.feature.recurrences.domain.RecurrenceRepository>(relaxed = true)
-        val coordinator = SessionCoordinatorImpl(null, recurrenceReminderScheduler = reminders, recurrenceRepository = dagger.Lazy { repository })
+        val coordinator = SessionCoordinatorImpl(null, recurrenceReminderScheduler = dagger.Lazy { reminders }, recurrenceRepository = dagger.Lazy { repository })
         coordinator.setActiveOwner("A")
         coordinator.setActiveOwner("B")
         coordinator.clearActiveOwner(true)
