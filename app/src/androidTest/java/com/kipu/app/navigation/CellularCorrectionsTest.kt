@@ -208,7 +208,8 @@ class CellularCorrectionsTest {
         }
         compose.onNodeWithTag("goal_form_name").performTextInput("Laptop")
         compose.onNodeWithTag("goal_icon_picker").performScrollTo().performClick()
-        compose.onNodeWithTag("goal_icon_laptop").performClick()
+        compose.onNodeWithTag("icon_item_laptop").performScrollTo().performClick()
+        compose.onNodeWithTag("icon_catalog_confirm_button").performClick()
         compose.onNodeWithTag("goal_form_target").performScrollTo().performTextInput("4800")
         compose.onNodeWithTag("goal_save_button").performClick()
         compose.runOnIdle { assertEquals("laptop", savedIcon) }
