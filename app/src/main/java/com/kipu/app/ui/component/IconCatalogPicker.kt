@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -316,14 +319,28 @@ fun KipuIconCatalogPicker(
                             modifier = Modifier.size(24.dp),
                         )
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.labelSmall,
+                        // Single-word labels shrink to one line instead of breaking mid-word.
+                        val singleWord = !item.label.contains(' ')
+                        val labelStyle = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                             color = labelTint,
                             textAlign = TextAlign.Center,
-                            maxLines = 2,
+                        )
+                        BasicText(
+                            text = item.label,
+                            style = labelStyle,
+                            maxLines = if (singleWord) 1 else 2,
+                            softWrap = !singleWord,
                             overflow = TextOverflow.Ellipsis,
+                            autoSize = if (singleWord) {
+                                TextAutoSize.StepBased(
+                                    minFontSize = 8.sp,
+                                    maxFontSize = labelStyle.fontSize,
+                                    stepSize = 0.25.sp,
+                                )
+                            } else {
+                                null
+                            },
                         )
                     }
                 }
