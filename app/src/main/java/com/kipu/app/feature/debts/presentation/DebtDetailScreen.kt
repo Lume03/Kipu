@@ -521,7 +521,8 @@ private fun ActiveDebtDetailView(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            if (fixedNext) whenText.replaceFirstChar { it.uppercase() } else formatSpanishDate(dueDate),
+                            (if (fixedNext) whenText.replaceFirstChar { it.uppercase() } else formatSpanishDate(dueDate)) +
+                                if (nextInstallment?.status == "PARTIAL") " · Pago parcial" else "",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -538,7 +539,9 @@ private fun ActiveDebtDetailView(
     } else {
         orderedInstallments
     }
-    if (visibleInstallments.isNotEmpty()) {
+    val nextShownAbove = !fixedLoanInconsistent && nextInstallment != null && debt.remainingPrincipalMinor > 0L
+    val installmentCardRedundant = progressByInstallment && nextShownAbove
+    if (visibleInstallments.isNotEmpty() && !installmentCardRedundant) {
         val totalInstallmentCount = if (isFixedLoan) requireNotNull(loanInstallmentCount) else visibleInstallments.size
         val paidInstallmentCount = if (isFixedLoan) {
             paidLoanInstallments
@@ -597,7 +600,7 @@ private fun ActiveDebtDetailView(
                     color = emeraldColors.primaryDeep,
                     trackColor = emeraldColors.pillTrack,
                 )
-                if (nextInstallment != null) {
+                if (nextInstallment != null && !nextShownAbove) {
                     HorizontalDivider(color = emeraldColors.borderSubtle)
                     DebtInstallmentRow(
                         installment = nextInstallment,
@@ -638,16 +641,18 @@ private fun ActiveDebtDetailView(
                         color = emeraldColors.primaryText,
                         modifier = Modifier.padding(vertical = 10.dp),
                     )
-                    TextButton(
-                        onClick = onHistory,
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("debt_history_all"),
-                    ) {
-                        Text(
-                            "Ver todo",
-                            color = emeraldColors.primaryDeep,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                    if (activities.size > 3) {
+                        TextButton(
+                            onClick = onHistory,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("debt_history_all"),
+                        ) {
+                            Text(
+                                "Ver todo",
+                                color = emeraldColors.primaryDeep,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                 }
                 activities.take(3).forEach { activity ->

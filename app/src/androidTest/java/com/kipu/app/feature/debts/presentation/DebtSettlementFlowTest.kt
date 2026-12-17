@@ -137,10 +137,8 @@ class DebtSettlementFlowTest {
         }
 
         compose.onNodeWithTag("debt-settlement-activities").performScrollTo()
-        compose.onNodeWithText("Principal · reduce el saldo").assertIsDisplayed()
-        compose.onNodeWithText("Interés · gasto operativo").assertIsDisplayed()
-        compose.onNode(hasText("20.00", substring = true) and hasAnyAncestor(hasTestTag("debt-settlement-activities"))).assertIsDisplayed()
-        compose.onNodeWithText("1.00", substring = true).assertIsDisplayed()
+        // One row per payment: the total paid (principal + interest) is the primary amount.
+        compose.onNode(hasText("21.00", substring = true) and hasAnyAncestor(hasTestTag("debt-settlement-activities"))).assertIsDisplayed()
     }
 
     @Test
@@ -165,9 +163,10 @@ class DebtSettlementFlowTest {
         }
 
         compose.onNodeWithTag("debt-installment-plan").performScrollTo()
-        compose.onNodeWithText("Plan de cuotas (no son pagos)").assertIsDisplayed()
-        compose.onNodeWithText("Cuota 1 · 10 nov. 2026").assertIsDisplayed()
-        compose.onNodeWithText("Pago parcial").assertIsDisplayed()
+        compose.onNodeWithText("Ver cronograma").assertIsDisplayed()
+        compose.onNodeWithText("0 de 1 pagadas").assertIsDisplayed()
+        // The next installment and its partial state live only in the "Próxima cuota" card.
+        compose.onNodeWithText("Pago parcial", substring = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test
