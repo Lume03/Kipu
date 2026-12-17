@@ -54,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -66,9 +65,7 @@ import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.kipu.app.R
 import com.kipu.app.core.finance.domain.MoneyInputParser
@@ -80,6 +77,7 @@ import com.kipu.app.feature.goals.domain.model.GoalStatus
 import com.kipu.app.feature.movements.presentation.AccountBadge
 import com.kipu.app.ui.component.KipuAmountCard
 import com.kipu.app.ui.component.KipuBottomSheet
+import com.kipu.app.ui.component.KipuIconCatalogPicker
 import com.kipu.app.ui.component.KipuFieldGroup
 import com.kipu.app.ui.component.KipuFieldRow
 import com.kipu.app.ui.component.KipuFieldRowDivider
@@ -344,38 +342,15 @@ fun GoalFormScreen(
     }
 
     if (iconSheetVisible) {
-        val columns = if (LocalDensity.current.fontScale >= 1.3f) 3 else 4
-        KipuBottomSheet(
-            onDismissRequest = { iconSheetVisible = false },
-            skipPartiallyExpanded = false,
-        ) {
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("Elige un icono", style = MaterialTheme.typography.titleLarge)
-                goalIcons.chunked(columns).forEach { options ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        options.forEach { option ->
-                            Column(
-                                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                                    .background(if (iconKey == option.key) planningColors.incomeBg else MaterialTheme.colorScheme.surface)
-                                    .clickable(role = Role.RadioButton) { iconKey = option.key; iconSheetVisible = false }
-                                    .semantics { selected = iconKey == option.key }
-                                    .testTag("goal_icon_${option.key}").padding(vertical = 12.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                GoalIconBadge(option.key)
-                                Text(option.label, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
-                            }
-                        }
-                        repeat(columns - options.size) {
-                            Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
+        KipuIconCatalogPicker(
+            initialIconKey = iconKey,
+            subtitle = "Elige el icono para tu meta",
+            onConfirmIcon = { selectedKey ->
+                iconKey = selectedKey
+                iconSheetVisible = false
+            },
+            onDismiss = { iconSheetVisible = false },
+        )
     }
 
     if (accountSheetVisible && accountOptions.isNotEmpty()) {

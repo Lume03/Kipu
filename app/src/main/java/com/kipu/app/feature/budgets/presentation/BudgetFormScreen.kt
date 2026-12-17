@@ -21,9 +21,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.movements.presentation.CategoryOption
-import com.kipu.app.feature.movements.presentation.IconCatalogDialog
 import com.kipu.app.feature.movements.presentation.PastelCategoryPickerBottomSheet
 import com.kipu.app.feature.movements.presentation.privateAmount
+import com.kipu.app.ui.component.KipuIconCatalogPicker
 import com.kipu.app.ui.component.LocalBalanceMasked
 import com.kipu.app.ui.component.KipuAmountCard
 import com.kipu.app.ui.component.KipuSegmentedControl
@@ -183,7 +183,10 @@ private fun BudgetFormContent(form: BudgetFormState, onChange: ((BudgetFormInput
         onCreateCategory = { _, _, _, _, _ -> Result.failure(UnsupportedOperationException()) }, onDismiss = { showCategoryPicker = false },
         directSelectionMode = true, allowCreate = false, title = "Elegir categoría de gasto",
         subtitle = "Una categoría incluye sus subcategorías, sin contar dos veces el mismo gasto")
-    if (showIconPicker) IconCatalogDialog(initialIconId = iconId ?: "pie_chart",
+    if (showIconPicker) KipuIconCatalogPicker(
+        initialIconKey = iconId ?: "pie_chart",
         subtitle = "Elige el icono para tu presupuesto",
-        onConfirmIcon = { icon -> onChange { it.copy(iconId = icon) }; showIconPicker = false }, onDismiss = { showIconPicker = false })
+        onConfirmIcon = { icon -> onChange { it.copy(iconId = icon) }; showIconPicker = false },
+        onDismiss = { showIconPicker = false },
+    )
 }

@@ -3,14 +3,15 @@ package com.kipu.app.feature.goals.presentation
 import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import com.kipu.app.ui.theme.KipuTheme
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,7 +23,8 @@ import org.robolectric.annotation.Config
 class GoalIconSheetTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun `goal icon sheet opens partially expanded on a compact screen with large text`() {
+    @Test
+    fun `goal form opens the shared full screen icon catalog on compact screen with large text`() {
         compose.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
@@ -41,14 +43,25 @@ class GoalIconSheetTest {
             }
         }
 
-        val viewportHeight = compose.onRoot().fetchSemanticsNode().boundsInRoot.height
         compose.onNodeWithTag("goal_icon_picker").performClick()
         compose.waitForIdle()
 
-        val titleTop = compose.onNodeWithText("Elige un icono").fetchSemanticsNode().boundsInRoot.top
-        assertTrue(
-            "Expected icon sheet title ($titleTop px) to start below half the viewport (${viewportHeight / 2f} px) when partially expanded",
-            titleTop > viewportHeight / 2f,
-        )
+        compose.onNodeWithTag("icon_catalog_picker").assertIsDisplayed()
+        compose.onNodeWithText("Catálogo de iconos").assertIsDisplayed()
+        compose.onNodeWithTag("icon_catalog_search_input").assertIsDisplayed()
+        compose.onNodeWithTag("icon_catalog_preview").assertIsDisplayed()
+        compose.onNodeWithTag("icon_catalog_cancel_button").assertIsDisplayed()
+        compose.onNodeWithTag("icon_catalog_confirm_button").assertIsDisplayed()
+
+        // Accent-insensitive search finds "Vehículo" via synonym "vehiculo" and selects it on confirm.
+        compose.onNodeWithTag("icon_catalog_search_input").performTextInput("vehiculo")
+        compose.waitForIdle()
+        compose.onNodeWithTag("icon_item_directions_car").performClick()
+        compose.onNodeWithText("Icono seleccionado: Auto").assertIsDisplayed()
+        compose.onNodeWithTag("icon_catalog_confirm_button").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("icon_catalog_picker").assertDoesNotExist()
+        assertEquals("Auto", goalIcon("directions_car").label)
     }
 }

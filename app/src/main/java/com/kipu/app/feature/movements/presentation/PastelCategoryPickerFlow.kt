@@ -2,6 +2,8 @@ package com.kipu.app.feature.movements.presentation
 
 import com.kipu.app.ui.component.KipuBottomSheet
 import com.kipu.app.ui.component.KipuFullScreenPage
+import com.kipu.app.ui.component.KipuIconCatalogPicker
+import com.kipu.app.ui.component.resolveKipuIcon
 
 import com.kipu.app.feature.categories.presentation.categories.CategoryFormContent
 import com.kipu.app.feature.categories.domain.model.CategoryId
@@ -44,9 +46,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -164,7 +163,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.kipu.app.feature.categories.presentation.resolveCategoryIcon
 import com.kipu.app.ui.motion.rememberReducedMotionEnabled
 import com.kipu.app.ui.theme.KipuMotionTokens
 import com.kipu.app.ui.theme.KipuTheme
@@ -307,91 +305,7 @@ internal fun PastelIconBadge(
     }
 }
 
-internal data class CatalogIconItem(
-    val id: String,
-    val icon: ImageVector,
-    val label: String,
-    val category: String,
-    val keywords: List<String>,
-)
-
-internal val CATALOG_TABS = listOf(
-    "Todos",
-    "Películas & Series",
-    "Finanzas",
-    "Hogar",
-    "Tecnología",
-    "Alimentación",
-    "Transporte",
-    "Bienestar",
-)
-
-internal val CATALOG_ICONS = listOf(
-    // Películas & Series
-    CatalogIconItem("tv", Icons.Default.Tv, "TV Streaming", "Películas & Series", listOf("tv", "streaming", "netflix", "disney", "serie", "pantalla", "pelicula")),
-    CatalogIconItem("movie", Icons.Default.Movie, "Película", "Películas & Series", listOf("pelicula", "cine", "film", "video")),
-    CatalogIconItem("theaters", Icons.Default.Theaters, "Cine", "Películas & Series", listOf("cine", "sala", "teatro", "pelicula")),
-    CatalogIconItem("videocam", Icons.Default.Videocam, "Proyector", "Películas & Series", listOf("proyector", "video", "camara", "pelicula")),
-    CatalogIconItem("confirmation_number", Icons.Default.ConfirmationNumber, "Ticket", "Películas & Series", listOf("ticket", "boleto", "entrada", "cine", "pelicula")),
-    CatalogIconItem("headphones", Icons.Default.Headphones, "Auriculares", "Películas & Series", listOf("auriculares", "audifonos", "sonido", "musica")),
-    CatalogIconItem("music_note", Icons.Default.MusicNote, "Música", "Películas & Series", listOf("musica", "spotify", "cancion", "audio")),
-    CatalogIconItem("theater_comedy", Icons.Default.TheaterComedy, "Espectáculo", "Películas & Series", listOf("teatro", "comedia", "show")),
-
-    // Finanzas
-    CatalogIconItem("account_balance", Icons.Default.AccountBalance, "Banco", "Finanzas", listOf("banco", "cuenta", "bcp", "bbva", "interbank")),
-    CatalogIconItem("account_balance_wallet", Icons.Default.AccountBalanceWallet, "Billetera", "Finanzas", listOf("billetera", "wallet", "efectivo")),
-    CatalogIconItem("credit_card", Icons.Default.CreditCard, "Tarjeta", "Finanzas", listOf("tarjeta", "credito", "debito", "visa")),
-    CatalogIconItem("payments", Icons.Default.Payments, "Efectivo", "Finanzas", listOf("efectivo", "pago", "dinero", "billete")),
-    CatalogIconItem("receipt", Icons.Default.Receipt, "Recibo", "Finanzas", listOf("recibo", "factura", "boleta", "comprobante")),
-    CatalogIconItem("savings", Icons.Default.Savings, "Ahorros", "Finanzas", listOf("ahorro", "alcancia", "meta")),
-    CatalogIconItem("work", Icons.Default.Work, "Trabajo", "Finanzas", listOf("trabajo", "empleo", "sueldo", "oficina")),
-
-    // Hogar
-    CatalogIconItem("home", Icons.Default.Home, "Hogar", "Hogar", listOf("hogar", "casa", "alquiler", "depa")),
-    CatalogIconItem("electric_bolt", Icons.Default.ElectricBolt, "Electricidad", "Hogar", listOf("luz", "electricidad", "energia")),
-    CatalogIconItem("water_drop", Icons.Default.WaterDrop, "Agua", "Hogar", listOf("agua", "sedapal", "servicio")),
-    CatalogIconItem("wifi", Icons.Default.Wifi, "Internet", "Hogar", listOf("internet", "wifi", "fibra", "cable")),
-    CatalogIconItem("build", Icons.Default.Build, "Mantenimiento", "Hogar", listOf("mantenimiento", "reparacion", "herramientas")),
-    CatalogIconItem("cleaning_services", Icons.Default.CleaningServices, "Limpieza", "Hogar", listOf("limpieza", "aseo", "orden")),
-
-    // Tecnología
-    CatalogIconItem("sports_esports", Icons.Default.SportsEsports, "Videojuegos", "Tecnología", listOf("juegos", "playstation", "xbox", "gaming")),
-    CatalogIconItem("laptop", Icons.Default.Laptop, "Computadora", "Tecnología", listOf("laptop", "computadora", "pc", "software")),
-    CatalogIconItem("phone_android", Icons.Default.PhoneAndroid, "Celular", "Tecnología", listOf("celular", "telefono", "movil", "plan")),
-    CatalogIconItem("cloud", Icons.Default.Cloud, "Nube", "Tecnología", listOf("nube", "cloud", "almacenamiento", "drive")),
-    CatalogIconItem("devices", Icons.Default.Devices, "Dispositivos", "Tecnología", listOf("dispositivos", "gadgets", "tech")),
-
-    // Alimentación
-    CatalogIconItem("restaurant", Icons.Default.Restaurant, "Restaurante", "Alimentación", listOf("restaurante", "comida", "almuerzo", "cena")),
-    CatalogIconItem("shopping_cart", Icons.Default.ShoppingCart, "Supermercado", "Alimentación", listOf("supermercado", "compras", "mercado", "metro")),
-    CatalogIconItem("local_cafe", Icons.Default.LocalCafe, "Cafetería", "Alimentación", listOf("cafe", "starbucks", "cafeteria", "postre")),
-    CatalogIconItem("storefront", Icons.Default.Storefront, "Bodega", "Alimentación", listOf("bodega", "tienda", "market")),
-    CatalogIconItem("fastfood", Icons.Default.Fastfood, "Comida Rápida", "Alimentación", listOf("hamburguesa", "pizza", "fast food")),
-    CatalogIconItem("local_bar", Icons.Default.LocalBar, "Bebidas", "Alimentación", listOf("bar", "bebidas", "tragos", "cerveza")),
-
-    // Transporte
-    CatalogIconItem("directions_car", Icons.Default.DirectionsCar, "Auto", "Transporte", listOf("auto", "carro", "taxi", "uber", "gasolina")),
-    CatalogIconItem("directions_transit", Icons.Default.DirectionsTransit, "Transporte", "Transporte", listOf("pasaje", "bus", "metropolitano", "metro")),
-    CatalogIconItem("local_gas_station", Icons.Default.LocalGasStation, "Gasolina", "Transporte", listOf("gasolina", "grifo", "combustible", "glp")),
-    CatalogIconItem("flight", Icons.Default.Flight, "Vuelos", "Transporte", listOf("vuelo", "avion", "viaje", "aerolinea")),
-    CatalogIconItem("pedal_bike", Icons.Default.PedalBike, "Bicicleta", "Transporte", listOf("bici", "bicicleta", "ciclovia")),
-
-    // Bienestar
-    CatalogIconItem("medical_services", Icons.Default.MedicalServices, "Salud", "Bienestar", listOf("salud", "medico", "doctor", "clinica", "farmacia")),
-    CatalogIconItem("fitness_center", Icons.Default.FitnessCenter, "Gimnasio", "Bienestar", listOf("gym", "gimnasio", "crossfit", "deporte", "fitness")),
-    CatalogIconItem("spa", Icons.Default.Spa, "Bienestar", "Bienestar", listOf("spa", "masaje", "relajacion")),
-    CatalogIconItem("pets", Icons.Default.Pets, "Mascotas", "Bienestar", listOf("mascota", "perro", "gato", "veterinaria")),
-    CatalogIconItem("school", Icons.Default.School, "Educación", "Bienestar", listOf("educacion", "universidad", "colegio", "curso", "libro")),
-    CatalogIconItem("card_giftcard", Icons.Default.CardGiftcard, "Regalos", "Bienestar", listOf("regalo", "cumpleanos", "obsequio")),
-    CatalogIconItem("content_cut", Icons.Default.ContentCut, "Cuidado", "Bienestar", listOf("peluqueria", "barberia", "corte", "salon")),
-    CatalogIconItem("favorite", Icons.Default.Favorite, "Amor / Salud", "Bienestar", listOf("amor", "pareja", "donacion", "favorito")),
-)
-
-internal fun resolveCatalogIcon(iconId: String): ImageVector {
-    val found = CATALOG_ICONS.find { it.id.equals(iconId, ignoreCase = true) }
-    if (found != null) return found.icon
-    return resolveCategoryIcon(iconId)
-}
+internal fun resolveCatalogIcon(iconId: String): ImageVector = resolveKipuIcon(iconId)
 
 // ============================================================================
 // 3. COLOR CONVERSION UTILITIES (HSV <-> RGB <-> HEX)
@@ -1596,7 +1510,7 @@ internal fun ParentCategoryChooserDialog(
 }
 
 // ============================================================================
-// 11. DIALOG: ICON CATALOG (State 6)
+// 11. ICON CATALOG (delegated to shared KipuIconCatalogPicker)
 // ============================================================================
 
 @Composable
@@ -1606,248 +1520,12 @@ internal fun IconCatalogDialog(
     onDismiss: () -> Unit,
     subtitle: String = "Elige el símbolo gráfico para tu subcategoría",
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedTab by remember { mutableStateOf("Todos") }
-    var tempSelectedId by remember { mutableStateOf(initialIconId) }
-
-    val filteredIcons = remember(searchQuery, selectedTab) {
-        val q = searchQuery.trim().lowercase()
-        CATALOG_ICONS.filter { iconItem ->
-            val matchesTab = selectedTab == "Todos" || iconItem.category.equals(selectedTab, ignoreCase = true)
-            val matchesSearch = q.isEmpty() ||
-                iconItem.label.lowercase().contains(q) ||
-                iconItem.keywords.any { it.contains(q) }
-            matchesTab && matchesSearch
-        }
-    }
-
-    val selectedCatalogItem = remember(tempSelectedId) {
-        CATALOG_ICONS.find { it.id.equals(tempSelectedId, ignoreCase = true) }
-            ?: CATALOG_ICONS.first()
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .fillMaxHeight(0.85f)
-                .clip(RoundedCornerShape(24.dp)),
-            color = PastelDesignTokens.SurfaceWhite,
-            tonalElevation = 8.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(20.dp),
-            ) {
-                // Header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column {
-                        Text(
-                            text = "Catálogo de Iconos",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = PastelDesignTokens.TextMain,
-                        )
-                        Text(
-                            text = subtitle,
-                            fontSize = 12.sp,
-                            color = PastelDesignTokens.TextMuted,
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = PastelDesignTokens.TextMuted)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Search Bar
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("icon_catalog_search_input"),
-                    placeholder = {
-                        Text("🔍 pelicula, comida, auto...", color = PastelDesignTokens.TextPlaceholder, fontSize = 13.sp)
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "Limpiar", tint = PastelDesignTokens.TextMuted)
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = PastelDesignTokens.SurfaceWhite,
-                        unfocusedContainerColor = PastelDesignTokens.SurfaceCard,
-                        focusedBorderColor = PastelDesignTokens.TealPrimary,
-                        unfocusedBorderColor = PastelDesignTokens.BorderSubtle,
-                    ),
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Category Tabs in Horizontal Scroll
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    items(CATALOG_TABS) { tab ->
-                        val isTabSelected = tab == selectedTab
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(if (isTabSelected) rememberKipuColors().primary else PastelDesignTokens.SurfaceCard)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isTabSelected) PastelDesignTokens.TealPrimary else PastelDesignTokens.BorderSubtle,
-                                    shape = RoundedCornerShape(20.dp),
-                                )
-                                .clickable { selectedTab = tab }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                                .semantics { selected = isTabSelected },
-                        ) {
-                            Text(
-                                text = tab,
-                                fontSize = 12.sp,
-                                fontWeight = if (isTabSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isTabSelected) rememberKipuColors().onPrimary else PastelDesignTokens.TextMain,
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // 4-Column Grid of Icons
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(filteredIcons, key = { it.id }) { iconItem ->
-                        val isSelected = tempSelectedId.equals(iconItem.id, ignoreCase = true)
-
-                        Column(
-                            modifier = Modifier
-                                .height(72.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) PastelDesignTokens.TealPrimary else PastelDesignTokens.BorderSubtle,
-                                    shape = RoundedCornerShape(12.dp),
-                                )
-                                .background(if (isSelected) PastelDesignTokens.Mint.containerColor else PastelDesignTokens.SurfaceCard)
-                                .clickable { tempSelectedId = iconItem.id }
-                                .padding(4.dp)
-                                .semantics { selected = isSelected }
-                                .testTag("icon_item_${iconItem.id}"),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(
-                                imageVector = iconItem.icon,
-                                contentDescription = iconItem.label,
-                                tint = if (isSelected) PastelDesignTokens.TealPrimary else PastelDesignTokens.TextMain,
-                                modifier = Modifier.size(24.dp),
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = iconItem.label,
-                                fontSize = 10.sp,
-                                color = if (isSelected) PastelDesignTokens.TealPrimary else PastelDesignTokens.TextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Selected Icon Summary
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(PastelDesignTokens.SurfaceCard)
-                        .border(1.dp, PastelDesignTokens.BorderSubtle, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PastelIconBadge(
-                        icon = selectedCatalogItem.icon,
-                        containerColor = PastelDesignTokens.Mint.containerColor,
-                        iconTint = PastelDesignTokens.TealPrimary,
-                        size = 36.dp,
-                        shapeRadius = 10.dp,
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Icono seleccionado: ${selectedCatalogItem.label}",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = PastelDesignTokens.TextMain,
-                        )
-                        Text(
-                            text = "Categoría: ${selectedCatalogItem.category}",
-                            fontSize = 11.sp,
-                            color = PastelDesignTokens.TextMuted,
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Actions: Cancel & Confirm
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("Cancelar", color = PastelDesignTokens.TextMuted, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    Button(
-                        onClick = { onConfirmIcon(tempSelectedId) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("icon_catalog_confirm_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = rememberKipuColors().primary),
-                    ) {
-                        Text("Confirmar icono", fontWeight = FontWeight.Bold, color = rememberKipuColors().onPrimary)
-                    }
-                }
-            }
-        }
-    }
+    KipuIconCatalogPicker(
+        initialIconKey = initialIconId,
+        onConfirmIcon = onConfirmIcon,
+        onDismiss = onDismiss,
+        subtitle = subtitle,
+    )
 }
 
 // ============================================================================
@@ -2446,7 +2124,7 @@ private fun CustomColorThemePreview() = KipuTheme {
 @com.kipu.app.ui.theme.KipuThemePreviews
 @Composable
 private fun IconCatalogThemePreview() = KipuTheme {
-    IconCatalogDialog("restaurant", {}, {})
+    KipuIconCatalogPicker("restaurant", {}, {})
 }
 
 /** Count shown on a root category row, spelled out instead of the old "6 Subc" abbreviation. */

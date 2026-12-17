@@ -70,9 +70,10 @@ import com.kipu.app.feature.categories.presentation.parseHexColor
 import com.kipu.app.feature.categories.presentation.resolveCategoryIcon
 import com.kipu.app.feature.movements.presentation.CategoryOption
 import com.kipu.app.feature.movements.presentation.CustomPastelColorDialog
-import com.kipu.app.feature.movements.presentation.IconCatalogDialog
 import com.kipu.app.feature.movements.presentation.ParentCategoryChooserDialog
 import com.kipu.app.ui.component.KipuBottomSheet
+import com.kipu.app.ui.component.KipuIconCatalogPicker
+import com.kipu.app.ui.component.findKipuIconItem
 import com.kipu.app.ui.theme.rememberKipuColors
 
 // Exact 6 quick icons + 7th item is the "+" button, matching Image 1
@@ -748,10 +749,11 @@ fun CategoryFormContent(
         )
     }
 
-    // Modal: Icon Catalog Pop-up
+    // Modal: Icon Catalog
     if (showIconCatalogDialog) {
-        IconCatalogDialog(
-            initialIconId = icon,
+        KipuIconCatalogPicker(
+            initialIconKey = icon,
+            subtitle = if (isSubcategory) "Elige el icono para tu subcategoría" else "Elige el icono para tu categoría",
             onConfirmIcon = { selectedIcon ->
                 onIconChange(selectedIcon)
                 showIconCatalogDialog = false
@@ -776,7 +778,6 @@ fun CategoryFormContent(
 
 /** Spanish TalkBack label for a category icon id such as "music_note" ("Ícono Música"). */
 internal fun categoryIconDescription(iconId: String): String {
-    val label = com.kipu.app.feature.movements.presentation.CATALOG_ICONS
-        .firstOrNull { it.id.equals(iconId, ignoreCase = true) }?.label
+    val label = findKipuIconItem(iconId)?.label
     return if (label != null) "Ícono $label" else "Ícono de categoría"
 }

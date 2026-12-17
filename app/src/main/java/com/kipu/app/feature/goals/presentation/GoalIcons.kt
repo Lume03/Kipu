@@ -18,9 +18,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.kipu.app.ui.component.findKipuIconItem
 
 internal data class GoalIconOption(val key: String, val label: String, val image: ImageVector)
 
+/** Legacy goal icons kept for backward compatibility (exact previous vectors and labels). */
 internal val goalIcons = listOf(
     GoalIconOption("savings", "Ahorro", Icons.Default.Savings),
     GoalIconOption("laptop", "Tecnología", Icons.Default.LaptopMac),
@@ -32,7 +34,11 @@ internal val goalIcons = listOf(
     GoalIconOption("smartphone", "Celular", Icons.Default.Smartphone),
 )
 
-internal fun goalIcon(key: String?): GoalIconOption = goalIcons.firstOrNull { it.key == key } ?: goalIcons.first()
+internal fun goalIcon(key: String?): GoalIconOption {
+    goalIcons.firstOrNull { it.key == key }?.let { return it }
+    val item = findKipuIconItem(key) ?: return goalIcons.first()
+    return GoalIconOption(item.key, item.label, item.icon)
+}
 
 @Composable
 internal fun GoalIconBadge(key: String?, modifier: Modifier = Modifier) {

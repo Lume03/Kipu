@@ -19,14 +19,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kipu.app.core.finance.domain.model.Currency
 import com.kipu.app.feature.budgets.domain.BudgetPeriodType
-import com.kipu.app.feature.movements.presentation.resolveCatalogIcon
 import com.kipu.app.ui.component.KipuDateRangeFields
 import com.kipu.app.ui.component.LocalBalanceMasked
+import com.kipu.app.ui.component.resolveKipuIcon
 import com.kipu.app.ui.theme.rememberPlanningColors
 
 @Composable
 internal fun BudgetIcon(iconId: String?, modifier: Modifier = Modifier, tint: Color = MaterialTheme.colorScheme.primary) {
-    Icon(iconId?.let(::resolveCatalogIcon) ?: Icons.Rounded.PieChart, null, modifier, tint = tint)
+    Icon(iconId?.let(::resolveKipuIcon) ?: Icons.Rounded.PieChart, null, modifier, tint = tint)
 }
 
 @Composable
