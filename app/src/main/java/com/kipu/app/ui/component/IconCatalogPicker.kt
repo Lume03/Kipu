@@ -17,14 +17,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import com.kipu.app.ui.theme.rememberCalmEmeraldColors
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -196,27 +196,51 @@ fun KipuIconCatalogPicker(
             ),
         )
 
-        // Category chips
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(KipuIconCategories, key = { it }) { category ->
-                val isSelected = category == selectedCategory
-                KipuFilterChip(
-                    selected = isSelected,
-                    onClick = { selectedCategory = category },
-                    label = {
-                        Text(
-                            text = category,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                        )
-                    },
-                    modifier = Modifier.testTag("icon_category_chip_$category"),
-                )
+        // Category filter: one button that opens a sheet, as in other modules.
+        var showCategorySheet by rememberSaveable { mutableStateOf(false) }
+        val categoryTint = rememberCalmEmeraldColors().primaryDeep
+        val categoryOptions = remember(categoryTint) {
+            KipuIconCategories.map { category ->
+                val categoryIcon = if (category == ICON_CATALOG_ALL_CATEGORY) {
+                    Icons.Default.GridView
+                } else {
+                    filterKipuIcons(query = "", category = category).firstOrNull()?.icon ?: Icons.Default.GridView
+                }
+                FilterOption(category, category, categoryIcon, categoryTint, "icon_category_option_$category")
             }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OptionFilterButton(
+                label = if (selectedCategory == ICON_CATALOG_ALL_CATEGORY) "Categoría" else selectedCategory,
+                active = selectedCategory != ICON_CATALOG_ALL_CATEGORY,
+                description = "Filtrar iconos por categoría: $selectedCategory",
+                onClick = { showCategorySheet = true },
+                modifier = Modifier.testTag("icon_category_filter"),
+            )
+            Text(
+                text = "${filteredIcons.size} iconos",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.inkSecondary,
+                maxLines = 1,
+            )
+        }
+        if (showCategorySheet) {
+            OptionFilterSheet(
+                title = "Categoría de iconos",
+                options = categoryOptions,
+                selected = selectedCategory,
+                onSelect = {
+                    selectedCategory = it
+                    showCategorySheet = false
+                },
+                onDismiss = { showCategorySheet = false },
+            )
         }
 
         Spacer(modifier = Modifier.height(4.dp))
