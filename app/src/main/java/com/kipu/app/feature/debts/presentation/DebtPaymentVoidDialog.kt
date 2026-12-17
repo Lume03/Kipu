@@ -1,12 +1,24 @@
 package com.kipu.app.feature.debts.presentation
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -16,6 +28,16 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun DebtPaymentVoidAction(payment: DebtSettlementActivity, onVoid: (DebtSettlementActivity) -> Unit) {
+    DebtPaymentSyncNote(payment)
+    if (payment.canBeVoided()) {
+        TextButton(onClick = { onVoid(payment) }, modifier = Modifier.testTag("debt_void_payment_${payment.eventId}")) {
+            Text("Anular pago", color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+@Composable
+internal fun DebtPaymentSyncNote(payment: DebtSettlementActivity) {
     val syncMessage = when (payment.syncStatus) {
         "CONFLICT" -> "Conflicto de sincronización. Revisa el movimiento vinculado."
         "FAILED", "FAILED_PERMANENT", "REJECTED" -> "No se pudo sincronizar. Revisa el movimiento vinculado."
@@ -26,12 +48,35 @@ internal fun DebtPaymentVoidAction(payment: DebtSettlementActivity, onVoid: (Deb
         Text(it, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
-    if (payment.eventType == "PAYMENT" && payment.transactionId != null && !payment.isVoided) {
-        TextButton(onClick = { onVoid(payment) }, modifier = Modifier.testTag("debt_void_payment_${payment.eventId}")) {
-            Text("Anular pago", color = MaterialTheme.colorScheme.error)
+}
+
+/** Compact "more" menu so voiding stays available without competing with the payment row. */
+@Composable
+internal fun DebtPaymentOverflowMenu(payment: DebtSettlementActivity, onVoid: (DebtSettlementActivity) -> Unit) {
+    if (!payment.canBeVoided()) return
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier.size(48.dp).testTag("debt_payment_menu_${payment.eventId}"),
+        ) {
+            Icon(Icons.Rounded.MoreVert, contentDescription = "Más opciones del pago")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text("Anular pago", color = MaterialTheme.colorScheme.error) },
+                onClick = {
+                    expanded = false
+                    onVoid(payment)
+                },
+                modifier = Modifier.testTag("debt_void_payment_${payment.eventId}"),
+            )
         }
     }
 }
+
+private fun DebtSettlementActivity.canBeVoided(): Boolean =
+    eventType == "PAYMENT" && transactionId != null && !isVoided
 
 @Composable
 fun DebtPaymentVoidDialog(

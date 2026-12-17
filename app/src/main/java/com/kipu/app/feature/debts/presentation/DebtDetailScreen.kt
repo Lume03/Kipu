@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
@@ -142,13 +143,6 @@ fun DebtDetailScreen(
             if (!isLiquidated) Surface(color = emeraldColors.surfaceCard, shadowElevation = 3.dp) {
                 Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onSettle, enabled = debt.remainingPrincipalMinor > 0L && debt.status == DebtLifecycleStatus.ACTIVE,
-                        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = emeraldColors.primaryDeep, contentColor = emeraldColors.onPrimaryDeep)) {
-                        Icon(Icons.Rounded.ReceiptLong, null, Modifier.size(20.dp))
-                        Text(if (debt.obligationType == DebtObligationType.PAYABLE) "Registrar pago" else "Registrar cobro",
-                            Modifier.padding(start = 8.dp), fontWeight = FontWeight.Bold)
-                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(onClick = onSchedule, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) {
                             Icon(Icons.Rounded.CalendarMonth, null, tint = emeraldColors.primaryDeep, modifier = Modifier.size(18.dp))
@@ -158,6 +152,13 @@ fun DebtDetailScreen(
                             Icon(Icons.Rounded.Edit, null, tint = emeraldColors.primaryDeep, modifier = Modifier.size(18.dp))
                             Text("Editar", Modifier.padding(start = 6.dp), color = emeraldColors.primaryDeep)
                         }
+                    }
+                    Button(onClick = onSettle, enabled = debt.remainingPrincipalMinor > 0L && debt.status == DebtLifecycleStatus.ACTIVE,
+                        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = emeraldColors.primaryDeep, contentColor = emeraldColors.onPrimaryDeep)) {
+                        Icon(Icons.Rounded.ReceiptLong, null, Modifier.size(20.dp))
+                        Text(if (debt.obligationType == DebtObligationType.PAYABLE) "Registrar pago" else "Registrar cobro",
+                            Modifier.padding(start = 8.dp), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -442,7 +443,7 @@ private fun ActiveDebtDetailView(
     } else {
         // Next installment, or the due date when there is no schedule.
         val dueDate = nextInstallment?.dueDate ?: if (!isFixedLoan) debt.dueDate else null
-        if (dueDate != null && debt.remainingPrincipalMinor > 0L) {
+        if (dueDate != null && debt.remainingPrincipalMinor > 0L && orderedInstallments.isEmpty()) {
             val days = ChronoUnit.DAYS.between(LocalDate.now(), dueDate)
             val overdue = days < 0
             val soon = !overdue && days <= 7
@@ -532,26 +533,19 @@ private fun ActiveDebtDetailView(
         }
     }
 
-    // Compact installment summary: progress + next installment only.
+    // Installment summary: numbered cells for the whole plan plus the next installment.
     val visibleInstallments = if (isFixedLoan) {
         val activeOrPaid = orderedInstallments.filter { it.status != "CANCELLED" }
         if (activeOrPaid.isNotEmpty()) activeOrPaid else orderedInstallments
     } else {
         orderedInstallments
     }
-    val nextShownAbove = !fixedLoanInconsistent && nextInstallment != null && debt.remainingPrincipalMinor > 0L
-    val installmentCardRedundant = progressByInstallment && nextShownAbove
-    if (visibleInstallments.isNotEmpty() && !installmentCardRedundant) {
+    if (visibleInstallments.isNotEmpty()) {
         val totalInstallmentCount = if (isFixedLoan) requireNotNull(loanInstallmentCount) else visibleInstallments.size
         val paidInstallmentCount = if (isFixedLoan) {
             paidLoanInstallments
         } else {
             visibleInstallments.count { it.status == "PAID" }
-        }
-        val installmentProgress = if (totalInstallmentCount > 0) {
-            (paidInstallmentCount.toFloat() / totalInstallmentCount).coerceIn(0f, 1f)
-        } else {
-            0f
         }
         Surface(
             modifier = Modifier.fillMaxWidth().animateContentSize().testTag("debt-installment-plan"),
@@ -565,19 +559,25 @@ private fun ActiveDebtDetailView(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         Text(
                             "Cuotas",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = emeraldColors.primaryText,
                         )
-                        Text(
-                            "$paidInstallmentCount de $totalInstallmentCount pagadas",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = emeraldColors.primaryDeep,
-                        )
+                        // The hero card already shows the count for fixed loans.
+                        if (!progressByInstallment) {
+                            Text(
+                                "$paidInstallmentCount de $totalInstallmentCount pagadas",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = emeraldColors.primaryDeep,
+                            )
+                        }
                     }
                     TextButton(
                         onClick = onSchedule,
@@ -591,23 +591,17 @@ private fun ActiveDebtDetailView(
                         )
                     }
                 }
-                LinearProgressIndicator(
-                    progress = { installmentProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(CircleShape),
-                    color = emeraldColors.primaryDeep,
-                    trackColor = emeraldColors.pillTrack,
+                DebtInstallmentCells(
+                    installments = visibleInstallments,
+                    nextInstallment = nextInstallment,
                 )
-                if (nextInstallment != null && !nextShownAbove) {
+                if (nextInstallment != null && debt.remainingPrincipalMinor > 0L) {
                     HorizontalDivider(color = emeraldColors.borderSubtle)
-                    DebtInstallmentRow(
+                    DebtNextInstallmentBlock(
                         installment = nextInstallment,
+                        totalInstallmentCount = totalInstallmentCount,
                         currencyCode = debt.currencyCode,
-                        isNext = true,
-                        isLargeFont = isLargeFont,
-                        onClick = if (debt.remainingPrincipalMinor > 0L) onSettle else null,
+                        onClick = onSettle,
                     )
                 } else if (paidInstallmentCount >= totalInstallmentCount && totalInstallmentCount > 0) {
                     Text(
@@ -664,8 +658,9 @@ private fun ActiveDebtDetailView(
                         emeraldColors = emeraldColors,
                         isLargeFont = isLargeFont,
                         onOpenMovement = onMovement,
+                        trailing = { DebtPaymentOverflowMenu(activity, onVoidPayment) },
                     )
-                    DebtPaymentVoidAction(activity, onVoidPayment)
+                    DebtPaymentSyncNote(activity)
                 }
             }
         }
@@ -691,6 +686,7 @@ private fun DebtHistoryActivityRow(
     emeraldColors: com.kipu.app.ui.theme.CalmEmeraldColors,
     isLargeFont: Boolean,
     onOpenMovement: (String) -> Unit,
+    trailing: @Composable () -> Unit = {},
 ) {
     val dateLabel = formatSpanishDate(debtHistoryTime(activity.occurredAt).toLocalDate())
     val isPayment = activity.eventType == "PAYMENT"
@@ -808,7 +804,14 @@ private fun DebtHistoryActivityRow(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             detailsContent()
-            amountContent()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                amountContent()
+                trailing()
+            }
         }
     } else {
         Row(
@@ -820,9 +823,174 @@ private fun DebtHistoryActivityRow(
                 detailsContent()
             }
             amountContent()
+            trailing()
         }
     }
 }
+
+// Numbered cells give a quick read of the whole plan: paid, next and pending.
+@Composable
+private fun DebtInstallmentCells(
+    installments: List<DebtScheduleItem>,
+    nextInstallment: DebtScheduleItem?,
+) {
+    val colors = rememberPlanningColors()
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            installments.take(MAX_INSTALLMENT_CELLS).forEach { installment ->
+                val paid = installment.status == "PAID"
+                val cancelled = installment.status == "CANCELLED"
+                val next = installment == nextInstallment
+                val background = when {
+                    paid -> colors.incomeBg
+                    next -> colors.warningBg
+                    cancelled -> colors.expenseBg
+                    else -> colors.pillTrack
+                }
+                val foreground = when {
+                    paid -> colors.primaryDeep
+                    next -> colors.warningText
+                    cancelled -> colors.expenseText
+                    else -> colors.secondaryMuted
+                }
+                val border = when {
+                    next -> BorderStroke(1.5.dp, colors.warningAmber)
+                    paid -> BorderStroke(1.dp, colors.incomeEmerald)
+                    else -> null
+                }
+                val stateLabel = when {
+                    paid && installment.coveredByGeneralPayment -> "cubierta por pago general"
+                    paid -> "pagada"
+                    cancelled -> "cancelada"
+                    next -> "próxima"
+                    else -> "pendiente"
+                }
+                Surface(
+                    color = background,
+                    shape = RoundedCornerShape(12.dp),
+                    border = border,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .semantics { contentDescription = "Cuota ${installment.installmentNumber}: $stateLabel" },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (paid) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = foreground, modifier = Modifier.size(20.dp))
+                        } else {
+                            Text(installment.installmentNumber.toString(), color = foreground, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            if (installments.size > MAX_INSTALLMENT_CELLS) {
+                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        "+${installments.size - MAX_INSTALLMENT_CELLS}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.secondaryMuted,
+                    )
+                }
+            }
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            InstallmentLegendDot(colors.incomeEmerald, "Pagada")
+            InstallmentLegendDot(colors.warningAmber, "Próxima")
+            InstallmentLegendDot(colors.borderSubtle, "Pendiente")
+        }
+    }
+}
+
+@Composable
+private fun InstallmentLegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+        Text(label, style = MaterialTheme.typography.bodySmall, color = rememberPlanningColors().secondaryMuted)
+    }
+}
+
+// Next installment: a label, the amount as the main figure, then the due date in plain words.
+@Composable
+private fun DebtNextInstallmentBlock(
+    installment: DebtScheduleItem,
+    totalInstallmentCount: Int,
+    currencyCode: String,
+    onClick: () -> Unit,
+) {
+    val colors = rememberPlanningColors()
+    val days = ChronoUnit.DAYS.between(LocalDate.now(), installment.dueDate)
+    val overdue = days < 0
+    val accent = when {
+        overdue -> colors.expenseText
+        days <= 7 -> colors.warningText
+        else -> colors.primaryDeep
+    }
+    val whenText = when {
+        overdue -> "Venció hace ${-days} ${if (days == -1L) "día" else "días"}"
+        days == 0L -> "Vence hoy"
+        days == 1L -> "Vence mañana"
+        else -> "Vence en $days días"
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .testTag("debt_next_installment")
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                "PRÓXIMA CUOTA · ${installment.installmentNumber} DE $totalInstallmentCount",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+            )
+            MoneyText(
+                minorUnits = installment.dueAmountMinor(),
+                currency = KipuCurrency.fromCode(currencyCode),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = colors.primaryText,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    "$whenText · ${formatSpanishDate(installment.dueDate)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (overdue) colors.expenseText else colors.secondaryMuted,
+                )
+                if (installment.status == "PARTIAL") {
+                    Surface(shape = RoundedCornerShape(6.dp), color = colors.warningBg) {
+                        Text(
+                            "Pago parcial",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.warningText,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Icon(
+            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = "Registrar pago de esta cuota",
+            tint = colors.primaryDeep,
+        )
+    }
+}
+
+private const val MAX_INSTALLMENT_CELLS = 12
 
 @Composable
 private fun VoidedBadge(colors: com.kipu.app.ui.theme.CalmEmeraldColors) {

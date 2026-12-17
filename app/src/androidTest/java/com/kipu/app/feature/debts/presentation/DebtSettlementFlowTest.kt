@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import com.kipu.app.testing.createSyncNoticeComposeRule as createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -165,8 +166,8 @@ class DebtSettlementFlowTest {
         compose.onNodeWithTag("debt-installment-plan").performScrollTo()
         compose.onNodeWithText("Ver cronograma").assertIsDisplayed()
         compose.onNodeWithText("0 de 1 pagadas").assertIsDisplayed()
-        // The next installment and its partial state live only in the "Próxima cuota" card.
-        compose.onNodeWithText("Pago parcial", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Cuota 1: próxima").assertIsDisplayed()
+        compose.onNodeWithText("Pago parcial").performScrollTo().assertIsDisplayed()
     }
 
     @Test
