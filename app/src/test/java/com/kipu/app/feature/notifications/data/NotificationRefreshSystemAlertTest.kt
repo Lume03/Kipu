@@ -70,7 +70,7 @@ class NotificationRefreshSystemAlertTest {
             syncScheduler = mockk(relaxed = true),
             clock = Clock.fixed(NOW, ZoneOffset.UTC),
             systemNotifier = object : FinancialAlertSystemNotifier {
-                override fun publish(notice: AppNotificationEntity) = publish(notice)
+                override suspend fun publish(notice: AppNotificationEntity) = publish(notice)
             },
         )
     }

@@ -70,7 +70,7 @@ class OfflineFirstNotificationsRepository @Inject constructor(
                 // Only alerts first seen on this device and recently emitted reach the phone, so a
                 // reinstall or account switch does not replay the whole history as notifications.
                 val recentSince = clock.instant().minus(SYSTEM_NOTIFICATION_WINDOW)
-                newRows.filter { it.createdAt.isAfter(recentSince) }.forEach(systemNotifier::publish)
+                newRows.filter { it.createdAt.isAfter(recentSince) }.forEach { systemNotifier.publish(it) }
             }
             is NotificationsApiResponse.Error -> error("Notification refresh failed (${response.statusCode}): ${response.message.orEmpty()}")
             is NotificationsApiResponse.NetworkFailure -> throw response.exception

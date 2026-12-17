@@ -1,5 +1,8 @@
 package com.kipu.app.feature.notifications.presentation
 
+import com.kipu.app.feature.assistant.presentation.maskAssistantAmounts
+import com.kipu.app.feature.notifications.data.FinancialAlertSystemNotifier
+import com.kipu.app.ui.component.LocalBalanceMasked
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateColorAsState
@@ -435,6 +438,9 @@ private fun NotificationRow(
     onMarkRead: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val masked = LocalBalanceMasked.current && FinancialAlertSystemNotifier.isFinancialAlert(notification.notificationType)
+    val title = maskAssistantAmounts(notification.title, masked)
+    val body = maskAssistantAmounts(notification.body, masked)
     val colors = rememberCalmEmeraldColors()
     // Budget payload thresholdBps records a crossed threshold, not current consumption.
     // Keep budget alerts cautionary rather than claiming every threshold means overspending.
@@ -477,10 +483,10 @@ private fun NotificationRow(
             .semantics {
                 customActions = listOf(CustomAccessibilityAction("Eliminar notificación") { onDismiss(); true })
                 contentDescription = listOfNotNull(
-                    notification.title,
+                    title,
                     kindLabel,
                     dueDateLabel,
-                    notification.body,
+                    body,
                     readLabel,
                     "Recibido $receivedAt",
                 ).joinToString(", ")
@@ -516,14 +522,14 @@ private fun NotificationRow(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    notification.title,
+                    title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = if (notification.isRead) FontWeight.SemiBold else FontWeight.Bold,
                     color = colors.primaryText,
                 )
                 // The full body stays in the row semantics; large text never truncates.
                 Text(
-                    notification.body,
+                    body,
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.secondaryMuted,
                     maxLines = if (largeText) Int.MAX_VALUE else 2,
@@ -567,7 +573,7 @@ private fun NotificationRow(
             } else {
                 IconButton(
                     onClick = onMarkRead,
-                    modifier = Modifier.size(48.dp).semantics { contentDescription = "Marcar leído: ${notification.title}" },
+                    modifier = Modifier.size(48.dp).semantics { contentDescription = "Marcar leído: $title" },
                 ) {
                     Icon(
                         Icons.Default.Check,
