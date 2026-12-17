@@ -23,6 +23,22 @@ class YapeReceiptParserTest {
         assertEquals(1250L, result.amountMinor)
     }
 
+    @Test fun `receipt time wins over status bar clock and unknown named month falls through to numeric date`() {
+        val text = """
+            9:41
+            ¡Yapeaste!
+            S/ 12.50
+            Yapeaste a Ana Gomez
+            21 foo. 2026
+            Fecha y hora: 21/10/2026 - 10:35 a. m.
+            Nro. de operación: 12345678
+        """.trimIndent()
+
+        val result = parser.parse(text)
+
+        assertEquals(expectedEpochMilli(2026, 10, 21, 10, 35), result.occurredAt)
+    }
+
     @Test fun `accepts recipient names containing pen substring while rejecting standalone PEN token`() {
         val penelope = parser.parse("¡Yapeaste!\nS/ 15.00\nYapeaste a Penélope Spencer\n21 oct. 2026 10:35 a. m.\nNro. de operación 12345678")
         assertEquals("Penélope Spencer", penelope.recipient)

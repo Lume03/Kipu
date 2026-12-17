@@ -284,13 +284,12 @@ class YapeReceiptParser @Inject constructor() {
 
     private fun extractLocalDate(lines: List<String>, fullText: String): LocalDate? {
         // 1. Spanish named month: e.g. "21 oct. 2026", "21 de octubre de 2026", "21 oct 2026"
-        val wordMatch = SPANISH_NAMED_DATE_REGEX.find(fullText)
-        if (wordMatch != null) {
+        for (wordMatch in SPANISH_NAMED_DATE_REGEX.findAll(fullText)) {
             val day = wordMatch.groupValues[1].toIntOrNull() ?: return null
             val rawMonth = wordMatch.groupValues[2].lowercase().removeSuffix(".")
-            val month = SPANISH_MONTH_MAP[rawMonth] ?: return null
+            val month = SPANISH_MONTH_MAP[rawMonth] ?: continue
             val year = wordMatch.groupValues[3].toIntOrNull() ?: return null
-            return runCatching { LocalDate.of(year, month, day) }.getOrNull()
+            runCatching { LocalDate.of(year, month, day) }.getOrNull()?.let { return it }
         }
 
         // 2. Numeric date: e.g. "21/10/2026", "21-10-2026"
@@ -307,37 +306,38 @@ class YapeReceiptParser @Inject constructor() {
 
     private fun extractLocalTime(lines: List<String>, fullText: String): LocalTime? {
         // Search time pattern: e.g. "10:35 a. m.", "10:35 p. m.", "10:35 am", "14:35"
-        val matches = TIME_REGEX.findAll(fullText)
-        for (match in matches) {
-            val rawH = match.groupValues[1].toIntOrNull() ?: continue
-            val rawM = match.groupValues[2].toIntOrNull() ?: continue
+        val dateLineIndex = lines.indexOfFirst { SPANISH_NAMED_DATE_REGEX.containsMatchIn(it) || NUMERIC_DATE_REGEX.containsMatchIn(it) }
+        data class Candidate(val time: LocalTime, val index: Int, val hasAmPm: Boolean)
+        val candidates = TIME_REGEX.findAll(fullText).mapNotNull { match ->
+            val rawH = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
+            val rawM = match.groupValues[2].toIntOrNull() ?: return@mapNotNull null
             val rawS = match.groupValues[3].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 0
             val ampm = match.groupValues[4].lowercase().replace(".", "").replace(" ", "").trim()
 
             val hour = when (ampm) {
                 "am", "a" -> {
-                    if (rawH !in 1..12) continue
+                    if (rawH !in 1..12) return@mapNotNull null
                     if (rawH == 12) 0 else rawH
                 }
                 "pm", "p" -> {
-                    if (rawH !in 1..12) continue
+                    if (rawH !in 1..12) return@mapNotNull null
                     if (rawH == 12) 12 else rawH + 12
                 }
                 "" -> {
-                    if (rawH !in 0..23) continue
+                    if (rawH !in 0..23) return@mapNotNull null
                     rawH
                 }
-                else -> continue
+                else -> return@mapNotNull null
             }
 
-            if (rawM !in 0..59 || rawS !in 0..59) continue
+            if (rawM !in 0..59 || rawS !in 0..59) return@mapNotNull null
             val parsedTime = runCatching { LocalTime.of(hour, rawM, rawS) }.getOrNull()
-            if (parsedTime != null) {
-                return parsedTime
-            }
-        }
-
-        return null
+            val index = fullText.take(match.range.first).count { it == '\n' }
+            parsedTime?.let { Candidate(it, index, ampm.isNotEmpty()) }
+        }.toList()
+        return candidates.minWithOrNull(compareBy<Candidate> {
+            if (dateLineIndex >= 0) kotlin.math.abs(it.index - dateLineIndex) else Int.MAX_VALUE
+        }.thenBy { if (it.hasAmPm) 0 else 1 })?.time
     }
 
     private fun extractRecipient(lines: List<String>, issues: MutableList<String>): String? {
