@@ -11,8 +11,8 @@ class MovementExportTest {
 
     @Test fun csvUsesMinorUnitsAndEscapesFieldsAndFiltersOwner() {
         val csv = MovementExport.csv("owner", listOf(movement, movement.copy(id = "other-id", userId = "other")))
-        assertTrue(csv.startsWith("id,type,amount_minor,currency_code,occurred_at,note,source_account_id,destination_account_id,card_id,category_id,merchant_id\r\n"))
-        assertTrue(csv.contains("id-1,EXPENSE,12345,PEN,1700000000000,\"Comida, \"\"bien\"\"\nmañana\""))
+        assertTrue(csv.startsWith("id,type,amount_minor,currency_code,occurred_at,note,source_account_id,destination_account_id,card_id,category_id,merchant_id,status\r\n"))
+        assertTrue(csv.contains("id-1,EXPENSE,12345,PEN,2023-11-14T17:13:20,\"Comida, \"\"bien\"\"\nmañana\""))
         assertFalse(csv.contains("other-id"))
     }
 
@@ -23,21 +23,33 @@ class MovementExportTest {
         }
     }
 
-    @Test fun csvRoundTripsFormulaNoteWithCommaQuotesAndNewlineAsSingleRecordWithElevenColumns() {
+    @Test fun csvRoundTripsFormulaNoteWithCommaQuotesAndNewlineAsSingleRecordWithTwelveColumns() {
         val formulaNote = "=SUM(1,2), \"quoted\"\nsecond line"
         val csv = MovementExport.csv("owner", listOf(movement.copy(note = formulaNote)))
         val rows = parseRfc4180Csv(csv)
 
         assertEquals(2, rows.size)
-        assertEquals(11, rows[0].size)
+        assertEquals(12, rows[0].size)
         val dataRows = rows.drop(1)
         assertEquals(1, dataRows.size)
-        assertEquals(11, dataRows.single().size)
+        assertEquals(12, dataRows.single().size)
         assertEquals("'$formulaNote", dataRows.single()[5])
     }
 
     @Test fun emptyCsvContainsStableHeader() {
-        assertEquals("id,type,amount_minor,currency_code,occurred_at,note,source_account_id,destination_account_id,card_id,category_id,merchant_id\r\n", MovementExport.csv("owner", emptyList()))
+        assertEquals("id,type,amount_minor,currency_code,occurred_at,note,source_account_id,destination_account_id,card_id,category_id,merchant_id,status\r\n", MovementExport.csv("owner", emptyList()))
+    }
+
+    @Test fun csvKeepsVoidedAndFailedMovementsAndUsesLimaAcrossMidnight() {
+        val beforeMidnight = java.time.Instant.parse("2026-12-16T04:59:59.123Z").toEpochMilli()
+        val rows = parseRfc4180Csv(MovementExport.csv("owner", listOf(
+            movement.copy(id = "a", status = "VOIDED", occurredAt = beforeMidnight),
+            movement.copy(id = "b", status = "FAILED", occurredAt = beforeMidnight + 877),
+        )))
+
+        assertEquals(listOf("status", "VOIDED", "FAILED"), rows.map { it.last() })
+        assertEquals("2026-12-15T23:59:59.123", rows[1][4])
+        assertEquals("2026-12-16T00:00:00", rows[2][4])
     }
 
     private fun parseRfc4180Csv(input: String): List<List<String>> {

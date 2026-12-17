@@ -11,6 +11,10 @@ class DataPrivacyConfirmationTest {
         assertEquals("Exportar movimientos (CSV)", csv.title)
         assertEquals("Exportar movimientos CSV", csv.confirmLabel)
         assertEquals(true, csv.message.contains("movimientos"))
+        assertEquals(true, csv.message.contains("Lima"))
+        assertEquals(true, csv.message.contains("ISO 8601"))
+        assertEquals(true, csv.message.contains("status"))
+        assertEquals(true, csv.message.contains("anulados o fallidos"))
         assertEquals(true, csv.message.contains("2 cambios locales"))
 
         val json = privacyConfirmationCopy("json", 2)

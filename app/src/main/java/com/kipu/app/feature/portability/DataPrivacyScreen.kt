@@ -340,7 +340,9 @@ internal data class PrivacyConfirmationCopy(val title: String, val message: Stri
 internal fun privacyConfirmationCopy(action: String, pendingCount: Int): PrivacyConfirmationCopy = when (action) {
     "csv" -> PrivacyConfirmationCopy(
         title = "Exportar movimientos (CSV)",
-        message = "Descargarás tus movimientos de Kipu en formato CSV. Incluye los cambios guardados en este dispositivo; " +
+        message = "Descargarás tus movimientos de Kipu en formato CSV. " +
+            "Las fechas usan la hora de Lima (ISO 8601). La columna status indica el estado, incluso para movimientos anulados o fallidos. " +
+            "Incluye los cambios guardados en este dispositivo; " +
             "$pendingCount cambios locales aún no se han sincronizado con el servidor.",
         confirmLabel = "Exportar movimientos CSV",
     )
