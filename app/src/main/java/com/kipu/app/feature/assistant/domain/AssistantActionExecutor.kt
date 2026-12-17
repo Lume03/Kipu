@@ -71,7 +71,6 @@ import com.kipu.app.navigation.goalCreateDraftRoute
 import com.kipu.app.navigation.recurrenceCreateDraftRoute
 import java.time.LocalDate
 import java.time.Instant
-import java.time.ZoneId
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -269,7 +268,7 @@ class AssistantActionExecutor @Inject constructor(
     }
 
     private fun MovementRevisionHead.matches(review: ProposalReview): Boolean {
-        val day = Instant.ofEpochMilli(payload.occurredAt).atZone(ZoneId.systemDefault()).toLocalDate()
+        val day = Instant.ofEpochMilli(payload.occurredAt).atZone(LIMA_BUSINESS_ZONE).toLocalDate()
         return commandBaseRevision == review.revision && payload.amountMinor == review.amountMinor &&
             payload.currency == review.currency && day.toString() == review.date
     }

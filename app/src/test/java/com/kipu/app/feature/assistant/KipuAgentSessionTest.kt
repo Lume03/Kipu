@@ -16,6 +16,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.*
 import org.junit.Assert.*
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 class KipuAgentSessionTest {
     private val api = mockk<KipuAgentApi>()
@@ -68,6 +72,20 @@ class KipuAgentSessionTest {
         }
         assertEquals(listOf(AssistantProgress.SENDING) +
             List(3) { listOf(AssistantProgress.QUERYING, AssistantProgress.CONTINUING) }.flatten(), progress)
+    }
+
+    @Test fun usesLimaBusinessDateAndZoneWhenUtcClockHasCrossedMidnight() = runTest {
+        val fixedSession = KipuAgentSession(api, catalogs, tools, consent, coordinator, network, parser,
+            Clock.fixed(Instant.parse("2026-12-17T00:30:00Z"), ZoneId.of("UTC")))
+        val requests = mutableListOf<AgentRequest>()
+        coEvery { api.turn(owner, capture(requests), any()) } returnsMany listOf(tool("token"), AgentReply.Answer(emptyList(), quota))
+
+        fixedSession.turn(owner, AssistantOrigin.OTHER, listOf(AgentMessage("usuario", "Ver mis metas")), null,
+            onProgress = {})
+
+        assertEquals("2026-12-16", requests.first().fecha_local)
+        assertEquals("America/Lima", requests.first().zona_horaria)
+        coVerify(exactly = 1) { tools.execute(owner, call, LocalDate.parse("2026-12-16"), ZoneId.of("America/Lima")) }
     }
 
     @Test fun rejectsFourthRoundWithoutExecutingIt() = runTest {

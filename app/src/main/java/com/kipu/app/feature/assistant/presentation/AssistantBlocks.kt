@@ -150,6 +150,7 @@ import com.kipu.app.ui.theme.rememberPastelTones
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
+import com.kipu.app.core.di.LIMA_BUSINESS_ZONE
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
@@ -169,7 +170,7 @@ private val dayMonthYear = com.kipu.app.ui.component.kipuDateFormatter("d MMM yy
 internal fun relativeDate(iso: String?): String? {
     if (iso.isNullOrBlank()) return null
     val date = runCatching { LocalDate.parse(iso.take(10)) }.getOrNull() ?: return iso
-    val today = LocalDate.now()
+    val today = LocalDate.now(LIMA_BUSINESS_ZONE)
     return when (date) {
         today -> stringResource(R.string.assistant_today)
         today.minusDays(1) -> stringResource(R.string.assistant_yesterday)

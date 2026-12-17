@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.annotation.StringRes
 import com.kipu.app.R
 import com.kipu.app.core.finance.domain.model.Currency
+import com.kipu.app.core.di.LIMA_BUSINESS_ZONE
 import com.kipu.app.core.session.LocalAccess
 import com.kipu.app.core.session.SessionCoordinator
 import com.kipu.app.feature.assistant.data.*
@@ -16,6 +17,7 @@ import java.net.ConnectException
 import java.net.UnknownHostException
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.Clock
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -61,7 +63,7 @@ internal data class PendingContinuation(
 
 internal data class QuotaCheck(val quota: AssistantQuota? = null, val error: AssistantError? = null)
 
-class KipuAgentSession @Inject constructor(
+class KipuAgentSession internal constructor(
     private val api: KipuAgentApi,
     private val catalogs: AssistantCatalogs,
     private val tools: AssistantToolExecutor,
@@ -69,7 +71,19 @@ class KipuAgentSession @Inject constructor(
     private val session: SessionCoordinator,
     private val network: AuthSessionVerifier,
     private val parser: LocalRuleParser,
+    private val clock: Clock,
 ) {
+    @Inject
+    constructor(
+        api: KipuAgentApi,
+        catalogs: AssistantCatalogs,
+        tools: AssistantToolExecutor,
+        consent: MovementAiConsent,
+        session: SessionCoordinator,
+        network: AuthSessionVerifier,
+        parser: LocalRuleParser,
+    ) : this(api, catalogs, tools, consent, session, network, parser, Clock.system(LIMA_BUSINESS_ZONE))
+
     fun observeConsent(owner: String) = consent.observe(owner)
 
     internal suspend fun quota(owner: String): QuotaCheck = try {
@@ -99,12 +113,12 @@ class KipuAgentSession @Inject constructor(
                 if (pending.expired()) throw AgentFailure("INVALID_TURN_TOKEN")
                 pending.request
             } else {
-                val zone = ZoneId.systemDefault()
+                val zone = LIMA_BUSINESS_ZONE
                 val latest = messages.last().texto
                 if (!validAgentText(latest, 1200)) throw AgentFailure("INVALID_REQUEST")
                 AgentRequest(
                     messages.dropLast(1).filter { validAgentText(it.texto, 1200) }.takeLast(11) + messages.last(),
-                    origin.wireName, LocalDate.now(zone).toString(), zone.id,
+                    origin.wireName, LocalDate.now(clock.withZone(LIMA_BUSINESS_ZONE)).toString(), zone.id,
                     catalogs.load(owner, (parser.explicitCurrency(latest) ?: Currency.PEN).name, latest),
                     adjuntos = attachments,
                 )
