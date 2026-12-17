@@ -440,6 +440,8 @@ class DebtScheduleViewModelTest {
         org.junit.Assert.assertEquals(FixedLoanInstallmentRowStatus.NEXT, projection.kipuRows[2].status)
         org.junit.Assert.assertEquals(9, projection.nextRow?.number)
         org.junit.Assert.assertEquals(1_021L, projection.pendingInterestMinor)
+        org.junit.Assert.assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8), projection.paidRows.map { it.number })
+        org.junit.Assert.assertEquals(listOf(9), projection.upcomingRows.map { it.number })
     }
 
     @Test

@@ -77,7 +77,21 @@ data class FixedLoanScheduleProjection(
     val pendingInterestMinor: Long,
     val pendingTotalMinor: Long,
     val hasInconsistentSchedule: Boolean,
-)
+) {
+    /** All paid installments (pre-Kipu + paid in Kipu + covered by general payment) in ascending order. */
+    val paidRows: List<FixedLoanInstallmentUiRow>
+        get() = preKipuRows + kipuRows.filter {
+            it.status == FixedLoanInstallmentRowStatus.PAID ||
+                it.status == FixedLoanInstallmentRowStatus.COVERED_BY_GENERAL_PAYMENT
+        }
+
+    /** Remaining non-paid installments (next, overdue, partial, pending, cancelled) in ascending order. */
+    val upcomingRows: List<FixedLoanInstallmentUiRow>
+        get() = kipuRows.filter {
+            it.status != FixedLoanInstallmentRowStatus.PAID &&
+                it.status != FixedLoanInstallmentRowStatus.COVERED_BY_GENERAL_PAYMENT
+        }
+}
 
 data class DebtScheduleUiState(
     val debt: DebtSummary? = null,
