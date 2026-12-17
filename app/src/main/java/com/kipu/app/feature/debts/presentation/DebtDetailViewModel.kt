@@ -93,15 +93,28 @@ class DebtDetailViewModel @Inject constructor(
                         combine(
                             repository.observeDebt(userId, debtId),
                             debtDao.observeHasFinancialHistory(userId, debtId),
-                            debtDao.observeSettlementActivities(userId, debtId),
+                            combine(
+                                debtDao.observeSettlementActivities(userId, debtId),
+                                debtDao.observeEvents(userId, debtId),
+                            ) { activities, events -> activities to events },
                             repository.observeInstallments(userId, debtId),
                             repository.observeDueBalances(userId),
-                        ) { debt, hasHistory, activities, installments, balances ->
+                        ) { debt, hasHistory, activitiesWithEvents, installments, balances ->
+                            val (activities, events) = activitiesWithEvents
+                            val installmentNumberById = installments.associate { it.id to it.installmentNumber }
+                            val installmentIdByEventId = events.associate { it.id to it.installmentId }
                             val mappedActivities = activities.map { row ->
                                 DebtSettlementActivity(
-                                    eventId = row.eventId, principalMinor = row.principalMinor, interestMinor = row.interestMinor,
-                                    occurredAt = row.occurredAt, isVoided = row.isVoided, eventType = row.eventType,
-                                    principalDeltaMinor = row.principalDeltaMinor, transactionId = row.transactionId, syncStatus = row.syncStatus,
+                                    eventId = row.eventId,
+                                    principalMinor = row.principalMinor,
+                                    interestMinor = row.interestMinor,
+                                    occurredAt = row.occurredAt,
+                                    isVoided = row.isVoided,
+                                    eventType = row.eventType,
+                                    principalDeltaMinor = row.principalDeltaMinor,
+                                    transactionId = row.transactionId,
+                                    syncStatus = row.syncStatus,
+                                    installmentNumber = installmentIdByEventId[row.eventId]?.let(installmentNumberById::get),
                                 )
                             }
                             DebtDetailUiState(

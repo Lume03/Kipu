@@ -107,6 +107,7 @@ class DebtDetailViewModelTest {
         every { repository.observeDueBalances(owner) } returns flowOf(dueBalances)
         every { dao.observeHasFinancialHistory(owner, debtId) } returns flowOf(true)
         every { dao.observeSettlementActivities(owner, debtId) } returns flowOf(emptyList())
+        every { dao.observeEvents(owner, debtId) } returns flowOf(emptyList())
 
         val vm = DebtDetailViewModel(
             SavedStateHandle(mapOf("debtId" to debtId)),
@@ -173,6 +174,7 @@ class DebtDetailViewModelTest {
         every { repository.observeDueBalances(owner) } returns flowOf(dueBalances)
         every { dao.observeHasFinancialHistory(owner, debtId) } returns flowOf(true)
         every { dao.observeSettlementActivities(owner, debtId) } returns flowOf(emptyList())
+        every { dao.observeEvents(owner, debtId) } returns flowOf(emptyList())
 
         val vm = DebtDetailViewModel(
             SavedStateHandle(mapOf("debtId" to debtId)),
@@ -192,5 +194,107 @@ class DebtDetailViewModelTest {
         assertEquals("PENDING", second.status)
         assertEquals(false, second.coveredByGeneralPayment)
         assertEquals(120_000L, second.principalMinor)
+    }
+
+    @Test
+    fun `payment activity resolves linked installment number from debt events`() = runTest(dispatcher) {
+        val owner = "owner-1"
+        val debtId = "debt-1"
+        val due1 = LocalDate.of(2026, 12, 15)
+        val debt = DebtSummary(
+            debtId = debtId,
+            userId = owner,
+            obligationType = DebtObligationType.PAYABLE,
+            counterpartyName = "Banco",
+            principalMinor = 150_000L,
+            remainingPrincipalMinor = 126_264L,
+            currencyCode = "PEN",
+            openedOn = LocalDate.of(2026, 11, 15),
+            dueDate = due1,
+            reminderLeadDays = 2,
+            notes = null,
+            status = DebtLifecycleStatus.ACTIVE,
+            syncState = "SYNCED",
+            revision = 2L,
+            loanInstallmentCount = 6,
+        )
+        val rawInstallments = listOf(
+            DebtScheduleItem("i1", 1, due1, 23_736L, status = "PAID", plannedInterestMinor = 3_108L),
+        )
+        val activityRows = listOf(
+            com.kipu.app.feature.debts.data.local.DebtSettlementActivityRow(
+                eventId = "ev-1",
+                principalMinor = 23_736L,
+                interestMinor = 3_108L,
+                occurredAt = 1_791_000_000_000L,
+                isVoided = false,
+                eventType = "PAYMENT",
+                principalDeltaMinor = -23_736L,
+                transactionId = "tx-1",
+                syncStatus = "SYNCED",
+            ),
+            com.kipu.app.feature.debts.data.local.DebtSettlementActivityRow(
+                eventId = "ev-2",
+                principalMinor = 10_000L,
+                interestMinor = 0L,
+                occurredAt = 1_791_000_100_000L,
+                isVoided = false,
+                eventType = "PAYMENT",
+                principalDeltaMinor = -10_000L,
+                transactionId = "tx-2",
+                syncStatus = "SYNCED",
+            ),
+        )
+        val eventEntities = listOf(
+            com.kipu.app.feature.debts.data.local.DebtEventEntity(
+                id = "ev-1",
+                userId = owner,
+                debtId = debtId,
+                transactionId = "tx-1",
+                installmentId = "i1",
+                eventType = "PAYMENT",
+                amountMinor = 23_736L,
+                principalDeltaMinor = -23_736L,
+                occurredAt = 1_791_000_000_000L,
+            ),
+            com.kipu.app.feature.debts.data.local.DebtEventEntity(
+                id = "ev-2",
+                userId = owner,
+                debtId = debtId,
+                transactionId = "tx-2",
+                installmentId = null,
+                eventType = "PAYMENT",
+                amountMinor = 10_000L,
+                principalDeltaMinor = -10_000L,
+                occurredAt = 1_791_000_100_000L,
+            ),
+        )
+
+        val repository = mockk<DebtRepository>()
+        val dao = mockk<DebtDao>()
+        val session = mockk<SessionCoordinator>()
+        val maintenance = mockk<MovementMaintenanceRepository>(relaxed = true)
+        every { session.localAccess } returns MutableStateFlow(LocalAccess.Available(owner, RemoteSession.Absent))
+        every { repository.observeDebt(owner, debtId) } returns flowOf(debt)
+        every { repository.observeInstallments(owner, debtId) } returns flowOf(rawInstallments)
+        every { repository.observeDueBalances(owner) } returns flowOf(emptyList())
+        every { dao.observeHasFinancialHistory(owner, debtId) } returns flowOf(true)
+        every { dao.observeSettlementActivities(owner, debtId) } returns flowOf(activityRows)
+        every { dao.observeEvents(owner, debtId) } returns flowOf(eventEntities)
+
+        val vm = DebtDetailViewModel(
+            SavedStateHandle(mapOf("debtId" to debtId)),
+            repository,
+            dao,
+            session,
+            maintenance,
+            VoidTransaction(maintenance),
+        )
+        advanceUntilIdle()
+
+        val loaded = vm.state.value.activities
+        assertEquals(2, loaded.size)
+        assertEquals(1, loaded.first { it.eventId == "ev-1" }.installmentNumber)
+        assertEquals(null, loaded.first { it.eventId == "ev-2" }.installmentNumber)
     }
 }

@@ -41,6 +41,7 @@ class DebtPaymentVoidViewModelTest {
         every { repository.observeDueBalances("owner") } returns flowOf(emptyList())
         every { dao.observeHasFinancialHistory("owner", "debt") } returns flowOf(true)
         every { dao.observeSettlementActivities("owner", "debt") } returns flowOf(emptyList())
+        every { dao.observeEvents("owner", "debt") } returns flowOf(emptyList())
         coEvery { maintenance.getRevisionHead("owner", "principal") } returns head
     }
     @After fun teardown() { Dispatchers.resetMain() }

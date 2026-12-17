@@ -50,7 +50,7 @@ internal fun DebtHistorySheet(debt: DebtSummary, activities: List<DebtSettlement
             visible.forEach { activity ->
                 HorizontalDivider()
                 Text(when (activity.eventType) {
-                    "PAYMENT" -> "Pago o cobro registrado"
+                    "PAYMENT" -> activity.installmentNumber?.let { "Pago · Cuota $it" } ?: "Pago o cobro registrado"
                     "ADJUSTMENT" -> "Ajuste de principal"
                     "FORGIVENESS" -> "Condonación"
                     else -> "Registro inicial"
@@ -66,7 +66,7 @@ internal fun DebtHistorySheet(debt: DebtSummary, activities: List<DebtSettlement
                     Text("Interés", style = MaterialTheme.typography.labelMedium)
                     MoneyText(activity.interestMinor, currency = currency)
                 }
-                if (activity.isVoided) Text("Anulado · saldo restaurado", color = MaterialTheme.colorScheme.error)
+                if (activity.isVoided) Text("Anulado", color = MaterialTheme.colorScheme.error)
                 DebtPaymentVoidAction(activity, onVoidPayment)
                 activity.transactionId?.let { id ->
                     TextButton(onClick = { onOpenMovement(id) }, modifier = Modifier.testTag("debt_history_movement_$id")) { Text("Ver movimiento") }
