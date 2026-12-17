@@ -266,7 +266,7 @@ class YapeReceiptParser @Inject constructor() {
 
     private fun extractOccurredAt(lines: List<String>, fullText: String, issues: MutableList<String>): Long? {
         val date = extractLocalDate(lines, fullText)
-        val time = extractLocalTime(lines, fullText)
+        val time = extractLocalTime(lines)
 
         if (date == null || time == null) {
             issues.add(ISSUE_MISSING_DATE_TIME)
@@ -304,40 +304,50 @@ class YapeReceiptParser @Inject constructor() {
         return null
     }
 
-    private fun extractLocalTime(lines: List<String>, fullText: String): LocalTime? {
+    private fun extractLocalTime(lines: List<String>): LocalTime? {
         // Search time pattern: e.g. "10:35 a. m.", "10:35 p. m.", "10:35 am", "14:35"
-        val dateLineIndex = lines.indexOfFirst { SPANISH_NAMED_DATE_REGEX.containsMatchIn(it) || NUMERIC_DATE_REGEX.containsMatchIn(it) }
+        val dateLineIndex = lines.indexOfFirst {
+            SPANISH_NAMED_DATE_REGEX.containsMatchIn(it) || NUMERIC_DATE_REGEX.containsMatchIn(it)
+        }
         data class Candidate(val time: LocalTime, val index: Int, val hasAmPm: Boolean)
-        val candidates = TIME_REGEX.findAll(fullText).mapNotNull { match ->
-            val rawH = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
-            val rawM = match.groupValues[2].toIntOrNull() ?: return@mapNotNull null
-            val rawS = match.groupValues[3].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 0
-            val ampm = match.groupValues[4].lowercase().replace(".", "").replace(" ", "").trim()
+        val candidates = lines.flatMapIndexed { index, line ->
+            TIME_REGEX.findAll(line).mapNotNull { match ->
+                val rawH = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
+                val rawM = match.groupValues[2].toIntOrNull() ?: return@mapNotNull null
+                val rawS = match.groupValues[3].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 0
+                val ampm = match.groupValues[4].lowercase().replace(".", "").replace(" ", "").trim()
 
-            val hour = when (ampm) {
-                "am", "a" -> {
-                    if (rawH !in 1..12) return@mapNotNull null
-                    if (rawH == 12) 0 else rawH
+                val hour = when (ampm) {
+                    "am", "a" -> {
+                        if (rawH !in 1..12) return@mapNotNull null
+                        if (rawH == 12) 0 else rawH
+                    }
+                    "pm", "p" -> {
+                        if (rawH !in 1..12) return@mapNotNull null
+                        if (rawH == 12) 12 else rawH + 12
+                    }
+                    "" -> {
+                        if (rawH !in 0..23) return@mapNotNull null
+                        rawH
+                    }
+                    else -> return@mapNotNull null
                 }
-                "pm", "p" -> {
-                    if (rawH !in 1..12) return@mapNotNull null
-                    if (rawH == 12) 12 else rawH + 12
-                }
-                "" -> {
-                    if (rawH !in 0..23) return@mapNotNull null
-                    rawH
-                }
-                else -> return@mapNotNull null
-            }
 
-            if (rawM !in 0..59 || rawS !in 0..59) return@mapNotNull null
-            val parsedTime = runCatching { LocalTime.of(hour, rawM, rawS) }.getOrNull()
-            val index = fullText.take(match.range.first).count { it == '\n' }
-            parsedTime?.let { Candidate(it, index, ampm.isNotEmpty()) }
-        }.toList()
-        return candidates.minWithOrNull(compareBy<Candidate> {
-            if (dateLineIndex >= 0) kotlin.math.abs(it.index - dateLineIndex) else Int.MAX_VALUE
-        }.thenBy { if (it.hasAmPm) 0 else 1 })?.time
+                if (rawM !in 0..59 || rawS !in 0..59) return@mapNotNull null
+                runCatching { LocalTime.of(hour, rawM, rawS) }.getOrNull()
+                    ?.let { Candidate(it, index, ampm.isNotEmpty()) }
+            }.toList()
+        }
+        val relevantCandidates = candidates.filter {
+            it.hasAmPm || dateLineIndex >= 0 && kotlin.math.abs(it.index - dateLineIndex) <= 1
+        }
+        return if (dateLineIndex >= 0) {
+            relevantCandidates.minWithOrNull(compareBy<Candidate> {
+                kotlin.math.abs(it.index - dateLineIndex)
+            }.thenBy { if (it.hasAmPm) 0 else 1 })?.time
+        } else {
+            relevantCandidates.firstOrNull()?.time
+        }
     }
 
     private fun extractRecipient(lines: List<String>, issues: MutableList<String>): String? {
